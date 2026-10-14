@@ -9,6 +9,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -43,7 +44,7 @@ beforeEach(function () {
         'slug' => 'beta-'.Str::random(6), 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 });
 
 afterEach(function () {
@@ -116,7 +117,7 @@ it('a nézet nem lát át a tenantok között', function () {
     $this->context->runFor($this->beta->id, fn () => post_balanced([
         ['account' => '1200', 'debit' => 999_000],
         ['account' => '4100', 'credit' => 999_000],
-    ]));
+    ]), Mode::Test);
 
     refresh_balances();
 
@@ -128,7 +129,7 @@ it('a nézet nem lát át a tenantok között', function () {
     expect($alpha)->toHaveCount(2)
         ->and((int) $alpha->firstWhere('account_code', '1200')->balance_minor)->toBe(100);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     expect((int) DB::table('ledger_balances')->where('account_code', '1200')->value('balance_minor'))
         ->toBe(999_000);

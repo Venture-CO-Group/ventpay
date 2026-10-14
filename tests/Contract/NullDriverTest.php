@@ -7,12 +7,14 @@ use App\Modules\Fx\Infrastructure\FxProviderFactory;
 use App\Modules\Fx\Infrastructure\NullFxProvider;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Infrastructure\InvoicerFactory;
+use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
 use App\Modules\Invoicing\Infrastructure\NullInvoicer;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Mail\NullMailer;
 use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
@@ -23,11 +25,18 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Finder\Finder;
 
-it('mind az öt külső kontraktus mögött Null implementáció áll', function (string $contract, string $null) {
+it('a számlázó mögött is Null áll: kulcsok nélkül mindkét világ a NullInvoicer (ADR 0004 §9)', function () {
+    // The Invoicer contract routes per call by the bound world
+    // (ModeRoutingInvoicer); what each world gets is the factory's answer.
+    expect(app(Invoicer::class))->toBeInstanceOf(ModeRoutingInvoicer::class)
+        ->and(app(InvoicerFactory::class)->forMode(Mode::Test))->toBeInstanceOf(NullInvoicer::class)
+        ->and(app(InvoicerFactory::class)->forMode(Mode::Live))->toBeInstanceOf(NullInvoicer::class);
+});
+
+it('a többi külső kontraktus mögött is Null implementáció áll', function (string $contract, string $null) {
     expect(app($contract))->toBeInstanceOf($null);
 })->with([
     [PaymentGateway::class, NullGateway::class],
-    [Invoicer::class, NullInvoicer::class],
     [FxProvider::class, NullFxProvider::class],
     [Mailer::class, NullMailer::class],
     [FileStore::class, NullFileStore::class],

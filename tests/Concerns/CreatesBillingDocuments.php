@@ -49,6 +49,13 @@ trait CreatesBillingDocuments
         $now = now();
         $on = DB::connection($connection);
 
+        // The fixture's world is test (ADR 0004). A bound application
+        // connection already says so; the owner connection, bound by hand to a
+        // tenant at most, is told here — the column default reads it.
+        if ((string) $on->selectOne("select current_setting('ventpay.livemode', true) as m")->m === '') {
+            $on->statement("select set_config('ventpay.livemode', 'false', false)");
+        }
+
         $productId = (string) Str::uuid();
         $on->table('products')->insert([
             'id' => $productId, 'tenant_id' => $tenantId, 'key' => 'p-'.Str::random(6),

@@ -23,6 +23,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $customer_ref_prefix
  * @property list<string>|null $plan_allow_list
  * @property string $credential_status
+ * @property bool $livemode
  * @property Carbon|null $revoked_at
  */
 final class ServiceClient extends Model
@@ -34,7 +35,7 @@ final class ServiceClient extends Model
 
     protected $fillable = [
         'client_id', 'name', 'scopes', 'customer_ref_prefix', 'plan_allow_list',
-        'credential_status', 'revoked_at',
+        'credential_status', 'revoked_at', 'livemode',
     ];
 
     // No model-level `credential_status` default (S-c, security review
@@ -54,6 +55,7 @@ final class ServiceClient extends Model
             'scopes' => 'array',
             'plan_allow_list' => 'array',
             'revoked_at' => 'immutable_datetime',
+            'livemode' => 'boolean',
         ];
     }
 

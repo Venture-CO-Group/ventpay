@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -72,9 +73,12 @@ use Throwable;
  */
 final class VentpayArchivePendingToVaultCommand extends Command
 {
+    use ChoosesMode;
+
     /** @var string */
     protected $signature = 'ventpay:archive-pending-to-vault
-        {--force : Actually move files; without it, report only and change nothing}';
+        {--force : Actually move files; without it, report only and change nothing}
+        {--mode= : test or live (default: every world this deployment serves)}';
 
     /** @var string */
     protected $description = 'Move locally pending invoice PDFs into the configured document archive.';
@@ -125,37 +129,40 @@ final class VentpayArchivePendingToVaultCommand extends Command
         $reported = 0;
 
         foreach ($tenants->all() as $tenant) {
-            try {
-                $result = $context->runFor(
-                    $tenant->id,
-                    fn (): array => $this->processTenant($tenant, $archive, $pending, $driver, $force),
-                );
-            } catch (Throwable $e) {
-                $failed++;
-                Log::error('ventPay could not process a tenant while archiving pending invoice PDFs.', [
-                    'tenant_id' => $tenant->id,
-                    'reason' => SafeReason::of($e),
-                ]);
+            foreach ($this->modesToSweep() as $mode) {
+                try {
+                    $result = $context->runFor(
+                        $tenant->id,
+                        fn (): array => $this->processTenant($tenant, $archive, $pending, $driver, $force),
+                        $mode,
+                    );
+                } catch (Throwable $e) {
+                    $failed++;
+                    Log::error('ventPay could not process a tenant while archiving pending invoice PDFs.', [
+                        'tenant_id' => $tenant->id,
+                        'reason' => SafeReason::of($e),
+                    ]);
 
-                continue;
-            }
+                    continue;
+                }
 
-            $moved += $result['moved'];
-            $failed += $result['failed'];
-            $recovered += $result['recovered'];
-            $recoveryFailed += $result['recoveryFailed'];
-            $reported += $result['reported'];
+                $moved += $result['moved'];
+                $failed += $result['failed'];
+                $recovered += $result['recovered'];
+                $recoveryFailed += $result['recoveryFailed'];
+                $reported += $result['reported'];
 
-            if ($result['moved'] > 0 || $result['failed'] > 0 || $result['recovered'] > 0 || $result['recoveryFailed'] > 0 || $result['reported'] > 0) {
-                $this->line(sprintf(
-                    '%s: %d moved, %d failed, %d orphan(s) recovered, %d recovery failure(s), %d reported (not removed).',
-                    $tenant->slug,
-                    $result['moved'],
-                    $result['failed'],
-                    $result['recovered'],
-                    $result['recoveryFailed'],
-                    $result['reported'],
-                ));
+                if ($result['moved'] > 0 || $result['failed'] > 0 || $result['recovered'] > 0 || $result['recoveryFailed'] > 0 || $result['reported'] > 0) {
+                    $this->line(sprintf(
+                        '%s: %d moved, %d failed, %d orphan(s) recovered, %d recovery failure(s), %d reported (not removed).',
+                        $this->inMode($tenant->slug, $mode),
+                        $result['moved'],
+                        $result['failed'],
+                        $result['recovered'],
+                        $result['recoveryFailed'],
+                        $result['reported'],
+                    ));
+                }
             }
         }
 

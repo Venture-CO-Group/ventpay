@@ -11,6 +11,7 @@ use App\Modules\Metering\Infrastructure\DatabaseTokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ uses(RebuildsSchemaWithoutTransaction::class);
 beforeEach(function () {
     config()->set('ventpay.retention.token_compaction_enabled', true);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->tokens = app(TokenWallets::class);
     $this->wallet = $this->tokens->open(app(Customers::class)->create('Token Ügyfél')->id, 'ventsign')->id;
 });

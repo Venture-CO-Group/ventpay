@@ -12,6 +12,7 @@ use App\Modules\Invoicing\Infrastructure\NullInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Str;
 use Tests\Concerns\BuildsFiscalRequests;
@@ -28,7 +29,7 @@ beforeEach(function () {
         'slug' => 'null-'.Str::random(6), 'name' => 'Null Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    app(TenantContext::class)->bind($tenant->id);
+    app(TenantContext::class)->bind($tenant->id, Mode::Test);
 
     $this->invoicer = app(Invoicer::class);
     $this->huf = new Currency('HUF', 0);
@@ -44,7 +45,7 @@ it('két tenant ugyanazzal a kulccsal nem kap azonos sorszámot', function () {
     $first = $this->invoicer->issue($this->request)->number;
 
     $beta = Tenant::create(['slug' => 'beta-'.Str::random(6), 'name' => 'Beta', 'timezone' => 'UTC']);
-    app(TenantContext::class)->bind($beta->id);
+    app(TenantContext::class)->bind($beta->id, Mode::Test);
 
     expect(app(Invoicer::class)->issue($this->request)->number)->not->toBe($first);
 });

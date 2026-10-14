@@ -8,6 +8,7 @@ use App\Modules\Fx\Domain\Contracts\FxRates;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Logging\SafeReason;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -84,8 +85,10 @@ final class VentpayLoadFxRatesCommand extends Command
 
         for ($attempt = 1; $attempt <= $attempts; $attempt++) {
             try {
+                // The rates are no world's: test, the one that always exists,
+                // for whatever the load records under the tenant it borrows.
                 $stored = app(TenantContext::class)
-                    ->runFor($tenant->id, fn (): int => $rates->load($date));
+                    ->runFor($tenant->id, fn (): int => $rates->load($date), Mode::Test);
 
                 $this->info("{$stored} quotation(s) stored for {$date}.");
 

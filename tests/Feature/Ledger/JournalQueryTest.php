@@ -9,6 +9,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Tests\Concerns\RefreshesSchema;
@@ -32,7 +33,7 @@ beforeEach(function () {
     $this->journal = app(Journal::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -169,10 +170,10 @@ it('MÁSIK bérlő tételei nem jelennek meg', function () {
 
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    $entries = $this->context->runFor($beta->id, fn (): array => $this->journal->page(null, 10)->entries);
+    $entries = $this->context->runFor($beta->id, fn (): array => $this->journal->page(null, 10)->entries, Mode::Test);
 
     expect($entries)->toBe([])
-        ->and($this->context->runFor($beta->id, fn (): array => $this->journal->trialBalance()))->toBe([]);
+        ->and($this->context->runFor($beta->id, fn (): array => $this->journal->trialBalance(), Mode::Test))->toBe([]);
 });
 
 it('az ELLENTÉTELEZÉS megnevezi, mit fordít vissza', function () {

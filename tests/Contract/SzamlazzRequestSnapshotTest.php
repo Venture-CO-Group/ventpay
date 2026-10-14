@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -34,7 +35,7 @@ beforeEach(function () {
     config()->set('ventpay.invoicing.szamlazz.agent_key', 'teszt-agent-kulcs');
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($tenant->id);
+    app(TenantContext::class)->bind($tenant->id, Mode::Live);
 
     Http::fake(['szamlazz.example/*' => Http::response(
         '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz xmlns="http://www.szamlazz.hu/xmlszamlavalasz"><sikeres>true</sikeres><szamlaszam>2026-A-1</szamlaszam><szamlanetto>10000</szamlanetto><szamlabrutto>12700</szamlabrutto></xmlszamlavalasz>',

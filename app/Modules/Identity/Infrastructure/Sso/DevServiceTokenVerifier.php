@@ -10,6 +10,7 @@ use App\Modules\Identity\Domain\InvalidServiceToken;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Str;
@@ -55,9 +56,13 @@ final class DevServiceTokenVerifier implements ServiceTokenVerifier
             throw InvalidServiceToken::because('no usable tenant');
         }
 
+        // service_clients says which world each client is for and is not
+        // filtered by it, so either mode finds the row; test, because that is
+        // the world that always exists.
         $client = $this->tenants->runFor(
             $tenantId,
-            fn (): ?ServiceClient => ServiceClient::query()->where('client_id', $clientId)->first()
+            fn (): ?ServiceClient => ServiceClient::query()->where('client_id', $clientId)->first(),
+            Mode::Test,
         );
 
         if ($client === null) {
@@ -83,6 +88,7 @@ final class DevServiceTokenVerifier implements ServiceTokenVerifier
             clientId: $client->client_id,
             tenantId: $tenantId,
             scopes: $this->grantedScopes($claims['scope'] ?? '', $client->scopes ?? []),
+            livemode: (bool) $client->livemode,
         );
     }
 

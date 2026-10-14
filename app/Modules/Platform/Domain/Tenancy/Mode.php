@@ -21,6 +21,18 @@ enum Mode: string
         return $livemode ? self::Live : self::Test;
     }
 
+    /**
+     * The worlds a scheduled run works through: test always, live only once
+     * real money may move (ADR 0004 §7). The switch is the caller's to read —
+     * the domain does not know configuration.
+     *
+     * @return list<self>
+     */
+    public static function served(bool $paymentsLive): array
+    {
+        return $paymentsLive ? [self::Test, self::Live] : [self::Test];
+    }
+
     public function isLive(): bool
     {
         return $this === self::Live;

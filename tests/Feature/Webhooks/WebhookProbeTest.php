@@ -6,6 +6,7 @@ use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
@@ -38,7 +39,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'wp-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
 
     app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);

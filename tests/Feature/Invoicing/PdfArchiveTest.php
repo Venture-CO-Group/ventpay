@@ -6,6 +6,7 @@ use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -28,7 +29,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->archive = app(DocumentArchive::class);
 });
@@ -64,7 +65,7 @@ it('a bérlők fájljai NEM keverednek', function () {
     $first = $this->archive->store('fd-3', new PdfResult('%PDF-A'));
 
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     $second = app(DocumentArchive::class)->store('fd-3', new PdfResult('%PDF-B'));
 

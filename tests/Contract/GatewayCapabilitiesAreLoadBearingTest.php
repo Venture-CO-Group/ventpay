@@ -6,6 +6,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Symfony\Component\Finder\Finder;
@@ -156,7 +157,7 @@ function gateway_for(string $driver): PaymentGateway
     $context = app(TenantContext::class);
 
     if (! $context->has()) {
-        $context->bind(Tenant::create(['slug' => 'alpha-'.$driver, 'name' => 'Alpha', 'timezone' => 'UTC'])->id);
+        $context->bind(Tenant::create(['slug' => 'alpha-'.$driver, 'name' => 'Alpha', 'timezone' => 'UTC'])->id, Mode::Test);
     }
 
     app()->forgetInstance(PaymentGateway::class);

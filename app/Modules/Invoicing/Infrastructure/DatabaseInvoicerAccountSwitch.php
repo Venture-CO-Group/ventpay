@@ -10,8 +10,8 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Reasons;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
@@ -23,6 +23,7 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
         private AuditLog $audit,
         private CurrentActor $actors,
         private Reasons $reasons,
+        private TenantContext $tenants,
     ) {}
 
     public function activate(string $accountId, string $reason): void
@@ -38,12 +39,15 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
         // The adapter and its credential are the deployment's, not the
         // account's, until `@venture/kms` holds per-account secrets
         // (HUMAN-QUEUE #22).
-        $driver = (string) Config::get('ventpay.invoicing.driver', 'null');
+        // Per world (ADR 0004 §11): the account and the driver it must match
+        // are those of the bound world.
+        $live = $this->tenants->mode()->isLive();
+        $driver = InvoicerFactory::driverFor($this->tenants->mode());
 
-        $this->database->connection()->transaction(function () use ($accountId, $reason, $driver): void {
+        $this->database->connection()->transaction(function () use ($accountId, $reason, $driver, $live): void {
             // Every account of the tenant, locked: two owners switching at once
             // must not leave two active or none.
-            $accounts = $this->database->connection()->table('invoicer_accounts')->lockForUpdate()->get(['id', 'provider', 'active']);
+            $accounts = $this->database->connection()->table('invoicer_accounts')->where('livemode', $live)->lockForUpdate()->get(['id', 'provider', 'active']);
             $target = $accounts->firstWhere('id', $accountId);
 
             if ($target === null) {
@@ -77,7 +81,9 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
             // misattribute away from — so it is allowed even on a real
             // provider; the null driver stays the only exception once an
             // account IS already active.
-            if ($driver !== 'null' && $previous !== null) {
+            // Moving off a NULL account is not a switch between two rows of
+            // one credential: it is the first real account taking over (A3).
+            if ($driver !== 'null' && $previous !== null && (string) $previous->provider !== 'null') {
                 throw InvoicerAccountSwitchForbidden::untilPerAccountCredentials($driver);
             }
 
@@ -85,7 +91,7 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
 
             // Off first: at most one active account is an index, and the order
             // is what keeps this transaction on the right side of it.
-            $this->database->connection()->table('invoicer_accounts')->where('active', true)->update(['active' => false, 'updated_at' => $now]);
+            $this->database->connection()->table('invoicer_accounts')->where('livemode', $live)->where('active', true)->update(['active' => false, 'updated_at' => $now]);
             $this->database->connection()->table('invoicer_accounts')->where('id', $accountId)->update(['active' => true, 'updated_at' => $now]);
 
             // The reference only (HUMAN-QUEUE #95 c) — same shape as the

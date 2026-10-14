@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Domain\Outbox;
 
+use App\Modules\Platform\Domain\Tenancy\Mode;
+
 /**
  * A domain event on its way out.
  *
@@ -31,5 +33,11 @@ final readonly class OutboxEvent
          * difference is days, and days are a different exchange rate.
          */
         public ?string $occurredAt = null,
+        /**
+         * The world the event happened in (ADR 0004). The relay fills it from
+         * the row, as it does the tenant; a producer leaves it null — the
+         * row takes the bound mode from the session.
+         */
+        public ?Mode $mode = null,
     ) {}
 }

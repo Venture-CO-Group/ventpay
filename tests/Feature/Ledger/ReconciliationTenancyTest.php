@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -70,7 +71,7 @@ afterEach(fn () => Carbon::setTestNow());
 function tenant_with_payment(string $slug): array
 {
     $tenant = Tenant::create(['slug' => $slug, 'name' => ucfirst($slug), 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($tenant->id);
+    app(TenantContext::class)->bind($tenant->id, Mode::Test);
 
     DB::table('gateway_accounts')->insert([
         'id' => (string) Str::uuid(),
@@ -140,7 +141,7 @@ it('egy bérlő futása nem látja a másik bérlő mozgásait', function () {
     // A szolgáltató mindkettőt visszaadja, mert egy fiókon mennek.
     platform_ledger([$alphaReference, $betaReference]);
 
-    $this->context->bind($alpha);
+    $this->context->bind($alpha, Mode::Test);
     app()->forgetInstance(Reconciliation::class);
     $outcome = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
     $result = $outcome->result;
@@ -165,7 +166,7 @@ it('a másik bérlő hivatkozása nem kerül be idegen tételként', function ()
     // Alpha fizetése nincs a szolgáltatói listán, Bétáé igen.
     platform_ledger([$betaReference]);
 
-    $this->context->bind($alpha);
+    $this->context->bind($alpha, Mode::Test);
     app()->forgetInstance(Reconciliation::class);
     $result = app(Reconciliation::class)->run($this->from, $this->until, $this->huf)->result;
 
@@ -186,7 +187,7 @@ it('a senkihez nem tartozó mozgás nem lesz csendben egy bérlőé', function (
 
     platform_ledger([$alphaReference, 'pi_senkie']);
 
-    $this->context->bind($alpha);
+    $this->context->bind($alpha, Mode::Test);
     app()->forgetInstance(Reconciliation::class);
     $outcome = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
 
@@ -228,13 +229,13 @@ it('a szolgáltatói fiók nélküli bérlő futása akkor is elbukik, ha másik
     platform_ledger([$alphaReference]);
 
     // Alpha futása megmelegíti a memóriát.
-    $this->context->bind($alpha);
+    $this->context->bind($alpha, Mode::Test);
     app()->forgetInstance(Reconciliation::class);
     app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
 
     // A példányt NEM felejtjük el: a memoizálás így él, ahogy a parancsban is,
     // és a teszt pont azt méri, hogy a kapu a memo ELŐTT fut.
-    $this->context->bind($beta);
+    $this->context->bind($beta, Mode::Test);
 
     expect(fn () => app(Reconciliation::class)->run($this->from, $this->until, $this->huf))
         ->toThrow(RuntimeException::class);

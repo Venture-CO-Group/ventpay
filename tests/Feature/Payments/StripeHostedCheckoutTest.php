@@ -12,6 +12,7 @@ use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
 

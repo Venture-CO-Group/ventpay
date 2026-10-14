@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -31,7 +32,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->accountId = (string) Str::uuid();
 

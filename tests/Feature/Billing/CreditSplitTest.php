@@ -6,6 +6,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -28,7 +29,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     Carbon::setTestNow(Carbon::parse('2026-04-10T09:00:00Z'));
 

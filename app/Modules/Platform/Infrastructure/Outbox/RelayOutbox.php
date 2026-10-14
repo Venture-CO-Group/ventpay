@@ -6,6 +6,7 @@ namespace App\Modules\Platform\Infrastructure\Outbox;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -51,18 +52,26 @@ final class RelayOutbox
         // one tenant's rows at a time — and that is the right answer. A relay
         // that could read every tenant at once would be a relay with
         // BYPASSRLS, which is the boundary gone.
+        //
+        // And world by world (ADR 0004): both, always. An event is the record
+        // of something that already happened; switching live payments off
+        // must not strand the live events written before it.
         foreach ($this->tenantIds() as $tenantId) {
-            try {
-                $published += $this->tenants->runFor(
-                    $tenantId,
-                    fn (): int => $this->drain($batch)
-                );
-            } catch (Throwable $e) {
-                // One tenant's trouble is not every tenant's outage.
-                Log::error('The outbox relay failed for a tenant.', [
-                    'tenant_id' => $tenantId,
-                    'exception' => $e::class,
-                ]);
+            foreach (Mode::cases() as $mode) {
+                try {
+                    $published += $this->tenants->runFor(
+                        $tenantId,
+                        fn (): int => $this->drain($batch, $mode),
+                        $mode,
+                    );
+                } catch (Throwable $e) {
+                    // One tenant's trouble is not every tenant's outage.
+                    Log::error('The outbox relay failed for a tenant.', [
+                        'tenant_id' => $tenantId,
+                        'mode' => $mode->value,
+                        'exception' => $e::class,
+                    ]);
+                }
             }
         }
 
@@ -86,7 +95,7 @@ final class RelayOutbox
         return $ids;
     }
 
-    private function drain(int $batch): int
+    private function drain(int $batch, Mode $mode): int
     {
         $published = 0;
 
@@ -113,6 +122,7 @@ final class RelayOutbox
                     // a consumer that dates anything by "now" would use the
                     // wrong day — for the ledger, the wrong exchange rate.
                     occurredAt: (string) $row->created_at,
+                    mode: $mode,
                 ));
 
                 $published++;

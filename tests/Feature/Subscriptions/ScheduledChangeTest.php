@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -30,7 +31,7 @@ beforeEach(function () {
     $this->subscriptions = app(Subscriptions::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -397,10 +398,10 @@ it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
     // némán számlázna át tenantok között.
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest',
-    ]));
+    ]), Mode::Test);
 
     // A béta tenant saját katalógusa és próbaidős előfizetése.
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $betaPlan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -414,7 +415,7 @@ it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
     $betaSchedule = $this->subscriptions->scheduleChange($betaTrial->id, $betaVersion->id);
 
     // Az alfa tenant is kap egy esedékes ütemezést és egy lejáró próbaidőt.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $alphaTrial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
 
     Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
@@ -423,7 +424,7 @@ it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
     expect($this->subscriptions->endExpiredTrials())->toBe(1)
         ->and($this->subscriptions->applyDueSchedules())->toBe(0);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(DB::table('subscriptions')->where('id', $betaTrial->id)->value('state'))
         ->toBe(SubscriptionState::Trialing->value)

@@ -18,6 +18,8 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
  * Egy parancs, amiről semmit nem tudunk mérésből, nem zárt kapu.
  */
 beforeEach(function () {
+    // Fixture rows the owner inserts belong to the test world (ADR 0004).
+    DB::connection('pgsql_owner')->statement("select set_config('ventpay.livemode', 'false', false)");
     // A parancs azt ellenőrzi, amit csak egy VALÓDI telepítés tud megválaszolni,
     // és ebbe a kimenő webhookok aláíró titka is beletartozik. Egy „rendben
     // lévő" telepítéshez ez hozzátartozik, tehát a teszt is adja meg.
@@ -352,19 +354,34 @@ it('megszólal, ha egy kivezetett kulcson már csak token-tombstone áll (M6.6d)
     }
 });
 
-it('megáll, ha bármely éles kapcsoló be van kapcsolva, de a módra szűrő RLS (U2b) még nincs a helyén', function (string $key, string $name) {
+it('az U2b mindkét része a helyén: az éles kapcsolók ezen az ellenőrzésen átmennek', function (string $key) {
     // U2a biztonsági review + tulajdonosi döntés (2026-10-14, élesítés (a)):
-    // az U2b mind a négy éles kapcsoló előtt kész; addig az éles sorok
-    // livemode=false címkét kapnának, és az append-only főkönyv utólag nem
-    // címkézhető át.
+    // az U2b mind a négy éles kapcsoló előtt kész. A módra szűrő RLS (U2b-1)
+    // és az esemény világa (U2b-2) után ez az ellenőrzés már nem állít meg —
+    // a többi (kulcsok, végpontok) továbbra is igen.
     config()->set("ventpay.live.{$key}", true);
 
     $this->artisan('ventpay:verify-deployment')
-        ->expectsOutputToContain($name)
-        ->assertFailed();
+        ->expectsOutputToContain('ok    no live switch before rows are kept apart by mode');
 })->with([
-    'fizetés' => ['payments', 'PAYMENTS_LIVE'],
-    'számlázás' => ['invoicing', 'INVOICING_LIVE'],
-    'főkönyv' => ['ledger_authoritative', 'LEDGER_AUTHORITATIVE'],
-    'árfolyam' => ['fx', 'FX_LIVE'],
+    'fizetés' => ['payments'],
+    'számlázás' => ['invoicing'],
+    'főkönyv' => ['ledger_authoritative'],
+    'árfolyam' => ['fx'],
 ]);
+
+it('megáll, ha az éles kapcsoló mellett a módkezelés hiányos', function () {
+    // Negatív kontroll a kapura magára: a gateway-esemény világa nélkül (U2b-2
+    // előtt) az éles kapcsoló a deployt megállítja.
+    config()->set('ventpay.live.payments', true);
+    $owner = DB::connection('pgsql_owner');
+    $owner->statement('alter table gateway_events rename column livemode to livemode_probe');
+
+    try {
+        $this->artisan('ventpay:verify-deployment')
+            ->expectsOutputToContain('PAYMENTS_LIVE on, but the mode isolation of ADR 0004 (U2b) is not complete')
+            ->assertFailed();
+    } finally {
+        $owner->statement('alter table gateway_events rename column livemode_probe to livemode');
+    }
+});

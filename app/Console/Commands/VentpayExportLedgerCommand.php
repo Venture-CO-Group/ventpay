@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
@@ -34,7 +35,8 @@ final class VentpayExportLedgerCommand extends Command
     protected $signature = 'ventpay:export-ledger
         {--month= : YYYY-MM; defaults to the previous month}
         {--dir= : Where to write (defaults to storage/app/private/ledger-export)}
-        {--connection=pgsql_owner : The owner connection to run as}';
+        {--connection=pgsql_owner : The owner connection to run as}
+        {--mode=live : live (the default) or test — one world per file (ADR 0004 §8)}';
 
     /** @var string */
     protected $description = 'Export one month of the ledger (every tenant) to CSV + SHA-256, for long-term retention';
@@ -54,8 +56,18 @@ final class VentpayExportLedgerCommand extends Command
             return self::FAILURE;
         }
 
+        $mode = Mode::tryFrom((string) $this->option('mode'));
+
+        if ($mode === null) {
+            $this->components->error("--mode must be 'live' or 'test'.");
+
+            return self::FAILURE;
+        }
+
         $end = $start->copy()->addMonth();
-        $label = $start->format('Y-m');
+        // The test world says so in the file name; the live one keeps the
+        // name an export has always had, so nothing downstream changes.
+        $label = ($mode->isLive() ? '' : 'test-').$start->format('Y-m');
         $dir = is_string($this->option('dir')) && $this->option('dir') !== '' ? $this->option('dir') : storage_path('app/private/ledger-export');
         $file = "{$dir}/ventpay-ledger-{$label}.csv";
 
@@ -95,6 +107,8 @@ final class VentpayExportLedgerCommand extends Command
                 $rows = $owner->table('journal_lines as l')
                     ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
                     ->where('e.tenant_id', (string) $tenant->id)
+                    // The owner reads both worlds; the file holds one.
+                    ->where('e.livemode', $mode->isLive())
                     ->where('e.occurred_at', '>=', $start->copy()->utc())
                     ->where('e.occurred_at', '<', $end->copy()->utc())
                     ->orderBy('e.sequence')

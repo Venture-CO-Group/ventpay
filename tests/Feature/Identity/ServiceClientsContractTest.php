@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -27,7 +28,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'sc-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->clients = app(ServiceClients::class);
 });
 

@@ -44,7 +44,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -253,7 +253,7 @@ it('MÁSIK bérlő jelentése nem látszik', function () {
 
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    expect($this->context->runFor($beta->id, fn (): array => $this->usage->unbilledFor($this->subscriptionId)))
+    expect($this->context->runFor($beta->id, fn (): array => $this->usage->unbilledFor($this->subscriptionId), Mode::Test))
         ->toBe([]);
 });
 
@@ -573,7 +573,7 @@ it('a NAGYBETŰS bérlő-azonosító nem ad második identitást', function () {
     $first = report_usage(100, 'batch-1');
 
     $this->context->forget();
-    $this->context->bind(strtoupper($this->tenant->id));
+    $this->context->bind(strtoupper($this->tenant->id), Mode::Test);
 
     $second = report_usage(100, 'batch-1');
 
@@ -606,8 +606,8 @@ it('a keresés WHERE-oszlopai PONTOSAN az egyedi index oszlopai', function () {
         ->pluck('attname')
         ->all();
 
-    // A bérlőt az RLS viszi, és az üzenetben is benne van.
-    $expected = array_values(array_diff($columns, ['tenant_id']));
+    // A bérlőt és a világot az RLS viszi (ADR 0004), és az üzenetben is benne van.
+    $expected = array_values(array_diff($columns, ['tenant_id', 'livemode']));
 
     sort($expected);
     expect($expected)->toBe(['meter_key', 'reference_digest']);
@@ -696,11 +696,11 @@ it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
             return Mode::Test;
         }
 
-        public function bind(string $tenantId, ?Mode $mode = null): void {}
+        public function bind(string $tenantId, Mode $mode): void {}
 
         public function forget(): void {}
 
-        public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed
+        public function runFor(string $tenantId, Closure $callback, Mode $mode): mixed
         {
             return $callback();
         }

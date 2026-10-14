@@ -100,7 +100,7 @@ final readonly class HttpWebhookSender implements WebhookSender
             // finds no row — the ten-second budget, which is the ONLY reason
             // for dispatching at all, would silently fall back to the
             // once-a-minute sweep.
-            DeliverWebhook::dispatch($this->tenants->id())->afterCommit();
+            DeliverWebhook::dispatch($this->tenants->id(), $this->tenants->mode())->afterCommit();
         }
 
         return $recorded;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ beforeEach(function () {
     $this->customers = app(Customers::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->customerId = $this->customers->create('Kovács Bt.', 'szamla@kovacsbt.test', 'ventos:42')->id;
 });
@@ -166,9 +167,9 @@ it('egy ügyfélnek egy számlázási profilja van', function () {
 it('másik tenant ügyfeléhez nem lehet címet írni', function () {
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(fn () => $this->customers->setBillingAddress($this->customerId, 'HU'))
         ->toThrow(InvalidArgumentException::class);

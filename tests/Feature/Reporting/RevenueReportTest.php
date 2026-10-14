@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\UnreportableCharge;
@@ -41,7 +42,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->huf = new Currency('HUF', 0);
     $this->catalogue = app(Catalogue::class);
@@ -250,7 +251,7 @@ it('MÁSIK bérlő előfizetése nem számít bele', function () {
 
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    expect(app(TenantContext::class)->runFor($beta->id, fn (): int => $this->report->asOf(Carbon::now())->monthlyIn('HUF')->amountMinor))
+    expect(app(TenantContext::class)->runFor($beta->id, fn (): int => $this->report->asOf(Carbon::now())->monthlyIn('HUF')->amountMinor, Mode::Test))
         ->toBe(0);
 });
 

@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -32,7 +33,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'app',
@@ -120,7 +121,7 @@ it('jogosultság nélküli token NEM kérdezheti le', function () {
 it('MÁSIK bérlő tokenje nem látja ezt az ügyfelet', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
     active_service_client(['client_id' => 'app', 'name' => 'Másik', 'scopes' => ['entitlements.read']]);
     $this->context->forget();
 

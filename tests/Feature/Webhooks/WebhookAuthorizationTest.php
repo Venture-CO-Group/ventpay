@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -35,7 +36,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'wh-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
     // A címőrt a saját tesztje méri; ez a szerepkörökről szól.
     app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);

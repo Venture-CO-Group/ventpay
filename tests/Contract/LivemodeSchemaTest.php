@@ -58,7 +58,9 @@ it('minden tenant-scoped tábla pontosan egy mód-kategóriában van, és fordí
     expect($problems)->toBe([]);
 });
 
-it('a mód-scoped táblákon a livemode NOT NULL, false alapértékkel', function () {
+it('a mód-scoped táblákon a livemode NOT NULL', function () {
+    // Az alapérték az U2a-ban konstans false volt; az U2b óta a session-változó
+    // (ModeIsolationTest).
     $problems = [];
 
     foreach ((array) config('ventpay.tenancy.mode_scoped_tables') as $table) {
@@ -68,10 +70,6 @@ it('a mód-scoped táblákon a livemode NOT NULL, false alapértékkel', functio
             $problems[] = "{$table}: nincs livemode oszlop";
         } elseif ($column->is_nullable !== 'NO') {
             $problems[] = "{$table}: a livemode nullable";
-        } elseif ($table !== 'gateway_customers' && ! str_contains((string) $column->column_default, 'false')) {
-            // gateway_customers keeps its column default-less until U2b: an
-            // insert that forgets the mode must fail there (security review).
-            $problems[] = "{$table}: az alapérték nem false ({$column->column_default})";
         }
     }
 

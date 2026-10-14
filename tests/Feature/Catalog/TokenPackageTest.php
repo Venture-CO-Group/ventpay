@@ -7,6 +7,7 @@ use App\Modules\Catalog\Domain\TokenPackageRejected;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +32,7 @@ beforeEach(function () {
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
-        $this->context->bind($tenant->id);
+        $this->context->bind($tenant->id, Mode::Test);
         active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
@@ -203,7 +204,7 @@ it('egy termék minden csomagja EGY adókulcs-fajtájú — különben többcél
 it('az adatbázis is megtagadja a vegyes adókulcs-fajtát, nem csak az alkalmazás', function () {
     post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->assertCreated();
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     // 23503: az összetett idegen kulcs. A csomag fajtája nem térhet el a
     // termékétől — és a terméké sem írható át vagy nullázható, amíg csomag
@@ -225,7 +226,7 @@ it('a piszkozat eldobható, és az utolsóval a termék adókulcs-fajtája felsz
         ->assertCreated()
         ->assertJsonPath('data.tax_rate_kind', 'reduced');
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     expect(DB::table('audit_logs')->where('resource_id', $id)->where('action', 'token_package.discarded')->exists())->toBeTrue();
 });
 
@@ -254,7 +255,7 @@ it('v1-ben csak forintos ár — és az adatbázis is csak azt fogadja el', func
 
     $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(fn () => DB::table('token_package_prices')->insert([
         'id' => (string) Str::uuid(),
@@ -300,7 +301,7 @@ it('a JSON-ban 500.0-ként érkező árat sem fogadja el — az float, nem pénz
 it('az adatbázis a nulla tokent és a nem pozitív árat sem fogadja el', function () {
     $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 0]), '23514');
     refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['amount_minor' => 0]), '23514');
@@ -310,7 +311,7 @@ it('a publikált csomag befagy: se a sora, se az ára nem változik — csak kiv
     $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
     post_package("/v1/catalog/token-packages/{$id}/publish", [], $this->alpha->id)->assertOk();
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     // 23514: a fagyasztó trigger check_violation-je.
     refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 200]), '23514');
@@ -325,7 +326,7 @@ it('a publikált csomag befagy: se a sora, se az ára nem változik — csak kiv
 
     // Egy ár átmozgatása sem: se be a publikált csomag alá, se ki alóla.
     $draft = post_package('/v1/catalog/token-packages', package_body(['package_key' => 'signatures-500']), $this->alpha->id)->json('data.id');
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $draft)->update(['token_package_id' => $id]), '23514');
     refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['token_package_id' => $draft]), '23514');
 
@@ -373,7 +374,7 @@ it('a vevői lista tokens.read scope-ot kér, az írás catalog.write-ot', funct
 it('a szerződés a csomagot Money árral adja vissza, a többi modulnak', function () {
     $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $packages = app(TokenPackages::class);
 
     $package = $packages->package($id);
@@ -397,7 +398,7 @@ it('a létrehozás és a publikálás auditba kerül', function () {
     post_package("/v1/catalog/token-packages/{$id}/publish", [], $this->alpha->id)->assertOk();
     post_package("/v1/catalog/token-packages/{$id}/deactivate", [], $this->alpha->id)->assertOk();
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(DB::table('audit_logs')->where('resource_id', $id)->orderBy('created_at')->pluck('action')->all())
         ->toBe(['token_package.created', 'token_package.published', 'token_package.deactivated']);

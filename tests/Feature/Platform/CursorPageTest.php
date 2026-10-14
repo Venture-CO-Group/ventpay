@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Http\CursorPage;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,7 @@ uses(RefreshesSchema::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     // Ten audit rows: an append-only table is a fair stand-in for the payment
     // lists this will page through from M1 on.
@@ -105,9 +106,9 @@ it('értelmetlen limitet nem fogad el', function (int $limit) {
 it('a lapozás a tenant határán belül marad', function () {
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(audit_page(limit: 200)->items)->toHaveCount(0);
 });
@@ -135,9 +136,9 @@ it('nem unique kurzoroszlopnál sem veszít el sort', function () {
     // Új tenant, mert az audit_logs törölhetetlen — és ez így helyes.
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     foreach (range(1, 6) as $index) {
         DB::table('audit_logs')->insert([

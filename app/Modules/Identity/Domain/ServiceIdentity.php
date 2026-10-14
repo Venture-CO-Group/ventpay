@@ -16,6 +16,8 @@ final readonly class ServiceIdentity
         public string $clientId,
         public string $tenantId,
         public array $scopes = [],
+        // The client's world (ADR 0004 §7): a test client never reaches live rows.
+        public bool $livemode = false,
     ) {}
 
     /**

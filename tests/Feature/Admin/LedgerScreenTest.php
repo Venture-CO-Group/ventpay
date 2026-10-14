@@ -15,6 +15,7 @@ use App\Modules\Ledger\Domain\Query\JournalPage;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,7 +38,7 @@ beforeEach(function () {
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
     $this->tenant = Tenant::create(['slug' => 'led-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->huf = new Currency('HUF', 0);
 
     $this->sessionAs = fn (string $role): array => [
@@ -220,7 +221,7 @@ it('a readonly és a support NEM látja a ledgert — a finance igen', function 
 it('idegen bérlő tételei nem látszanak a naplóban', function () {
     ($this->balances)();
     $other = Tenant::create(['slug' => 'led-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->runFor($other->id, fn () => ($this->entry)('idegen', 999));
+    app(TenantContext::class)->runFor($other->id, fn () => ($this->entry)('idegen', 999), Mode::Test);
     ($this->entry)('sajat', 111);
 
     $entries = $this->withSession($this->session)->get('/admin/ledger/journal')->viewData('page')['props']['entries'];

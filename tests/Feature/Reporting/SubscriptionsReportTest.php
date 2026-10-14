@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -34,7 +35,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $this->catalogue = app(Catalogue::class);
@@ -214,7 +215,7 @@ it('MÁSIK bérlő mozgása nem látszik', function () {
     $snapshot = $this->context->runFor($beta->id, fn () => $this->report->between(
         Carbon::parse('2026-01-01T00:00:00+01:00'),
         Carbon::parse('2026-06-01T00:00:00+02:00'),
-    ));
+    ), Mode::Test);
 
     expect($snapshot->activeAtWindowStart)->toBe(0)
         ->and($snapshot->started)->toBe(0);

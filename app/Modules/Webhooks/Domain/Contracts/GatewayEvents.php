@@ -23,8 +23,12 @@ interface GatewayEvents
      * Returns null when the provider has sent this event before — which is
      * normal, not an error. The caller answers 200 either way and queues
      * nothing the second time.
+     *
+     * @param  bool  $livemode  the world of the secret that verified the
+     *                          signature (ADR 0004 §7), never the payload's —
+     *                          no default: every caller says which
      */
-    public function record(string $provider, GatewayEvent $event, string $payload): ?StoredEvent;
+    public function record(string $provider, GatewayEvent $event, string $payload, bool $livemode): ?StoredEvent;
 
     public function find(string $id): ?StoredEvent;
 

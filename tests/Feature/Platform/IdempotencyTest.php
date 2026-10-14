@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,7 @@ uses(RefreshesSchema::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     // A counter, so a repeat that actually ran the handler twice is visible.
     $this->runs = new class
@@ -115,9 +116,9 @@ it('a kulcs tenantonként külön él', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta GmbH', 'timezone' => 'Europe/Vienna',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     // Ugyanaz a kulcs, másik tenant: új művelet, nem visszajátszás.
     charge(key: $key)->assertStatus(201)->assertHeaderMissing('Idempotent-Replay');

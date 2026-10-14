@@ -12,6 +12,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -36,7 +37,7 @@ beforeEach(function () {
     $this->payments = app(Payments::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -479,7 +480,7 @@ it('egy bérlő hibája nem állítja meg a többit, és a parancs hibával lép
 
     $this->artisan('ventpay:bill')->assertFailed();
 
-    $this->context->bind($alpha->id);
+    $this->context->bind($alpha->id, Mode::Test);
     expect(cycle_document($alphaSubscription)->status)->toBe('open');
 });
 

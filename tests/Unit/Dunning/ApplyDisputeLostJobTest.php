@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Dunning\Application\ApplyDisputeLost;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Log;
  * behind when it gives up.
  */
 it('az ütemterv a KONFIGURÁCIÓBÓL jön, és legalább két órát fed le — az óránkénti próbaidő-seprés fölé', function () {
-    $backoff = (new ApplyDisputeLost('t', 'd', 's'))->backoff();
+    $backoff = (new ApplyDisputeLost('t', 'd', 's', Mode::Test))->backoff();
 
     expect($backoff)->not->toBeEmpty();
 
@@ -33,7 +34,7 @@ it('az ütemterv a KONFIGURÁCIÓBÓL jön, és legalább két órát fed le —
     // Ahányszor a queue próbálkozik, annyiszor kérdezünk — a `backoff()` egy
     // elemmel kevesebb várakozást ad, mint ahány próbálkozás van (az első
     // próbálkozás előtt nincs várakozás).
-    expect((new ApplyDisputeLost('t', 'd', 's'))->tries)
+    expect((new ApplyDisputeLost('t', 'd', 's', Mode::Test))->tries)
         ->toBe(count($backoff) + 1);
 });
 
@@ -44,16 +45,16 @@ it('a tries SZÁRMAZTATOTT az ütemtervből, nem egy külön, elcsúszható szá
     // bővítése nélkül csendben alulszámolt volna. A `tries` mostantól mindig
     // `count($backoff) + 1`, akármilyen hosszú az ütemterv.
     config()->set('ventpay.dunning.dispute_lost_retry.backoff_seconds', [1, 2, 3]);
-    expect((new ApplyDisputeLost('t', 'd', 's'))->tries)->toBe(4);
+    expect((new ApplyDisputeLost('t', 'd', 's', Mode::Test))->tries)->toBe(4);
 
     config()->set('ventpay.dunning.dispute_lost_retry.backoff_seconds', [1, 2, 3, 4, 5]);
-    expect((new ApplyDisputeLost('t', 'd', 's'))->tries)->toBe(6);
+    expect((new ApplyDisputeLost('t', 'd', 's', Mode::Test))->tries)->toBe(6);
 });
 
 it('a feladás nyomot hagy, és megnevezi a vitát és az előfizetést', function () {
     Log::spy();
 
-    (new ApplyDisputeLost('t-1', 'd-1', 's-1'))->failed(new RuntimeException('mindegy'));
+    (new ApplyDisputeLost('t-1', 'd-1', 's-1', Mode::Test))->failed(new RuntimeException('mindegy'));
 
     Log::shouldHaveReceived('error')->withArgs(
         fn (string $message, array $context): bool => str_contains($message, 'subscription consequence')
@@ -64,8 +65,8 @@ it('a feladás nyomot hagy, és megnevezi a vitát és az előfizetést', functi
 });
 
 it('a job egy dispute-ra egyedi — két kiadás ugyanarra a vitára ugyanazt a zár-kulcsot adja', function () {
-    $first = new ApplyDisputeLost('t-1', 'd-1', 's-1');
-    $second = new ApplyDisputeLost('t-1', 'd-1', 's-2');
+    $first = new ApplyDisputeLost('t-1', 'd-1', 's-1', Mode::Test);
+    $second = new ApplyDisputeLost('t-1', 'd-1', 's-2', Mode::Test);
 
     // Szándékosan a (tenant, dispute) a kulcs, nem a subscription: a
     // listener egyetlen dispute-ra egyszer dönt a retryable útról, és két
@@ -74,7 +75,7 @@ it('a job egy dispute-ra egyedi — két kiadás ugyanarra a vitára ugyanazt a 
     expect($first->uniqueId())->toBe($second->uniqueId())
         ->and($first->uniqueId())->toBe('t-1:d-1');
 
-    $differentTenant = new ApplyDisputeLost('t-2', 'd-1', 's-1');
+    $differentTenant = new ApplyDisputeLost('t-2', 'd-1', 's-1', Mode::Test);
 
     expect($differentTenant->uniqueId())->not->toBe($first->uniqueId());
 });

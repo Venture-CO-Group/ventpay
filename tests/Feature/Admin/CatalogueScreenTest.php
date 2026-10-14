@@ -16,6 +16,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\RefreshesSchema;
@@ -39,7 +40,7 @@ beforeEach(function () {
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
     $this->tenant = Tenant::create(['slug' => 'cat-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -214,9 +215,9 @@ it('egy nem-azonosító és egy másik bérlő planja egyaránt 404', function (
 
 it('egy másik bérlő planja 404, és a listán sem látszik', function () {
     $other = Tenant::create(['slug' => 'cat-beta', 'name' => 'Béta Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     $foreign = ($this->plan)('idegen');
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->withSession($this->session)->get("/admin/catalog/plans/{$foreign}")->assertNotFound();
 
@@ -225,11 +226,11 @@ it('egy másik bérlő planja 404, és a listán sem látszik', function () {
 
 it('egy másik bérlő kuponjai nem látszanak — a planhez kötöttek sem', function () {
     $other = Tenant::create(['slug' => 'cat-gamma', 'name' => 'Gamma Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     $foreignPlan = ($this->plan)('idegen');
     app(Coupons::class)->create('IDEGEN', CouponDuration::Once, percentage: Percentage::fromPercent(50));
     app(Coupons::class)->create('IDEGENPLAN', CouponDuration::Once, percentage: Percentage::fromPercent(50), planId: $foreignPlan);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     expect($this->withSession($this->session)->get('/admin/catalog/coupons')->assertOk()->viewData('page')['props']['coupons'])->toBe([]);
 });
@@ -283,7 +284,7 @@ it('a token-csomagok fülén más bérlő csomagja nem látszik', function () {
     app(TenantContext::class)->runFor($other->id, function (): void {
         $packages = app(TokenPackages::class);
         $packages->create('ventsign', 'beta-100', 'Béta', 100, null, 'standard', Money::of(1_000, $this->huf));
-    });
+    }, Mode::Test);
 
     app(TokenPackages::class)->create('ventsign', 'alpha-100', 'Alfa', 100, null, 'standard', Money::of(1_000, $this->huf));
 

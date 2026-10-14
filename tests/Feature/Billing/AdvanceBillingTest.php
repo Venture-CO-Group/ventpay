@@ -11,6 +11,7 @@ use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -37,7 +38,7 @@ beforeEach(function () {
     $this->run = app(BillingRun::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     [$this->pro, $this->business] = advance_plans();
 
@@ -288,7 +289,7 @@ it('előre és utólag ugyanannyit számláz két periódusra, bármely napi vá
             config(['ventpay.billing.timing' => $timing]);
 
             $tenant = Tenant::create(['slug' => "p{$i}{$timing}", 'name' => 'Prop Kft.', 'timezone' => 'Europe/Budapest']);
-            $this->context->bind($tenant->id);
+            $this->context->bind($tenant->id, Mode::Test);
             [$pro, $business] = advance_plans();
 
             Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));

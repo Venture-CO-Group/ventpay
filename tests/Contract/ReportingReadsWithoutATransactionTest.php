@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ beforeEach(function () {
         'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'ventos',

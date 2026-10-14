@@ -7,6 +7,7 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -34,11 +35,12 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Live);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'szamlazz',
-        'active' => true, 'display_name' => 'Teszt', 'created_at' => now(), 'updated_at' => now(),
+        // The live world's account: these tests issue through the live key.
+        'active' => true, 'livemode' => true, 'display_name' => 'Teszt', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
     $this->documents = app(BillingDocuments::class);

@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
@@ -71,7 +72,7 @@ function issued_buyer_tax_number(?array $identity): ?string
     }
 
     try {
-        app()->call([new IssueFiscalDocument(test()->tenant->id, $documentId), 'handle']);
+        app()->call([new IssueFiscalDocument(test()->tenant->id, $documentId, Mode::Test), 'handle']);
     } catch (InvoicerUnavailable) {
         // The request is what this test reads.
     }

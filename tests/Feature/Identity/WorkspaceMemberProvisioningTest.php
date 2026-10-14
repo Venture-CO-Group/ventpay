@@ -6,6 +6,7 @@ use App\Modules\Identity\Application\ProvisionWorkspaceMember;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
@@ -35,7 +36,7 @@ function provisioning_identity(string $sub = 'sso-1', array $roles = ['admin']):
 it('a bejelentkezés felveszi a tagot a tenantba', function () {
     $member = $this->context->runFor(
         $this->alpha->id,
-        fn (): WorkspaceMember => ($this->provision)(provisioning_identity())
+        fn (): WorkspaceMember => ($this->provision)(provisioning_identity()), Mode::Test
     );
 
     expect($member->tenant_id)->toBe($this->alpha->id)
@@ -46,7 +47,7 @@ it('a bejelentkezés felveszi a tagot a tenantba', function () {
 });
 
 it('a második bejelentkezés frissít, nem duplikál', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $first = ($this->provision)(provisioning_identity());
 
@@ -65,18 +66,18 @@ it('a második bejelentkezés frissít, nem duplikál', function () {
 });
 
 it('ugyanaz az sso_sub két tenantban két külön tag', function () {
-    $this->context->runFor($this->alpha->id, fn () => ($this->provision)(provisioning_identity()));
-    $this->context->runFor($this->beta->id, fn () => ($this->provision)(provisioning_identity()));
+    $this->context->runFor($this->alpha->id, fn () => ($this->provision)(provisioning_identity()), Mode::Test);
+    $this->context->runFor($this->beta->id, fn () => ($this->provision)(provisioning_identity()), Mode::Test);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     expect(WorkspaceMember::query()->count())->toBe(1);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     expect(WorkspaceMember::query()->count())->toBe(1);
 });
 
 it('ugyanaz az sso_sub egy tenantban csak egyszer szerepelhet', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     ($this->provision)(provisioning_identity());
 
     expect(fn () => WorkspaceMember::create([
@@ -110,7 +111,7 @@ it('a tag rekordja nem tartalmaz jelszót vagy titkot', function () {
 });
 
 it('párhuzamos bejelentkezés nem hasal el a unique kényszeren', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     // A verseny vesztese a unique kényszerbe fut; a hívónak ez nem 500, hanem
     // a győztes sora, frissítve.
@@ -129,7 +130,7 @@ it('párhuzamos bejelentkezés nem hasal el a unique kényszeren', function () {
 });
 
 it('a tag rekordja nem szivárogtat azonosítót JSON-ban', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $member = ($this->provision)(provisioning_identity());
 

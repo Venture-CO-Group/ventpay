@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $planId = (string) Str::uuid();
     DB::insert(
@@ -54,7 +55,7 @@ beforeEach(function () {
 });
 
 it('idegen bérlő PUBLIKÁLT verziójára írás ugyanazt a hibát adja, mint egy nemlétező azonosító', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     // EUR, not the alpha fixture's HUF: with the same currency and interval
     // this would collide with the fixture price on the unique index before
@@ -90,7 +91,7 @@ it('idegen bérlő PUBLIKÁLT verziójára írás ugyanazt a hibát adja, mint e
 });
 
 it('idegen bérlő árára fűzött ártétel ugyanazt a hibát adja, mint egy nemlétező ár', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $probe = fn (string $priceId) => DB::insert(
         'insert into price_tiers (id, tenant_id, price_id, tier_order, unit_amount_minor, flat_amount_minor, created_at, updated_at)
@@ -122,7 +123,7 @@ it('idegen bérlő árára fűzött ártétel ugyanazt a hibát adja, mint egy n
 });
 
 it('a saját bérlőn belül a publikált verzió védelme él marad', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     try {
         DB::insert(

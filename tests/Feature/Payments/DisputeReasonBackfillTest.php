@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -39,7 +40,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha-'.Str::random(6), 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
     $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
@@ -66,7 +67,7 @@ afterEach(function () {
 });
 
 it('a disputes CHECK-je ismeretlen okot elutasít', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(fn () => DB::statement(
         "update disputes set reason = 'a-name-stripe-never-sent' where id = ?",
@@ -75,7 +76,7 @@ it('a disputes CHECK-je ismeretlen okot elutasít', function () {
 });
 
 it('a disputes ismert okot elfogad', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::statement('update disputes set reason = ? where id = ?', [DisputeReason::ProductNotReceived->value, $this->disputeId]);
 
@@ -126,7 +127,7 @@ it('a migráció VALÓDI backfill()-je eltalálja az ismeretlen okú sort, és a
 
         DB::setDefaultConnection($previousConnection);
 
-        $this->context->bind($this->tenant->id);
+        $this->context->bind($this->tenant->id, Mode::Test);
         expect(DB::table('disputes')->where('id', $this->disputeId)->value('reason'))->toBe('other');
         $this->context->forget();
     } finally {

@@ -50,7 +50,7 @@ final class PostgresTenantContext implements TenantContext
         return $this->mode;
     }
 
-    public function bind(string $tenantId, ?Mode $mode = null): void
+    public function bind(string $tenantId, Mode $mode): void
     {
         // The value arrives from a token claim or a session. Anything but a
         // UUID would reach the policy's ::uuid cast and surface as a 500 with
@@ -68,7 +68,7 @@ final class PostgresTenantContext implements TenantContext
             $tenantId = strtolower($tenantId);
 
             $this->tenantId = $tenantId;
-            $this->mode = $mode ?? $this->deploymentMode();
+            $this->mode = $mode;
             $this->apply($tenantId, $this->mode);
 
             return;
@@ -92,7 +92,7 @@ final class PostgresTenantContext implements TenantContext
         }
     }
 
-    public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed
+    public function runFor(string $tenantId, Closure $callback, Mode $mode): mixed
     {
         $previous = $this->tenantId;
         $previousMode = $this->mode;
@@ -102,18 +102,8 @@ final class PostgresTenantContext implements TenantContext
         try {
             return $callback();
         } finally {
-            $previous === null ? $this->forget() : $this->bind($previous, $previousMode);
+            $previous === null || $previousMode === null ? $this->forget() : $this->bind($previous, $previousMode);
         }
-    }
-
-    /**
-     * The world a deployment works in when nobody named one: live only once
-     * real money may move. Read each time — the switch is configuration, and a
-     * cached answer would outlive a config reload in a long-running worker.
-     */
-    private function deploymentMode(): Mode
-    {
-        return Mode::fromLivemode(Config::get('ventpay.live.payments') === true);
     }
 
     /**

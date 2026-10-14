@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,7 +19,7 @@ beforeEach(function () {
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
-        $this->context->bind($tenant->id);
+        $this->context->bind($tenant->id, Mode::Test);
         active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
@@ -125,7 +126,7 @@ it('ugyanaz a kulcs ugyanazt a választ adja, nem második plant', function () {
 
     expect($second->json('data.id'))->toBe($first->json('data.id'));
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     expect(DB::table('plans')->count())->toBe(1);
 });
 
@@ -239,7 +240,7 @@ it('a művelet auditsort hagy', function () {
         'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
     ], $this->alpha->id);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(DB::table('audit_logs')->where('resource_type', 'plan')->count())->toBe(1);
 });
@@ -308,7 +309,7 @@ it('az auditsor megmondja, melyik kliens tette', function () {
         'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
     ], $this->alpha->id);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $row = DB::table('audit_logs')->where('resource_type', 'plan')->first();
 
@@ -333,7 +334,7 @@ it('a katalógus minden írása auditsort hagy', function () {
 
     post_catalog("/v1/catalog/plan-versions/{$versionId}/publish", [], $this->alpha->id);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     // A sorszám szerint, nem az időbélyeg szerint: egy kérésen belül minden
     // sor ugyanazt a `created_at`-et kapja, és az „mi után mi" kérdésre a
@@ -387,7 +388,7 @@ it('az ütemkorlát kliensenként külön vödörben számol', function () {
     // retry-loopja így kizárta volna a tenant összes többi kliensét.
     config()->set('ventpay.api.rate_limit_per_minute', 1);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     active_service_client([
         'client_id' => 'reporting',
         'name' => 'Reporting',

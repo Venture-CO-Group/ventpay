@@ -11,6 +11,7 @@ use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -34,7 +35,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'pfx-vis-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'ventcookie',
@@ -157,7 +158,7 @@ it('token-orders lekérdezése egy IDEGEN ügyfél rendelésére 404 — id-alap
     // alkalmazásszolgáltatás nem actor-függő —, hogy a `ventsign:tenant_1`
     // ügyfél sajátja legyen, a `ventcookie` kliens pedig soha ne hozhassa
     // létre (más előtag).
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $orderId = app(TokenPackageOrders::class)->place(
         $this->foreignCustomer,
@@ -195,7 +196,7 @@ it('subscriptions/change egy IDEGEN ügyfél előfizetésére 404, és nem tört
         'reason' => 'upgrade',
     ])->assertStatus(404);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $subscription = app(Subscriptions::class)->find($this->foreignSubscription);
     expect($subscription->state)->toBe(SubscriptionState::Active)
         // NIT (wizard packet 1 review): the state alone does not prove
@@ -206,7 +207,7 @@ it('subscriptions/change egy IDEGEN ügyfél előfizetésére 404, és nem tört
 });
 
 it('a saját előtaggal visszafelé kompatibilis marad — a tulajdonos app továbbra is látja a sajátját', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $own = app(Customers::class)->create('ventCookie Kft.', null, 'ventcookie:tenant_9')->id;
     $wallet = app(TokenWallets::class)->open($own, 'ventcookie');
     app(TokenWallets::class)->purchase($wallet->id, 50, 'pkg:own');

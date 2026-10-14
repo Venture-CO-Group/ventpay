@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -43,7 +44,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $this->tenant = Tenant::create(['slug' => 'off-dispute', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -141,8 +142,8 @@ it('ha a bérlőt a job visszapróbálási ablakában vezetik ki, a job nem mozd
     offboarded_dispute_offboard($this->tenant->id);
 
     app(TenantContext::class)->forget();
-    app()->call([new ApplyDisputeLost($this->tenant->id, $dispute->id, $this->subscriptionId), 'handle']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app()->call([new ApplyDisputeLost($this->tenant->id, $dispute->id, $this->subscriptionId, Mode::Test), 'handle']);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     expect(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Active)
         ->and(DB::table('subscription_events')->where('subscription_id', $this->subscriptionId)->where('reason', 'like', 'dispute_lost:%')->count())->toBe(0);

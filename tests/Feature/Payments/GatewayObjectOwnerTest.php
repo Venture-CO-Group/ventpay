@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -28,7 +29,7 @@ beforeEach(function () {
 });
 
 it('a hivatkozás a kötött bérlőé lesz, és kötés nélkül is olvasható', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
     $this->context->forget();
@@ -44,7 +45,7 @@ it('ismeretlen hivatkozásra nem tippel', function () {
 });
 
 it('a szolgáltató is része a kérdésnek', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
     // Enélkül az egyik szolgáltató hivatkozása felelne a másikéra, és a
@@ -53,7 +54,7 @@ it('a szolgáltató is része a kérdésnek', function () {
 });
 
 it('ugyanazt a hivatkozást kétszer bejelentve nem lesz második sor', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
@@ -69,10 +70,10 @@ it('a MÁSIK bérlő bejegyzési kísérlete hangos, nem néma', function () {
     // „nálunk van, a szolgáltatónál nincs" — a valóság pontos ellentéte.
     Log::spy();
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
     Log::shouldHaveReceived('error')->once();
@@ -86,7 +87,7 @@ it('a saját ismételt bejegyzése viszont nem riaszt', function () {
     // nem szólna — és a napi ismétlés itt a hétköznapi eset.
     Log::spy();
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
@@ -94,10 +95,10 @@ it('a saját ismételt bejegyzése viszont nem riaszt', function () {
 });
 
 it('a második bérlő nem szerzi meg az elsőét', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     $this->owners->claim('pi_alpha', GatewayObjectKind::Refund);
 
     expect($this->owners->find('stripe', 'pi_alpha')?->tenantId)->toBe($this->alpha->id);
@@ -106,7 +107,7 @@ it('a második bérlő nem szerzi meg az elsőét', function () {
 it('üres hivatkozást nem jegyez be', function () {
     // A szolgáltató válaszában az azonosító hiányozhat; egy üres sztringre
     // kiadott sor később MINDEN üres hivatkozásra felelne.
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->owners->claim('', GatewayObjectKind::PaymentIntent);
 
     expect(DB::table('gateway_object_owners')->count())->toBe(0);

@@ -95,6 +95,7 @@ final class EntitlementsServiceProvider extends ModuleServiceProvider
                     fn () => $this->app->make('db')->connection()->transaction(
                         fn () => $entitlements->record($customerId),
                     ),
+                    $event->mode ?? $this->app->make(TenantContext::class)->mode(),
                 );
             } catch (Throwable $e) {
                 Log::warning('An entitlement could not be recomputed after a change; the next read will.', [

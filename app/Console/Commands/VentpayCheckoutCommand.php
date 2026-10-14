@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Billing\Application\SubscriptionCheckouts;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -25,6 +26,8 @@ use RuntimeException;
  */
 final class VentpayCheckoutCommand extends Command
 {
+    use ChoosesMode;
+
     /** @var string */
     protected $signature = 'ventpay:checkout
         {tenant : The tenant slug}
@@ -36,13 +39,16 @@ final class VentpayCheckoutCommand extends Command
         {--email= : The customer\'s invoice email, when the reference is new}
         {--country= : The billing country (ISO 3166-1 alpha-2), when none is recorded}
         {--success-url= : Where the page sends the customer after saving the card}
-        {--cancel-url= : Where the page sends the customer on cancel}';
+        {--cancel-url= : Where the page sends the customer on cancel}
+        {--mode= : test or live (required once live payments are on)}';
 
     /** @var string */
     protected $description = 'Start a subscription on the gateway\'s hosted card page and print the page\'s address';
 
     public function handle(TenantDirectory $directory, TenantContext $tenants, Customers $customers, SubscriptionCheckouts $checkouts): int
     {
+        $mode = $this->chosenMode();
+
         $slug = (string) $this->argument('tenant');
         $tenant = null;
 
@@ -81,7 +87,7 @@ final class VentpayCheckoutCommand extends Command
                     billing: new BillingProfile(address: $country === null ? null : ['country' => $country]),
                     invoiceEmail: $email,
                 );
-            });
+            }, $mode);
         } catch (InvalidArgumentException|RuntimeException $e) {
             $this->components->error($e->getMessage());
 

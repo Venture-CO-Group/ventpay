@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
 use App\Modules\Invoicing\Domain\Invoicing\MismatchedFiscalDocument;
 use App\Modules\Invoicing\Domain\Invoicing\StuckFiscalDocument;
@@ -45,9 +46,12 @@ use Throwable;
  */
 final class VentpayCheckFiscalCommand extends Command
 {
+    use ChoosesMode;
+
     /** @var string */
     protected $signature = 'ventpay:check-fiscal
-        {--tenant= : One tenant id, instead of every tenant.}';
+        {--tenant= : One tenant id, instead of every tenant.}
+        {--mode= : test or live (default: every world this deployment serves)}';
 
     /** @var string */
     protected $description = 'Alarm on stuck fiscal documents and on a mismatch with the invoicer.';
@@ -68,71 +72,73 @@ final class VentpayCheckFiscalCommand extends Command
         $mismatchLines = [];
 
         foreach ($tenants->all() as $tenant) {
-            if (is_string($only) && $only !== '' && $tenant->id !== $only) {
-                continue;
-            }
-
-            try {
-                $result = $context->runFor($tenant->id, fn (): array => $this->checkOneTenant($tenant->id, $stuckAfterHours));
-            } catch (Throwable $e) {
-                // The BINDING itself failing is a different event from any of
-                // the four reads inside `checkOneTenant()` failing — it means
-                // this tenant was never even reached, so none of the four
-                // `try`/`catch` blocks in there ran at all. Caught HERE rather
-                // than left to escape: an uncaught exception would stop the
-                // loop outright, and every tenant after this one would go
-                // unchecked for the night — precisely the failure the four
-                // inner `try`/`catch` blocks exist to prevent one level down.
-                $failed++;
-                $this->logCheckFailure($tenant->id, 'bind', $e);
-
-                continue;
-            }
-
-            if ($result['failed']) {
-                $failed++;
-            }
-
-            foreach ($result['stuck'] as $document) {
-                $stuckIds[$document->id] = true;
-
-                if ($document->isCreditDriven()) {
-                    $creditDrivenIds[$document->id] = true;
+            foreach ($this->modesToSweep() as $mode) {
+                if (is_string($only) && $only !== '' && $tenant->id !== $only) {
+                    continue;
                 }
-            }
 
-            foreach ($result['mismatched'] as $document) {
-                $mismatchLines[] = $this->mismatchLine($document);
-            }
+                try {
+                    $result = $context->runFor($tenant->id, fn (): array => $this->checkOneTenant($tenant->id, $stuckAfterHours), $mode);
+                } catch (Throwable $e) {
+                    // The BINDING itself failing is a different event from any of
+                    // the four reads inside `checkOneTenant()` failing — it means
+                    // this tenant was never even reached, so none of the four
+                    // `try`/`catch` blocks in there ran at all. Caught HERE rather
+                    // than left to escape: an uncaught exception would stop the
+                    // loop outright, and every tenant after this one would go
+                    // unchecked for the night — precisely the failure the four
+                    // inner `try`/`catch` blocks exist to prevent one level down.
+                    $failed++;
+                    $this->logCheckFailure($tenant->id, 'bind', $e);
 
-            if ($result['stuck'] !== [] || $result['mismatched'] !== []) {
-                $this->warn(sprintf(
-                    '%s: %d stuck, %d mismatched.',
-                    $tenant->slug,
-                    count($result['stuck']),
-                    count($result['mismatched']),
-                ));
-            }
+                    continue;
+                }
 
-            if ($result['unreported'] > 0 || $result['noExpectedAmounts'] > 0) {
-                // Informational, not a failure — but a SCHEDULED run has to
-                // leave a trace of what it saw whether or not it alarmed, or
-                // an operator reading only the alarms has no way to tell a
-                // quiet night from a run that quietly stopped noticing
-                // anything at all. `$this->info()` alone does not survive
-                // past the console's own output.
-                Log::warning('Fiscal documents with nothing to compare (informational).', [
-                    'tenant_id' => $tenant->id,
-                    'unreported' => $result['unreported'],
-                    'no_expected_amounts' => $result['noExpectedAmounts'],
-                ]);
+                if ($result['failed']) {
+                    $failed++;
+                }
 
-                $this->info(sprintf(
-                    '%s: %d unreported, %d with no expected amount (informational).',
-                    $tenant->slug,
-                    $result['unreported'],
-                    $result['noExpectedAmounts'],
-                ));
+                foreach ($result['stuck'] as $document) {
+                    $stuckIds[$document->id] = true;
+
+                    if ($document->isCreditDriven()) {
+                        $creditDrivenIds[$document->id] = true;
+                    }
+                }
+
+                foreach ($result['mismatched'] as $document) {
+                    $mismatchLines[] = $this->mismatchLine($document);
+                }
+
+                if ($result['stuck'] !== [] || $result['mismatched'] !== []) {
+                    $this->warn(sprintf(
+                        '%s: %d stuck, %d mismatched.',
+                        $this->inMode($tenant->slug, $mode),
+                        count($result['stuck']),
+                        count($result['mismatched']),
+                    ));
+                }
+
+                if ($result['unreported'] > 0 || $result['noExpectedAmounts'] > 0) {
+                    // Informational, not a failure — but a SCHEDULED run has to
+                    // leave a trace of what it saw whether or not it alarmed, or
+                    // an operator reading only the alarms has no way to tell a
+                    // quiet night from a run that quietly stopped noticing
+                    // anything at all. `$this->info()` alone does not survive
+                    // past the console's own output.
+                    Log::warning('Fiscal documents with nothing to compare (informational).', [
+                        'tenant_id' => $tenant->id,
+                        'unreported' => $result['unreported'],
+                        'no_expected_amounts' => $result['noExpectedAmounts'],
+                    ]);
+
+                    $this->info(sprintf(
+                        '%s: %d unreported, %d with no expected amount (informational).',
+                        $this->inMode($tenant->slug, $mode),
+                        $result['unreported'],
+                        $result['noExpectedAmounts'],
+                    ));
+                }
             }
         }
 

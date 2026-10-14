@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,7 @@ beforeEach(function () {
         'slug' => 'cust-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -190,7 +191,7 @@ it('a profil a számlázáshoz szükséges mindent mutat — és a kártyáról 
 
 it('idegen bérlő ügyfele 404, nem 403 — a létezés ténye is információ', function () {
     $other = Tenant::create(['slug' => 'cust-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
-    $foreign = app(TenantContext::class)->runFor($other->id, fn () => customers_in($other->id, 1)[0]);
+    $foreign = app(TenantContext::class)->runFor($other->id, fn () => customers_in($other->id, 1)[0], Mode::Test);
     $own = customers_in($this->tenant->id, 1)[0];
 
     // POZITÍV KONTROLL ugyanabban a tesztben. Enélkül ez a teszt akkor is

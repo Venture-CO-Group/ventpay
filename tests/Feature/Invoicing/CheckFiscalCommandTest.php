@@ -99,7 +99,7 @@ it('egy ELUTASÍTOTT (failed) helyesbítő riaszt és nem nulla kóddal áll meg
             'last_error_code' => '54',
             'attempts' => 1,
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -137,7 +137,7 @@ it('egy ABANDONED számla is riaszt', function () {
             'attempts' => 8,
             'last_error_code' => 'request_not_buildable',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -158,7 +158,7 @@ it('egy FRISS pending sor nem riaszt, egy RÉGI viszont igen', function () {
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:check-fiscal')->assertSuccessful();
 
@@ -174,7 +174,7 @@ it('egy FRISS pending sor nem riaszt, egy RÉGI viszont igen', function () {
             'created_at' => now()->subHours(25),
             'updated_at' => now()->subHours(25),
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -206,7 +206,7 @@ it('S6 (séma-szinten): egy RÉGI created_at-tal, de FRISS reopened_at-tal rende
             'updated_at' => now(),
             'reopened_at' => now(),
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -259,7 +259,7 @@ it('S6 (VALÓS útvonal): reopen() UTÁN egy kimaradó kísérlet nem viszi viss
             // Várt: a sor `pending` marad, a `reopened_at` a visszanyitás
             // pillanatát mutatja.
         }
-    });
+    }, Mode::Test);
 
     // A LEKÉRDEZÉS is bérlőhöz kötve fut — az RLS a bérlő kötése nélkül
     // semmit nem ad vissza, a `runFor()` pedig visszaállítja a korábbi
@@ -267,6 +267,7 @@ it('S6 (VALÓS útvonal): reopen() UTÁN egy kimaradó kísérlet nem viszi viss
     $row = $this->context->runFor(
         $tenant->id,
         fn () => DB::table('fiscal_documents')->where('id', $fiscalId)->first(),
+        Mode::Test,
     );
 
     expect($row->state)->toBe('pending')
@@ -308,7 +309,7 @@ it('egy TISZTA bérlő nulla kóddal zár, nyom nélkül', function () {
             'reported_gross_minor' => 12_700,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -329,7 +330,7 @@ it('egy bérlő HIBÁJA nem állítja meg a többit', function () {
         $documentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
 
         fiscal_row($beta->id, $documentId, $account, ['state' => 'abandoned', 'attempts' => 8]);
-    });
+    }, Mode::Test);
 
     app()->instance(FiscalHealth::class, new class($alpha->id) implements FiscalHealth
     {
@@ -390,7 +391,7 @@ it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint eg
         $documentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
 
         fiscal_row($beta->id, $documentId, $account, ['state' => 'abandoned', 'attempts' => 8]);
-    });
+    }, Mode::Test);
 
     $real = app(TenantContext::class);
 
@@ -413,7 +414,7 @@ it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint eg
             return $this->real->mode();
         }
 
-        public function bind(string $tenantId, ?Mode $mode = null): void
+        public function bind(string $tenantId, Mode $mode): void
         {
             $this->real->bind($tenantId, $mode);
         }
@@ -423,7 +424,7 @@ it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint eg
             $this->real->forget();
         }
 
-        public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed
+        public function runFor(string $tenantId, Closure $callback, Mode $mode): mixed
         {
             if ($tenantId === $this->failFor) {
                 throw new RuntimeException('a bérlő kötése elhasalt');
@@ -473,7 +474,7 @@ it('S3: EGY ellenőrzés hibája ugyanazon a bérlőn nem rejti el a MÁSIK tal�
             'reported_gross_minor' => 12_000,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     app()->instance(FiscalHealth::class, new class implements FiscalHealth
     {
@@ -540,14 +541,14 @@ it('a bérlő-elszigetelés áll: B stuck és B mismatch sora sem jelenik meg A 
             'reported_gross_minor' => 12_000,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     $this->context->runFor($alpha->id, function () {
         $health = app(FiscalHealth::class);
 
         expect($health->stuck(24))->toBe([])
             ->and($health->mismatched())->toBe([]);
-    });
+    }, Mode::Test);
 });
 
 it('MISMATCH: eltérő jelentett bruttó riaszt, nem nulla kóddal', function () {
@@ -570,7 +571,7 @@ it('MISMATCH: eltérő jelentett bruttó riaszt, nem nulla kóddal', function ()
             'reported_gross_minor' => 12_000,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -606,7 +607,7 @@ it('B2: egy SZÁMLA negatív jelentett bruttóval riaszt — nem abszolút ért�
             'reported_gross_minor' => -12_700,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -637,7 +638,7 @@ it('B1: egy OLVASHATATLAN jelentett összeg is riaszt — nem "nincs mit összev
             // jelző, ahogy egy olvashatatlan válasz után a sor állna.
             'reported_unreadable' => true,
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -673,7 +674,7 @@ it('MISMATCH: egyező bruttó mellett is riaszt, ha a NETTÓ egy fillérrel elt�
             'reported_net_minor' => 9_999,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -712,7 +713,7 @@ it('MISMATCH: a jelentett NETTÓ hiánya, egyező bruttó mellett, nem riaszt', 
             // Nincs `reported_net_minor`.
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -738,7 +739,7 @@ it('MISMATCH: egyenlő jelentett bruttó rendben van', function () {
             'reported_gross_minor' => 12_700,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -779,7 +780,7 @@ it('MISMATCH: a jelentett összeg ABSZOLÚT értékben mérve egyezik a helyesb�
             'reported_gross_minor' => -5_000,
             'amount_currency' => 'HUF',
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -805,7 +806,7 @@ it('UNREPORTED: elvárt összeg jelentett nélkül tájékoztató, nem hiba — 
             'amount_currency' => 'HUF',
             // Nincs `reported_gross_minor`.
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -842,7 +843,7 @@ it('S4/S5: az ELVÁRT ÖSSZEG NÉLKÜLI (a migráció előtti) kiállított sor 
             'issued_at' => now(),
             // Nincs `expected_gross_minor` — a migráció előtti sor.
         ]);
-    });
+    }, Mode::Test);
 
     Log::spy();
 

@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +31,7 @@ beforeEach(function () {
 
 function gateway_rows(string $tenantId): array
 {
-    return app(TenantContext::class)->runFor($tenantId, fn () => DB::table('gateway_accounts')->get()->all());
+    return app(TenantContext::class)->runFor($tenantId, fn () => DB::table('gateway_accounts')->get()->all(), Mode::Test);
 }
 
 it('rögzíti a kulcs mögötti Stripe-fiókot a bérlőnek, teszt módként', function () {
@@ -81,7 +83,7 @@ it('ismeretlen bérlőre hiba', function () {
 it('a rögzítés auditált', function () {
     $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
 
-    $audit = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('audit_logs')->where('action', 'gateway_account.registered')->count());
+    $audit = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('audit_logs')->where('action', 'gateway_account.registered')->count(), Mode::Test);
 
     expect($audit)->toBe(1);
 });
@@ -94,26 +96,32 @@ it('a Null driverhez nincs mit rögzíteni', function () {
     Http::assertNothingSent();
 });
 
-it('élő kulccsal élő fiókként rögzít', function () {
-    config()->set('ventpay.payments.stripe.secret', 'sk_'.'live_register');
+it('az éles világban az éles kulcshely kulcsával éles fiókként rögzít (ADR 0004 §9)', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.live_secret', 'sk_'.'live_register');
 
-    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--mode' => 'live'])->assertSuccessful();
 
     expect((bool) gateway_rows($this->tenant->id)[0]->livemode)->toBeTrue();
 });
 
-it('élesítéskor (ugyanaz a fiók, most élő kulccsal) csak --replace-szel írja át, auditálva', function () {
+it('élesítéskor a teszt fiók marad, és mellé kerül az éles: világonként egy (ADR 0004 §11)', function () {
     $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
-    config()->set('ventpay.payments.stripe.secret', 'sk_'.'live_register');
 
-    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertFailed();
-    expect((bool) gateway_rows($this->tenant->id)[0]->livemode)->toBeFalse();
-
-    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])->assertSuccessful();
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.live_secret', 'sk_'.'live_register');
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--mode' => 'live'])->assertSuccessful();
 
     $rows = gateway_rows($this->tenant->id);
-    $audit = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('audit_logs')->where('action', 'gateway_account.re_registered')->count());
-    expect($rows)->toHaveCount(1)->and((bool) $rows[0]->livemode)->toBeTrue()->and($audit)->toBe(1);
+    expect($rows)->toHaveCount(2)
+        ->and(array_map(fn (object $row): bool => (bool) $row->livemode, $rows))->toEqualCanonicalizing([false, true]);
+});
+
+it('kikapcsolt PAYMENTS_LIVE mellett az éles világba nem rögzít', function () {
+    config()->set('ventpay.payments.stripe.live_secret', 'sk_'.'live_register');
+
+    expect(fn () => $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--mode' => 'live'])->run())
+        ->toThrow(LiveModeUnavailable::class);
 });
 
 it('a hibaüzenet a kulcsot nem tartalmazza', function () {

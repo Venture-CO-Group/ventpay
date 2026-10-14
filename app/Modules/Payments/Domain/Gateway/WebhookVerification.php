@@ -18,11 +18,16 @@ final readonly class WebhookVerification
         public bool $verified,
         public ?string $eventId = null,
         public ?string $reason = null,
+        /**
+         * The world of the secret that verified the signature (ADR 0004 §7)
+         * — never the payload's say-so. Null for a provider with one world.
+         */
+        public ?bool $livemode = null,
     ) {}
 
-    public static function verified(string $eventId): self
+    public static function verified(string $eventId, ?bool $livemode = null): self
     {
-        return new self(true, $eventId);
+        return new self(true, $eventId, null, $livemode);
     }
 
     public static function rejected(string $reason): self

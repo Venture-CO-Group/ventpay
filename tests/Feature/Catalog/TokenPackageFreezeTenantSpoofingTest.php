@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $productId = (string) Str::uuid();
     DB::insert(
@@ -77,7 +78,7 @@ function token_price_spoof_probe(callable $statement): array
 }
 
 it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt token_package_price mindig 42501 — publikált, draft, nemlétező egyaránt', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $insert = fn (string $packageId) => DB::insert(
         "insert into token_package_prices (id, tenant_id, token_package_id, currency, amount_minor, created_at, updated_at)
@@ -97,7 +98,7 @@ it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt token_package_price mindig 
 });
 
 it('BETA a SAJÁT token_package_price sorát ALPHA csomagra és tenant_id-ra próbálva átírni (UPDATE) is 42501-et kap', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $betaProductId = (string) Str::uuid();
     DB::insert(
@@ -133,7 +134,7 @@ it('BETA a SAJÁT token_package_price sorát ALPHA csomagra és tenant_id-ra pr�
         ->and($published)->toBe($draft)
         ->and($published)->toBe($nonexistent);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     expect(DB::table('token_package_prices')->where('id', $betaPriceRowId)->value('token_package_id'))
         ->toBe($betaPackageId);
 });

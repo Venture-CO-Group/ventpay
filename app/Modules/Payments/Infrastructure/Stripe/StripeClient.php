@@ -7,10 +7,10 @@ namespace App\Modules\Payments\Infrastructure\Stripe;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Config;
-use RuntimeException;
 
 /**
  * The HTTP half of the Stripe adapter.
@@ -252,31 +252,25 @@ final class StripeClient
      */
     private function mode(): string
     {
-        $secret = $this->secret();
+        // The key is the bound world's, and its prefix is checked against
+        // that world on every call (ADR 0004 §9) — not only at boot.
+        StripeKeyGuard::secretFor($this->world());
 
-        return match (true) {
-            preg_match('/^(sk|rk)_live_/', $secret) === 1 => 'live',
-            preg_match('/^(sk|rk)_test_/', $secret) === 1 => 'test',
-            default => throw new RuntimeException(
-                'The configured Stripe secret carries no recognised key prefix, so its mode cannot be '
-                .'established. Refusing to call: an unknown key read as a test key is how a live '
-                .'account gets charged.'
-            ),
-        };
+        return $this->world()->value;
     }
 
     private function secret(): string
     {
-        $secret = (string) Config::get('ventpay.payments.stripe.secret');
+        return StripeKeyGuard::secretFor($this->world());
+    }
 
-        if ($secret === '') {
-            throw new RuntimeException(
-                'No Stripe secret key is configured. It comes from the environment and nowhere else '
-                .'(HUMAN-QUEUE #2).'
-            );
-        }
-
-        return $secret;
+    /**
+     * The world this call is for: the bound one, or test with nothing bound
+     * (a deployment-level read such as the account check of a fresh tenant).
+     */
+    private function world(): Mode
+    {
+        return $this->tenants->has() ? $this->tenants->mode() : Mode::Test;
     }
 
     /**

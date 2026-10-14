@@ -655,12 +655,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $tenantId = $this->tenants->id();
 
         if ((string) $row->kind === 'invoice') {
-            IssueFiscalDocument::dispatch($tenantId, (string) $row->billing_document_id);
+            IssueFiscalDocument::dispatch($tenantId, (string) $row->billing_document_id, $this->tenants->mode());
 
             return;
         }
 
-        CorrectFiscalDocument::dispatch($tenantId, (string) $row->billing_document_credit_id);
+        CorrectFiscalDocument::dispatch($tenantId, (string) $row->billing_document_credit_id, $this->tenants->mode());
     }
 
     /**
@@ -894,7 +894,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $account = $this->database->connection()
             ->table('invoicer_accounts')
             ->where('active', true)
+            // The bound world's account (ADR 0004 §11): not filtered by a
+            // policy, because the connector screen lists both.
+            ->where('livemode', $this->tenants->mode()->isLive())
             ->first();
+
+        $this->assertIssuesThrough($account);
 
         if ($account === null) {
             throw new RuntimeException(
@@ -1045,7 +1050,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $account = $this->database->connection()
             ->table('invoicer_accounts')
             ->where('active', true)
+            // The bound world's account (ADR 0004 §11): not filtered by a
+            // policy, because the connector screen lists both.
+            ->where('livemode', $this->tenants->mode()->isLive())
             ->first();
+
+        $this->assertIssuesThrough($account);
 
         if ($account === null) {
             // Not a silent skip. Without an account there is no provider and no
@@ -1668,5 +1678,29 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
     private function documents(): Builder
     {
         return $this->database->connection()->table('fiscal_documents');
+    }
+
+    /**
+     * The active account must be the provider this world issues through (A3
+     * review): a document issued on the Számlázz.hu test account and recorded
+     * against a NULL account is misattributed — the thing the account switch
+     * forbids. Checked before anything is written; a missing account is the
+     * caller's own error, raised just below.
+     */
+    private function assertIssuesThrough(?object $account): void
+    {
+        if ($account === null) {
+            return;
+        }
+
+        $driver = InvoicerFactory::driverFor($this->tenants->mode());
+
+        if ((string) $account->provider !== $driver) {
+            throw new RuntimeException(sprintf(
+                'The active invoicer account is a %s account and this world issues through %s; register the right one (ventpay:register-invoicer-account).',
+                (string) $account->provider,
+                $driver,
+            ));
+        }
     }
 }

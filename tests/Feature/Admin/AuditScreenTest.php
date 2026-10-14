@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ beforeEach(function () {
         'slug' => 'audit-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -287,7 +288,7 @@ it('a finance szerepkör NEM látja az auditot — az admin igen', function () {
 
 it('idegen bérlő auditsorai nem jelennek meg', function () {
     $other = Tenant::create(['slug' => 'audit-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->runFor($other->id, fn () => audit_row($other->id, now()));
+    app(TenantContext::class)->runFor($other->id, fn () => audit_row($other->id, now()), Mode::Test);
     $mine = audit_row($this->tenant->id, now());
 
     $rows = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'];

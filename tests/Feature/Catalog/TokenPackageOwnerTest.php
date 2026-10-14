@@ -6,6 +6,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ beforeEach(function () {
     $this->owner = DB::connection('pgsql_owner');
     $this->tenant = Tenant::create(['slug' => 'tp-'.Str::random(6), 'name' => 'TP Kft.', 'timezone' => 'Europe/Budapest']);
 
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $packages = app(TokenPackages::class);
     $package = $packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, new Currency('HUF', 0)));

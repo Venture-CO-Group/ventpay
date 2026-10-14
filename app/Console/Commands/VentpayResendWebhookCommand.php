@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
 use Illuminate\Console\Command;
@@ -19,17 +20,21 @@ use Illuminate\Console\Command;
  */
 final class VentpayResendWebhookCommand extends Command
 {
-    protected $signature = 'ventpay:resend-webhook {tenant : The tenant id} {delivery : The delivery id}';
+    use ChoosesMode;
+
+    protected $signature = 'ventpay:resend-webhook {tenant : The tenant id} {delivery : The delivery id} {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Return a dead-lettered webhook delivery to the queue.';
 
     public function handle(TenantContext $context, WebhookDeadLetter $deadLetter): int
     {
+        $mode = $this->chosenMode();
+
         $delivery = (string) $this->argument('delivery');
 
         $context->runFor((string) $this->argument('tenant'), function () use ($deadLetter, $delivery): void {
             $deadLetter->resend($delivery);
-        });
+        }, $mode);
 
         $this->line("Delivery {$delivery} is queued again.");
 

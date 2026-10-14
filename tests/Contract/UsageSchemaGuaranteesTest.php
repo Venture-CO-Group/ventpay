@@ -82,7 +82,9 @@ it('az IDENTITÁS külön táblában egyedi — az index, nem az ellenőrzés', 
     expect(usage_indexes())->toContain('usage_records_unbilled_partial');
 
     expect(usage_constraints('usage_reference_digests')['usage_reference_digests_one_per_reference'] ?? '')
-        ->toBe('UNIQUE (tenant_id, meter_key, reference_digest)');
+        // U2b-2 (ADR 0004 §6): one report per WORLD — a consumer sends the same
+        // reference to both.
+        ->toBe('UNIQUE (tenant_id, livemode, meter_key, reference_digest)');
 
     // A nyers referencián NINCS többé egyediség: ha maradt volna, egy második,
     // szűkebb válasz létezne arra, hogy „ugyanaz a jelentés-e" — és a packet

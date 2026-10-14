@@ -20,6 +20,7 @@ use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Http\Client\ConnectionException;
@@ -169,7 +170,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         'hu', 'en', 'de', 'it', 'ro', 'sk', 'hr', 'fr', 'es', 'cz', 'pl', 'bg', 'nl', 'ru', 'si',
     ];
 
-    public function __construct(private Http $http, private Currencies $currencies) {}
+    public function __construct(private Http $http, private Currencies $currencies, private TenantContext $tenants) {}
 
     public function capabilities(): InvoicerCapabilities
     {
@@ -700,7 +701,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <penznem>{$currency}</penznem>
                 <szamlaNyelve>{$this->escape($language)}</szamlaNyelve>
             {$noteLine}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
-            {$correctionLines}{$eusAfaLine}  </fejlec>
+            {$correctionLines}{$this->testPrefixLine()}{$eusAfaLine}  </fejlec>
               <elado></elado>
               <vevo>
                 <nev>{$this->escape($buyer->name)}</nev>
@@ -1145,16 +1146,45 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     private function agentKey(): string
     {
-        $key = (string) Config::get('ventpay.invoicing.szamlazz.agent_key');
+        // The bound world's account (ADR 0004 §9): the test world issues on
+        // the Számlázz.hu TEST account with its own key and never reaches the
+        // live one — a test document there would be a real invoice. Nothing
+        // bound is refused, not read as live (review).
+        if (! $this->tenants->has()) {
+            throw InvoicerUnavailable::because('no world is bound, so no agent key can be chosen');
+        }
+
+        $test = $this->inTestWorld();
+        $key = (string) Config::get($test ? 'ventpay.invoicing.szamlazz.test_agent_key' : 'ventpay.invoicing.szamlazz.agent_key');
 
         if (trim($key) === '') {
             // Refused here rather than sent empty: the provider would answer
             // with a refusal, which is never retried, and a missing credential
             // is an outage of ours rather than a bad request.
-            throw InvoicerUnavailable::because('no agent key is configured');
+            throw InvoicerUnavailable::because($test ? 'no test-account agent key is configured' : 'no agent key is configured');
         }
 
         return $this->escape($key);
+    }
+
+    private function inTestWorld(): bool
+    {
+        return $this->tenants->has() && ! $this->tenants->mode()->isLive();
+    }
+
+    /**
+     * The test account's own number series (ADR 0004, open question 3): a
+     * test document never takes a number that reads like a real one.
+     */
+    private function testPrefixLine(): string
+    {
+        if (! $this->inTestWorld()) {
+            return '';
+        }
+
+        $prefix = trim((string) Config::get('ventpay.invoicing.szamlazz.test_invoice_prefix', 'TEST'));
+
+        return $prefix === '' ? '' : '    <szamlaszamElotag>'.$this->escape($prefix)."</szamlaszamElotag>\n";
     }
 
     private function endpoint(): string

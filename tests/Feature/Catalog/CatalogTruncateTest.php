@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Pricing\Tier;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ beforeEach(function () {
         'slug' => 'trunc-'.Str::random(6), 'name' => 'Trunc Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $plan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
     $version = $this->catalogue->draftVersion($plan->id);

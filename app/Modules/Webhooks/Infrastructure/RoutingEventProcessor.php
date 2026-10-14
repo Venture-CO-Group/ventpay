@@ -10,6 +10,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectOwner;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\StoredEvent;
@@ -201,11 +202,14 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             return;
         }
 
+        // The world of the secret that verified it (ADR 0004 §7), so the
+        // query-back goes with that world's key and lands in that world's rows.
         $this->tenants->runFor(
             $owner->tenantId,
             fn () => in_array($owner->kind, [GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent], true)
                 ? $this->checkouts->syncFromProvider($reference, $owner->kind)
-                : $this->payments->syncFromProvider($reference, $owner->kind)
+                : $this->payments->syncFromProvider($reference, $owner->kind),
+            Mode::fromLivemode($event->livemode),
         );
 
         $this->settle($event, $owner->tenantId, superseded: false);

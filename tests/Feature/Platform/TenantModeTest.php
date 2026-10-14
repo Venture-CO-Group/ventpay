@@ -27,22 +27,25 @@ function session_mode(): string
     return (string) DB::selectOne("select current_setting('ventpay.livemode', true) as v")->v;
 }
 
-it('mód nélkül a telepítés módja: teszt, amíg a PAYMENTS_LIVE ki van kapcsolva', function () {
-    config()->set('ventpay.live.payments', false);
+it('a mód kötelező paraméter: a bind és a runFor sem ad alapértéket (U2b)', function () {
+    // Az U2a átmeneti alapértéke (a telepítés módja) megszűnt: minden hívó
+    // dönt, és egy elfelejtett mód fordításkor bukik, nem csendes nulla sor.
+    foreach (['bind' => 1, 'runFor' => 2] as $method => $position) {
+        $parameter = (new ReflectionMethod(TenantContext::class, $method))->getParameters()[$position];
 
-    $this->context->bind($this->tenant->id);
+        expect($parameter->getName())->toBe('mode')
+            ->and($parameter->isOptional())->toBeFalse()
+            ->and($parameter->allowsNull())->toBeFalse();
+    }
+});
+
+it('PAYMENTS_LIVE mellett is a megadott mód köt, nem a telepítésé', function () {
+    config()->set('ventpay.live.payments', true);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect($this->context->mode())->toBe(Mode::Test)
         ->and(session_mode())->toBe('false');
-});
-
-it('PAYMENTS_LIVE mellett mód nélkül éles', function () {
-    config()->set('ventpay.live.payments', true);
-
-    $this->context->bind($this->tenant->id);
-
-    expect($this->context->mode())->toBe(Mode::Live)
-        ->and(session_mode())->toBe('true');
 });
 
 it('a megadott mód felülírja a telepítés módját', function () {

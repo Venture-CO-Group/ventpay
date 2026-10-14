@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -44,7 +45,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'pal-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -163,7 +164,7 @@ it('nem engedélyezett planre váltás 403, és nem történik váltás', functi
     ])->assertStatus(403)
         ->assertJsonPath('type', 'https://ventpay.app/problems/plan-not-allowed');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     expect(app(Subscriptions::class)->find($this->proSubscription)->planVersionId)->toBe($this->proVersion->id);
 });
 
@@ -189,7 +190,7 @@ it('egy, a kliens JELENLEGI plan-jén KÍVÜLI előfizetés váltása 404, és n
         'reason' => 'upgrade',
     ])->assertStatus(404);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     expect(app(Subscriptions::class)->find($this->businessSubscription)->planVersionId)->toBe($this->businessVersion->id);
 });
 
@@ -206,7 +207,7 @@ it('egy KORLÁTOZOTT kliens a SAJÁT engedélyezett plan-jén lévő előfizeté
     // Egy MÁSODIK, publikált "pro" verzió — ugyanaz a plan (`pro`), tehát
     // ugyanaz az id, ami a `restricted` kliens listáján van —, hogy a
     // JELENLEGI és a CÉL plan is engedélyezett maradjon.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $catalogue = app(Catalogue::class);
     $huf = new Currency('HUF', 0);
@@ -232,7 +233,7 @@ it('egy KORLÁTOZOTT kliens a SAJÁT engedélyezett plan-jén lévő előfizeté
         'reason' => 'upgrade',
     ])->assertOk();
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     expect(app(Subscriptions::class)->find($this->proSubscription)->planVersionId)->toBe($proVersionTwo->id);
 });
 

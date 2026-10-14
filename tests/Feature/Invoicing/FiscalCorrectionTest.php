@@ -22,6 +22,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -61,7 +62,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
@@ -605,6 +606,9 @@ it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem né
     config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
     config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
     config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    // The test world issues on the Számlázz.hu test account (A3).
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'kulcs');
+    DB::table('invoicer_accounts')->update(['provider' => 'szamlazz']);
     // `cs`, nem `cz`: a cseh ISO-kódja, amit a saját lokalizációnk használ.
     config()->set('ventpay.invoicing.szamlazz.language', 'cs');
 
@@ -648,6 +652,9 @@ it('és a PLAFONON hangosan adja fel — nem némán', function () {
     config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
     config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
     config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    // The test world issues on the Számlázz.hu test account (A3).
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'kulcs');
+    DB::table('invoicer_accounts')->update(['provider' => 'szamlazz']);
     config()->set('ventpay.invoicing.szamlazz.language', 'cs');
 
     Log::spy();

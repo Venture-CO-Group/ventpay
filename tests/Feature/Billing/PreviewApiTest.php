@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -30,7 +31,7 @@ beforeEach(function () {
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
-        $this->context->bind($tenant->id);
+        $this->context->bind($tenant->id, Mode::Test);
         active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
@@ -38,7 +39,7 @@ beforeEach(function () {
         ]);
     }
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -106,7 +107,7 @@ it('a preview nem hoz létre és nem módosít semmit', function () {
     // A kérés a végén elengedi a tenant-kötést, tehát innen minden lekérdezés
     // nulla sort látna — az RLS pont ezt csinálja. Vissza kell kötni ahhoz,
     // hogy a teszt egyáltalán lásson valamit.
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(DB::table('subscription_phases')->count())->toBe($phases)
         ->and(DB::table('subscription_events')->count())->toBe($events);
@@ -310,7 +311,7 @@ it('mennyiség nélkül a preview és a /change ugyanazt a négy számot adja �
 
     // A kérés a `finally` ágban elengedi a tenant kötést, tehát utána az RLS
     // mögött nulla sort látnánk.
-    app(TenantContext::class)->bind($this->alpha->id);
+    app(TenantContext::class)->bind($this->alpha->id, Mode::Test);
 
     $amounts = fn (array $lines): array => array_map(fn (array $line): int => $line['amount']['amount_minor'], $lines);
 
@@ -464,7 +465,7 @@ it('az indoklás zárt listából jön, a szabad szöveg külön mezőbe', funct
         ])
         ->assertOk();
 
-    app(TenantContext::class)->bind($this->alpha->id);
+    app(TenantContext::class)->bind($this->alpha->id, Mode::Test);
 
     $event = DB::table('subscription_events')
         ->where('subscription_id', $this->subscription->id)
@@ -501,7 +502,7 @@ it('a hívó nem mondhatja a saját váltására, hogy a rendszer csinálta', fu
 
     $response->assertStatus(422);
 
-    app(TenantContext::class)->bind($this->alpha->id);
+    app(TenantContext::class)->bind($this->alpha->id, Mode::Test);
 
     expect(DB::table('billing_documents')->count())->toBe(0)
         ->and(DB::table('subscription_events')->where('reason_code', 'system')
@@ -523,7 +524,7 @@ it('a megjegyzés nem szökik meg az outboxra és nem másolódik a megőrzés n
         'note' => 'Kovács Anna telefonon kérte',
     ])->assertOk();
 
-    app(TenantContext::class)->bind($this->alpha->id);
+    app(TenantContext::class)->bind($this->alpha->id, Mode::Test);
 
     foreach (DB::table('outbox_events')->pluck('payload') as $payload) {
         expect((string) $payload)->not->toContain('Kovács Anna');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\InvalidServiceToken;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
@@ -17,7 +18,7 @@ beforeEach(function () {
 
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->client = active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS reporting',
@@ -85,7 +86,7 @@ it('ismeretlen kliens esetén elutasít', function () {
 });
 
 it('visszavont kliens esetén elutasít', function () {
-    $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]));
+    $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]), Mode::Test);
 
     expect(fn () => $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id])))
         ->toThrow(InvalidServiceToken::class);
@@ -97,7 +98,7 @@ it('egy FÜGGŐBEN LÉVŐ (pending_ventsso) hitelesítő nem tud hitelesíteni �
     // ellenőrzését mérje, a regisztráció mellékhatásaitól függetlenül.
     $this->context->runFor(
         $this->alpha->id,
-        fn () => $this->client->update(['credential_status' => 'pending_ventsso'])
+        fn () => $this->client->update(['credential_status' => 'pending_ventsso']), Mode::Test
     );
 
     expect(fn () => $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id])))
@@ -108,7 +109,7 @@ it('visszavonás UTÁN a következő kérés 401 — végponttól végpontig', f
     // Nem a kontraktust hívja közvetlenül, hanem egy valódi /v1 kérést küld:
     // a kódnak azt kell bizonyítania, hogy a visszavonás a TELJES útvonalon
     // érvényesül, a tenant-feloldáson át a válaszig.
-    $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]));
+    $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]), Mode::Test);
 
     $token = service_client_token(['tenant_id' => $this->alpha->id]);
 

@@ -8,6 +8,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,7 @@ beforeEach(function () {
         'slug' => 'append-'.Str::random(6), 'name' => 'Append Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->entry = $this->ledger->post(new JournalEntryDraft(
         description: 'eredeti',

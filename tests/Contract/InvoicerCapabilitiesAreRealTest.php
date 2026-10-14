@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Tests\Concerns\RefreshesSchema;
 
@@ -26,7 +27,7 @@ it('minden invoicer képességlistája felépíthető', function (string $driver
     config()->set('ventpay.invoicing.szamlazz.agent_key', 'teszt');
 
     $context = app(TenantContext::class);
-    $context->bind(Tenant::create(['slug' => 'alpha-'.$driver, 'name' => 'Alpha', 'timezone' => 'UTC'])->id);
+    $context->bind(Tenant::create(['slug' => 'alpha-'.$driver, 'name' => 'Alpha', 'timezone' => 'UTC'])->id, Mode::Live);
 
     app()->forgetInstance(Invoicer::class);
 

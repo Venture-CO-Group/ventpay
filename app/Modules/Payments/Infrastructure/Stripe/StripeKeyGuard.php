@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
 /**
@@ -35,16 +37,71 @@ final class StripeKeyGuard
     }
 
     /**
+     * The two slots (ADR 0004 §9): `STRIPE_SECRET` is the test world's and
+     * takes only a test key — always, whatever the switch says; a live key
+     * goes in `STRIPE_LIVE_SECRET`, and only once PAYMENTS_LIVE is on.
+     *
      * @throws RuntimeException never naming the key
      */
-    public static function assertBootable(bool $live, string $secret): void
+    public static function assertBootable(bool $live, string $testSlot, string $liveSlot = ''): void
     {
-        if (! $live && self::modeOf($secret) === 'live') {
+        if (self::modeOf($testSlot) === 'live') {
             throw new RuntimeException(
-                'A live Stripe key is configured while PAYMENTS_LIVE=false. Test mode accepts only '
-                .'sk_test_/rk_test_ keys; a live key moves real money, and switching to live is a '
-                .'human decision (docs/elesitesi-lepesek.md). Refusing to boot.'
+                'A live Stripe key is configured in the test slot (STRIPE_SECRET). Live keys go in '
+                .'STRIPE_LIVE_SECRET, and only with PAYMENTS_LIVE=true; switching to live is a human '
+                .'decision (docs/elesitesi-lepesek.md). Refusing to boot.'
             );
         }
+
+        if ($liveSlot === '') {
+            return;
+        }
+
+        if (! $live) {
+            throw new RuntimeException(
+                'A live Stripe key (STRIPE_LIVE_SECRET) is configured while PAYMENTS_LIVE=false. A live '
+                .'key moves real money, and switching to live is a human decision '
+                .'(docs/elesitesi-lepesek.md). Refusing to boot.'
+            );
+        }
+
+        if (self::modeOf($liveSlot) !== 'live') {
+            throw new RuntimeException(
+                'STRIPE_LIVE_SECRET does not hold a live key (sk_live_/rk_live_). Refusing to boot: a '
+                .'test key in the live slot would label test charges as real money.'
+            );
+        }
+    }
+
+    /**
+     * The key for one world, checked against it on every call — not only at
+     * boot (ADR 0004 §9): a slot read for the wrong world is refused here.
+     *
+     * @throws RuntimeException never naming the key
+     */
+    public static function secretFor(Mode $mode): string
+    {
+        $slot = $mode->isLive() ? 'STRIPE_LIVE_SECRET' : 'STRIPE_SECRET';
+        $secret = (string) Config::get($mode->isLive() ? 'ventpay.payments.stripe.live_secret' : 'ventpay.payments.stripe.secret', '');
+
+        if ($secret === '') {
+            throw new RuntimeException(
+                "No Stripe key is configured for the {$mode->value} world ({$slot}). It comes from the "
+                .'environment and nowhere else (HUMAN-QUEUE #2).'
+            );
+        }
+
+        if ($mode->isLive() && Config::get('ventpay.live.payments') !== true) {
+            throw new RuntimeException('The live Stripe key is not used while PAYMENTS_LIVE=false.');
+        }
+
+        if (self::modeOf($secret) !== $mode->value) {
+            throw new RuntimeException(
+                "The key in {$slot} is not a {$mode->value} key. Refusing to call: a key read for the "
+                .'wrong world is how a live account gets charged.'
+            );
+        }
+
+        return $secret;
     }
 }

@@ -11,6 +11,7 @@ use App\Modules\Catalog\Domain\Pricing\Tier;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ beforeEach(function () {
     $this->catalogue = app(Catalogue::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->huf = new Currency('HUF', 0);
     $this->eur = new Currency('EUR', 2);
@@ -239,9 +240,9 @@ it('a katalógus tenantonként külön áll', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(fn () => $this->catalogue->priceFor($version->id, 'HUF', 'month'))
         ->toThrow(InvalidArgumentException::class);
@@ -293,9 +294,9 @@ it('másik tenant nem írhat ársort a mi kiadott verziónk alá', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(fn () => DB::transaction(fn () => DB::table('prices')->insert([
         'id' => (string) Str::uuid(),
@@ -310,7 +311,7 @@ it('másik tenant nem írhat ársort a mi kiadott verziónk alá', function () {
         'updated_at' => now(),
     ])))->toThrow(QueryException::class);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('prices')->where('plan_version_id', $version->id)->count())->toBe(1);
 });

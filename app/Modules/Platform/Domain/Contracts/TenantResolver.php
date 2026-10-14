@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Domain\Contracts;
 
+use App\Modules\Platform\Domain\Tenancy\Mode;
+
 /**
  * Answers which tenant the current caller runs as, or null when there is none.
  *
@@ -25,4 +27,12 @@ interface TenantResolver
     public const IDENTITY_ATTRIBUTE = 'ventpay.service_identity';
 
     public function resolve(): ?string;
+
+    /**
+     * The world the caller resolved by `resolve()` works in (ADR 0004 §7). For
+     * a family application it is its credential's — a test client reads and
+     * writes test, as a Stripe test key does — never something the request
+     * asks for.
+     */
+    public function mode(): Mode;
 }

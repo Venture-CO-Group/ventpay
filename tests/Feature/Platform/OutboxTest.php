@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
@@ -19,7 +20,7 @@ beforeEach(function () {
     $this->outbox = app(Outbox::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 });
 
 it('az eseményt sorba írja, nem küldi el azonnal', function () {
@@ -196,10 +197,10 @@ it('a kimerült ütemterv dead letterbe teszi az eseményt, nem próbálja örö
 it('egy mérgezett esemény nem állítja meg a többi tenant kézbesítését', function () {
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
     $this->outbox->record(new OutboxEvent('alpha.poisoned', []));
-    $this->context->runFor($beta->id, fn () => $this->outbox->record(new OutboxEvent('beta.healthy', [])));
+    $this->context->runFor($beta->id, fn () => $this->outbox->record(new OutboxEvent('beta.healthy', [])), Mode::Test);
 
     $delivered = [];
     Event::listen(OutboxEvent::class, function (OutboxEvent $event) use (&$delivered): void {
@@ -247,10 +248,10 @@ it('tenant kötés nélkül nem ír eseményt', function () {
 it('a relay a saját tenantjában küld, nem összekeverve', function () {
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
     $this->outbox->record(new OutboxEvent('alpha.event', []));
-    $this->context->runFor($beta->id, fn () => $this->outbox->record(new OutboxEvent('beta.event', [])));
+    $this->context->runFor($beta->id, fn () => $this->outbox->record(new OutboxEvent('beta.event', [])), Mode::Test);
 
     $tenants = [];
     Event::listen(OutboxEvent::class, function (OutboxEvent $event) use (&$tenants): void {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
 use Illuminate\Console\Command;
@@ -28,10 +29,13 @@ use Illuminate\Console\Command;
  */
 final class VentpayWebhookKeyCommand extends Command
 {
+    use ChoosesMode;
+
     protected $signature = 'ventpay:webhook-key
         {tenant : The tenant id}
         {endpoint : The endpoint id}
-        {--actor= : Who is asking, for the trail}';
+        {--actor= : Who is asking, for the trail}
+        {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Print an endpoint signing key, and record that it was read.';
 
@@ -39,6 +43,8 @@ final class VentpayWebhookKeyCommand extends Command
         TenantContext $context,
         WebhookEndpoints $endpoints,
     ): int {
+        $mode = $this->chosenMode();
+
         $endpointId = (string) $this->argument('endpoint');
         $actor = trim((string) $this->option('actor'));
 
@@ -68,7 +74,7 @@ final class VentpayWebhookKeyCommand extends Command
             // Hex, and said so: a consumer that hex-decodes it first will
             // compute a different HMAC and blame us.
             $this->line('Signing key (hex, use as-is): '.$key);
-        });
+        }, $mode);
 
         return self::SUCCESS;
     }

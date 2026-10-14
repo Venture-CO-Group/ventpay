@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
@@ -21,7 +22,9 @@ use Throwable;
  */
 final class VentpayExpireTokensCommand extends Command
 {
-    protected $signature = 'ventpay:expire-tokens {--tenant= : Only this tenant}';
+    use ChoosesMode;
+
+    protected $signature = 'ventpay:expire-tokens {--tenant= : Only this tenant} {--mode= : test or live (default: every world this deployment serves)}';
 
     protected $description = 'Expire token lots whose day has passed, oldest first.';
 
@@ -31,20 +34,22 @@ final class VentpayExpireTokensCommand extends Command
         $failed = 0;
 
         foreach ($tenants->all() as $tenant) {
-            if (is_string($only) && $only !== '' && $tenant->id !== $only) {
-                continue;
-            }
-
-            try {
-                $expired = $context->runFor($tenant->id, fn (): int => $wallets->expire(Date::now()));
-
-                if ($expired > 0) {
-                    $this->line($tenant->slug.': '.$expired.' token(s) expired.');
+            foreach ($this->modesToSweep() as $mode) {
+                if (is_string($only) && $only !== '' && $tenant->id !== $only) {
+                    continue;
                 }
-            } catch (Throwable $e) {
-                $failed++;
 
-                $this->error($tenant->slug.': expiry failed ('.$e::class.').');
+                try {
+                    $expired = $context->runFor($tenant->id, fn (): int => $wallets->expire(Date::now()), $mode);
+
+                    if ($expired > 0) {
+                        $this->line($this->inMode($tenant->slug, $mode).': '.$expired.' token(s) expired.');
+                    }
+                } catch (Throwable $e) {
+                    $failed++;
+
+                    $this->error($this->inMode($tenant->slug, $mode).': expiry failed ('.$e::class.').');
+                }
             }
         }
 
