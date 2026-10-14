@@ -3,6 +3,13 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.4.1] — 2026-10-14 — dunning.started once
+
+### Fixed
+- `dunning.started` went out again on every failed retry of the same dunning process, so a consumer app
+  (ventMail) would mail "your payment failed" more than once. It is announced once, when the process opens.
+  Found by the Stripe test-mode E2E (HUMAN-QUEUE #109 (b)).
+
 ## [1.4.0] — 2026-10-13 — the admin in the family's shape
 
 ### Changed
