@@ -79,7 +79,24 @@ return new class extends Migration
                 ));
             // Validation takes only SHARE UPDATE EXCLUSIVE: writers go on. The
             // lock timeout keeps it from queueing behind a long transaction.
-            $this->step("alter table {$child} validate constraint {$name}");
+            //
+            // FORCE lifted for the length of the check, on both tables, and
+            // restored in the same transaction (v1.6.0 deploy, measured): the
+            // check reads as the owner, FORCE ROW LEVEL SECURITY binds the
+            // owner, and with no tenant bound the parent looked EMPTY — every
+            // existing line "violated" the key. Dev and CI never show it, their
+            // owner is a superuser; the same lesson as PR #101 and U2a.
+            $this->step(function () use ($child, $parent, $name): void {
+                foreach (array_unique([$child, $parent]) as $table) {
+                    DB::statement("alter table {$table} no force row level security");
+                }
+
+                DB::statement("alter table {$child} validate constraint {$name}");
+
+                foreach (array_unique([$child, $parent]) as $table) {
+                    DB::statement("alter table {$table} force row level security");
+                }
+            });
         }
     }
 

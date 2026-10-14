@@ -341,3 +341,38 @@ it('ugyanaz a fogyasztási kulcs a két világban két tétel — egy világon b
     expect($def)->toContain('(tenant_id, livemode, consumption_key)')->toContain('WHERE (consumption_key IS NOT NULL)')
         ->and($window)->toContain('(tenant_id, livemode, provider, period_start, period_end, currency)');
 });
+
+it('a világ-tudatos FK érvényesítése a FORCE RLS-t mindkét táblán feloldja, és visszaállítja (v1.6.0 deploy)', function () {
+    // Nem superuser tulajdonossal (az élesben ilyen) a FORCE RLS a tulajdonost
+    // is köti: bérlő nélkül a szülő ÜRESNEK látszott, és a VALIDATE minden
+    // meglévő sort szabálysértőnek mondott. Dev és CI tulajdonosa superuser,
+    // ott ez nem látszik — ezért itt az utasítások sorrendjét mérjük.
+    $owner = DB::connection('pgsql_owner');
+    $statements = [];
+    $owner->listen(function ($query) use (&$statements): void {
+        $statements[] = $query->sql;
+    });
+
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+
+    try {
+        (require base_path('database/migrations/2026_11_15_100000_key_financial_tables_by_mode.php'))->up();
+    } finally {
+        DB::setDefaultConnection($default);
+    }
+
+    $at = fn (string $sql): int|false => array_search($sql, $statements, true);
+
+    $validate = $at('alter table journal_lines validate constraint journal_lines_journal_entry_id_same_mode');
+    expect($validate)->not->toBeFalse()
+        ->and($at('alter table journal_lines no force row level security'))->toBeLessThan($validate)
+        ->and($at('alter table journal_entries no force row level security'))->toBeLessThan($validate);
+
+    $restored = array_keys($statements, 'alter table journal_entries force row level security', true);
+    expect(max($restored))->toBeGreaterThan($validate);
+
+    foreach (['journal_lines', 'journal_entries', 'customers', 'payments'] as $table) {
+        expect((bool) DB::selectOne('select relforcerowsecurity as f from pg_class where relname = ?', [$table])->f)->toBeTrue();
+    }
+});

@@ -3,6 +3,16 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.6.1] — 2026-10-14 — the world-aware keys validate on production
+
+### Fixed
+- The `v1.6.0` migration that adds the world-aware foreign keys failed on production: `VALIDATE` reads as
+  the schema owner, `FORCE ROW LEVEL SECURITY` binds a non-superuser owner, and with no tenant bound the
+  parent table looked empty — every existing journal line "violated" the key. FORCE is now lifted on both
+  tables for the length of the check and restored in the same transaction (the PR #101 / U2a pattern). Dev
+  and CI never showed it: their owner is a superuser. The `v1.6.0` deploy stopped before switching, `v1.4.1`
+  kept serving; the isolation migration was rolled back and `v1.5.0` deployed in between.
+
 ## [1.6.0] — 2026-10-14 — test and live kept apart; test-mode invoicing on the Számlázz.hu test account
 
 ### Added
