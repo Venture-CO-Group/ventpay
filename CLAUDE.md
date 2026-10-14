@@ -36,7 +36,11 @@ kell neveznie. A `ModuleBoundariesTest` ezt a mondatot méri.)*
 ## 4. A tizennégy tiltás (BLOCKING)
 
 1. Float pénzen, bárhol — PHP-ban, JSON-ban, migrációban sem.
-2. Kártyaadat bárhol — PAN, CVV, lejárat; logban és hibaüzenetben sem.
+2. Kártyaadat bárhol — PAN, CVV; logban és hibaüzenetben sem. *(Tulajdonosi döntés, 2026-10-14,
+   UI v2 D1: a PSP visszakérdezett válaszából kapott **lejárati hó/év** a márka és az utolsó négy
+   számjegy mellett tárolható és megjeleníthető — PAN nélkül nem kártyaadat, SAQ-A változatlan.
+   Csak a PSP *visszakérdezett* objektumából, soha a bejövő webhook-payloadból (abból
+   redaktáljuk); logba, hibaüzenetbe, auditba és a ventPay saját kimenő eseményeibe nem kerül.)*
 3. Állapotváltoztató művelet idempotencia-kulcs nélkül.
 4. A webhook payload igazságként kezelése — csak trigger, a PSP-t vissza kell kérdezni.
 5. Ledger sor módosítása vagy törlése — javítás csak ellentételező tétellel.
@@ -84,8 +88,9 @@ Fedettség: ≥ 85%, a `Ledger`/`Payments`/`Tax`/`Invoicing`/`Metering` modulokb
 
 ## 9. Review
 
-`make check` → coderabbit → pénzügyi logikánál pr-review-toolkit + **második biztonsági
-reviewer**. PR-only. **Auto-merge engedélyezve** (tulajdonosi döntés, 2026-09-10):
+`make check` → venture-reviewer → pénzügyi logikánál pr-review-toolkit + **második biztonsági
+reviewer**. (A coderabbit a tulajdonos döntése szerint kimarad, helyette a venture-reviewer fut —
+2026-10-12, HUMAN-QUEUE #122.) PR-only. **Auto-merge engedélyezve** (tulajdonosi döntés, 2026-09-10):
 zöld CI mellett a packet PR-ja squash-mergelhető. Közvetlen push az alapágra továbbra
 is tilos. Az `aikido` és a `nightvision` kivezetve (2026-09-10).
 

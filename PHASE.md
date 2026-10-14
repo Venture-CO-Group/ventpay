@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **deploy teszt módban, `v1.0.0` (2026-10-12)** — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **UI v2 — U0 spec-sync (2026-10-14)**, előtte deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,18 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## UI v2 és funkcióbővítés — indul (2026-10-14)
+
+- Forrás: `docs/prompts/ventpay-ui-v2-prompt.md`; jóváhagyott terv és tulajdonosi döntések (D1–D10):
+  `docs/plans/ui-v2.md`. Packetek U0–U12, mindegyik saját ágon és PR-ral, packetenként megállás.
+- Fázisbesorolás: ami lezárt fázis (M1 katalógus, M3/M4 adatai, M5 admin) bővítése, az most
+  épül (U1–U10, U12); ami új termékterület vagy pénzügyi-jogi döntést kíván, az **M7** BACKLOG
+  packet (Meilisearch, Reverb, P4/P6 árazás, lemondási flow, ügyféloldali tokenes oldalak,
+  könyvelési riport, devizás kimutatás, várható payout-dátum, titok-bevitel UI-ból,
+  tagkezelés-írás).
+- A U2 (`livemode`) a D3 döntés szerint M6-bővítésként most, a többi UI-packet előtt.
+- **Aktuális packet: U0 — spec-sync** (`feat/ui2-spec-sync`).
 
 ## Deploy teszt módban — `v1.0.0` (2026-10-12)
 
