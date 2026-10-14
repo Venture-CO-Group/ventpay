@@ -878,6 +878,11 @@ return [
     'fx' => [
         'provider' => env('FX_PROVIDER') ?: 'null',
         'max_stale_days' => (int) env('FX_MAX_STALE_DAYS', 3),
+        // The largest move, in percent, one quotation may make from the
+        // previous day's before it is refused as more likely corrupt than real
+        // (HUMAN-QUEUE #5: the MNB answers only over plain HTTP). Raised for a
+        // day by a person when the market really moved that much.
+        'max_step_percent' => (int) env('FX_MAX_STEP_PERCENT', 10),
         'fallback_enabled_default' => false,
 
         'mnb' => [

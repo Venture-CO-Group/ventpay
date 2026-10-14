@@ -16,6 +16,8 @@ A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, é
   rövidítése/titkosítása. Javaslat: (a) — a PSP-alakú azonosító és a `client_secret` így ki sem megy.
 - **#86 feloldás:** a ragadt `requires_confirmation` fizetésre a riasztás megépült (`v1.8.0`); a feloldás
   módja — újrakérdezés a claim saját idempotencia-kulcsával, vagy a claim visszaadása — pénzmozgás, döntés kell.
+- **HUMAN-QUEUE #5 — MNB csak `http`-n (mérve 2026-10-15):** a `https` végpont 404; (a) `http` + kiugrás-őr, vagy
+  (b) más forrás TLS-en (EKB-árfolyam bejelentése, B4). `FX_LIVE` előtt.
 - **Kártyaország belföldön (A7 security review, `INVOICING_LIVE` előtt):** a kártya kibocsátó országa
   (`v1.9.0`) a `tax.md` következetességi szabálya szerint ellentmondásnak számít, ha a címtől eltér — így egy
   magyar címmel, litván/ír kibocsátású (Revolut, Wise) kártyával fizető belföldi vevő kézi elbírálásra megy.
