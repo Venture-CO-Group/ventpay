@@ -351,3 +351,20 @@ it('megszólal, ha egy kivezetett kulcson már csak token-tombstone áll (M6.6d)
         $owner->table('tenants')->where('id', $tenant)->delete();
     }
 });
+
+it('megáll, ha bármely éles kapcsoló be van kapcsolva, de a módra szűrő RLS (U2b) még nincs a helyén', function (string $key, string $name) {
+    // U2a biztonsági review + tulajdonosi döntés (2026-10-14, élesítés (a)):
+    // az U2b mind a négy éles kapcsoló előtt kész; addig az éles sorok
+    // livemode=false címkét kapnának, és az append-only főkönyv utólag nem
+    // címkézhető át.
+    config()->set("ventpay.live.{$key}", true);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain($name)
+        ->assertFailed();
+})->with([
+    'fizetés' => ['payments', 'PAYMENTS_LIVE'],
+    'számlázás' => ['invoicing', 'INVOICING_LIVE'],
+    'főkönyv' => ['ledger_authoritative', 'LEDGER_AUTHORITATIVE'],
+    'árfolyam' => ['fx', 'FX_LIVE'],
+]);

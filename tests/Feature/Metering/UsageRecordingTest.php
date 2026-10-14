@@ -18,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -690,11 +691,16 @@ it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
             return strtoupper($this->id);
         }
 
-        public function bind(string $tenantId): void {}
+        public function mode(): Mode
+        {
+            return Mode::Test;
+        }
+
+        public function bind(string $tenantId, ?Mode $mode = null): void {}
 
         public function forget(): void {}
 
-        public function runFor(string $tenantId, Closure $callback): mixed
+        public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed
         {
             return $callback();
         }

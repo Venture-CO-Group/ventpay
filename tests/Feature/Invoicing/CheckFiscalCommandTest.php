@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -407,9 +408,14 @@ it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint eg
             return $this->real->id();
         }
 
-        public function bind(string $tenantId): void
+        public function mode(): Mode
         {
-            $this->real->bind($tenantId);
+            return $this->real->mode();
+        }
+
+        public function bind(string $tenantId, ?Mode $mode = null): void
+        {
+            $this->real->bind($tenantId, $mode);
         }
 
         public function forget(): void
@@ -417,13 +423,13 @@ it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint eg
             $this->real->forget();
         }
 
-        public function runFor(string $tenantId, Closure $callback): mixed
+        public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed
         {
             if ($tenantId === $this->failFor) {
                 throw new RuntimeException('a bérlő kötése elhasalt');
             }
 
-            return $this->real->runFor($tenantId, $callback);
+            return $this->real->runFor($tenantId, $callback, $mode);
         }
     });
 
