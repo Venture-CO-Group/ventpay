@@ -1180,7 +1180,7 @@ Egyik sem épül most (fázis-szabály: a hozzájuk tartozó backend nincs elér
 
 - **Lemondási flow mentőajánlattal** (ADR 0009): ok → ajánlat (kedvezmény vagy szüneteltetés) → megerősítés. **Az ajánlat egy kattintással átugorható**; a lemondás nem igényelhet több lépést, mint a feliratkozás; rejtett vagy félrevezető gomb tilos. A jogi szöveg átnézése: HUMAN-QUEUE.
 - **Hosztolt kártyafrissítő link** (ADR 0007): `pay.ventureco.app/p/card/{token}` (D7); egyszer használható, 72 óra, rate limit, Stripe Checkout setup módú átirányítás, a ventPay oldalán nincs PSP-szkript (SAQ-A; beágyazott Elements nem — az SAQ A-EP volna).
-- **Publikus bizonylatoldal** (ADR 0007): `pay.ventureco.app/p/invoice/{token}`; nem jár le, visszavonható, `noindex`, minimális adat. Ez **lezárja a 24.3 „Ügyfélportál" nyitott kérdés** bizonylat-részét; az önálló portál kérdése nyitott marad.
+- **Publikus bizonylatoldal** (ADR 0007): `pay.ventureco.app/p/invoice/{token}`; a kiállítástól **90 nap** után lejár (tulajdonosi döntés, 2026-10-14, D13), visszavonható, `noindex`, minimális adat. Ez **lezárja a 24.3 „Ügyfélportál" nyitott kérdés** bizonylat-részét; az önálló portál kérdése nyitott marad.
 - **Token-szabály mindkettőre:** ≥ 128 bit entrópia, ID-ből nem származtatható, DB-ben csak hash, visszavonható.
 
 ---

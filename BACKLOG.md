@@ -293,6 +293,7 @@ Olvasd el: ADR 0007, spec 13, 20.13. Előfeltétel: D7.
 
 TESZT ELŐBB:
 - a token ≥ 128 bit, ID-ből nem származtatható, DB-ben csak hash; visszavonás után 404
+- a link a kiállítástól 90 nap után lejár (D13): utána 404, és új link kérhető
 - noindex (fejléc és meta); az oldal csak a bizonylathoz szükséges minimális adatot mutatja
 - a PDF-letöltés a fiskális bizonylatot adja; ha nincs kiállítva, státusz, nem 500
 - idegen tenant/mód tokenje 404; rate limit él
@@ -323,7 +324,7 @@ TESZT ELŐBB:
 - csere step-up-hoz kötött (fail-closed, amíg a ventSSO step-up nem él)
 - teszt módban csak test kulcs fogadható el: élő kulcs bevitelekor 422 a bemeneten (nem boot-leállás — az admin által kiváltható DoS volna); a StripeKeyGuard nem lazul
 - titkot csak `owner` szerepkör cserélhet
-- az env és a DB-titok precedenciája kimondott és tesztelt: a DB-ben tárolt (UI-ból bevitt) titok érvényes, ha van; env csak tartalék (bootstrap). **Javaslat — nyitott, tulajdonosi döntés kell (HUMAN-QUEUE #22)**
+- az env és a DB-titok precedenciája kimondott és tesztelt: a DB-ben tárolt (UI-ból bevitt) titok érvényes, ha van; env csak tartalék (bootstrap). **Tulajdonosi döntés (2026-10-14).**
 - az audit rögzíti, hogy ki cserélt titkot — a titok értéke nélkül
 
 IMPLEMENTÁCIÓ:

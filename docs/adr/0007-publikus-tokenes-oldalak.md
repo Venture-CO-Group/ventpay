@@ -125,8 +125,8 @@ dönt az állapotról.
 
 ## Nyitott kérdések (a tulajdonos dönti el)
 
-1. Legyen-e alapértelmezett lejárat a bizonylatlinkre (például 18 hónap)? **Javaslat: igen** — a
-   nem lejáró, visszavonásig élő link GDPR-szempontból kockázat; a döntés a tulajdonosé.
+1. ~~Legyen-e alapértelmezett lejárat a bizonylatlinkre?~~ **Eldőlt (tulajdonos, 2026-10-14):
+   igen, 90 nap** a kiállítástól; utána a link 404 (mint a visszavont), és új link kérhető.
 2. Legyen-e `/v1`-végpont kártyafrissítő link kérésére a fogyasztó appoknak?
 3. A publikus oldal nyelve: a számlázási profil nyelvéből, vagy választható?
 

@@ -143,8 +143,13 @@ tartása, valamint az `auth_time` és az `amr` kiadása az ID tokenben. Amíg ez
 1. A napi limit értéke szerepkörönként (#128; javaslat: a tranzakciós limit ötszöröse).
 2. Tenantonként vagy platform-szinten számoljon a napi limit? (A szerepkörök ma
    platform-szintűek.)
-3. Legyen-e vészút 100 000 Ft feletti visszatérítésre, amíg a ventSSO step-up nem él?
-4. Érvényes legyen-e limit és step-up a `/v1` gépi visszatérítéseire? (HUMAN-QUEUE #133)
+3. ~~Legyen-e vészút 100 000 Ft feletti visszatérítésre, amíg a ventSSO step-up nem él?~~
+   **Eldőlt (tulajdonos, 2026-10-14): nincs vészút** — egyelőre tiltva marad (fail-closed).
+   A ventSSO-oldali fejlesztés leírása: `ventsso/docs/handoff/ventpay-step-up.md`.
+4. ~~Érvényes legyen-e limit és step-up a `/v1` gépi visszatérítéseire?~~ **Eldőlt (tulajdonos,
+   2026-10-14): nem** — a szerepkör-limit és a step-up az admin felület emberi műveleteire
+   vonatkozik; a `/v1` gépi visszatérítéseit a szolgáltatás-kliens scope-ja és az idempotencia
+   védi (HUMAN-QUEUE #133 lezárva).
 5. A limitek módosítása kérjen-e step-upot, ha az már elérhető?
 
 ## Mérlegelt alternatívák

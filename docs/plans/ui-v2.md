@@ -19,6 +19,10 @@ jóváhagyás után**. (A coderabbit a tulajdonos döntése szerint kimarad (202
 | D8 | Reverb és Meilisearch a trust boxon | Jóváhagyva, a #115 szerver-átméretezéssel együtt. |
 | D9 | Bruttó árazás (P6), ország-felülírás (P4) | Jóváhagyott irány; adótanácsadói megerősítésig M7 BACKLOG packet. |
 | D10 | ventSSO step-up, ventSSO tagkezelő API, ventMail sablonkulcsok | Később (HUMAN-QUEUE); addig: step-up fail-closed, taglista read-only, küldés `log + TODO: ventMail`. |
+| D11 | Vészút a step-up élesedéséig | **Nincs** — 100 000 Ft feletti admin visszatérítés egyelőre tiltva (fail-closed). ventSSO-feladat: `ventsso/docs/handoff/ventpay-step-up.md`. |
+| D12 | Env vagy DB titok (M7.8) | A DB-ben tárolt titok az érvényes, az env tartalék. |
+| D13 | Bizonylatlink lejárata (M7.7) | Igen, **90 nap** a kiállítástól. |
+| D14 | Limit és step-up a `/v1` gépi visszatérítéseire | **Nem** — csak az admin felület emberi műveleteire. |
 
 ## Packetek
 
