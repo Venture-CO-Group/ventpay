@@ -11,6 +11,14 @@ A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, é
   vagy a §8 szó szerinti változata (mindig éles alapértelmezés).
 - **HUMAN-QUEUE #136:** a `PAYMENTS_LIVE` visszakapcsolása után az éles Stripe-események sorsa ((a) elutasítás
   marad / (b) tárolás, feldolgozás csak bekapcsolt kapcsolónál — javaslat: (b)).
+- **#25/#90 — a 3DS `action_url` a kimenő webhookban (`PAYMENTS_LIVE` előtt):** (a) saját, rövid élettartamú
+  átirányító végpont a PSP-cím helyett, vagy (b) az `outbox_events` és a kézbesítési sor megőrzésének
+  rövidítése/titkosítása. Javaslat: (a) — a PSP-alakú azonosító és a `client_secret` így ki sem megy.
+- **#86 feloldás:** a ragadt `requires_confirmation` fizetésre a riasztás megépült (`v1.8.0`); a feloldás
+  módja — újrakérdezés a claim saját idempotencia-kulcsával, vagy a claim visszaadása — pénzmozgás, döntés kell.
+- **#76 (a) olvasója:** a `billing_document.awaiting_payment_method` eseményt (`v1.8.0`) ma csak a napló jelzi;
+  kell rá a ventMail-értesítés (TODO ventMail) és egy admin-lista. Nem döntés, U-packet.
+- **#76 (b):** melyik `canceled` fizetés jelent „terheld újra"-t (változatlanul nyitott, A6).
 - **HUMAN-QUEUE #134 (folyamatban):** a Számlázz.hu teszt kulcs felvitele a szerveren (`set-secret.sh`,
   a `v1.7.0` óta a beillesztett záró szóköz/CR nem akadály); utána redeploy és `ventpay:register-invoicer-account`.
   A chatben megosztott kulcsot érdemes újragenerálni.

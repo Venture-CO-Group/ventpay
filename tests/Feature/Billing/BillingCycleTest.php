@@ -179,6 +179,14 @@ it('használható fizetési mód nélkül a bizonylat nyitott marad, terhelés n
 
     expect($report)->toMatchArray(['finalized' => 1, 'charged' => 0, 'no_method' => 1])
         ->and(cycle_document($subscription)->status)->toBe('open');
+
+    // HUMAN-QUEUE #76 (a): somebody is told, once per document — the next
+    // hourly run finds the same document and stays quiet.
+    cycle_at('2026-04-01T01:05:00');
+
+    $told = DB::table('outbox_events')->where('name', 'billing_document.awaiting_payment_method')->get(['payload']);
+    expect($told)->toHaveCount(1)
+        ->and(json_decode((string) $told[0]->payload, true)['billing_document_id'])->toBe(cycle_document($subscription)->id);
 });
 
 it('amin már volt fizetési kísérlet, azt a lánc nem terheli újra — az a dunningé', function () {

@@ -244,3 +244,24 @@ it('property: minden fillérértékre, előjelesen is, a feeFromStripe a nullát
             ->and($this->mapper->feeFromStripe($fee->amountMinor * 100, 'huf')->amountMinor)->toBe($expected);
     }
 });
+
+it('a feeFromStripe negatív összeget is egyszer, a nullától elfelé kerekít: az átváltott visszatérítés is olvasható (A5)', function () {
+    // Az átváltott mozgás bruttója (EUR-ban visszatérítve, HUF-ban
+    // elszámolva) negatív is lehet; a félérték ugyanúgy a nullától elfelé.
+    expect($this->mapper->feeFromStripe(-739_841, 'huf')->amountMinor)->toBe(-7_398)
+        ->and($this->mapper->feeFromStripe(-739_850, 'huf')->amountMinor)->toBe(-7_399)
+        ->and($this->mapper->feeFromStripe(739_850, 'huf')->amountMinor)->toBe(7_399)
+        ->and($this->mapper->feeFromStripe(739_849, 'huf')->amountMinor)->toBe(7_398);
+});
+
+it('property: a feeFromStripe a pontos fillér-értéktől legfeljebb fél forintra tér el, előjeltől függetlenül, és előjel-szimmetrikus', function () {
+    mt_srand(4242);
+
+    for ($i = 0; $i < 2_000; $i++) {
+        $fillér = mt_rand(-50_000_000, 50_000_000);
+        $forint = $this->mapper->feeFromStripe($fillér, 'huf')->amountMinor;
+
+        expect(abs($forint * 100 - $fillér))->toBeLessThanOrEqual(50)
+            ->and($this->mapper->feeFromStripe(-$fillér, 'huf')->amountMinor)->toBe(-$forint);
+    }
+});

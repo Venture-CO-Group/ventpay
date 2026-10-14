@@ -3,6 +3,26 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.8.0] — 2026-10-14 — the payment chain's quiet edges made loud (go-live A5)
+
+### Fixed
+- **A charge in EUR settled in HUF reconciles.** Stripe books the converted amount to the fillér (20.32 EUR →
+  739841, i.e. 7 398.41 Ft); the adapter read that as "not divisible" and dropped the whole balance transaction
+  as unreadable, so the succeeded EUR payment stayed open as an `unknown_transaction` (E2E 2026-10-13). A
+  converted movement now keeps its exact presentment amount — what the reconciliation compares — and rounds the
+  settlement figure to whole forints once, as the fee already was; a same-currency movement stays strict.
+
+### Added
+- **A failed scheduled job reaches the error log** (HUMAN-QUEUE #60 (b)): a job that threw and a command that
+  returned non-zero both, with the task's name — where the outbox alarms already go.
+- **`ventpay:check-stuck-payments`** (hourly): a payment left in `requires_confirmation` past
+  `PAYMENTS_STUCK_CONFIRMATION_MINUTES` (30) raises `payment.stuck_unconfirmed`, once per claim, on the alarm
+  list (#86). Only the alarm — resolving it moves money and waits for its own decision.
+- **`billing_document.awaiting_payment_method`**, once per document, when the billing cycle finds no usable
+  card (#76 (a)): the first-charge window closes in a week, and somebody is now told.
+- **`ventpay:list-reversed-refunds`** (#93 (a)): refunds the provider paid out and then reversed — each
+  customer is owed that amount again.
+
 ## [1.7.0] — 2026-10-14 — the world in view (U2c)
 
 ### Added

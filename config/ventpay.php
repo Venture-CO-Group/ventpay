@@ -280,6 +280,9 @@ return [
      * every payment request would then fail with a message about a switch.
      */
     'payments' => [
+        // How long a payment may sit in `requires_confirmation` before it is
+        // no longer a confirmation in progress but a stuck claim (#86).
+        'stuck_confirmation_minutes' => (int) env('PAYMENTS_STUCK_CONFIRMATION_MINUTES', 30),
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
         // The consent a card saved on the hosted checkout carries
@@ -1535,6 +1538,9 @@ return [
             'payment.money_exceeds_outstanding',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
+            // A charge claimed and never confirmed — a worker died between the
+            // claim and the provider (HUMAN-QUEUE #86).
+            'payment.stuck_unconfirmed',
             // A gauge reading arrived for a period that is already invoiced.
             // It is not billed — a May peak on a June document would say
             // something false about June — and not thrown away either.

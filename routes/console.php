@@ -153,6 +153,13 @@ Schedule::command('ventpay:reconcile')
     // gateway, HUMAN-QUEUE #109 b): test mode exercises reconciliation too.
     ->skip(fn (): bool => ! app(ChargingPolicy::class)->mayCharge());
 
+// HUMAN-QUEUE #86: a charge claimed and never confirmed is an alarm, not a
+// confirmation in progress. Hourly: the threshold is half an hour.
+Schedule::command('ventpay:check-stuck-payments')
+    ->hourlyAt(25)
+    ->name('ventpay:check-stuck-payments')
+    ->withoutOverlapping(30);
+
 // HUMAN-QUEUE #62 (a)(c): stuck fiscal documents and a mismatch with the
 // invoicer, both alarmed daily until a person acts. After the reconciliation
 // above so the two nightly checks do not compete for the same window's
