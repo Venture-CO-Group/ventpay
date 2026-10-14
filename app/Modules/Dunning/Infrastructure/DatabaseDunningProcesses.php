@@ -122,7 +122,14 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                     'last_failure_code' => $failureCode,
                 ]);
 
-                $this->announce('dunning.started', $id, $billingDocumentId, $customerId, ['failure_code' => $failureCode]);
+                // Once per process, when it opens. A failed retry moves the
+                // same process on; announcing it again told consumers a new
+                // dunning had started, and ventMail mailed the customer
+                // "your payment failed" a second time (test-mode E2E,
+                // 2026-10-14).
+                if ($existing === null) {
+                    $this->announce('dunning.started', $id, $billingDocumentId, $customerId, ['failure_code' => $failureCode]);
+                }
 
                 return $this->read($id);
             }

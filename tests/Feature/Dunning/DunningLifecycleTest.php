@@ -85,6 +85,21 @@ it('az újrapróbálható hiba FOLYAMATOT nyit, ütemezett következő kísérle
         ->toBe('2026-05-05');
 });
 
+it('a dunning.started EGYSZER megy ki folyamatonként — az újrapróbálás bukása nem indít új folyamatot', function () {
+    // Az E2E-ben (2026-10-14) a 0341-es kártya első napi újrapróbálása után
+    // a dunning.started másodszor is kiment ugyanarra a folyamatra: a fogyasztó
+    // app (ventMail) „sikertelen fizetés" levelet küld rá — kétszer.
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T08:00:00+02:00'));
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    expect(DB::table('dunning_processes')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'dunning.started')->count())->toBe(1)
+        // A folyamat ettől még halad: a következő kísérlet a második bukás utáni lépcső.
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('active');
+});
+
 it('a LOPOTT kártya nem nyit ütemtervet, és a fizetési mód megy', function () {
     $detached = [];
 
