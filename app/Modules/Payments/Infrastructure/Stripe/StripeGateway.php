@@ -1223,7 +1223,8 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         // below — needs no tolerance window in `compare()` for that same
         // reason: nothing there reads either field today. Documented here so
         // that changes: a FUTURE comparison keyed on `fee` or `net` must
-        // treat a difference of up to 50 fillér (rounding both sides can
+        // treat a difference of up to 50 fillér — 100 on `net` for a
+        // converted movement, whose gross is rounded as well — (rounding both sides can
         // independently incur) as within tolerance, not a mismatch.
         $feeAmount = $this->amounts->feeFromStripe($fee, $currency);
 

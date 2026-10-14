@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Refunds that came back (HUMAN-QUEUE #93 (a)).
@@ -45,10 +46,17 @@ final class VentpayListReversedRefundsCommand extends Command
             }
 
             foreach ($this->modesToDrain() as $mode) {
-                $found = $context->runFor($tenant->id, fn () => DB::table('refunds')
-                    ->whereNotNull('reversed_at')
-                    ->orderByDesc('reversed_at')
-                    ->get(['id', 'payment_id', 'amount_minor', 'currency', 'reversed_at']), $mode);
+                try {
+                    $found = $context->runFor($tenant->id, fn () => DB::table('refunds')
+                        ->whereNotNull('reversed_at')
+                        ->orderByDesc('reversed_at')
+                        ->get(['id', 'payment_id', 'amount_minor', 'currency', 'reversed_at']), $mode);
+                } catch (Throwable $e) {
+                    // One tenant's trouble does not hide every other's list.
+                    $this->error($this->inMode($tenant->slug, $mode).': could not be read ('.$e::class.').');
+
+                    continue;
+                }
 
                 foreach ($found as $refund) {
                     $rows[] = [

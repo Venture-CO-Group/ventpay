@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
@@ -42,15 +43,14 @@ function hardening_payment(string $state, Carbon $updatedAt, array $overrides = 
     return $id;
 }
 
-it('a bukott ütemezett job a hibanaplóba kerül — a nem nulla kilépési kód is (#60 b)', function () {
+it('a bukott ütemezett job egyszer kerül a hibanaplóba — a nem nulla kilépési kód is, amit az ütemező kivétellé tesz (#60 b)', function () {
     Log::spy();
     $task = collect(app(Schedule::class)->events())->first(fn ($e) => $e->description === 'ventpay:reconcile');
-    $task->exitCode = 1;
 
-    Event::dispatch(new ScheduledTaskFinished($task, 0.5));
+    Event::dispatch(new ScheduledTaskFailed($task, new RuntimeException('exit 1')));
 
     Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => $message === 'A scheduled job failed.'
-        && $context['task'] === 'ventpay:reconcile' && $context['exit_code'] === 1)->once();
+        && $context['task'] === 'ventpay:reconcile' && $context['exception'] === RuntimeException::class)->once();
 });
 
 it('a sikeres ütemezett job nem riaszt', function () {

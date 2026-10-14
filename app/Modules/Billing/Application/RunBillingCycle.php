@@ -270,6 +270,15 @@ final readonly class RunBillingCycle
             });
         }
 
+        if ($report['no_method'] > 0) {
+            // Until ventMail and an operator list read
+            // `billing_document.awaiting_payment_method` (BACKLOG), the log says it.
+            Log::warning('ventPay billing cycle found open documents whose customer has no usable payment method.', [
+                'count' => $report['no_method'],
+                'trace_id' => $this->trace->id(),
+            ]);
+        }
+
         return $report;
     }
 

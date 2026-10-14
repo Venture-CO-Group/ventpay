@@ -1608,3 +1608,17 @@ it('az azonos pénznemű HUF-mozgás továbbra is szigorú: a maradék olvashata
     expect($page->transactions)->toBe([])
         ->and($page->unreadable)->not->toBe([]);
 });
+
+it('az EUR-ban visszatérített, HUF-ban elszámolt (negatív) mozgás is olvasható', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 're_eur', 'object' => 'refund', 'payment_intent' => 'pi_eur', 'amount' => 2032, 'currency' => 'eur'],
+        type: 'refund',
+        amount: -739_850,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), null);
+
+    expect($page->unreadable)->toBe([])
+        ->and($page->transactions[0]->gross->amountMinor)->toBe(-7_399)
+        ->and($page->transactions[0]->presented?->currency->code)->toBe('EUR');
+});

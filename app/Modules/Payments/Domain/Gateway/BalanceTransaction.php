@@ -41,7 +41,9 @@ final readonly class BalanceTransaction
          * fillér to hold the rest in. `DatabaseReconciliation::compare()`
          * does not read this field today — only `gross`/`presented` — so the
          * rounding needs no tolerance there. A future comparison keyed on
-         * `fee` or `net` would need one: up to 50 fillér, not a mismatch.
+         * `fee` or `net` would need one: up to 50 fillér on `fee`, and on
+         * `net` up to 50 — or up to 100 on a CONVERTED movement, whose
+         * settlement `gross` is rounded too (independently of the fee).
          */
         public Money $fee,
         /** What reached the balance: gross minus fee. */
