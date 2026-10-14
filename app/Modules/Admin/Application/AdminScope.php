@@ -6,8 +6,10 @@ namespace App\Modules\Admin\Application;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantSummary;
 use Closure;
+use Illuminate\Support\Facades\Config;
 
 /**
  * Which tenant an admin screen is about — one of them, or all of them.
@@ -42,6 +44,9 @@ final readonly class AdminScope
 
     public const SESSION_KEY = 'ventpay.admin.tenant';
 
+    /** The world this session looks at (ADR 0004 §7); U2c adds the switch. */
+    public const MODE_SESSION_KEY = 'ventpay.admin.mode';
+
     /**
      * Run the reader once per tenant, and hand back what each one said.
      *
@@ -61,6 +66,7 @@ final readonly class AdminScope
             $answers[$tenant->id] = $this->tenants->runFor(
                 $tenant->id,
                 fn (): mixed => $read($tenant->id),
+                $this->sessionMode(),
             );
         }
 
@@ -144,6 +150,20 @@ final readonly class AdminScope
      */
     public function forTenant(string $tenantId, Closure $read): mixed
     {
-        return $this->tenants->runFor($tenantId, fn (): mixed => $read($tenantId));
+        return $this->tenants->runFor($tenantId, fn (): mixed => $read($tenantId), $this->sessionMode());
+    }
+
+    /**
+     * Test or live, as this session chose — and live by default once real
+     * money may move, test before (ADR 0004 §7). A stored value that is not
+     * a mode reads as the default rather than as an error: it came from a
+     * session, not from a caller who could be told.
+     */
+    public function sessionMode(): Mode
+    {
+        $stored = session(self::MODE_SESSION_KEY);
+
+        return (is_string($stored) ? Mode::tryFrom($stored) : null)
+            ?? Mode::fromLivemode(Config::get('ventpay.live.payments') === true);
     }
 }

@@ -3042,6 +3042,8 @@ final class DatabasePayments implements Payments
     {
         return ! $this->table('gateway_accounts')
             ->where('provider', $this->providerName())
+            // The bound world's account: stopping live does not stop test.
+            ->where('livemode', $this->tenants->mode()->isLive())
             ->whereNotNull('new_charges_stopped_at')
             ->exists();
     }

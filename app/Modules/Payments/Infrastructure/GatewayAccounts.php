@@ -45,15 +45,20 @@ final class GatewayAccounts
         // the middle of a string hides which check was running.
         $tenantId = $this->tenants->id();
 
+        // The account of the bound world (ADR 0004 §11): a tenant has one per
+        // provider per world, and a test call must never find the live one.
+        $world = $this->tenants->mode();
+
         $account = $this->database->connection()
             ->table('gateway_accounts')
             ->where('provider', $provider)
+            ->where('livemode', $world->isLive())
             ->first();
 
         if ($account === null) {
             throw new RuntimeException(
-                "Tenant {$tenantId} has no {$provider} account on record, so there is nothing "
-                .'to check the configured credential against.'
+                "Tenant {$tenantId} has no {$provider} account on record for the {$world->value} world, so "
+                .'there is nothing to check the configured credential against.'
             );
         }
 

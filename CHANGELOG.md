@@ -3,6 +3,45 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.6.0] — 2026-10-14 — test and live kept apart; test-mode invoicing on the Számlázz.hu test account
+
+### Added
+- **Test/live isolation in the database (ADR 0004, U2b-1).** Every mode-scoped table takes its `livemode`
+  from the session (`ventpay.livemode`, set with the tenant) and carries a restrictive `mode_isolation`
+  policy for the application role: a test reader never sees a live row, and a row cannot be written into
+  the other world. An insert with no world bound fails instead of landing in test. The ledger balance
+  snapshot is keyed and filtered by world.
+- **The mode is required** everywhere a tenant is bound (`TenantContext::bind/runFor`). `/v1` callers get
+  their service client's world (`service_clients.livemode`); a live client may read but not write while
+  `PAYMENTS_LIVE` is off (`409 live-mode-unavailable`). The admin session has a world of its own (test by
+  default until payments are live; the switch is U2c). Queued jobs carry their world; the outbox relays both;
+  sweeps (billing, dunning, reconciliation…) run per world — live only with `PAYMENTS_LIVE`; operator
+  commands take `--mode` (required once payments are live). `ventpay:export-ledger` exports the live world by
+  default, the test world with `--mode=test` into a `ventpay-ledger-test-…` file.
+- **Stripe per world (U2b-2).** `STRIPE_SECRET` is the test world's key and accepts only test keys; the live
+  world has `STRIPE_LIVE_SECRET` and `STRIPE_LIVE_WEBHOOK_SECRET`, allowed only with `PAYMENTS_LIVE=true` (the
+  boot stops otherwise). The key is chosen and its prefix checked on every call. An inbound event's world is
+  the world of the endpoint secret that verified it (`gateway_events.livemode`); an event whose `livemode`
+  contradicts that secret is refused and alerted on. Gateway accounts are one per provider per world.
+- Business keys are unique per world (customer external ref, idempotency key, gateway account), and the
+  critical references (journal lines, subscriptions, payments, refunds, billing documents, payment methods)
+  name their parent together with its world — a test row cannot point at a live parent, even past RLS.
+- **Test-mode invoicing on the Számlázz.hu test account (A3, HUMAN-QUEUE #134).** With
+  `SZAMLAZZ_TEST_AGENT_KEY` set, test-world documents are issued on the test account with its own key and the
+  `TEST` number prefix (`SZAMLAZZ_TEST_INVOICE_PREFIX`); without it, the NullInvoicer as before. The live key
+  is never used for the test world. One active invoicer per world; `ventpay:register-invoicer-account`
+  records and activates it.
+- `set-secret.sh` knows `STRIPE_LIVE_SECRET`, `STRIPE_LIVE_WEBHOOK_SECRET` and `SZAMLAZZ_TEST_AGENT_KEY`.
+
+### Changed
+- `ventpay:verify-deployment` lets a live switch through only with both halves of U2b in place.
+
+## [1.5.0] — 2026-10-14 — test/live mode on the row (U2a)
+
+### Added
+- `livemode` on every financial table (a constant default, no row rewritten) and the mode in the tenant
+  context, mirrored onto the database session (ADR 0004, release A). No behaviour change.
+
 ## [1.4.1] — 2026-10-14 — dunning.started once
 
 ### Fixed

@@ -6,6 +6,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -32,7 +33,7 @@ beforeEach(function () {
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
     $this->tenant = Tenant::create(['slug' => 'con-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -172,9 +173,9 @@ it('egy ismeretlen driver-érték nem megy ki szó szerint — lehet, hogy rossz
 
 it('a munkamenet bérlőjét olvassa, nem a kérés környezetébe kötöttet', function () {
     $beta = Tenant::create(['slug' => 'con-gamma', 'name' => 'Gamma Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($beta->id);
+    app(TenantContext::class)->bind($beta->id, Mode::Test);
     $betaGateway = ($this->gateway)($beta->id, ['display_name' => 'Gamma sandbox']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     ($this->gateway)($this->tenant->id);
 
     // Ambient: alpha. Session: gamma. The screen must show gamma's account.
@@ -188,7 +189,7 @@ it('a munkamenet bérlőjét olvassa, nem a kérés környezetébe kötöttet', 
 
 it('egy másik bérlő fiókjai nem látszanak', function () {
     $other = Tenant::create(['slug' => 'con-beta', 'name' => 'Béta Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     ($this->gateway)($other->id);
     ($this->invoicer)($other->id);
 

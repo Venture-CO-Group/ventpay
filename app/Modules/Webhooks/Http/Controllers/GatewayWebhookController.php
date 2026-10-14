@@ -11,6 +11,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Support\Logging\SafeReason;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use RuntimeException;
@@ -144,7 +145,12 @@ final class GatewayWebhookController
             return response()->json(['error' => 'identifier_too_long'], 400);
         }
 
-        $stored = $this->events->record($provider, $event, $payload);
+        // The world is the verifying secret's (ADR 0004 §7). A provider with a
+        // single world says nothing, and its events belong to the world the
+        // deployment serves money in.
+        $livemode = $verification->livemode ?? (Config::get('ventpay.live.payments') === true);
+
+        $stored = $this->events->record($provider, $event, $payload, $livemode);
 
         // Null means we already have it. Answering 200 is the point: a repeat
         // delivery is the provider doing its job, and anything else asks it to

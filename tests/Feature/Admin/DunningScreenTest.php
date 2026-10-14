@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ beforeEach(function () {
     config()->set('ventpay.dunning.schedule_days', [1, 3, 5, 7]);
 
     $this->tenant = Tenant::create(['slug' => 'dun-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -309,7 +310,7 @@ it('IDEGEN bérlő folyamata 404, és a lépése nem látszik — pozitív kontr
         ]);
 
         return $id;
-    });
+    }, Mode::Test);
     [$own] = ($this->process)();
 
     $this->withSession($this->session)->get("/admin/dunning/{$own}")->assertOk();

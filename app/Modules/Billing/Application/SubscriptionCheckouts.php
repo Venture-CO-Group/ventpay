@@ -161,7 +161,7 @@ final readonly class SubscriptionCheckouts
             // and charged now, not at the next hourly pass. Queued, after the
             // activation has committed — the pass must see the subscription
             // active — one waiting per tenant (BillTenantNow).
-            BillTenantNow::dispatch($this->tenants->id())->afterCommit();
+            BillTenantNow::dispatch($this->tenants->id(), $this->tenants->mode())->afterCommit();
         }
     }
 

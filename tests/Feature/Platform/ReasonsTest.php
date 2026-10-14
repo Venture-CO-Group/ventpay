@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,7 +19,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'reasons-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->reasons = app(Reasons::class);
 });
@@ -48,7 +49,7 @@ it('idegen bérlő sora nem olvasható — a sor-szintű biztonság szűri', fun
     $id = $this->reasons->store('dunning_process', $subjectId, 'dunning.rescheduled', 'Csak az enyém.');
 
     $other = Tenant::create(['slug' => 'reasons-beta', 'name' => 'Béta Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
 
     expect($this->reasons->find($id))->toBeNull();
 });

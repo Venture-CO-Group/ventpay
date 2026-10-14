@@ -150,15 +150,19 @@ final readonly class GatewayCustomerReferences
 
     private function livemode(): bool
     {
-        $livemode = $this->database->connection()->table('gateway_accounts')
-            ->where('provider', $this->provider())
-            ->value('livemode');
+        // The bound world's account (ADR 0004 §11) — one per provider per world.
+        $live = $this->tenants->mode()->isLive();
 
-        if ($livemode === null) {
-            throw new RuntimeException("Tenant {$this->tenants->id()} has no {$this->provider()} account on record.");
+        $exists = $this->database->connection()->table('gateway_accounts')
+            ->where('provider', $this->provider())
+            ->where('livemode', $live)
+            ->exists();
+
+        if (! $exists) {
+            throw new RuntimeException("Tenant {$this->tenants->id()} has no {$this->provider()} account on record for this world.");
         }
 
-        return (bool) $livemode;
+        return $live;
     }
 
     private function provider(): string

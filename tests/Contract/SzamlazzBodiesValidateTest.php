@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Infrastructure\SzamlazzHuInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -50,7 +51,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Live);
 });
 
 /**

@@ -26,6 +26,8 @@ final readonly class StoredEvent
         public string $state,
         public int $attempts,
         public ?string $objectVersionAt,
+        /** The world of the secret that verified it (ADR 0004 §7). */
+        public bool $livemode = false,
     ) {}
 
     public function isPending(): bool

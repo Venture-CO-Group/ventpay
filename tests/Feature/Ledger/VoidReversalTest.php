@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use Illuminate\Support\Carbon;
@@ -39,7 +40,7 @@ beforeEach(function () {
     Queue::fake();
 
     $this->tenant = Tenant::create(['slug' => 'void-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->huf = app(Currencies::class)->get('HUF');
 
     // Egy véglegesített, 16 510 Ft-os bizonylat (13 000 nettó + 3 510 ÁFA),

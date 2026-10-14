@@ -7,6 +7,7 @@ use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Support\Facades\Storage;
@@ -32,7 +33,7 @@ beforeEach(function () {
 });
 
 it('a hivatkozás alakja bérlőhöz kötött', function () {
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     $reference = app(DocumentArchive::class)->store('fd-1', new PdfResult('%PDF-1.4'));
 
     expect($reference)->toContain($this->tenantA->id)
@@ -40,31 +41,31 @@ it('a hivatkozás alakja bérlőhöz kötött', function () {
 });
 
 it('egy másik bérlő hivatkozását retrieve() nem olvassa vissza', function () {
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     $reference = app(DocumentArchive::class)->store('fd-2', new PdfResult('%PDF-1.4'));
 
-    $this->context->bind($this->tenantB->id);
+    $this->context->bind($this->tenantB->id, Mode::Test);
 
     expect(fn () => app(DocumentArchive::class)->retrieve($reference))
         ->toThrow(InvalidArgumentException::class);
 });
 
 it('discard() ugyanígy bérlőhöz kötött — más bérlő hivatkozását nem törli', function () {
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     $reference = app(DocumentArchive::class)->store('fd-3', new PdfResult('%PDF-1.4'));
 
-    $this->context->bind($this->tenantB->id);
+    $this->context->bind($this->tenantB->id, Mode::Test);
 
     expect(fn () => app(DocumentArchive::class)->discard($reference))
         ->toThrow(InvalidArgumentException::class);
 
     // Az eredeti bérlő alatt a fájl érintetlen maradt.
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     expect(app(DocumentArchive::class)->retrieve($reference)->bytes)->toBe('%PDF-1.4');
 });
 
 it('store() és discard() ugyanarra a hivatkozásra egy kört zár le a saját bérlőn', function () {
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     $archive = app(DocumentArchive::class);
 
     $reference = $archive->store('fd-4', new PdfResult('%PDF-1.4'));
@@ -77,7 +78,7 @@ it('store() idempotens: ugyanaz az id ugyanazt a hivatkozást adja, második obj
     // A `PendingVaultArchive`-nál ez a determinisztikus útvonalból
     // következik: a második hívás ugyanazt a fájlt írja felül, nem egy
     // másodikat hoz létre.
-    $this->context->bind($this->tenantA->id);
+    $this->context->bind($this->tenantA->id, Mode::Test);
     $archive = app(DocumentArchive::class);
 
     $first = $archive->store('fd-idem', new PdfResult('%PDF-1.4 első'));

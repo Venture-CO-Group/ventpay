@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -87,7 +88,7 @@ it('a bérlőnkénti olvasás TÉNYLEG szűr — egy bérlő sorait a másik nem
                     'updated_at' => now(),
                 ]);
             }
-        });
+        }, Mode::Test);
     }
 
     $counts = app(AdminScope::class)->acrossTenants(

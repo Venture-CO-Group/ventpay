@@ -6,6 +6,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -26,7 +27,7 @@ beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     active_service_client([
         'client_id' => 'admin',
         'name' => 'Admin console',
@@ -120,7 +121,7 @@ it('a sávos ár nélküli (null) összeg display nélkül, null marad — nincs
 });
 
 it('a vevői token-csomag lista ár-alakja is lokalizált display-t kap', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $packages = app(TokenPackages::class);
     $package = $packages->publish($packages->create(
         'ventsign', 'signatures-100', '100 aláírás', 100, 365, 'standard',

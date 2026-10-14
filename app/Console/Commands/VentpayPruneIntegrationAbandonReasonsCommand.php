@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
@@ -82,6 +83,8 @@ final class VentpayPruneIntegrationAbandonReasonsCommand extends Command
         foreach ($connection->table('tenants')->orderBy('id')->pluck('id') as $tenantId) {
             $tenantId = (string) $tenantId;
 
+            // integration_setups belongs to neither world (ADR 0004); test is
+            // the one that always exists.
             $total += $this->tenants->runFor($tenantId, function () use ($connection, $connectionName, $tenantId, $cutoff, $dryRun): int {
                 $query = $connection->table('integration_setups')
                     ->where('state', 'abandoned')
@@ -120,7 +123,7 @@ final class VentpayPruneIntegrationAbandonReasonsCommand extends Command
 
                     return $affected;
                 });
-            });
+            }, Mode::Test);
         }
 
         $verb = $dryRun ? 'would be emptied' : 'emptied';

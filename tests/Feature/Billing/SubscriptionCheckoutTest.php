@@ -17,6 +17,7 @@ use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -60,7 +61,7 @@ beforeEach(function () {
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
     foreach ([$this->beta, $this->tenant] as $tenant) {
-        $this->context->bind($tenant->id);
+        $this->context->bind($tenant->id, Mode::Test);
         active_service_client(['client_id' => 'ventmail', 'name' => 'ventMail', 'scopes' => ['checkout.write']]);
     }
 
@@ -192,7 +193,7 @@ it('a checkout incomplete előfizetést és egy oldalt ad — a szolgáltató ü
         ->assertJsonPath('data.subscription_state', 'incomplete')
         ->assertJsonPath('data.billing_missing', []);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('gateway_customers')->count())->toBe(1)
         ->and(DB::table('gateway_customers')->value('gateway_reference'))->toBe('cus_Pr0beCustomer01')
@@ -207,7 +208,7 @@ it('a checkout incomplete előfizetést és egy oldalt ad — a szolgáltató ü
 
     // A second checkout for the same customer reuses the provider customer.
     $this->context->forget();
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $subscriptionId = (string) $response->json('data.subscription_id');
     app(Subscriptions::class)->transition($subscriptionId, SubscriptionState::IncompleteExpired, 'teszt: lejárt');
     $this->context->forget();
@@ -225,7 +226,7 @@ it('a kártya mentése után — a webhookot visszakérdezve — a kártya, a ma
     checkout_provider('complete');
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $checkout = app(Checkouts::class)->find((string) $started['id']);
 
@@ -239,7 +240,7 @@ it('a kártya mentése után — a webhookot visszakérdezve — a kártya, a ma
 
     $this->context->forget();
     app(RelayOutbox::class)->handle();
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(app(Subscriptions::class)->find((string) $started['subscription_id'])->state)->toBe(SubscriptionState::Active);
 
@@ -266,7 +267,7 @@ it('előre fizetésnél a kártya megerősítése után azonnal számláz — ne
 
     $this->context->forget();
     app(RelayOutbox::class)->handle();
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(app(Subscriptions::class)->find((string) $started['subscription_id'])->state)->toBe(SubscriptionState::Active);
 
@@ -290,7 +291,7 @@ it('céges vevőnél a cégnév a vevő neve, az adószám a számlázási profi
 
     $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $customers = app(Customers::class);
     $customerId = (string) $started['customer_id'];
 
@@ -310,7 +311,7 @@ it('külföldi céges vevőnél a közösségi adószám a profilon', function (
 
     $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $identity = app(Customers::class)->billingTaxIdentity((string) $started['customer_id']);
 
     expect($identity?->kind)->toBe('eu_vat')
@@ -339,7 +340,7 @@ it('magyar cég csak közösségi adószámmal: a hiányzó magyar adószámot j
 it('meglévő céges vevő adószám nélküli profilja a checkoutból megkapja az adószámot', function () {
     checkout_provider();
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $customers = app(Customers::class);
     $customer = $customers->create('Példa Kft.', null, 'ventmail:ws_known');
     $address = $customers->setBillingAddress($customer->id, 'HU', '2162', 'Őrbottyán', 'Tó utca 1.');
@@ -351,7 +352,7 @@ it('meglévő céges vevő adószám nélküli profilja a checkoutból megkapja 
 
     $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect($customers->billingTaxIdentity($customer->id)?->value)->toBe('12345678-2-13')
         ->and($customers->billingAddress($customer->id)?->city)->toBe('Őrbottyán')
@@ -361,7 +362,7 @@ it('meglévő céges vevő adószám nélküli profilja a checkoutból megkapja 
 it('magánszemély nevű meglévő vevőre nem tesz céges adószámot', function () {
     checkout_provider();
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $customers = app(Customers::class);
     $customer = $customers->create('Kovács Anna', null, 'ventmail:ws_person');
     $address = $customers->setBillingAddress($customer->id, 'HU', '2162', 'Őrbottyán', 'Tó utca 1.');
@@ -373,7 +374,7 @@ it('magánszemély nevű meglévő vevőre nem tesz céges adószámot', functio
 
     $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect($customers->billingTaxIdentity($customer->id))->toBeNull()
         ->and($started['billing_missing'])->toBe(['tax_number']);
@@ -385,7 +386,7 @@ it('a hibás formájú magyar adószámot elutasítja, mielőtt bármit írna', 
 
     checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertStatus(422);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     expect(app(Customers::class)->findByExternalRef('ventmail:ws_badhu'))->toBeNull();
 });
 
@@ -410,7 +411,7 @@ it('beállított ÁSZF-címmel az oldal az ÁSZF elfogadását kéri, verzióval
     checkout_provider('complete', ['consent' => ['terms_of_service' => 'accepted']]);
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10b')
         ->and(DB::table('audit_logs')->where('action', 'checkout.completed')->value('changes'))->toContain('"terms_version": "2026-10-13"');
@@ -426,13 +427,13 @@ it('ÁSZF nélkül a mandátum nem hivatkozik ÁSZF-verzióra', function () {
     checkout_provider('complete');
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10');
 });
 
 it('egy vevőnek módonként egy szolgáltatói ügyfele van — a teszt módú nem él tovább élesben', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $customer = app(Customers::class)->create('Vevő', null, 'ventmail:ws_7')->id;
     $references = app(GatewayCustomerReferences::class);
     $gateway = app(GatewayFactory::class)->make();
@@ -443,9 +444,15 @@ it('egy vevőnek módonként egy szolgáltatói ügyfele van — a teszt módú 
 
     Http::assertSentCount(1);
 
-    // Go-live: the same account, now live. The test-mode customer does not
-    // exist for the live key, so it is neither quoted nor recognised.
-    DB::table('gateway_accounts')->update(['livemode' => true]);
+    // Go-live: the live world has an account of its own (ADR 0004 §11), and
+    // the test-mode customer does not exist there — neither quoted nor
+    // recognised, the row is not even visible.
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'stripe', 'livemode' => true,
+        'external_account_id' => 'acct_Pr0beLive', 'credential_source' => 'env', 'display_name' => 'Éles',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $this->context->bind($this->tenant->id, Mode::Live);
 
     expect($references->customerOf('cus_Pr0beCustomer01'))->toBeNull();
 });
@@ -455,7 +462,7 @@ it('egy másik szolgáltatói ügyfélre mentett kártyát nem tesz a vevőre', 
     checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
 
     checkout_provider('complete', ['customer' => 'cus_SomebodyElse']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(fn () => app(Checkouts::class)->syncFromProvider('cs_test_Pr0be01', GatewayObjectKind::CheckoutSession))
         ->toThrow(GatewayContradiction::class);
@@ -471,7 +478,7 @@ it('a lejárt oldal lejárt checkout, kártya és aktiválás nélkül', functio
     checkout_provider('expired');
     checkout_webhook('checkout.session.expired', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('checkout_sessions')->value('status'))->toBe('expired')
         ->and(DB::table('payment_methods')->count())->toBe(0)
@@ -480,7 +487,7 @@ it('a lejárt oldal lejárt checkout, kártya és aktiválás nélkül', functio
 
 it('ismeretlen szolgáltatói ügyfél kártyamentését nem tulajdonítja senkinek', function () {
     checkout_provider('open', ['customer' => 'cus_Stranger']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(fn () => app(Checkouts::class)->syncFromProvider('seti_Pr0be01', GatewayObjectKind::SetupIntent))
         ->toThrow(UnknownGatewayObject::class);
@@ -529,7 +536,7 @@ it('a kártyacsere-oldal csak a saját bérlő vevőjének nyílik', function ()
 
 it('hosztolt oldal nélküli gatewayen a checkout nem indul', function () {
     config()->set('ventpay.payments.driver', 'null');
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $customer = app(Customers::class)->create('Null Vevő', null, 'ventmail:ws_9')->id;
 
     expect(fn () => app(Checkouts::class)->start($customer, 'https://a.example.test', 'https://a.example.test', 'subscription:x', 'k-1'))
@@ -541,7 +548,7 @@ it('két nyitott oldalból csak a későbbi aktivál — a korábbit az új chec
     $first = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->json('data');
     $second = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->json('data');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $subscriptions = app(Subscriptions::class);
 
     expect($subscriptions->find((string) $first['subscription_id'])->state)->toBe(SubscriptionState::IncompleteExpired);
@@ -551,7 +558,7 @@ it('két nyitott oldalból csak a későbbi aktivál — a korábbit az új chec
     $this->context->forget();
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
     app(RelayOutbox::class)->handle();
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect($subscriptions->find((string) $first['subscription_id'])->state)->toBe(SubscriptionState::IncompleteExpired)
         ->and($subscriptions->find((string) $second['subscription_id'])->state)->toBe(SubscriptionState::Incomplete);
@@ -560,7 +567,7 @@ it('két nyitott oldalból csak a későbbi aktivál — a korábbit az új chec
     $this->context->forget();
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be02', 'object' => 'checkout.session']);
     app(RelayOutbox::class)->handle();
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $running = array_filter(
         $subscriptions->forCustomer((string) $second['customer_id']),
@@ -590,7 +597,7 @@ it('ha a szolgáltató nem válaszolt, ugyanazzal a kulccsal az ELSŐ oldal kés
 
     $retried->assertCreated()->assertJsonPath('data.url', 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('subscriptions')->count())->toBe(1)
         ->and(DB::table('checkout_sessions')->count())->toBe(1)
@@ -602,7 +609,7 @@ it('ha a szolgáltató nem válaszolt, ugyanazzal a kulccsal az ELSŐ oldal kés
 });
 
 it('prefixelt szolgáltatás-kliens más app vevőjére nem indít checkoutot, és nem is hozza létre', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     DB::table('service_clients')->where('client_id', 'ventmail')->update(['customer_ref_prefix' => 'ventmail']);
     app(Customers::class)->create('ventSign vevő', null, 'ventsign:cust-1');
     $this->context->forget();
@@ -611,7 +618,7 @@ it('prefixelt szolgáltatás-kliens más app vevőjére nem indít checkoutot, �
     checkout_request('/v1/checkout-sessions', checkout_body(['customer_ref' => 'ventsign:cust-1']), $this->tenant->id)
         ->assertStatus(422);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     expect(DB::table('subscriptions')->count())->toBe(0)
         ->and(DB::table('customers')->where('external_ref', 'ventsign:cust-1')->count())->toBe(1);
 });

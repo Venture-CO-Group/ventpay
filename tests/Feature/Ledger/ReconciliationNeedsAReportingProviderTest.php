@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -60,7 +61,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->huf = new Currency('HUF', 0);
     $this->from = Carbon::parse('2026-03-01T00:00:00Z');
@@ -213,7 +214,7 @@ it('a parancs EGYSZER mondja meg, és megáll — nem bérlőnként hasal el', f
     expect(Tenant::all())->toHaveCount(3);
 
     foreach (Tenant::all() as $tenant) {
-        expect($this->context->runFor($tenant->id, fn (): int => DB::table('reconciliation_runs')->count()))
+        expect($this->context->runFor($tenant->id, fn (): int => DB::table('reconciliation_runs')->count(), Mode::Test))
             ->toBe(0, "A(z) {$tenant->slug} bérlő hibás futássort kapott");
     }
 });

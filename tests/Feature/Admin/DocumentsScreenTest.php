@@ -10,6 +10,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,7 +35,7 @@ beforeEach(function () {
         'slug' => 'docs-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -179,7 +180,7 @@ it('idegen, nem létező és értelmetlen azonosító is 404 — pozitív kontro
 
 it('idegen bérlő bizonylata 404', function () {
     $other = Tenant::create(['slug' => 'docs-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
-    $foreign = app(TenantContext::class)->runFor($other->id, fn () => $this->createBillingDocument($other->id, 'HUF'));
+    $foreign = app(TenantContext::class)->runFor($other->id, fn () => $this->createBillingDocument($other->id, 'HUF'), Mode::Test);
     $own = $this->createBillingDocument($this->tenant->id, 'HUF');
 
     // Pozitív kontroll: implementáció nélkül ez a teszt is zöld volt.

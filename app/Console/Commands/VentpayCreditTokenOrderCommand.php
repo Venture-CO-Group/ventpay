@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Billing\Application\TokenPackageOrders;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Console\Command;
@@ -19,18 +20,23 @@ use InvalidArgumentException;
  */
 final class VentpayCreditTokenOrderCommand extends Command
 {
+    use ChoosesMode;
+
     /** @var string */
     protected $signature = 'ventpay:credit-token-order
         {tenant : The tenant id}
         {order : The token order (its billing document id)}
         {--reason= : Why — PRINTED on the fiscal credit note the customer receives}
-        {--key= : Idempotency key, derived from the operation this credit belongs to}';
+        {--key= : Idempotency key, derived from the operation this credit belongs to}
+        {--mode= : test or live (required once live payments are on)}';
 
     /** @var string */
     protected $description = 'Credit the unspent part of a paid token order, taking the unspent tokens back.';
 
     public function handle(TenantContext $context, TokenPackageOrders $orders): int
     {
+        $mode = $this->chosenMode();
+
         $reason = trim((string) $this->option('reason'));
         $key = trim((string) $this->option('key'));
 
@@ -51,7 +57,7 @@ final class VentpayCreditTokenOrderCommand extends Command
         $order = (string) $this->argument('order');
 
         try {
-            $credit = $context->runFor((string) $this->argument('tenant'), fn () => $orders->creditUnspent($order, $reason, $key));
+            $credit = $context->runFor((string) $this->argument('tenant'), fn () => $orders->creditUnspent($order, $reason, $key), $mode);
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage());
 

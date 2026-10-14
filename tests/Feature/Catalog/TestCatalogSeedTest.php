@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
@@ -19,7 +20,7 @@ function test_catalog_plans(): array
 {
     $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
 
-    return app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('plans')->orderBy('key')->get(['id', 'key', 'name'])->all());
+    return app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('plans')->orderBy('key')->get(['id', 'key', 'name'])->all(), Mode::Test);
 }
 
 it('létrehozza a ventMail bérlőt és a három TEST csomagot', function () {
@@ -46,7 +47,7 @@ it('minden csomagnak HUF, EUR és USD ára van, devizánként külön sor', func
                 expect($catalogue->priceFor($version->id, $currency, 'month')->currency)->toBe($currency);
             }
         }
-    });
+    }, Mode::Test);
 });
 
 it('a Pro ára devizánként fix, nem átváltott (HUF kitevő 0, EUR/USD 2)', function () {
@@ -59,7 +60,7 @@ it('a Pro ára devizánként fix, nem átváltott (HUF kitevő 0, EUR/USD 2)', f
         $version = $catalogue->currentVersion((string) $pro);
 
         return collect(['HUF', 'EUR', 'USD'])->mapWithKeys(fn ($c) => [$c => $catalogue->priceFor($version->id, $c, 'month')->amount?->amountMinor])->all();
-    });
+    }, Mode::Test);
 
     expect($amounts)->toBe(['HUF' => 4_990, 'EUR' => 1_290, 'USD' => 1_490]);
 });
@@ -73,7 +74,7 @@ it('hiányzó devizában a csomag nem árazható (nem árusítható)', function 
         $version = app(Catalogue::class)->currentVersion((string) $pro);
 
         app(Catalogue::class)->priceFor($version->id, 'GBP', 'month');
-    });
+    }, Mode::Test);
 })->throws(InvalidArgumentException::class);
 
 it('idempotens: kétszer futtatva sem lesz több csomag vagy verzió', function () {
@@ -83,7 +84,7 @@ it('idempotens: kétszer futtatva sem lesz több csomag vagy verzió', function 
     $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
     $counts = app(TenantContext::class)->runFor($tenant->id, fn () => [
         DB::table('plans')->count(), DB::table('plan_versions')->count(),
-    ]);
+    ], Mode::Test);
 
     expect(Tenant::query()->where('slug', 'ventmail')->count())->toBe(1)->and($counts)->toBe([3, 3]);
 });
@@ -109,7 +110,7 @@ it('a csomagok a ventMail saját funkcióneveit és küldési kvótáját hordoz
             $catalogue->featuresFor($catalogue->currentVersion((string) $free)->id),
             $catalogue->featuresFor($catalogue->currentVersion((string) $pro)->id),
         ];
-    });
+    }, Mode::Test);
 
     expect(array_keys($features[0]))->toEqualCanonicalizing(['sends_counter', 'journeys', 'custom_domain', 'dedicated_ip', 'inbound_routes', 'validation_bulk'])
         ->and($features[0]['journeys'])->toBe(0)
@@ -135,7 +136,7 @@ it('a valódi ventMail-csomagok a tulajdonos árain, a TEST csomagok mellett (#1
                 'business' => [$price('business', 'HUF'), $price('business', 'EUR'), $price('business', 'USD')],
                 'free' => [$price('free', 'HUF'), $price('free', 'EUR'), $price('free', 'USD')]],
         ];
-    });
+    }, Mode::Test);
 
     expect($keys)->toBe(['business', 'free', 'pro', 'test-business', 'test-free', 'test-pro'])
         ->and($prices)->toBe([
@@ -149,7 +150,7 @@ it('a valódi csomagok neve nem TEST', function () {
     $this->artisan('ventpay:seed-ventmail-catalog')->assertSuccessful();
     $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
 
-    $names = app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('plans')->pluck('name')->all());
+    $names = app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('plans')->pluck('name')->all(), Mode::Test);
 
     expect($names)->each->not->toContain('TEST');
 });

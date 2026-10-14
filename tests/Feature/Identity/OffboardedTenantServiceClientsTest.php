@@ -7,6 +7,7 @@ use App\Modules\Identity\Domain\CredentialStatus;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,7 @@ uses(RebuildsSchemaWithoutTransaction::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'sc-off-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->clients = app(ServiceClients::class);
 
     $this->offboard = fn () => DB::connection('pgsql_owner')

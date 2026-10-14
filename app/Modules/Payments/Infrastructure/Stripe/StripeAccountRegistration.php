@@ -38,12 +38,11 @@ final class StripeAccountRegistration implements GatewayAccountRegistration
             throw new RuntimeException("Registering a '{$provider}' account is not supported.");
         }
 
-        $secret = (string) Config::get('ventpay.payments.stripe.secret', '');
-        $mode = StripeKeyGuard::modeOf($secret);
-
-        if ($mode === null) {
-            throw new RuntimeException('No usable Stripe secret key is configured (sk_/rk_ test or live).');
-        }
+        // The bound world's slot (ADR 0004 §9): registering in test reads
+        // the test key, in live the live one — each checked against its world.
+        $world = $this->tenants->mode();
+        $secret = StripeKeyGuard::secretFor($world);
+        $mode = $world->value;
 
         try {
             $response = $this->http->withToken($secret)
@@ -67,10 +66,11 @@ final class StripeAccountRegistration implements GatewayAccountRegistration
         $now = Carbon::now();
 
         DB::transaction(function () use ($accountId, $displayName, $live, $tenantId, $now, $replace): void {
-            $existing = DB::table('gateway_accounts')->where('provider', 'stripe')->lockForUpdate()->first();
+            $existing = DB::table('gateway_accounts')->where('provider', 'stripe')->where('livemode', $live)->lockForUpdate()->first();
 
             if ($existing !== null) {
-                $differs = $existing->external_account_id !== $accountId || (bool) $existing->livemode !== $live;
+                // Same world by the query above; only the account can differ.
+                $differs = $existing->external_account_id !== $accountId;
 
                 if ($differs && $replace) {
                     DB::table('gateway_accounts')->where('id', $existing->id)->update([

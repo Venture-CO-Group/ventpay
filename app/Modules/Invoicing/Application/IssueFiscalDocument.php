@@ -7,6 +7,7 @@ namespace App\Modules\Invoicing\Application;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -59,6 +60,9 @@ final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
     public function __construct(
         public readonly string $tenantId,
         public readonly string $billingDocumentId,
+        // The world the work belongs to (ADR 0004): a job without one does
+        // not start, rather than guessing.
+        public readonly Mode $mode,
     ) {
         $this->onQueue(self::QUEUE);
 
@@ -98,7 +102,7 @@ final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
         // otherwise the next job on the worker inherits this tenant.
         $tenants->runFor(
             $this->tenantId,
-            fn () => $issuance->issueFor($this->billingDocumentId)
+            fn () => $issuance->issueFor($this->billingDocumentId), $this->mode
         );
     }
 

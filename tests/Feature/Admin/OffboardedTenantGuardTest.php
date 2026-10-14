@@ -6,6 +6,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
@@ -59,7 +60,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-09-03T09:00:00+02:00'));
 
     $this->tenant = Tenant::create(['slug' => 'off-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),

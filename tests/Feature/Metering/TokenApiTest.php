@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -28,7 +29,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'ventsign',
@@ -99,7 +100,7 @@ it('ugyanaz az ALÁÍRÁS más kéréssel sem kerül kétszer pénzbe', function
     // A bérlőt a kérés middleware-e köti be; a teszt saját lekérdezése a
     // beforeEach `forget()`-je után kötés nélkül futna, és az RLS helyesen
     // semmit nem mutatna.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect($second->json('balance_after'))->toBe(99)
         ->and(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(1);
@@ -172,7 +173,7 @@ it('írás-jogosultság nélkül nem fogyaszt', function () {
 it('MÁSIK bérlő nem látja ezt a tárcát', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
     active_service_client(['client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
     $this->context->forget();
 
@@ -190,7 +191,7 @@ it('a lejárati dátum végigmegy a vásárláson', function () {
         'expires_at' => '2026-12-31T23:59:59+01:00',
     ], $this->tenant->id)->assertStatus(201);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $lot = DB::table('token_transactions')->where('reference', 'pkg:lejaro')->first();
 
@@ -230,7 +231,7 @@ it('az ELGÉPELT TERMÉK 404, nem üres tárca', function () {
         ->assertStatus(404)
         ->assertJsonPath('type', 'https://ventpay.app/problems/token-wallet-not-found');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('token_wallets')->count())->toBe(1);
 });
@@ -255,7 +256,7 @@ it('az ÚJRAHASZNÁLT kulcs 409-cel jön vissza, nem csendben', function () {
         ->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/consumption-key-reused');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect((int) DB::table('token_wallets')->value('balance'))->toBe(99);
 });
@@ -273,7 +274,7 @@ it('a FOGYASZTÁS sem nyit tárcát', function () {
         ->assertStatus(404)
         ->assertJsonPath('type', 'https://ventpay.app/problems/token-wallet-not-found');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('token_wallets')->count())->toBe(1);
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Application;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -43,8 +44,11 @@ final class DeliverWebhook implements ShouldQueue
      */
     public int $tries = 1;
 
-    public function __construct(public readonly string $tenantId)
-    {
+    public function __construct(
+        public readonly string $tenantId,
+        // The world the deliveries belong to (ADR 0004).
+        public readonly Mode $mode,
+    ) {
         $this->onQueue(self::QUEUE);
     }
 
@@ -52,6 +56,6 @@ final class DeliverWebhook implements ShouldQueue
     {
         $tenants->runFor($this->tenantId, function () use ($sender): void {
             $sender->deliverDue();
-        });
+        }, $this->mode);
     }
 }

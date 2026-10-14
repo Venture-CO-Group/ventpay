@@ -10,6 +10,7 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 
@@ -30,6 +31,8 @@ trait SeedsVentmailPlans
             ['name' => 'ventMail', 'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF'],
         );
 
+        // The catalogue is shared by both worlds (owner decision, 2026-10-14);
+        // test is simply the one that always exists.
         $tenants->runFor($tenant->id, function () use ($plans, $catalogue, $currencies): void {
             foreach ($plans as $key => [$name, $features, $prices]) {
                 DB::transaction(function () use ($catalogue, $currencies, $key, $name, $features, $prices): void {
@@ -56,7 +59,7 @@ trait SeedsVentmailPlans
                     $this->components->twoColumnDetail($name, 'seeded (HUF, EUR, USD)');
                 });
             }
-        });
+        }, Mode::Test);
 
     }
 }

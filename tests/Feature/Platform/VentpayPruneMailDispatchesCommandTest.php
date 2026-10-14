@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,7 @@ uses(RebuildsSchemaWithoutTransaction::class);
 
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 });
 
 /**
@@ -115,7 +116,7 @@ it('minden érintett tenant sorát eléri, nem csak az elsőt', function () {
 
     DB::table('mail_dispatches')->insert(mail_dispatch_prune_fixture($this->tenant->id, 'sent', now()->subDays(60)));
 
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     DB::table('mail_dispatches')->insert(mail_dispatch_prune_fixture($other->id, 'sent', now()->subDays(60)));
 
     $this->artisan('ventpay:prune-mail-dispatches')->assertSuccessful();

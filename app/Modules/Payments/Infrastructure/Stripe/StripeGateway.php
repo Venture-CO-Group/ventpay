@@ -65,7 +65,11 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
 
     public static function assertBootable(bool $live): void
     {
-        StripeKeyGuard::assertBootable($live, (string) Config::get('ventpay.payments.stripe.secret', ''));
+        StripeKeyGuard::assertBootable(
+            $live,
+            (string) Config::get('ventpay.payments.stripe.secret', ''),
+            (string) Config::get('ventpay.payments.stripe.live_secret', ''),
+        );
     }
 
     /** The provider's maximum, so a month takes as few round trips as it can. */

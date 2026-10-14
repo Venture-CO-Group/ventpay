@@ -320,8 +320,16 @@ return [
             // Secrets come from the environment and nowhere else. There is no
             // per-tenant key yet: that needs @venture/kms envelope encryption
             // (specifikáció 21.2), which is not live — HUMAN-QUEUE #22.
+            //
+            // Two slots, one per world (ADR 0004 §9): the TEST slot takes only
+            // sk_test_/rk_test_ keys, the LIVE slot only sk_live_/rk_live_
+            // ones, and the live slot may be filled only with PAYMENTS_LIVE on
+            // — otherwise the boot stops (CLAUDE.md §13). Each world has its
+            // own webhook endpoint, so its own signing secret too.
             'secret' => env('STRIPE_SECRET', ''),
             'webhook_secret' => env('STRIPE_WEBHOOK_SECRET', ''),
+            'live_secret' => env('STRIPE_LIVE_SECRET', ''),
+            'live_webhook_secret' => env('STRIPE_LIVE_WEBHOOK_SECRET', ''),
             // Pinned, not "whatever the account is set to": Stripe changes
             // response shapes between versions, and a dashboard click must not
             // change what the adapter parses.
@@ -812,6 +820,16 @@ return [
             // The agent key is a credential and lives only here, read from the
             // environment. It never reaches a column, a log or an exception.
             'agent_key' => env('SZAMLAZZ_AGENT_KEY', ''),
+            // The TEST world's invoicer (ADR 0004 §9, owner decision
+            // 2026-10-14, HUMAN-QUEUE #134): a Számlázz.hu test account, with
+            // its own agent key. Set → test-mode documents are issued there;
+            // empty → the NullInvoicer, as before. The live key above is never
+            // used for the test world, whatever the switches say.
+            'test_agent_key' => env('SZAMLAZZ_TEST_AGENT_KEY', ''),
+            // The number prefix on the test account's documents (ADR 0004,
+            // open question 3: a series of its own). It must exist among the
+            // test account's prefixes on the provider's side.
+            'test_invoice_prefix' => env('SZAMLAZZ_TEST_INVOICE_PREFIX', 'TEST'),
         ],
     ],
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Application\ProcessGatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
@@ -12,6 +13,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\RefreshesSchema;
 
@@ -35,7 +37,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-09-16T12:00:00Z'));
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -277,7 +279,8 @@ it('a semmit sem megnevező eseményt holtlevélbe teszi, nem dolgozza fel', fun
     $stored = app(GatewayEvents::class)->record(
         'stripe',
         new GatewayEvent('evt_ures', 'payment_intent.succeeded', '', '2026-09-16T12:00:00+00:00'),
-        '{"id":"evt_ures"}'
+        '{"id":"evt_ures"}',
+        livemode: false,
     );
 
     expect($stored?->objectReference)->toBeNull();
@@ -373,4 +376,55 @@ it('az app role akkor sem törölheti, ha a megőrzési idő letelt', function (
     // nem lehet, mert azzal a kérés útvonala is megkapná — és egy append-only
     // tábla, amit a kérés útvonala kiüríthet, nem append-only.
     expect(fn () => DB::delete('delete from gateway_events'))->toThrow(QueryException::class);
+});
+
+/*
+ * U2b-2 (ADR 0004 §7): egy esemény világa annak a végpont-titoknak a világa,
+ * amelyik az aláírást igazolta — soha nem a payload `livemode` mezője. Ha a
+ * payload ellentmond a titoknak, az esemény elutasítva, nem csendben feldolgozva.
+ */
+function live_webhook_signature_header(string $payload): string
+{
+    $timestamp = Carbon::now()->getTimestamp();
+
+    return 't='.$timestamp.',v1='.hash_hmac('sha256', $timestamp.'.'.$payload, 'ventpay-live-webhook-signing-value');
+}
+
+it('a teszt titokkal igazolt esemény a teszt világé', function () {
+    Queue::fake();
+    $payload = webhook_event_payload(['id' => 'evt_test_world', 'livemode' => false]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertOk();
+
+    expect((bool) stored_webhook_events()->where('external_event_id', 'evt_test_world')->value('livemode'))->toBeFalse();
+});
+
+it('az éles titokkal igazolt esemény az éles világé', function () {
+    Queue::fake();
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_live_world', 'livemode' => true]);
+
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertOk();
+
+    expect((bool) stored_webhook_events()->where('external_event_id', 'evt_live_world')->value('livemode'))->toBeTrue();
+});
+
+it('kikapcsolt PAYMENTS_LIVE mellett az éles titok nem igazol semmit', function () {
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_live_off', 'livemode' => true]);
+
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertStatus(400);
+
+    expect(stored_webhook_events()->where('external_event_id', 'evt_live_off')->exists())->toBeFalse();
+});
+
+it('a titoknak ellentmondó livemode elutasítva és riasztva, nem tárolva', function () {
+    Log::spy();
+    $payload = webhook_event_payload(['id' => 'evt_mismatch', 'livemode' => true]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertStatus(400);
+
+    expect(stored_webhook_events()->where('external_event_id', 'evt_mismatch')->exists())->toBeFalse();
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'contradicts the world'))->once();
 });

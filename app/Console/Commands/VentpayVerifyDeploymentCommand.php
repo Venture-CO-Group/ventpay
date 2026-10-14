@@ -315,30 +315,36 @@ final class VentpayVerifyDeploymentCommand extends Command
 
         $database = $this->database();
         $variable = (string) Config::get('ventpay.tenancy.session_variable');
+        $modeVariable = (string) Config::get('ventpay.tenancy.mode_variable');
         $orphans = [];
 
         try {
             /** @var list<object{id: string}> $tenants */
             $tenants = $database->select('select id from tenants');
 
+            // Tenant AND world: under the application role the mode policy
+            // (ADR 0004) shows one world at a time, and a key either world
+            // still stands on must not be retired.
             foreach ($tenants as $tenant) {
-                $database->statement('select set_config(?, ?, false)', [$variable, $tenant->id]);
+                foreach (['false', 'true'] as $livemode) {
+                    $database->statement('select set_config(?, ?, false), set_config(?, ?, false)', [$variable, $tenant->id, $modeVariable, $livemode]);
 
-                /** @var list<object{digest_key_id: string, total: int}> $rows */
-                // And the tombstones of compacted token keys (M6.6d), signed with
-                // the same secrets: retiring a slot they still stand on would let
-                // a retried consumption key deduct a second time.
-                $rows = $database->select(
-                    'select digest_key_id, count(*) as total from (
+                    /** @var list<object{digest_key_id: string, total: int}> $rows */
+                    // And the tombstones of compacted token keys (M6.6d), signed with
+                    // the same secrets: retiring a slot they still stand on would let
+                    // a retried consumption key deduct a second time.
+                    $rows = $database->select(
+                        'select digest_key_id, count(*) as total from (
                         select digest_key_id from usage_reference_digests
                         union all
                         select key_id as digest_key_id from token_compacted_keys
                      ) as signed group by digest_key_id'
-                );
+                    );
 
-                foreach ($rows as $row) {
-                    if (! in_array($row->digest_key_id, $configured, true)) {
-                        $orphans[$row->digest_key_id] = ($orphans[$row->digest_key_id] ?? 0) + (int) $row->total;
+                    foreach ($rows as $row) {
+                        if (! in_array($row->digest_key_id, $configured, true)) {
+                            $orphans[$row->digest_key_id] = ($orphans[$row->digest_key_id] ?? 0) + (int) $row->total;
+                        }
                     }
                 }
             }
@@ -349,7 +355,7 @@ final class VentpayVerifyDeploymentCommand extends Command
             return 'Cannot tell which usage reference keys are still in use ('.class_basename($e).').';
         } finally {
             try {
-                $database->statement('select set_config(?, ?, false)', [$variable, '']);
+                $database->statement('select set_config(?, ?, false), set_config(?, ?, false)', [$variable, '', $modeVariable, '']);
             } catch (Throwable) {
                 // The session ends with the command, and the safe direction is
                 // the one this was heading in anyway — an unset variable is a
@@ -416,7 +422,8 @@ final class VentpayVerifyDeploymentCommand extends Command
      * relabelled afterwards (U2a security review). The owner decided
      * (2026-10-14) that U2b precedes ALL FOUR switches, not only payments: the
      * gate is the policy U2b installs, and until it is on the ledger any live
-     * switch stops the deploy here.
+     * switch stops the deploy here. U2b ships in two parts; the gate opens
+     * only once both are in.
      */
     private function liveOnlyWithModeIsolation(): ?string
     {
@@ -436,8 +443,17 @@ final class VentpayVerifyDeploymentCommand extends Command
             ->where('policyname', 'mode_isolation')
             ->exists();
 
-        return $isolated
+        // And the gateway half (U2b-2): until an inbound event carries the
+        // mode of the secret that verified it, the webhook processor binds
+        // test — right while there is one (test) webhook secret, wrong the
+        // moment a live one exists.
+        $eventsCarryMode = $this->database()->table('information_schema.columns')
+            ->where('table_name', 'gateway_events')
+            ->where('column_name', 'livemode')
+            ->exists();
+
+        return $isolated && $eventsCarryMode
             ? null
-            : implode(', ', $on).' on, but the mode isolation of ADR 0004 (U2b) is not in place: live rows would be written as test. Turn it off until U2b is deployed.';
+            : implode(', ', $on).' on, but the mode isolation of ADR 0004 (U2b) is not complete: live rows would be written as test. Turn it off until U2b is deployed.';
     }
 }

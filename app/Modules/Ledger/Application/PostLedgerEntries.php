@@ -90,6 +90,18 @@ final readonly class PostLedgerEntries
             ));
         }
 
+        // The event's world: the relay's, when it is the relay calling (it
+        // binds both); otherwise whatever the event carries. A book with no
+        // world has nowhere to go, as one with no tenant does.
+        $mode = $this->tenants->has() ? $this->tenants->mode() : $event->mode;
+
+        if ($mode === null || ($event->mode !== null && $event->mode !== $mode)) {
+            throw new RuntimeException(sprintf(
+                'A ledger event for tenant %s arrived without a matching mode; it was not booked.',
+                $event->tenantId,
+            ));
+        }
+
         return $this->tenants->runFor($event->tenantId, function () use ($event): ?PostedEntry {
             $draft = $this->mapper->map($event);
 
@@ -178,7 +190,7 @@ final readonly class PostLedgerEntries
                 $normalised->rateIds,
                 $normalised->quoteDate,
             );
-        });
+        }, $mode);
     }
 
     /**

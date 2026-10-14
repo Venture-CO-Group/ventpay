@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Payment\SettledMovement;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
@@ -50,7 +51,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'reopen-'.Str::random(6), 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('gateway_accounts')->insert([
         'id' => (string) Str::uuid(),
@@ -227,6 +228,7 @@ it('a PARANCS visszanyit, és kimondja, amit a következő zárás kérni fog', 
     reopening_reconciler()->close(2026, 3, 'sso-anna');
 
     $this->artisan('ventpay:reopen-period', [
+        '--mode' => 'test',
         'tenant' => $this->tenant->id,
         'year' => 2026,
         'month' => 3,
@@ -250,10 +252,12 @@ it('a PARANCS indok vagy név nélkül MEGÁLL, és nem nyit vissza semmit', fun
     reopening_reconciler()->close(2026, 3, 'sso-anna');
 
     $this->artisan('ventpay:reopen-period', [
+        '--mode' => 'test',
         'tenant' => $this->tenant->id, 'year' => 2026, 'month' => 3, '--operator' => 'sso-bela',
     ])->assertFailed();
 
     $this->artisan('ventpay:reopen-period', [
+        '--mode' => 'test',
         'tenant' => $this->tenant->id, 'year' => 2026, 'month' => 3, '--reason' => 'Ok',
     ])->assertFailed();
 
@@ -439,7 +443,7 @@ it('a MÁSIK BÉRLŐ zárása nem akadály, és a hónapját sem lehet visszanyi
 
     $beta = Tenant::create(['slug' => 'beta-'.Str::random(6), 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     DB::table('gateway_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $beta->id, 'provider' => 'stripe',
@@ -452,7 +456,7 @@ it('a MÁSIK BÉRLŐ zárása nem akadály, és a hónapját sem lehet visszanyi
         ->toThrow(InvalidArgumentException::class, 'not closed');
 
     // És Alfa áprilisi zárása nem blokkolja Béta márciusát.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     Carbon::setTestNow(Carbon::parse('2026-05-02T09:00:00Z'));
 
@@ -463,7 +467,7 @@ it('a MÁSIK BÉRLŐ zárása nem akadály, és a hónapját sem lehet visszanyi
     );
     reopening_reconciler()->close(2026, 4, 'sso-anna');
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     reconciled_month($this->from, $this->until, $this->huf);
     reopening_reconciler()->close(2026, 3, 'sso-cili');
@@ -474,7 +478,7 @@ it('a MÁSIK BÉRLŐ zárása nem akadály, és a hónapját sem lehet visszanyi
     expect(reopening_reconciler()->isClosed(2026, 3))->toBeFalse();
 
     // Alfáé viszont érintetlen.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(reopening_reconciler()->isClosed(2026, 3))->toBeTrue();
 });

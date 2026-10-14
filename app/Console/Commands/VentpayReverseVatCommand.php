@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Console\Command;
 
 /**
@@ -31,16 +33,21 @@ use Illuminate\Console\Command;
  */
 final class VentpayReverseVatCommand extends Command
 {
+    use ChoosesMode;
+
     protected $signature = 'ventpay:reverse-vat
         {tenant : The tenant id}
         {document? : The written-off billing document — omit to LIST what is waiting}
         {--reason= : Why the conditions of Áfa tv. 77. § (7) are met, and what proves it}
-        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}';
+        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}
+        {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Reverse the output VAT on a receivable already written off as uncollectible.';
 
     public function handle(TenantContext $context, BillingDocuments $documents, Payments $payments): int
     {
+        $mode = $this->chosenMode();
+
         $tenantId = (string) $this->argument('tenant');
 
         if ($this->argument('document') === null) {
@@ -51,7 +58,7 @@ final class VentpayReverseVatCommand extends Command
             // the reversal waits on somebody REMEMBERING. Nothing in this
             // system showed which documents were waiting, and what is not
             // listed is not done.
-            return $this->listWaiting($context, $documents, $payments, $tenantId);
+            return $this->listWaiting($context, $documents, $payments, $tenantId, $mode);
         }
 
         $reason = trim((string) $this->option('reason'));
@@ -78,7 +85,7 @@ final class VentpayReverseVatCommand extends Command
 
         $documentId = (string) $this->argument('document');
 
-        if ($context->runFor($tenantId, fn (): bool => $payments->retainsMoneyFor($documentId))) {
+        if ($context->runFor($tenantId, fn (): bool => $payments->retainsMoneyFor($documentId), $mode)) {
             // Money arrived after the write-off (`payment.money_after_close`)
             // and was kept: the claim was recovered, and Áfa tv. 77. § (7)
             // does not apply to a recovered claim. What to book instead is
@@ -92,7 +99,7 @@ final class VentpayReverseVatCommand extends Command
 
         $context->runFor($tenantId, function () use ($documents, $documentId, $reason, $operator): void {
             $documents->reverseVat($documentId, $reason, $operator);
-        });
+        }, $mode);
 
         $this->line("The VAT on billing document {$documentId} is reversed.");
         // Not "only while LEDGER_AUTHORITATIVE is on", which this used to say:
@@ -110,16 +117,16 @@ final class VentpayReverseVatCommand extends Command
      * right to reduce output tax is not open for ever, and a list ordered by
      * anything else buries the urgent item.
      */
-    private function listWaiting(TenantContext $context, BillingDocuments $documents, Payments $payments, string $tenantId): int
+    private function listWaiting(TenantContext $context, BillingDocuments $documents, Payments $payments, string $tenantId, Mode $mode): int
     {
         /** @var list<DocumentRef> $waiting */
-        $waiting = $context->runFor($tenantId, fn (): array => $documents->awaitingVatReversal());
+        $waiting = $context->runFor($tenantId, fn (): array => $documents->awaitingVatReversal(), $mode);
 
         /** @var array<string, bool> $recovered */
         $recovered = $context->runFor($tenantId, fn (): array => array_combine(
             array_map(fn (DocumentRef $document): string => $document->id, $waiting),
             array_map(fn (DocumentRef $document): bool => $payments->retainsMoneyFor($document->id), $waiting),
-        ));
+        ), $mode);
 
         if ($waiting === []) {
             $this->line('No written-off document is waiting for a VAT reversal.');

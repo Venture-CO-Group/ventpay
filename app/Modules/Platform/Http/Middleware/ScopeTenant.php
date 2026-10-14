@@ -7,9 +7,11 @@ namespace App\Modules\Platform\Http\Middleware;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
+use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -51,7 +53,15 @@ final class ScopeTenant
             abort(404);
         }
 
-        $this->tenants->bind($tenantId);
+        $mode = $this->resolver->mode();
+
+        // Live with payments off: readable (and empty), never writable
+        // (ADR 0004 §10). Refused before anything is bound or stored.
+        if ($mode->isLive() && Config::get('ventpay.live.payments') !== true && ! $request->isMethodSafe()) {
+            throw LiveModeUnavailable::make();
+        }
+
+        $this->tenants->bind($tenantId, $mode);
 
         try {
             return $next($request);

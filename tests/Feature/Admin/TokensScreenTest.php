@@ -9,6 +9,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -33,7 +34,7 @@ beforeEach(function () {
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
     $this->tenant = Tenant::create(['slug' => 'tok-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -115,7 +116,7 @@ it('idegen, nem létező és értelmetlen azonosító 404 — pozitív kontrolla
 
 it('idegen bérlő pénztárcája 404 és nem látszik a listán', function () {
     $other = Tenant::create(['slug' => 'tok-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
-    $foreign = app(TenantContext::class)->runFor($other->id, fn () => ($this->wallet)('Idegen Kft.'));
+    $foreign = app(TenantContext::class)->runFor($other->id, fn () => ($this->wallet)('Idegen Kft.'), Mode::Test);
     $own = ($this->wallet)();
 
     $this->withSession($this->session)->get("/admin/tokens/{$own}")->assertOk();

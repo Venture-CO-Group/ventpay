@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\PayloadRedaction;
@@ -53,7 +54,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('gateway_accounts')->insert([
         'id' => (string) Str::uuid(),

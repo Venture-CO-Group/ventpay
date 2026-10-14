@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Request;
@@ -27,7 +28,7 @@ uses(RefreshesSchema::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'pfx-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->customers = app(Customers::class);
     $this->serviceClients = app(ServiceClients::class);
 

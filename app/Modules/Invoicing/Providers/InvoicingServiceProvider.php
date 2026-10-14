@@ -23,7 +23,8 @@ use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
-use App\Modules\Invoicing\Infrastructure\InvoicerFactory;
+use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
@@ -55,7 +56,8 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
 
         $this->app->scoped(
             Invoicer::class,
-            fn ($app): Invoicer => $app->make(InvoicerFactory::class)->make()
+            // Per call, per world (ADR 0004 §9): see ModeRoutingInvoicer.
+            fn ($app): Invoicer => $app->make(ModeRoutingInvoicer::class)
         );
 
         $this->app->scoped(
@@ -103,7 +105,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
                 return;
             }
 
-            IssueFiscalDocument::dispatch($tenantId, $documentId);
+            IssueFiscalDocument::dispatch($tenantId, $documentId, $event->mode ?? $this->app->make(TenantContext::class)->mode());
         });
     }
 
@@ -134,7 +136,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
                 return;
             }
 
-            CorrectFiscalDocument::dispatch($tenantId, $creditId);
+            CorrectFiscalDocument::dispatch($tenantId, $creditId, $event->mode ?? $this->app->make(TenantContext::class)->mode());
         });
     }
 }

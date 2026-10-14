@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
@@ -192,7 +193,7 @@ it('a kimaradás a SORRA száll vissza — különben nincs újrapróbálás', f
     ));
 
     $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
-    $job = new IssueFiscalDocument($this->tenant->id, $documentId);
+    $job = new IssueFiscalDocument($this->tenant->id, $documentId, Mode::Test);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(InvoicerUnavailable::class);
 
@@ -211,7 +212,7 @@ it('a FELADOTT dokumentum viszont nem száll vissza a sorra', function () {
 
     $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $max = (int) config('ventpay.invoicing.max_attempts');
-    $job = new IssueFiscalDocument($this->tenant->id, $documentId);
+    $job = new IssueFiscalDocument($this->tenant->id, $documentId, Mode::Test);
 
     for ($i = 1; $i < $max; $i++) {
         try {
@@ -228,7 +229,7 @@ it('a FELADOTT dokumentum viszont nem száll vissza a sorra', function () {
 });
 
 it('ugyanarra a bizonylatra egyszerre egy job áll sorban', function () {
-    $job = new IssueFiscalDocument('t-1', 'bd-1');
+    $job = new IssueFiscalDocument('t-1', 'bd-1', Mode::Test);
 
     expect($job)->toBeInstanceOf(ShouldBeUnique::class)
         ->and($job->uniqueId())->toContain('bd-1')
@@ -372,7 +373,7 @@ it('a sorban álló munka zárja LEJÁR — egy kilőtt worker nem zárja ki a b
     // ShouldBeUnique lejárat nélkül: a Laravel nulla élettartamú zárat vesz,
     // amit csak a job vége old fel. Egy SIGKILL után minden további dispatch
     // csendben eldobódik ugyanarra a bizonylatra.
-    $job = new IssueFiscalDocument('t-1', 'bd-1');
+    $job = new IssueFiscalDocument('t-1', 'bd-1', Mode::Test);
 
     expect($job->uniqueFor)->toBeGreaterThan(0);
 });

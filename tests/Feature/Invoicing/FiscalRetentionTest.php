@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Fiscal\FiscalArchiveLock;
 use Illuminate\Support\Carbon;
@@ -27,7 +28,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-09-27T10:00:00', 'Europe/Budapest'));
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->account = (string) Str::uuid();
     DB::table('invoicer_accounts')->insert([
@@ -134,21 +135,21 @@ it('egy bérlő menete nem nyúl a másik bérlő soraihoz — akkor sem, ha az 
         ]);
 
         return fiscal_issued_on('2016-06-01T10:00:00Z');
-    });
+    }, Mode::Test);
     [$this->tenant, $this->account] = $alpha;
 
     $otherAudit = (string) Str::uuid();
     app(TenantContext::class)->runFor($other->id, fn () => DB::table('audit_logs')->insert([
         'id' => $otherAudit, 'tenant_id' => $other->id, 'actor_type' => 'system', 'action' => 'teszt.muvelet',
         'resource_type' => 'teszt', 'created_at' => Carbon::parse('2016-06-01T10:00:00Z'),
-    ]));
+    ]), Mode::Test);
 
     $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
 
     // Mindkettő a saját bérlője menetében ment el — egyik sem hibával.
     Storage::disk('local')->assertMissing($minePath);
     Storage::disk('local')->assertMissing($otherPath);
-    expect(app(TenantContext::class)->runFor($other->id, fn () => DB::table('audit_logs')->where('id', $otherAudit)->exists()))->toBeFalse();
+    expect(app(TenantContext::class)->runFor($other->id, fn () => DB::table('audit_logs')->where('id', $otherAudit)->exists(), Mode::Test))->toBeFalse();
 });
 
 it('az audit-határ bérlőnként a saját naptára szerint van — eltérő időzónánál is', function () {
@@ -163,12 +164,12 @@ it('az audit-határ bérlőnként a saját naptára szerint van — eltérő id�
         app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('audit_logs')->insert([
             'id' => $rows[$tenant->id], 'tenant_id' => $tenant->id, 'actor_type' => 'system', 'action' => 'teszt.muvelet',
             'resource_type' => 'teszt', 'created_at' => $moment,
-        ]));
+        ]), Mode::Test);
     }
 
     $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
 
-    $exists = fn ($tenant) => app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('audit_logs')->where('id', $rows[$tenant->id])->exists());
+    $exists = fn ($tenant) => app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('audit_logs')->where('id', $rows[$tenant->id])->exists(), Mode::Test);
 
     expect($exists($east))->toBeTrue()
         ->and($exists($west))->toBeFalse();

@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use JsonException;
 
 /**
@@ -33,9 +34,17 @@ final class StripeWebhookVerifier
      */
     public function verify(string $payload, array $headers): WebhookVerification
     {
-        $secret = (string) Config::get('ventpay.payments.stripe.webhook_secret');
+        // One endpoint and one signing secret per world (ADR 0004 §7). The
+        // live secret is tried only while live payments are on: with the
+        // switch off, nothing signed for the live world is accepted.
+        $secrets = array_filter([
+            'test' => (string) Config::get('ventpay.payments.stripe.webhook_secret'),
+            'live' => Config::get('ventpay.live.payments') === true
+                ? (string) Config::get('ventpay.payments.stripe.live_webhook_secret')
+                : '',
+        ], fn (string $secret): bool => $secret !== '');
 
-        if ($secret === '') {
+        if ($secrets === []) {
             return WebhookVerification::rejected(
                 'No Stripe webhook secret is configured, so no signature can be checked.'
             );
@@ -68,22 +77,51 @@ final class StripeWebhookVerifier
             );
         }
 
-        $expected = hash_hmac('sha256', $timestamp.'.'.$payload, $secret);
+        foreach ($secrets as $world => $secret) {
+            $expected = hash_hmac('sha256', $timestamp.'.'.$payload, $secret);
 
-        foreach ($signatures as $signature) {
-            // Constant time: a plain comparison leaks how much of the digest
-            // matched, and a signature is guessable a byte at a time from
-            // that.
-            if (hash_equals($expected, $signature)) {
-                $id = $this->eventId($payload);
-
-                return $id === null
-                    ? WebhookVerification::rejected('The signed payload carries no event id.')
-                    : WebhookVerification::verified($id);
+            foreach ($signatures as $signature) {
+                // Constant time: a plain comparison leaks how much of the
+                // digest matched, and a signature is guessable a byte at a
+                // time from that.
+                if (hash_equals($expected, $signature)) {
+                    return $this->verifiedIn($payload, $world === 'live');
+                }
             }
         }
 
         return WebhookVerification::rejected('The Stripe signature does not match the payload.');
+    }
+
+    /**
+     * Signed with one world's secret: that is the event's world. The payload
+     * says it too, and is not believed (4. tiltás) — but a payload that
+     * CONTRADICTS the secret is a misrouted endpoint or worse, and is refused
+     * loudly rather than processed in either world.
+     */
+    private function verifiedIn(string $payload, bool $live): WebhookVerification
+    {
+        $decoded = $this->decode($payload);
+        $id = is_string($decoded['id'] ?? null) ? $decoded['id'] : null;
+
+        if ($id === null) {
+            return WebhookVerification::rejected('The signed payload carries no event id.');
+        }
+
+        $claimed = $decoded['livemode'] ?? null;
+
+        // `xor`, not an identity comparison: this file's comparisons are held
+        // to hash_equals by a contract test, and this one is no signature.
+        if (is_bool($claimed) && ($claimed xor $live)) {
+            Log::error('A Stripe event contradicts the world of the secret that signed it; refused.', [
+                'signed_for' => $live ? 'live' : 'test',
+                'payload_says' => $claimed ? 'live' : 'test',
+            ]);
+
+            return WebhookVerification::rejected('The event\'s livemode contradicts the endpoint secret that signed it.');
+        }
+
+        return WebhookVerification::verified($id, $live);
     }
 
     /**
@@ -146,15 +184,18 @@ final class StripeWebhookVerifier
         return [$timestamp, $signatures];
     }
 
-    private function eventId(string $payload): ?string
+    /**
+     * @return array<string, mixed>
+     */
+    private function decode(string $payload): array
     {
         try {
             /** @var array<string, mixed> $decoded */
             $decoded = json_decode($payload, true, self::maxPayloadDepth(), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            return null;
+            return [];
         }
 
-        return is_string($decoded['id'] ?? null) ? $decoded['id'] : null;
+        return $decoded;
     }
 }

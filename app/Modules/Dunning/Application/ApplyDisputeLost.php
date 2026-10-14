@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Dunning\Application;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -66,6 +67,9 @@ final class ApplyDisputeLost implements ShouldBeUnique, ShouldQueue
         public readonly string $tenantId,
         public readonly string $disputeId,
         public readonly string $subscriptionId,
+        // The world the work belongs to (ADR 0004): a job without one does
+        // not start, rather than guessing.
+        public readonly Mode $mode,
     ) {
         $this->onQueue(self::QUEUE);
 
@@ -97,7 +101,7 @@ final class ApplyDisputeLost implements ShouldBeUnique, ShouldQueue
         // and row level security means an unbound job sees nothing at all.
         $tenants->runFor(
             $this->tenantId,
-            fn () => $mover->handle($this->subscriptionId, $this->disputeId)
+            fn () => $mover->handle($this->subscriptionId, $this->disputeId), $this->mode
         );
     }
 

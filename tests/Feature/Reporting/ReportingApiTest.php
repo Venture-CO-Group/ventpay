@@ -11,6 +11,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -37,7 +38,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'ventos',
@@ -114,7 +115,7 @@ it('az előfizetés-riport ÁLLAPOTONKÉNT számol, a nullát is kiírva', funct
 });
 
 it('a ledger-riport KURZORRAL lapoz, nem offsettel', function () {
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $money = Money::of(1_000, new Currency('HUF', 0));
 
@@ -183,7 +184,7 @@ it('MÁSIK bérlő nem látja ezeket a számokat', function () {
         'client_id' => 'ventos',
         'name' => 'ventOS',
         'scopes' => ['reporting.read'],
-    ]));
+    ]), Mode::Test);
 
     get_report('/v1/reporting/revenue', $beta->id)
         ->assertOk()
@@ -232,7 +233,7 @@ it('a naplótétel NEM adja ki a globális sorszámot', function () {
     // A sorszám egyetlen globális számlálóból jön: két saját tétel közti rés
     // megmondja, hány tételt könyvelt közben az ÖSSZES többi bérlő. Napi
     // lekérdezéssel felrajzolható a platform teljes forgalma.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $money = Money::of(1_000, new Currency('HUF', 0));
 

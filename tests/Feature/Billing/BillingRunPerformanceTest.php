@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -34,7 +35,7 @@ it('tízezer előfizetést tíz percen belül számláz', function () {
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');

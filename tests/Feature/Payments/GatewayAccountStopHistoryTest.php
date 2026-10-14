@@ -6,6 +6,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\StopInterval;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -31,7 +32,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->accountId = (string) Str::uuid();
     DB::table('gateway_accounts')->insert([
@@ -124,9 +125,9 @@ it('másik bérlő history-ja nem látszik', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(app(GatewayStopHistory::class)->intervals())->toBe([])
         ->and(DB::table('gateway_account_stops')->count())->toBe(0);

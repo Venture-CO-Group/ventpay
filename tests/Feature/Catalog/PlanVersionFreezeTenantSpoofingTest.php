@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $productId = (string) Str::uuid();
     DB::insert(
@@ -109,7 +110,7 @@ function spoof_probe(callable $statement): array
 }
 
 it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt price/plan_feature sor mindig 42501 — publikált, draft, nemlétező egyaránt', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $cases = [
         'prices' => fn (string $versionId) => DB::insert(
@@ -141,7 +142,7 @@ it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt price/plan_feature sor mind
 });
 
 it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt price_tier is mindig 42501', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $insert = fn (string $priceId) => DB::insert(
         'insert into price_tiers (id, tenant_id, price_id, tier_order, unit_amount_minor, flat_amount_minor, created_at, updated_at)
@@ -161,7 +162,7 @@ it('BETA munkamenetben, ALPHA tenant_id-vel beszúrt price_tier is mindig 42501'
 });
 
 it('BETA a SAJÁT price sorát ALPHA verzióra és tenant_id-ra próbálva átírni (UPDATE) is 42501-et kap', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $betaProductId = (string) Str::uuid();
     DB::insert(
@@ -204,12 +205,12 @@ it('BETA a SAJÁT price sorát ALPHA verzióra és tenant_id-ra próbálva átí
 
     // And the row genuinely never moved — still beta's, still pointed at
     // its own version, after every rejected attempt.
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     expect(DB::table('prices')->where('id', $betaPriceId)->value('plan_version_id'))->toBe($betaVersionId);
 });
 
 it('BETA a SAJÁT price_tier sorát ALPHA árra és tenant_id-ra próbálva átírni (UPDATE) is 42501-et kap', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $betaProductId = (string) Str::uuid();
     DB::insert(
@@ -256,7 +257,7 @@ it('BETA a SAJÁT price_tier sorát ALPHA árra és tenant_id-ra próbálva át�
 });
 
 it('BETA a SAJÁT plan_feature sorát ALPHA verzióra és tenant_id-ra próbálva átírni (UPDATE) is 42501-et kap', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $betaProductId = (string) Str::uuid();
     DB::insert(

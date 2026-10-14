@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Fiscal\FiscalArchiveLock;
 use App\Support\Fiscal\FiscalRetentionEligibility;
 use App\Support\Fiscal\FiscalRetentionLine;
@@ -201,9 +202,13 @@ final class VentpayPruneFiscalCommand extends Command
                     'fiscal_documents',
                     $tenantId,
                     $line,
-                )->get(['id', 'pdf_reference']);
+                )->get(['id', 'pdf_reference', 'livemode']);
 
                 foreach ($oldPdfs as $document) {
+                    // The owner reads both worlds; the document's own is the
+                    // one its archive and audit row belong to (ADR 0004).
+                    $mode = Mode::fromLivemode((bool) $document->livemode);
+
                     try {
                         if ($document->pdf_reference !== null) {
                             $reference = (string) $document->pdf_reference;
@@ -227,7 +232,7 @@ final class VentpayPruneFiscalCommand extends Command
                             // The file through the archive, under the
                             // tenant: the path check lives there. It throws
                             // when the file stays.
-                            $context->runFor($tenantId, fn () => $archive->discard($reference));
+                            $context->runFor($tenantId, fn () => $archive->discard($reference), $mode);
                         }
 
                         // Marked even without a file: an issued document with no PDF
@@ -243,7 +248,7 @@ final class VentpayPruneFiscalCommand extends Command
                             resourceId: (string) $document->id,
                             actor: $this->actors->actor(),
                             changes: ['reason' => 'retention', 'cutoff' => $line->toIso8601String(), 'file' => $document->pdf_reference !== null],
-                        ));
+                        ), $mode);
 
                         $pdfs++;
                     } catch (Throwable $e) {

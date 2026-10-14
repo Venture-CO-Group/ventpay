@@ -11,6 +11,7 @@ use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
@@ -165,7 +166,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
                 'exception' => $e::class,
             ]);
 
-            ApplyDisputeLost::dispatch($event->tenantId, $disputeId, $subscriptionId);
+            ApplyDisputeLost::dispatch($event->tenantId, $disputeId, $subscriptionId, $event->mode ?? $this->app->make(TenantContext::class)->mode());
         }
     }
 

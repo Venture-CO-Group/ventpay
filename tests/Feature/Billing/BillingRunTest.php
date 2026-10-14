@@ -13,6 +13,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -38,7 +39,7 @@ beforeEach(function () {
     $this->documents = app(BillingDocuments::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->huf = new Currency('HUF', 0);
 
@@ -282,9 +283,9 @@ it('nem számlázott periódusra nem állít ki bizonylatot', function () {
 it('a futás csak a saját tenant előfizetéseit számlázza', function () {
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     $betaPlan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
     $betaVersion = $this->catalogue->draftVersion($betaPlan->id);
@@ -296,11 +297,11 @@ it('a futás csak a saját tenant előfizetéseit számlázza', function () {
     $betaSubscription = $this->subscriptions->create($betaCustomer, $betaVersion->id, 'HUF');
     $this->subscriptions->transition($betaSubscription->id, SubscriptionState::Active, 'fizetve');
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(DB::table('billing_documents')->where('subscription_id', $betaSubscription->id)->count())->toBe(0);
 });

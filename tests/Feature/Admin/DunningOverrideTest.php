@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +41,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-09-03T09:00:00+02:00'));
 
     $this->tenant = Tenant::create(['slug' => 'ovr-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role, ?string $tenantId = null): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -231,14 +232,14 @@ it('a readonly és a support nem írhat felül — a finance igen', function () 
 
 it('másik bérlő folyamata és egy nem-azonosító: 404', function () {
     $other = Tenant::create(['slug' => 'ovr-beta', 'name' => 'Béta Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     $foreign = ($this->process)('active', $other->id);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     ($this->post)("/admin/dunning/{$foreign}/stop", ['reason' => 'Részletfizetésben állapodtunk meg.'])->assertNotFound();
     ($this->post)('/admin/dunning/nem-uuid/stop', ['reason' => 'Részletfizetésben állapodtunk meg.'])->assertNotFound();
 
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     expect(DB::table('dunning_processes')->where('id', $foreign)->value('state'))->toBe('active');
 });
 

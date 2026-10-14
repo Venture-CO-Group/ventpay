@@ -24,6 +24,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -68,7 +69,7 @@ afterEach(fn () => Carbon::setTestNow());
 function dl_tenant(string $slug): array
 {
     $tenant = Tenant::create(['slug' => $slug, 'name' => ucfirst($slug).' Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($tenant->id);
+    app(TenantContext::class)->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -342,12 +343,12 @@ it('(e3) a seprés által még nem zárt, lejárt próbaidős előfizetésen a l
     // sem köt bérlőt a job futása előtt — ez bizonyítja, hogy a job SAJÁT
     // maga köti be, nem a teszt korábbi, még bekötött kontextusán „utazik".
     app(TenantContext::class)->forget();
-    app()->call([new ApplyDisputeLost($tenantId, $disputeId, $subscription->id), 'handle']);
+    app()->call([new ApplyDisputeLost($tenantId, $disputeId, $subscription->id, Mode::Test), 'handle']);
 
     // A job saját `runFor()`-ja a lefutása után visszaállítja, amit előtte
     // talált — itt: ismét kötetlenre. A következő olvasásokhoz (nyers
     // `DB::table()`, a sorszintű biztonság alá esve) a teszt köti vissza.
-    app(TenantContext::class)->bind($tenantId);
+    app(TenantContext::class)->bind($tenantId, Mode::Test);
 
     expect(DB::table('subscriptions')->where('id', $subscription->id)->value('state'))->toBe('unpaid')
         ->and(
@@ -482,12 +483,12 @@ it('(f) ha a listener lépése ütközik, a dispute.lost ELSŐRE publikálódik 
     // sem köt bérlőt a job futása előtt — ez bizonyítja, hogy a job SAJÁT
     // maga köti be, nem a teszt korábbi, még bekötött kontextusán „utazik".
     app(TenantContext::class)->forget();
-    app()->call([new ApplyDisputeLost($tenantId, $dispute->id, $fixture['subscriptionId']), 'handle']);
+    app()->call([new ApplyDisputeLost($tenantId, $dispute->id, $fixture['subscriptionId'], Mode::Test), 'handle']);
 
     // A job saját `runFor()`-ja a lefutása után visszaállítja, amit előtte
     // talált — itt: ismét kötetlenre. A következő olvasásokhoz a teszt köti
     // vissza.
-    app(TenantContext::class)->bind($tenantId);
+    app(TenantContext::class)->bind($tenantId, Mode::Test);
 
     expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid)
         ->and(
@@ -505,7 +506,7 @@ it('(g) az egyik bérlő vitája nem mozdítja a másik bérlő előfizetését'
     ['tenant' => $tenantB, 'versionId' => $versionB] = dl_tenant('beta-g');
     $fixtureB = dl_active_paid_subscription($versionB, dl_customer('Beta Ügyfél Kft.'));
 
-    app(TenantContext::class)->bind($tenantA->id);
+    app(TenantContext::class)->bind($tenantA->id, Mode::Test);
     app(Payments::class)->openDispute(
         $fixtureA['payment']->id, 'dp_g', DisputeState::Lost, Money::of(31_000, $this->huf)
     );
@@ -515,10 +516,10 @@ it('(g) az egyik bérlő vitája nem mozdítja a másik bérlő előfizetését'
     // tenant B's own context, never under whatever the test last bound.
     app(RelayOutbox::class)->handle();
 
-    app(TenantContext::class)->bind($tenantA->id);
+    app(TenantContext::class)->bind($tenantA->id, Mode::Test);
     expect(app(Subscriptions::class)->find($fixtureA['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid);
 
-    app(TenantContext::class)->bind($tenantB->id);
+    app(TenantContext::class)->bind($tenantB->id, Mode::Test);
     expect(app(Subscriptions::class)->find($fixtureB['subscriptionId'])->state)->toBe(SubscriptionState::Active);
 });
 

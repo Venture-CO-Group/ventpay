@@ -8,6 +8,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
@@ -19,7 +20,7 @@ beforeEach(function () {
     $this->ledger = app(Ledger::class);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 });
 
 function post_pair(string $debitAccount, string $creditAccount, int $minor): void
@@ -113,9 +114,9 @@ it('az egyenleg tenantonként külön áll', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect($this->ledger->balance('1200')->amountMinor)->toBe(0);
 });

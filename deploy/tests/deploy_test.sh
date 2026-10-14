@@ -197,7 +197,14 @@ expect "stores a test key and switches the driver to stripe" 'grep -qx "STRIPE_S
 expect "never echoes the value" '! grep -qF "$TEST_KEY" <<<"$out"'
 expect "keeps .env private" '[ "$(stat -c %a "$APP_DIR/.env" 2>/dev/null || stat -f %Lp "$APP_DIR/.env")" = 600 ]'
 rc=0; printf '%s\n' "$LIVE_KEY" | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?
-expect "refuses a live Stripe key while PAYMENTS_LIVE=false, changing nothing" '[ "$rc" -ne 0 ] && grep -qx "STRIPE_SECRET=$TEST_KEY" "$APP_DIR/.env"'
+expect "refuses a live Stripe key in the test slot, changing nothing" '[ "$rc" -ne 0 ] && grep -qx "STRIPE_SECRET=$TEST_KEY" "$APP_DIR/.env"'
+rc=0; printf '%s\n' "$LIVE_KEY" | "$SET" STRIPE_LIVE_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses the live slot while PAYMENTS_LIVE=false" '[ "$rc" -ne 0 ] && ! grep -q "^STRIPE_LIVE_SECRET=" "$APP_DIR/.env"'
+rc=0; printf '%s\n' "$TEST_KEY" | "$SET" STRIPE_LIVE_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a test key in the live slot" '[ "$rc" -ne 0 ]'
+AGENT_VALUE="probe$(openssl rand -hex 8)"
+printf '%s\n' "$AGENT_VALUE" | "$SET" SZAMLAZZ_TEST_AGENT_KEY >/dev/null 2>&1
+expect "stores the Számlázz.hu test account key" 'grep -qx "SZAMLAZZ_TEST_AGENT_KEY=$AGENT_VALUE" "$APP_DIR/.env"'
 rc=0; printf 'pk_test_abc\n' | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?
 expect "refuses a publishable key as the secret" '[ "$rc" -ne 0 ]'
 rc=0; printf 'whsec_abc\n' | "$SET" PAYMENTS_LIVE >/dev/null 2>&1 || rc=$?

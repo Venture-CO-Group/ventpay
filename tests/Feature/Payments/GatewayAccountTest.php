@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Payments\Infrastructure\GatewayCustomerReferences;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,7 @@ uses(RefreshesSchema::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 });
 
 function gateway_account(array $overrides = []): string
@@ -85,9 +87,9 @@ it('másik tenant fiókja nem látszik', function () {
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
+    ]), Mode::Test);
 
-    $this->context->bind($beta->id);
+    $this->context->bind($beta->id, Mode::Test);
 
     expect(DB::table('gateway_accounts')->count())->toBe(0);
 });
@@ -101,18 +103,23 @@ it('a fiók megmondja, éles-e — hogy a teszt kulcs éles fiókon látható le
     expect($row->livemode)->toBeTrue();
 });
 
-it('az éles fiókra mutató teszt kulcs hangos hiba, nem néma terhelés', function () {
+it('a teszt világ hívása az éles fiókot nem találja, és a kulcs-fiók eltérés hangos hiba', function () {
     // A tábla azért létezik, hogy ez az eltérés megtalálható legyen. Ha senki
-    // nem olvassa vissza, a tábla csak egy szándékot dokumentál.
+    // nem olvassa vissza, a tábla csak egy szándékot dokumentál. U2b óta a
+    // fiók világonként egy, és a hívás csak a kötött világ fiókját látja.
     gateway_account(['livemode' => true]);
 
     $accounts = app(GatewayAccounts::class);
 
     expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(RuntimeException::class, 'for the test world');
 
-    // Egyező módban viszont átmegy.
-    expect($accounts->assertUsable('stripe', credentialIsLive: true))->toBeNull();
+    // Az éles világban az éles fiók megvan; teszt kulccsal hangos hiba, éles
+    // kulccsal átmegy.
+    app(TenantContext::class)->runFor(app(TenantContext::class)->id(), function () use ($accounts): void {
+        expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))->toThrow(RuntimeException::class, 'takes real money')
+            ->and($accounts->assertUsable('stripe', credentialIsLive: true))->toBeNull();
+    }, Mode::Live);
 });
 
 it('fiók nélkül nem indul hívás', function () {
@@ -120,4 +127,15 @@ it('fiók nélkül nem indul hívás', function () {
 
     expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))
         ->toThrow(RuntimeException::class);
+});
+
+it('a szolgáltatói ügyfél-hivatkozás csak a kötött világ fiókjával él — fiók nélkül hangos hiba', function () {
+    gateway_account(['livemode' => false]);
+
+    $references = app(GatewayCustomerReferences::class);
+
+    app(TenantContext::class)->runFor(app(TenantContext::class)->id(), function () use ($references): void {
+        expect(fn () => $references->customerOf('cus_Pr0beCustomer01'))
+            ->toThrow(RuntimeException::class, 'account on record for this world');
+    }, Mode::Live);
 });

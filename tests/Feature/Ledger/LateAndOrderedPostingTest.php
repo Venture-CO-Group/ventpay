@@ -15,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use Illuminate\Support\Carbon;
@@ -39,7 +40,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
  */
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'late-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $this->posting = app(PostLedgerEntries::class);
 
     $this->close = function (int $year, int $month): void {

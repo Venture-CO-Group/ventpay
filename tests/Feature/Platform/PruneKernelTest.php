@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,6 +21,8 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
  * because those rows are outside the rollback.
  */
 beforeEach(function () {
+    // Fixture rows the owner inserts belong to the test world (ADR 0004).
+    DB::connection('pgsql_owner')->statement("select set_config('ventpay.livemode', 'false', false)");
     $this->context = app(TenantContext::class);
 
     $this->tenant = Tenant::on('pgsql_owner')->create([
@@ -28,7 +31,7 @@ beforeEach(function () {
         'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $this->owner = DB::connection('pgsql_owner');
 });
 
@@ -351,7 +354,7 @@ it('a VIES-takarítás nem fut, ha a cache tovább tart; egyébként minden bér
         $this->context->runFor($tenantId, fn () => $this->owner->table('vies_checks')->insert([
             'id' => $id, 'tenant_id' => $tenantId, 'vat_number' => 'HU12345678', 'country' => 'HU',
             'requested_at' => now()->subDays(200), 'valid' => true, 'created_at' => now(), 'updated_at' => now(),
-        ]));
+        ]), Mode::Test);
     }
 
     config()->set('ventpay.tax.vies_cache_days', 365);

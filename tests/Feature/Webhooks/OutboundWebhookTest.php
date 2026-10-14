@@ -7,6 +7,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Application\DeliverWebhook;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
@@ -51,7 +52,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     // A címőr készenlétbe helyezve: ezek a tesztek a létráról, az aláírásról
     // és az idempotenciáról szólnak, és egyik sem függhet egy DNS-lekérdezéstől.
@@ -239,7 +240,7 @@ it('MÁSIK bérlő eseménye csak a SAJÁT végpontjára megy', function () {
         app(WebhookSender::class)->deliverDue();
 
         return $endpoint->id;
-    });
+    }, Mode::Test);
 
     // Bétában PONTOSAN egy sor, és BÉTA végpontjára mutat.
     $this->context->runFor($beta->id, function () use ($betaEndpoint): void {
@@ -247,9 +248,9 @@ it('MÁSIK bérlő eseménye csak a SAJÁT végpontjára megy', function () {
 
         expect($rows)->toHaveCount(1)
             ->and((string) $rows[0]->endpoint_id)->toBe($betaEndpoint);
-    });
+    }, Mode::Test);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('webhook_deliveries')->count())->toBe(0)
         ->and($alpha->id)->not->toBe($betaEndpoint);
@@ -411,10 +412,10 @@ it('a JOB a saját bérlőjében kézbesít', function () {
     $tenantId = $this->tenant->id;
     $this->context->forget();
 
-    app(DeliverWebhook::class, ['tenantId' => $tenantId])
+    app(DeliverWebhook::class, ['tenantId' => $tenantId, 'mode' => Mode::Test])
         ->handle(app(TenantContext::class), $this->sender);
 
-    $this->context->bind($tenantId);
+    $this->context->bind($tenantId, Mode::Test);
 
     expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
 });
@@ -1100,7 +1101,7 @@ it('a MÁSIK bérlő UGYANAZT az előtagot használhatja, egymást nem látva', 
         ], outbox_event_id('tenant-isolation-prefix'));
 
         return $endpoint->id;
-    });
+    }, Mode::Test);
 
     $this->sender->fanOut('subscription.changed', [
         'subscription_id' => 'sub-1',
@@ -1113,7 +1114,7 @@ it('a MÁSIK bérlő UGYANAZT az előtagot használhatja, egymást nem látva', 
 
         expect($rows)->toHaveCount(1)
             ->and((string) $rows[0]->endpoint_id)->toBe($betaEndpoint);
-    });
+    }, Mode::Test);
 
     expect(DB::table('webhook_deliveries')->count())->toBe(1)
         ->and(DB::table('webhook_deliveries')->value('endpoint_id'))->not->toBe($betaEndpoint)

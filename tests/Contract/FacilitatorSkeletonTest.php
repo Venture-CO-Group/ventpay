@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Payments\Domain\Contracts\Payouts;
 use App\Modules\Payments\Domain\Payout\FacilitatorNotLive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
@@ -41,7 +42,7 @@ it('a FACILITATOR mód alapból ki van kapcsolva', function () {
 
 it('a KIFIZETÉS a NULL driveren ELUTASÍT, nem üres listát ad', function () {
     $context = app(TenantContext::class);
-    $context->bind(Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'UTC'])->id);
+    $context->bind(Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'UTC'])->id, Mode::Test);
 
     // Üres lista visszaadva azt állítaná, hogy a platform nem tartozik semmivel
     // — ami egy facilitator módban nem üzemelő rendszerre nézve igaz, de egy
@@ -111,7 +112,7 @@ it('a KIFIZETÉS kényszerei valóban zárnak', function () {
     // `<> -999999`-re rontva is zöld maradt minden.
     $context = app(TenantContext::class);
     $tenant = Tenant::create(['slug' => 'kifiz', 'name' => 'Kifiz', 'timezone' => 'UTC']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $row = fn (array $overrides): array => array_merge([
         'id' => (string) Str::uuid(),

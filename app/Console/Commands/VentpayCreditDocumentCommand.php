@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -43,17 +44,22 @@ use Illuminate\Console\Command;
  */
 final class VentpayCreditDocumentCommand extends Command
 {
+    use ChoosesMode;
+
     protected $signature = 'ventpay:credit-document
         {tenant : The tenant id}
         {document : The billing document to credit}
         {amount : The gross amount in MINOR UNITS — 12700 is 12 700 HUF, or 127.00 EUR}
         {--reason= : Why — PRINTED on the fiscal credit note the customer receives}
-        {--key= : Idempotency key, derived from the operation this credit belongs to}';
+        {--key= : Idempotency key, derived from the operation this credit belongs to}
+        {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Issue a credit note against a finalised billing document.';
 
     public function handle(TenantContext $context, BillingDocuments $documents, Currencies $currencies): int
     {
+        $mode = $this->chosenMode();
+
         $reason = trim((string) $this->option('reason'));
         $key = trim((string) $this->option('key'));
 
@@ -98,7 +104,7 @@ final class VentpayCreditDocumentCommand extends Command
             return $documents->credit($documentId, Money::of((int) $amount, $currency), $reason, $key)
                 ->outstanding()
                 ->formatted();
-        });
+        }, $mode);
 
         $this->line("Billing document {$documentId} is credited.");
         $this->line('Still outstanding: '.$outstanding);

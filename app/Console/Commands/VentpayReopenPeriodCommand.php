@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Console\Command;
@@ -52,17 +53,22 @@ use Illuminate\Console\Command;
  */
 final class VentpayReopenPeriodCommand extends Command
 {
+    use ChoosesMode;
+
     protected $signature = 'ventpay:reopen-period
         {tenant : The tenant id}
         {year : The accounting year, four digits}
         {month : The accounting month, 1-12}
         {--reason= : Why the close was wrong — recorded on the period and in the audit trail}
-        {--operator= : Who is deciding this, as a stated name}';
+        {--operator= : Who is deciding this, as a stated name}
+        {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Reopen a closed accounting month, with a reason and a name on it.';
 
     public function handle(TenantContext $context, Reconciliation $reconciliation): int
     {
+        $mode = $this->chosenMode();
+
         $reason = trim((string) $this->option('reason'));
         $operator = trim((string) $this->option('operator'));
 
@@ -86,6 +92,7 @@ final class VentpayReopenPeriodCommand extends Command
             function () use ($reconciliation, $year, $month, $reason, $operator): void {
                 $reconciliation->reopen($year, $month, $reason, $operator);
             },
+            $mode,
         );
 
         $this->line(sprintf('Accounting month %04d-%02d is open again.', $year, $month));

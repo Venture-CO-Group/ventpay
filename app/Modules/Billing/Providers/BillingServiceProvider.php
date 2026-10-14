@@ -75,6 +75,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
             $this->app->make(TenantContext::class)->runFor(
                 $event->tenantId,
                 fn () => $this->app->make(SubscriptionCheckouts::class)->complete($checkoutId, $clientReference),
+                $event->mode ?? $this->app->make(TenantContext::class)->mode(),
             );
         });
     }
@@ -109,6 +110,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
                     $documentId,
                     is_string($paidAt) ? Carbon::parse($paidAt) : null,
                 ),
+                $event->mode ?? $this->app->make(TenantContext::class)->mode(),
             );
         });
     }

@@ -6,6 +6,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-05-04T10:00:00+02:00'));
 
     $this->tenant = Tenant::create(['slug' => 'lapse', 'name' => 'Lapse', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->customer = app(Customers::class)->create('Teszt Kft.')->id;
     $this->wallets = app(TokenWallets::class);

@@ -8,6 +8,7 @@ use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Mail\MailMisconfigured;
 use App\Modules\Platform\Domain\Mail\MailRefused;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Logging\SafeReason;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -51,6 +52,9 @@ final class SendVentMailMessage implements ShouldQueue
     public function __construct(
         public readonly string $mailDispatchId,
         public readonly string $tenantId,
+        // The world the work belongs to (ADR 0004): a job without one does
+        // not start, rather than guessing.
+        public readonly Mode $mode,
     ) {
         $this->onQueue(self::QUEUE);
         $this->tries = (int) Config::get('ventpay.mail.ventmail.max_attempts', 5);
@@ -132,7 +136,7 @@ final class SendVentMailMessage implements ShouldQueue
             $database->connection()->table('mail_dispatches')
                 ->where('id', $this->mailDispatchId)
                 ->update(['status' => 'sent', 'sent_at' => Date::now(), 'updated_at' => Date::now()]);
-        });
+        }, $this->mode);
     }
 
     /**
@@ -171,7 +175,7 @@ final class SendVentMailMessage implements ShouldQueue
             } else {
                 $this->recordLastError($database, $e);
             }
-        });
+        }, $this->mode);
 
         Log::error('A mail dispatch could not be sent and the queue gave up.', [
             'mail_dispatch_id' => $this->mailDispatchId,

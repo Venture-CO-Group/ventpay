@@ -94,6 +94,7 @@ final class VentpayCompactTokensCommand extends Command
 
         $owner = $database->connection($connectionName);
         $variable = (string) Config::get('ventpay.tenancy.session_variable');
+        $modeVariable = (string) Config::get('ventpay.tenancy.mode_variable');
         $cutoff = Date::now()->subDays($days);
         $dryRun = (bool) $this->option('dry-run');
         $folded = 0;
@@ -105,11 +106,16 @@ final class VentpayCompactTokensCommand extends Command
                 $tenantId = (string) $tenantId;
                 $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
 
-                foreach ($owner->table('token_wallets')->where('tenant_id', $tenantId)->orderBy('id')->pluck('id') as $walletId) {
+                foreach ($owner->table('token_wallets')->where('tenant_id', $tenantId)->orderBy('id')->pluck('livemode', 'id') as $walletId => $livemode) {
                     // Each wallet in its own failure boundary: one that does
                     // not add up must not stop every wallet after it, every
                     // month, in the same order.
                     try {
+                        // The wallet's own world, for the rows the fold
+                        // writes: the owner reads both, and the column
+                        // default takes the mode from the session (ADR 0004).
+                        $owner->statement('select set_config(?, ?, false)', [$modeVariable, $livemode === true ? 'true' : 'false']);
+
                         $count = $this->compactWallet($owner, $connectionName, $tenantId, (string) $walletId, $cutoff, $dryRun);
                     } catch (Throwable $e) {
                         $failed++;
@@ -129,7 +135,7 @@ final class VentpayCompactTokensCommand extends Command
                 }
             }
         } finally {
-            $owner->statement('select set_config(?, ?, false)', [$variable, '']);
+            $owner->statement('select set_config(?, ?, false), set_config(?, ?, false)', [$variable, '', $modeVariable, '']);
         }
 
         $verb = $dryRun ? 'would be folded' : 'folded';

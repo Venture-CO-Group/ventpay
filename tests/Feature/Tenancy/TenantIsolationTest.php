@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Bus\Queueable;
@@ -25,7 +26,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta GmbH', 'timezone' => 'Europe/Vienna']);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     $this->alphaMember = WorkspaceMember::create([
         'sso_sub' => 'sso-alpha-1',
         'email' => 'anna@alpha.test',
@@ -33,7 +34,7 @@ beforeEach(function () {
         'roles' => ['admin'],
     ]);
 
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
     $this->betaMember = WorkspaceMember::create([
         'sso_sub' => 'sso-beta-1',
         'email' => 'bertold@beta.test',
@@ -45,13 +46,13 @@ beforeEach(function () {
 });
 
 it('a tenant nem látja a másik tenant sorát Eloquenten', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(WorkspaceMember::query()->pluck('email')->all())->toBe(['anna@alpha.test']);
 });
 
 it('nyers SQL-lel sem látja — az RLS a határ, nem a query builder', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $rows = DB::select('select email from workspace_members');
 
@@ -59,29 +60,29 @@ it('nyers SQL-lel sem látja — az RLS a határ, nem a query builder', function
 });
 
 it('a másik tenant sorát nem tudja módosítani', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $affected = DB::update('update workspace_members set name = ? where email = ?', ['Elrontva', 'anna@alpha.test']);
 
     expect($affected)->toBe(0);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     expect(WorkspaceMember::query()->where('email', 'anna@alpha.test')->value('name'))->toBe('Anna');
 });
 
 it('a másik tenant sorát nem tudja törölni', function () {
-    $this->context->bind($this->beta->id);
+    $this->context->bind($this->beta->id, Mode::Test);
 
     $deleted = DB::delete('delete from workspace_members where email = ?', ['anna@alpha.test']);
 
     expect($deleted)->toBe(0);
 
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
     expect(WorkspaceMember::query()->count())->toBe(1);
 });
 
 it('idegen tenant_id-vel nem lehet sort beszúrni', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(fn () => DB::insert(
         'insert into workspace_members (id, tenant_id, sso_sub, email, created_at, updated_at)
@@ -108,18 +109,18 @@ it('tenant kötés nélkül az írás is kivétel', function () {
 });
 
 it('idegen tenant erőforrása 404, nem 403', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(fn () => WorkspaceMember::query()->findOrFail($this->betaMember->id))
         ->toThrow(ModelNotFoundException::class);
 });
 
 it('a runFor visszaállítja az előző tenantot', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $email = $this->context->runFor(
         $this->beta->id,
-        fn (): string => (string) WorkspaceMember::query()->value('email')
+        fn (): string => (string) WorkspaceMember::query()->value('email'), Mode::Test
     );
 
     expect($email)->toBe('bertold@beta.test')
@@ -127,12 +128,12 @@ it('a runFor visszaállítja az előző tenantot', function () {
 });
 
 it('a runFor kivétel esetén is visszaállítja az előző tenantot', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     try {
         $this->context->runFor($this->beta->id, function (): void {
             throw new RuntimeException('elszállt');
-        });
+        }, Mode::Test);
     } catch (RuntimeException) {
         // szándékos
     }
@@ -141,7 +142,7 @@ it('a runFor kivétel esetén is visszaállítja az előző tenantot', function 
 });
 
 it('a tenant_id-t a kontextus adja, nem a hívó', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $member = WorkspaceMember::create([
         'tenant_id' => $this->beta->id,
@@ -153,13 +154,13 @@ it('a tenant_id-t a kontextus adja, nem a hívó', function () {
 });
 
 it('a tenants tábla minden tenantot lát — nem tenant-scoped', function () {
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     expect(Tenant::query()->count())->toBe(2);
 });
 
 it('a nem UUID tenant azonosítót nem köti be', function (string $value) {
-    expect(fn () => $this->context->bind($value))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->context->bind($value, Mode::Test))->toThrow(InvalidArgumentException::class);
 })->with([
     'word' => 'not-a-uuid',
     'sql' => "' or 1=1 --",
@@ -170,7 +171,7 @@ it('a nem UUID tenant azonosítót nem köti be', function (string $value) {
 it('a jobok között elengedi a tenantot', function () {
     // Egy worker túléli a jobot, amit futtat. Kötés után a következő job — ha
     // elfelejt kötni — az előző tenantjaként olvasna és írna, hiba nélkül.
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     event(new JobProcessed('redis', new class extends Job implements Illuminate\Contracts\Queue\Job
     {
@@ -208,7 +209,7 @@ it('szinkron sorban lefutott jobon NEM oldja fel a hívó tenant-kötését', fu
     // `VentMailMailer::send()` szinkron dispatch-a pont ezt az esetet
     // futtatta bele a hívó tenant-kötésének elvesztésébe, mielőtt ezt
     // javítottuk.
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     TenantIsolationTest_TrivialSyncJob::dispatch();
 
@@ -221,7 +222,7 @@ it('bármilyen névre eső, de SyncJob példányú feldolgozás sem oldja fel a 
     // resolveJob()-bal — ugyanaz a SyncJob példány, más kapcsolat-név.
     // Egy névlistára néző ellenőrzés ezt csak akkor fogná meg, ha valaki
     // kézzel felveszi rá — a példány-ellenőrzés nem szorul erre.
-    $this->context->bind($this->alpha->id);
+    $this->context->bind($this->alpha->id, Mode::Test);
 
     $job = new SyncJob(app(), '{}', 'deferred', 'default');
 
@@ -244,7 +245,7 @@ it('a bérlő-azonosítót KANONIZÁLJA, mert egy UUID-nak több helyesírása v
     // kap, és a KAT vektorai emiatt maradnak igazak.
     $tenant = Tenant::create(['slug' => 'nagybetus', 'name' => 'Nagybetűs', 'timezone' => 'UTC']);
 
-    $this->context->bind(strtoupper($tenant->id));
+    $this->context->bind(strtoupper($tenant->id), Mode::Test);
 
     expect($this->context->id())->toBe(strtolower($tenant->id));
 

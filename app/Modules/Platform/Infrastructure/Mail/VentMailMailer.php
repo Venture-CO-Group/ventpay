@@ -79,6 +79,6 @@ final readonly class VentMailMailer implements Mailer
         // `afterCommit()` — a caller that does not wrap `send()` in one gets
         // the same guarantee for free, and a caller that does gets it twice,
         // which costs nothing.
-        SendVentMailMessage::dispatch($id, $tenantId)->afterCommit();
+        SendVentMailMessage::dispatch($id, $tenantId, $this->tenants->mode())->afterCommit();
     }
 }

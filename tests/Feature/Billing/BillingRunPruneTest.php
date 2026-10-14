@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -39,7 +40,7 @@ it('a futás naplója metszhető, a bizonylat marad', function () {
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -72,7 +73,7 @@ it('a futás naplója metszhető, a bizonylat marad', function () {
 
     $this->artisan('ventpay:prune-kernel')->assertSuccessful();
 
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     expect(DB::table('billing_runs')->count())->toBe(0)
         // Az elemek a kaszkádon mentek.
@@ -93,7 +94,7 @@ it('a futáshivatkozás nullázható, de nem átirányítható', function () {
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -151,7 +152,7 @@ it('a metszés akkor is töröl, ha a role nem kerülheti meg a soralapú védel
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     foreach ([$alpha, $beta] as $tenant) {
-        $context->bind($tenant->id);
+        $context->bind($tenant->id, Mode::Test);
 
         DB::table('billing_runs')->insert([
             'id' => (string) Str::uuid(),
@@ -171,7 +172,7 @@ it('a metszés akkor is töröl, ha a role nem kerülheti meg a soralapú védel
     // Mindkét tenant naplója metszve — a parancs tenantonként állítja a
     // hatókört, nem a role kiváltságára támaszkodik.
     foreach ([$alpha, $beta] as $tenant) {
-        $context->bind($tenant->id);
+        $context->bind($tenant->id, Mode::Test);
 
         expect(DB::table('billing_runs')->count())->toBe(0);
     }
@@ -189,7 +190,7 @@ it('a megjegyzés lejár, az eseménytörténet marad', function () {
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -220,7 +221,7 @@ it('a megjegyzés lejár, az eseménytörténet marad', function () {
 
     $this->artisan('ventpay:prune-kernel')->assertSuccessful();
 
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     expect(DB::table('subscription_events')->whereNotNull('note')->count())->toBe(1);
 
@@ -229,7 +230,7 @@ it('a megjegyzés lejár, az eseménytörténet marad', function () {
 
     $this->artisan('ventpay:prune-kernel')->assertSuccessful();
 
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $event = DB::table('subscription_events')
         ->where('subscription_id', $subscription->id)

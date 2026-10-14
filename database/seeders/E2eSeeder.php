@@ -17,6 +17,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\E2e\E2eRoutes;
 use Illuminate\Database\Seeder;
@@ -53,7 +54,7 @@ final class E2eSeeder extends Seeder
         $tenant = Tenant::create(['slug' => 'e2e-alfa', 'name' => 'E2E Alfa Kft. (példa)', 'timezone' => 'Europe/Budapest']);
         Tenant::create(['slug' => 'e2e-beta', 'name' => 'E2E Béta Kft. (példa)', 'timezone' => 'Europe/Budapest']);
 
-        app(TenantContext::class)->runFor($tenant->id, fn () => $this->seedTenant($tenant->id));
+        app(TenantContext::class)->runFor($tenant->id, fn () => $this->seedTenant($tenant->id), Mode::Test);
     }
 
     private function seedTenant(string $tenantId): void

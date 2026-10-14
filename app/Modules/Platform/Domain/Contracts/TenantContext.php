@@ -32,12 +32,11 @@ interface TenantContext
     public function mode(): Mode;
 
     /**
-     * @param  Mode|null  $mode  null: the deployment's own mode — live with
-     *                           `PAYMENTS_LIVE` on, test otherwise. A
-     *                           transition default (U2a); U2b makes the mode
-     *                           a required argument.
+     * The mode has no default (ADR 0004, U2b): every caller says which world
+     * it works in. A forgotten mode on a read would be a silent zero rows;
+     * here it does not compile.
      */
-    public function bind(string $tenantId, ?Mode $mode = null): void;
+    public function bind(string $tenantId, Mode $mode): void;
 
     public function forget(): void;
 
@@ -50,5 +49,5 @@ interface TenantContext
      * @param  Closure(): TReturn  $callback
      * @return TReturn
      */
-    public function runFor(string $tenantId, Closure $callback, ?Mode $mode = null): mixed;
+    public function runFor(string $tenantId, Closure $callback, Mode $mode): mixed;
 }

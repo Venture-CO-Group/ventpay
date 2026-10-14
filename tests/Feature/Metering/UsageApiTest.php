@@ -10,6 +10,7 @@ use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -36,7 +37,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
         'client_id' => 'ventstudio',
@@ -113,7 +114,7 @@ it('a jelentés rögzül', function () {
         ->assertJsonPath('quantity', 250)
         ->assertJsonPath('billed', false);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('usage_records')->count())->toBe(1);
 });
@@ -124,7 +125,7 @@ it('UGYANAZ a batch kétszer NEM kerül kétszer pénzbe', function () {
     post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
     post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('usage_records')->count())->toBe(1);
 });
@@ -169,7 +170,7 @@ it('MÁSIK bérlő nem jelenthet erre az ügyfélre', function () {
         'client_id' => 'ventstudio',
         'name' => 'ventStudio',
         'scopes' => ['usage.write'],
-    ]));
+    ]), Mode::Test);
 
     post_usage(usage_payload(), $beta->id)->assertStatus(404);
 });
@@ -187,7 +188,7 @@ it('LEMONDOTT előfizetésre nem könyvel — 404, nem csendes 201', function ()
     // A `forCustomer()` MINDEN előfizetést ad, legrégebbi elöl, állapotra
     // szűretlenül. Az elsőt véve a fogyasztás a lemondottra került, 201-gyel
     // nyugtázva, és SOHA nem számlázódott — a jelentő meg azt hitte, számlázzuk.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('subscriptions')->update(['state' => 'canceled', 'ended_at' => Carbon::now()]);
 
@@ -202,7 +203,7 @@ it('KÉT számlázható előfizetésnél megnevezést kér, nem választ helyett
     // Két termék, két előfizetés, két különböző egységár. Helyettünk választva
     // a fogyasztás véletlenszerűen az egyikre kerülne, és utólag semmi nem
     // mondaná meg, hogy rosszra — a számla egyszerűen rossz összegű lenne.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $customer = app(Customers::class)->findByExternalRef('ventstudio:tenant_9');
     $versionId = (string) DB::table('prices')->value('plan_version_id');
@@ -225,7 +226,7 @@ it('KÉT számlázható előfizetésnél megnevezést kér, nem választ helyett
     post_usage(usage_payload(['subscription_id' => $second->id]), $this->tenant->id)
         ->assertStatus(201);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect((string) DB::table('usage_records')->value('subscription_id'))->toBe($second->id);
 });
@@ -253,7 +254,7 @@ it('PRÓBAIDŐ alatt is rögzül a fogyasztás', function () {
     // születik. A nyers írás megkerülte volna az állapotgépet — és az
     // `aktív → trialing` átmenet nem is létezik —, tehát olyan bemenetet
     // épített volna, amit a rendszer soha nem állít elő.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('subscriptions')->delete();
 
@@ -272,7 +273,7 @@ it('PRÓBAIDŐ alatt is rögzül a fogyasztás', function () {
 
     post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('usage_records')->count())->toBe(1);
 });
@@ -283,7 +284,7 @@ it('FELADOTT előfizetésre nem rögzül', function () {
     // A séma a szünetelést konzisztensen követeli meg — a `paused_at` és a
     // `paused_from` nélkül a sor maga sem áll meg —, ezért a valódi átmenetet
     // használjuk, nem nyers írást.
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
     $id = (string) DB::table('subscriptions')->value('id');
     // A valódi út: aktív → fizetéssel késő → feladott.
     app(Subscriptions::class)->transition($id, SubscriptionState::PastDue, 'sikertelen fizetés');
@@ -323,7 +324,7 @@ it('az alkalmazás-szerep nem írhatja át a referenciát', function () {
     // kérés-útvonal át tud írni, nem rekord.
     post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(fn () => DB::transaction(fn () => DB::table('usage_records')
         ->update(['reference' => '[retention]-akarmi'])))

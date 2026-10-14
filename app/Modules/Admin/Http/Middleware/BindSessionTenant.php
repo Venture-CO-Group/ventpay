@@ -6,8 +6,10 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -32,8 +34,16 @@ final class BindSessionTenant
 
         abort_if($tenantId === null, 404);
 
+        $mode = $this->scope->sessionMode();
+
+        // Live with payments off: the admin may look at the live world (it is
+        // empty), never change it — the same rule as /v1 (ADR 0004 §10).
+        if ($mode->isLive() && Config::get('ventpay.live.payments') !== true && ! $request->isMethodSafe()) {
+            throw LiveModeUnavailable::make();
+        }
+
         /** @var Response $response */
-        $response = $this->tenants->runFor($tenantId, fn () => $next($request));
+        $response = $this->tenants->runFor($tenantId, fn () => $next($request), $mode);
 
         return $response;
     }

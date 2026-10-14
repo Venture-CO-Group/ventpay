@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Drivers\LiveSwitch;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Facades\Config;
@@ -40,5 +41,29 @@ final class InvoicerFactory
         }
 
         return $this->container->make(self::ADAPTERS[$driver]);
+    }
+
+    /**
+     * The adapter one world issues through (ADR 0004 §9).
+     *
+     * LIVE: the configured driver, behind INVOICING_LIVE — `make()` as ever.
+     * TEST: the Számlázz.hu test account when its own key is configured, the
+     * NullInvoicer otherwise. Never the live driver: test documents on the
+     * live account would be real invoices to the tax authority.
+     */
+    public function forMode(Mode $mode): Invoicer
+    {
+        return $mode->isLive()
+            ? $this->make()
+            : $this->container->make(self::ADAPTERS[self::driverFor($mode)]);
+    }
+
+    public static function driverFor(Mode $mode): string
+    {
+        if ($mode->isLive()) {
+            return (string) Config::get('ventpay.invoicing.driver', 'null');
+        }
+
+        return trim((string) Config::get('ventpay.invoicing.szamlazz.test_agent_key', '')) === '' ? 'null' : 'szamlazz';
     }
 }

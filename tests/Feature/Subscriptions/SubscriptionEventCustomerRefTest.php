@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -38,7 +39,7 @@ it('minden subscription.changed / subscription.canceled esemény viszi a fogyasz
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -105,7 +106,7 @@ it('hivatkozás nélküli ügyfélnél a customer_ref null minden előfizetés-e
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
@@ -148,7 +149,7 @@ it('customerRefFor NEM olvassa ki még egyszer a customer_id-t egy már betölt�
     $subscriptions = app(Subscriptions::class);
 
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id);
+    $context->bind($tenant->id, Mode::Test);
 
     $huf = new Currency('HUF', 0);
     $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');

@@ -155,8 +155,41 @@ mindkét GUC-ra szűr. Indexek: általános újraépítés nincs. A forró list�
   táblalista a migrációban; az előfeltétel és a `down()`-őr az RLS-en át olvas (FORCE feloldva a
   beolvasás idejére); a `ventpay:verify-deployment` megtagadja a `PAYMENTS_LIVE=true`-t, amíg a
   `mode_isolation` policy (U2b) nincs a főkönyvön.
-- **Release B (U2b):** a GUC-default (`nullif(current_setting('ventpay.livemode', true), '')::boolean`),
-  a restrictive policyk, az összetett kulcsok, a kötelező mód, a gateway- és job-oldali módkezelés.
+- **Release B (U2b, `v1.6.0`), két részben:**
+  - **U2b-1:** a GUC-default (`nullif(current_setting('ventpay.livemode', true), '')::boolean`) és a
+    restrictive `mode_isolation` policyk (`ModePolicy`, `2026_11_14_100000`); a ledger-pillanatkép és -nézet
+    módonként; a `TenantContext` módja kötelező; a `/v1` a service client módját köti, éles kliens írása
+    `PAYMENTS_LIVE` nélkül `409 live-mode-unavailable`; az admin session módja (`AdminScope::sessionMode()`);
+    a jobok a módot szerializálják; az outbox mindkét világot üríti, az esemény hordozza a módot; a
+    sweep-parancsok világonként (élő csak `PAYMENTS_LIVE` mellett), az operátori parancsok `--mode`-ot kapnak;
+    a tulajdonosi parancsok a sor világát állítják be; az export alapból éles.
+  - **U2b-2:** Stripe kulcshely világonként (`STRIPE_SECRET` csak teszt, `STRIPE_LIVE_SECRET` csak éles és
+    csak `PAYMENTS_LIVE` mellett), a prefix minden hívásnál a kötött világ ellen ellenőrizve
+    (`StripeKeyGuard::secretFor`); a webhook világa az aláíró titoké (`gateway_events.livemode`), a payload
+    ellentmondó `livemode`-ja elutasítás + riasztás; a gateway-fiók világonként; az üzleti kulcsok és a
+    kritikus élek FK-i világ-tudatosak (`2026_11_15_100000`, `CONCURRENTLY` + `NOT VALID` → `VALIDATE`).
+  - **A3 (ugyanebben a kiadásban):** a teszt világ számlázója a Számlázz.hu teszt fiók
+    (`SZAMLAZZ_TEST_AGENT_KEY`, `TEST` előtag), kulcs nélkül a `NullInvoicer`; világonként egy aktív
+    számlázó (`2026_11_16_100000`); `ventpay:register-invoicer-account`.
+  - **Eltérések:**
+    - A problem-típus a kódbázis konvenciója szerint `live-mode-unavailable` (nem aláhúzással).
+    - Az idempotencia-kulcs `(tenant_id, livemode, idempotency_key)` — a tábla kulcsa már korábban sem
+      tartalmazta az `endpoint`-ot (§6 szövege ezt feltételezte).
+    - A §6 „teljes lista": minden olyan egyedi kulcs megkapta a világot, ami naptárból vagy a hívó
+      által küldött értékből áll (`2026_11_15_110000`: időszakzárás, számlázási ütemezés, rekonsziliációs
+      ablak, fogyasztási kulcs, használati hivatkozás, tömörített kulcs, idempotencia-kulcsok, outbox
+      dedupe). A szülő-azonosítón álló kulcsok világa a szülőé; a lista és az indok a
+      `ModeIsolationTest` `WORLD_FREE_KEYS`-ében, a katalógusból ellenőrizve.
+    - A világ-tudatos FK hat kritikus élen van (§5); a többi élt az RLS olvasási oldala és a szülő
+      világához kötött beszúrás védi — a `disputes`, `payment_attempts`, `billing_document_lines`,
+      `fiscal_documents` és `token_transactions` élek egy későbbi kör.
+  - **Halasztva az U2c-be:** a ventMail teszt módban soha nem küld (§ Integrációk) — ma a
+    `VENTMAIL_ENABLED` dönt, ami `false`; az `audit_logs.livemode` írása (ma NULL); a
+    `/v1/reporting` `livemode` paramétere és a riportok `live` defaultja; az admin kapcsoló és sáv.
+  - **Tulajdonosi döntésre vár:** a `PAYMENTS_LIVE` visszakapcsolása után az éles végpont eseményeit a
+    ventPay aláírási hibával utasítja el (a Stripe három napig próbálkozik). HUMAN-QUEUE #136.
+    A gateway-fiók a §11 szerint világonként egy; a `gateway_events` nem tenant-tábla, a világot oszlopként
+    hordozza.
 
 ## Migráció és visszaállítás
 

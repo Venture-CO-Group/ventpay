@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     $this->customer = app(Customers::class)->create('Teszt Kft.')->id;
     $this->wallets = app(TokenWallets::class);
@@ -147,7 +148,7 @@ it('EGY bérlő hibája nem állítja meg a többit', function () {
         $this->wallets->purchase($wallet, 20, 'pkg:beta', Carbon::parse('2026-05-10T00:00:00Z'));
 
         return $wallet;
-    });
+    }, Mode::Test);
 
     Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
 
@@ -172,7 +173,7 @@ it('EGY bérlő hibája nem állítja meg a többit', function () {
     // A hiba jelezve — és a MÁSIK bérlő tokenjei mégis lejártak.
     app(TenantContext::class)->runFor($beta->id, function () use ($betaWallet, $real): void {
         expect($real->balance($betaWallet))->toBe(0);
-    });
+    }, Mode::Test);
 
     expect($real->balance($this->wallet))->toBe(10);
 });

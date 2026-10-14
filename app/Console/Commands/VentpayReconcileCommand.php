@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
@@ -12,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Logging\SafeReason;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -34,12 +36,15 @@ use Throwable;
  */
 final class VentpayReconcileCommand extends Command
 {
+    use ChoosesMode;
+
     /** @var string */
     protected $signature = 'ventpay:reconcile
         {--date= : The day to reconcile, YYYY-MM-DD. Defaults to yesterday.}
         {--from= : Start of an explicit window, ISO 8601. Use with --until.}
         {--until= : End of an explicit window, exclusive. Use with --from.}
-        {--tenant= : One tenant id, instead of every tenant.}';
+        {--tenant= : One tenant id, instead of every tenant.}
+        {--mode= : test or live (default: every world this deployment serves)}';
 
     /** @var string */
     protected $description = 'Compare the provider\'s books with ours for one day.';
@@ -81,63 +86,65 @@ final class VentpayReconcileCommand extends Command
         $unreadable = [];
 
         foreach ($tenants->all() as $tenant) {
-            if (is_string($only) && $only !== '' && $tenant->id !== $only) {
-                continue;
-            }
-
-            // Only the currencies this tenant has actually moved money in.
-            // Every registered currency means a full paged walk of the
-            // provider's ledger per tenant per currency, every night, for
-            // balances that do not exist.
-            foreach ($this->currenciesFor($context, $tenant->id) as $currency) {
-                try {
-                    $outcome = $context->runFor(
-                        $tenant->id,
-                        fn () => app(Reconciliation::class)->run($from, $until, $currency)
-                    );
-                } catch (UnsupportedCapability $e) {
-                    // The belt to the check above's braces, for the case the
-                    // check above cannot see: a per-tenant adapter whose
-                    // capabilities depend on the tenant's own provider account.
-                    // Still not carried on — one identical failure per tenant
-                    // per currency buries the one fact that matters.
-                    $this->error($this->cannotReport($e));
-
-                    return self::FAILURE;
-                } catch (Throwable $e) {
-                    // Logged and carried on. One tenant's provider outage must
-                    // not leave every other tenant unreconciled — and an
-                    // exception that stops the loop is exactly how that
-                    // happens, silently, for as long as the outage lasts.
-                    $failed++;
-
-                    Log::error('A reconciliation run failed.', [
-                        'tenant_id' => $tenant->id,
-                        'currency' => $currency->code,
-                        'reason' => SafeReason::of($e),
-                    ]);
-
+            foreach ($this->modesToSweep() as $mode) {
+                if (is_string($only) && $only !== '' && $tenant->id !== $only) {
                     continue;
                 }
 
-                foreach ($outcome->diagnostics->unattributed as $reference) {
-                    $unattributed[$reference] = true;
-                }
+                // Only the currencies this tenant has actually moved money in.
+                // Every registered currency means a full paged walk of the
+                // provider's ledger per tenant per currency, every night, for
+                // balances that do not exist.
+                foreach ($this->currenciesFor($context, $tenant->id, $mode) as $currency) {
+                    try {
+                        $outcome = $context->runFor(
+                            $tenant->id,
+                            fn () => app(Reconciliation::class)->run($from, $until, $currency), $mode
+                        );
+                    } catch (UnsupportedCapability $e) {
+                        // The belt to the check above's braces, for the case the
+                        // check above cannot see: a per-tenant adapter whose
+                        // capabilities depend on the tenant's own provider account.
+                        // Still not carried on — one identical failure per tenant
+                        // per currency buries the one fact that matters.
+                        $this->error($this->cannotReport($e));
 
-                foreach ($outcome->diagnostics->unreadable as $reference) {
-                    $unreadable[$reference] = true;
-                }
+                        return self::FAILURE;
+                    } catch (Throwable $e) {
+                        // Logged and carried on. One tenant's provider outage must
+                        // not leave every other tenant unreconciled — and an
+                        // exception that stops the loop is exactly how that
+                        // happens, silently, for as long as the outage lasts.
+                        $failed++;
 
-                if ($outcome->result->findings === []) {
-                    continue;
-                }
+                        Log::error('A reconciliation run failed.', [
+                            'tenant_id' => $tenant->id,
+                            'currency' => $currency->code,
+                            'reason' => SafeReason::of($e),
+                        ]);
 
-                $this->warn(sprintf(
-                    '%s %s: %d difference(s).',
-                    $tenant->slug,
-                    $currency->code,
-                    count($outcome->result->findings),
-                ));
+                        continue;
+                    }
+
+                    foreach ($outcome->diagnostics->unattributed as $reference) {
+                        $unattributed[$reference] = true;
+                    }
+
+                    foreach ($outcome->diagnostics->unreadable as $reference) {
+                        $unreadable[$reference] = true;
+                    }
+
+                    if ($outcome->result->findings === []) {
+                        continue;
+                    }
+
+                    $this->warn(sprintf(
+                        '%s %s: %d difference(s).',
+                        $this->inMode($tenant->slug, $mode),
+                        $currency->code,
+                        count($outcome->result->findings),
+                    ));
+                }
             }
         }
 
@@ -223,9 +230,9 @@ final class VentpayReconcileCommand extends Command
      *
      * @return list<Currency>
      */
-    private function currenciesFor(TenantContext $context, string $tenantId): array
+    private function currenciesFor(TenantContext $context, string $tenantId, Mode $mode): array
     {
-        $used = $context->runFor($tenantId, fn (): array => app(SettledMovements::class)->currenciesUsed());
+        $used = $context->runFor($tenantId, fn (): array => app(SettledMovements::class)->currenciesUsed(), $mode);
 
         if ($used !== []) {
             return $used;

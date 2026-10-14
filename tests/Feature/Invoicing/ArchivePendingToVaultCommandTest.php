@@ -6,6 +6,7 @@ use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Fiscal\FiscalArchiveLock;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -116,7 +117,7 @@ it('driver=pending esetén elutasítja a futást, --force mellett is', function 
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 A');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertFailed();
 
@@ -124,7 +125,7 @@ it('driver=pending esetén elutasítja a futást, --force mellett is', function 
 
     $this->context->runFor($tenant->id, function () use ($reference) {
         expect(DB::table('fiscal_documents')->where('pdf_reference', $reference)->exists())->toBeTrue();
-    });
+    }, Mode::Test);
 });
 
 it('force nélkül (alapból) csak jelent, és semmit nem mozgat', function () {
@@ -139,7 +140,7 @@ it('force nélkül (alapból) csak jelent, és semmit nem mozgat', function () {
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 B');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault')->assertSuccessful();
 
@@ -148,7 +149,7 @@ it('force nélkül (alapból) csak jelent, és semmit nem mozgat', function () {
 
     $this->context->runFor($tenant->id, function () use ($reference) {
         expect(DB::table('fiscal_documents')->where('pdf_reference', $reference)->exists())->toBeTrue();
-    });
+    }, Mode::Test);
 });
 
 it('--force ténylegesen átmozgatja a konfigurált archívumba, és a régi fájlt eltünteti', function () {
@@ -163,7 +164,7 @@ it('--force ténylegesen átmozgatja a konfigurált archívumba, és a régi fá
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 C');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
 
@@ -177,7 +178,7 @@ it('--force ténylegesen átmozgatja a konfigurált archívumba, és a régi fá
 
         expect($row->pdf_reference)->not->toBe($oldReference)
             ->and($row->pdf_reference)->not->toBeNull();
-    });
+    }, Mode::Test);
 });
 
 it('idempotens: második futás nem mozgat újra semmit', function () {
@@ -191,7 +192,7 @@ it('idempotens: második futás nem mozgat újra semmit', function () {
         $account = archive_account_for($tenant->id);
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
         archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 D');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
     expect($fake->storeCalls)->toBe(1);
@@ -222,14 +223,14 @@ it('egy sikertelen mozgatás nem viszi el a helyi fájlt, és nem állítja meg 
         $documentId = $this->createBillingDocument($alpha->id, 'HUF');
 
         return archive_pending_document($alpha->id, $documentId, $account, '%PDF-1.4 E');
-    });
+    }, Mode::Test);
 
     [$goodFiscalId] = $this->context->runFor($beta->id, function () use ($beta) {
         $account = archive_account_for($beta->id);
         $documentId = $this->createBillingDocument($beta->id, 'HUF');
 
         return archive_pending_document($beta->id, $documentId, $account, '%PDF-1.4 F');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertFailed();
 
@@ -237,7 +238,7 @@ it('egy sikertelen mozgatás nem viszi el a helyi fájlt, és nem állítja meg 
     Storage::disk('local')->assertExists($badReference);
     $this->context->runFor($alpha->id, function () use ($badReference) {
         expect(DB::table('fiscal_documents')->where('pdf_reference', $badReference)->exists())->toBeTrue();
-    });
+    }, Mode::Test);
 
     // Beta viszont átment — a bérlő hibája a másikat nem állította meg.
     expect($fake->storeCalls)->toBe(2)
@@ -257,14 +258,14 @@ it('bérlő-elszigetelés: csak a saját bérlő sorait mozgatja', function () {
         $documentId = $this->createBillingDocument($alpha->id, 'HUF');
 
         return archive_pending_document($alpha->id, $documentId, $account, '%PDF-1.4 G');
-    });
+    }, Mode::Test);
 
     [$betaFiscalId] = $this->context->runFor($beta->id, function () use ($beta) {
         $account = archive_account_for($beta->id);
         $documentId = $this->createBillingDocument($beta->id, 'HUF');
 
         return archive_pending_document($beta->id, $documentId, $account, '%PDF-1.4 H');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
 
@@ -292,7 +293,7 @@ it('sikeres mozgatás auditbejegyzést hagy, from/to/driver mezőkkel', function
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 I');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
 
@@ -310,7 +311,7 @@ it('sikeres mozgatás auditbejegyzést hagy, from/to/driver mezőkkel', function
         expect($changes['from'])->toBe($oldReference)
             ->and($changes['to'])->toBe('ventvault/'.$fiscalId.'.pdf')
             ->and($changes['driver'])->toBe('ventvault');
-    });
+    }, Mode::Test);
 });
 
 it('BLOCKER: retrieve() sikertelen (hiányzó helyi fájl) esetén store() nem hívódik, a sor változatlan', function () {
@@ -328,7 +329,7 @@ it('BLOCKER: retrieve() sikertelen (hiányzó helyi fájl) esetén store() nem h
         // NINCS ténylegesen fájl a hivatkozás mögött — a sor mégis rá mutat,
         // ahogy egy korábban (a helyi diszken kívül) eltűnt fájl esetén állna.
         return archive_fiscal_row($tenant->id, $documentId, $account, $reference);
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertFailed();
 
@@ -336,7 +337,7 @@ it('BLOCKER: retrieve() sikertelen (hiányzó helyi fájl) esetén store() nem h
 
     $this->context->runFor($tenant->id, function () use ($fiscalId, $reference) {
         expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('pdf_reference'))->toBe($reference);
-    });
+    }, Mode::Test);
 });
 
 it('BLOCKER: a discard() hibája után is sikeres a mozgatás — auditbejegyzés van, külön log üzenettel — és a recovery menet még ugyanabban a futásban eltünteti', function () {
@@ -350,7 +351,7 @@ it('BLOCKER: a discard() hibája után is sikeres a mozgatás — auditbejegyzé
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 J');
-    });
+    }, Mode::Test);
 
     // A discard() a PENDING archívumon hasal el — a mögötte lévő diszket egy
     // olyan másolat helyettesíti, ami mindent átenged, csak a delete() ELSŐ
@@ -386,7 +387,7 @@ it('BLOCKER: a discard() hibája után is sikeres a mozgatás — auditbejegyzé
             ->where('resource_id', $fiscalId)
             ->where('action', 'fiscal_document.local_copy_discarded')
             ->exists())->toBeTrue();
-    });
+    }, Mode::Test);
 
     Log::shouldHaveReceived('warning')
         ->withArgs(fn (string $message): bool => str_contains($message, 'could not remove the local copy'))
@@ -413,7 +414,7 @@ it('Recovery: egy korábban ott ragadt (árva) helyi másolatot egy KÉSŐBBI fu
         Storage::disk('local')->put($localPath, '%PDF-1.4 árva');
 
         return $localPath;
-    });
+    }, Mode::Test);
 
     Storage::disk('local')->assertExists($localPath);
 
@@ -438,7 +439,7 @@ it('Recovery: force nélkül csak jelenti az árva helyi másolatot, nem törli'
         Storage::disk('local')->put($localPath, '%PDF-1.4 árva');
 
         return $localPath;
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault')
         ->assertSuccessful()
@@ -465,7 +466,7 @@ it('SHOULD #1: NULL pdf_reference mellett a helyi fájlt jelenti, de nem törli'
         Storage::disk('local')->put($localPath, '%PDF-1.4 folyamatban');
 
         return $localPath;
-    });
+    }, Mode::Test);
 
     Log::spy();
 
@@ -490,7 +491,7 @@ it('S2: CAS — ha a sort közben más módosítja, nem számít mozgatottnak é
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 K');
-    });
+    }, Mode::Test);
 
     $fake = new ScriptedDocumentArchive(onStore: function (string $id) use ($tenant, $fiscalId): string {
         // Egy MÁSIK író — egy párhuzamos futás, vagy `ventpay:prune-fiscal`
@@ -501,7 +502,7 @@ it('S2: CAS — ha a sort közben más módosítja, nem számít mozgatottnak é
                 'pdf_reference' => '[retention]',
                 'updated_at' => now(),
             ]);
-        });
+        }, Mode::Test);
 
         return 'ventvault/'.$id.'.pdf';
     });
@@ -512,7 +513,7 @@ it('S2: CAS — ha a sort közben más módosítja, nem számít mozgatottnak é
     // A MOVE saját CAS-a nem írta felül a másik író döntését.
     $this->context->runFor($tenant->id, function () use ($fiscalId) {
         expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('pdf_reference'))->toBe('[retention]');
-    });
+    }, Mode::Test);
 
     // A régi, immár gazdátlan helyi fájlt viszont — MÉG EBBEN A FUTÁSBAN — a
     // recovery menet megtalálta és eltávolította: a sor `[retention]`, tehát
@@ -529,7 +530,7 @@ it('S2: per-tenant zárat tart a feldolgozás alatt, utána elengedi', function 
         $account = archive_account_for($tenant->id);
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
         archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 L');
-    });
+    }, Mode::Test);
 
     $heldDuringStore = null;
 
@@ -588,7 +589,7 @@ it('S3: a fiskális megőrzési határon túli dokumentumot nem mozgatja', funct
         DB::table('fiscal_documents')->where('id', $fiscalId)->update(['issued_at' => '2010-01-01 10:00:00']);
 
         return [$fiscalId, $reference];
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
 
@@ -619,7 +620,7 @@ it('BLOCKER: a határ előtti eredeti számlát mozgatja, ha egy határon BELÜL
         ]);
 
         return [$fiscalId, $reference];
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertSuccessful();
 
@@ -632,7 +633,7 @@ it('BLOCKER: a határ előtti eredeti számlát mozgatja, ha egy határon BELÜL
 
     $this->context->runFor($tenant->id, function () use ($fiscalId, $oldReference) {
         expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('pdf_reference'))->not->toBe($oldReference);
-    });
+    }, Mode::Test);
 });
 
 it('S4: ha az olvasás-visszaellenőrzés eltér, nem veszélyezteti az egyetlen helyi másolatot', function () {
@@ -648,7 +649,7 @@ it('S4: ha az olvasás-visszaellenőrzés eltér, nem veszélyezteti az egyetlen
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 EREDETI');
-    });
+    }, Mode::Test);
 
     $this->artisan('ventpay:archive-pending-to-vault', ['--force' => true])->assertFailed();
 
@@ -656,7 +657,7 @@ it('S4: ha az olvasás-visszaellenőrzés eltér, nem veszélyezteti az egyetlen
 
     $this->context->runFor($tenant->id, function () use ($fiscalId, $oldReference) {
         expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('pdf_reference'))->toBe($oldReference);
-    });
+    }, Mode::Test);
 });
 
 it('S5: ha a feloldott archívum ugyanaz az implementáció, mint a pending, megtagadja — nem csak a config-nevet nézi', function () {
@@ -679,7 +680,7 @@ it('S5: ha az új hivatkozás megegyezik a régivel, nem törli — ugyanaz a f�
         $documentId = $this->createBillingDocument($tenant->id, 'HUF');
 
         return archive_pending_document($tenant->id, $documentId, $account, '%PDF-1.4 N');
-    });
+    }, Mode::Test);
 
     $fake = new ScriptedDocumentArchive(onStore: fn (): string => $oldReference);
     app()->instance(DocumentArchive::class, $fake);

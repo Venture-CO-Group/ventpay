@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Tax\Domain\VatNumber;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
@@ -147,8 +148,13 @@ final class VentpayForgetCustomerCommand extends Command
                 ->values()
                 ->all();
 
+            // The customer's own world: the owner reads both, the application
+            // half sees only the one it is bound to (ADR 0004). An unknown id
+            // falls through to test, where the application half says so.
+            $livemode = $owner->table('customers')->where('tenant_id', $tenantId)->where('id', $customerId)->value('livemode');
+
             try {
-                $unreached = $context->runFor($tenantId, fn (): int => $forget->handle($customerId));
+                $unreached = $context->runFor($tenantId, fn (): int => $forget->handle($customerId), Mode::fromLivemode($livemode === true));
             } catch (CustomerNotForgettable|InvalidArgumentException $e) {
                 $this->error($e->getMessage());
 

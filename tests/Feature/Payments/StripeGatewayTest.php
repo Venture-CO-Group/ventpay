@@ -19,6 +19,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Http\Client\Request;
@@ -64,7 +65,7 @@ function stripe_account(bool $livemode = false): void
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     // Felismert alakú teszt-kulcs. Az adapter nem „csak az élest nézi": ismert
     // előtagot KÖVETEL (`sk_`/`rk_`, `_live_`/`_test_`), és bármi másra nem
@@ -170,8 +171,8 @@ it('két tenant ugyanazzal a belső kulccsal külön idempotencia-kulcsot küld'
 
     $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
         'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
-    ]));
-    $this->context->bind($beta->id);
+    ]), Mode::Test);
+    $this->context->bind($beta->id, Mode::Test);
     stripe_account();
 
     app(StripeGateway::class)->createPaymentIntent($request);

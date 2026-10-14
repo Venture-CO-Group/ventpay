@@ -26,7 +26,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
 {
     public function __construct(private DatabaseManager $database) {}
 
-    public function record(string $provider, GatewayEvent $event, string $payload): ?StoredEvent
+    public function record(string $provider, GatewayEvent $event, string $payload, bool $livemode): ?StoredEvent
     {
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -41,7 +41,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             // inside — in Postgres a failed statement aborts the whole one,
             // and the read that follows would fail with "current transaction
             // is aborted" rather than answer.
-            $this->database->connection()->transaction(function () use ($id, $provider, $event, $payload, $now): void {
+            $this->database->connection()->transaction(function () use ($id, $provider, $event, $payload, $now, $livemode): void {
                 $this->events()->insert([
                     'id' => $id,
                     'provider' => $provider,
@@ -55,6 +55,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                     'object_reference' => $event->objectReference === '' ? null : $event->objectReference,
                     'related_reference' => $event->relatedReference === '' ? null : $event->relatedReference,
                     'provider_created_at' => $event->occurredAt,
+                    'livemode' => $livemode,
                     'received_at' => $now,
                     'created_at' => $now,
                 ]);
@@ -97,6 +98,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                 'gateway_events.object_reference',
                 'gateway_events.related_reference',
                 'gateway_events.provider_created_at',
+                'gateway_events.livemode',
                 'gateway_event_processing.state',
                 'gateway_event_processing.attempts',
                 'gateway_event_processing.object_version_at',
@@ -119,6 +121,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             state: $row->state,
             attempts: (int) $row->attempts,
             objectVersionAt: $row->object_version_at,
+            livemode: (bool) $row->livemode,
         );
     }
 

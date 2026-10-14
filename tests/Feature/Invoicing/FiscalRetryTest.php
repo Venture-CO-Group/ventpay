@@ -10,6 +10,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
@@ -64,7 +65,7 @@ function invoicer_always(callable $behaviour): void
  */
 function retry_until_quiet(string $tenantId, string $documentId, int $rounds): void
 {
-    $job = new IssueFiscalDocument($tenantId, $documentId);
+    $job = new IssueFiscalDocument($tenantId, $documentId, Mode::Test);
 
     for ($i = 0; $i < $rounds; $i++) {
         try {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Modules\Payments\Infrastructure\Stripe\StripeKeyGuard;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Support\Drivers\LiveDriverDisabled;
 use Symfony\Component\Process\Process;
 
@@ -44,31 +45,58 @@ it('a teszt-mód kivétel CSAK a Stripe-é: a SimplePay kapcsoló nélkül tiltv
     app(GatewayFactory::class)->make('simplepay');
 })->throws(LiveDriverDisabled::class);
 
-it('élő kapcsolóval élő kulccsal elkészül (az élesítés emberi döntése után)', function () {
+it('élő kapcsolóval, az éles helyen élő kulccsal elkészül (az élesítés emberi döntése után)', function () {
     config()->set('ventpay.live.payments', true);
-    config()->set('ventpay.payments.stripe.secret', 'sk_live_abc');
+    config()->set('ventpay.payments.stripe.secret', 'sk_test_abc');
+    config()->set('ventpay.payments.stripe.live_secret', 'sk_live_abc');
 
     expect(app(GatewayFactory::class)->make())->toBeInstanceOf(StripeGateway::class);
 });
 
 it('az őr: kapcsoló nélkül élő kulcs = boot-hiba, a kulcs nélkül', function () {
     try {
-        StripeKeyGuard::assertBootable(live: false, secret: 'sk_'.'live_51SECRETVALUE');
+        StripeKeyGuard::assertBootable(live: false, testSlot: 'sk_'.'live_51SECRETVALUE');
         $this->fail('no exception');
     } catch (RuntimeException $e) {
         expect($e->getMessage())->toContain('PAYMENTS_LIVE')->not->toContain('51SECRETVALUE');
     }
 });
 
-it('az őr átenged: test kulcs, üres kulcs, élő kulcs élő kapcsolóval', function (bool $live, string $secret) {
-    StripeKeyGuard::assertBootable($live, $secret);
+it('az őr átenged: test kulcs, üres kulcs, élő kulcs az éles helyen élő kapcsolóval', function (bool $live, string $test, string $liveSlot) {
+    StripeKeyGuard::assertBootable($live, $test, $liveSlot);
 
     expect(true)->toBeTrue();
 })->with([
-    [false, 'sk_test_abc'],
-    [false, ''],
-    [true, 'sk_live_abc'],
+    [false, 'sk_test_abc', ''],
+    [false, '', ''],
+    [true, 'sk_test_abc', 'sk_live_abc'],
+    [true, '', 'rk_live_abc'],
 ]);
+
+it('az őr megállít: élő kulcs a teszt helyen (kapcsolótól függetlenül), éles hely kapcsoló nélkül, teszt kulcs az éles helyen', function (bool $live, string $test, string $liveSlot, string $says) {
+    try {
+        StripeKeyGuard::assertBootable($live, $test, $liveSlot);
+        $this->fail('no exception');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toContain($says)->not->toContain('51SECRET');
+    }
+})->with([
+    'élő kulcs a teszt helyen, élő kapcsolóval is' => [true, 'sk_'.'live_51SECRET', '', 'test slot'],
+    'éles hely kapcsoló nélkül' => [false, 'sk_test_abc', 'sk_'.'live_51SECRET', 'PAYMENTS_LIVE=false'],
+    'teszt kulcs az éles helyen' => [true, 'sk_test_abc', 'sk_test_51SECRET', 'does not hold a live key'],
+]);
+
+it('hívásonként a kötött világ kulcsa: a teszt világ a teszt helyet, az éles az éles helyet olvassa', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'sk_test_abc');
+    config()->set('ventpay.payments.stripe.live_secret', 'sk_live_xyz');
+
+    expect(StripeKeyGuard::secretFor(Mode::Test))->toBe('sk_test_abc')
+        ->and(StripeKeyGuard::secretFor(Mode::Live))->toBe('sk_live_xyz');
+
+    config()->set('ventpay.live.payments', false);
+    expect(fn () => StripeKeyGuard::secretFor(Mode::Live))->toThrow(RuntimeException::class, 'PAYMENTS_LIVE=false');
+});
 
 it('a valódi boot bukik élő kulccsal és PAYMENTS_LIVE=false mellett', function () {
     // Külön folyamat, valódi bootstrappel: ez az, amit a deploy preflight futtat.

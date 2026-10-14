@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Application;
 
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -31,15 +32,19 @@ final class BillTenantNow implements ShouldBeUniqueUntilProcessing, ShouldQueue
     /** Long enough for a queue backlog, short enough not to wedge a tenant. */
     public int $uniqueFor = 600;
 
-    public function __construct(public readonly string $tenantId) {}
+    public function __construct(
+        public readonly string $tenantId,
+        // The world the checkout happened in (ADR 0004).
+        public readonly Mode $mode,
+    ) {}
 
     public function uniqueId(): string
     {
-        return $this->tenantId;
+        return $this->tenantId.':'.$this->mode->value;
     }
 
     public function handle(): void
     {
-        Artisan::call('ventpay:bill', ['--tenant' => $this->tenantId]);
+        Artisan::call('ventpay:bill', ['--tenant' => $this->tenantId, '--mode' => $this->mode->value]);
     }
 }

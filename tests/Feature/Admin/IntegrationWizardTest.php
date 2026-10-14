@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\EndpointSecret;
@@ -37,7 +38,7 @@ beforeEach(function () {
     app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);
 
     $this->tenant = Tenant::create(['slug' => 'iw-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = function (array $roles, ?string $tenantId = null): array {
         $tenantId ??= $this->tenant->id;

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,7 @@ uses(RefreshesSchema::class);
 
 beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'iar-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     // The command runs on the SAME (default) connection the test's own
     // assertions do, and — correctly, for `schedule:run`'s sake — clears the
@@ -32,7 +33,7 @@ beforeEach(function () {
     // Re-bind after every call.
     $this->run = function (array $arguments = []): void {
         $this->artisan('ventpay:prune-integration-abandon-reasons', $arguments)->assertSuccessful();
-        app(TenantContext::class)->bind($this->tenant->id);
+        app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     };
 });
 
@@ -117,7 +118,7 @@ it('minden érintett tenant sorát eléri', function () {
         integration_abandon_fixture($idA, $this->tenant->id, 'A', now()->subDays(731))
     );
 
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     $idB = (string) Str::uuid();
     DB::table('integration_setups')->insert(
         integration_abandon_fixture($idB, $other->id, 'B', now()->subDays(731))
@@ -125,10 +126,10 @@ it('minden érintett tenant sorát eléri', function () {
 
     ($this->run)();
 
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     expect(DB::table('integration_setups')->where('id', $idA)->value('abandon_reason'))->toBeNull();
 
-    app(TenantContext::class)->bind($other->id);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     expect(DB::table('integration_setups')->where('id', $idB)->value('abandon_reason'))->toBeNull();
 });
 
@@ -141,7 +142,7 @@ it('nulla vagy negatív megőrzési idő mellett elutasít, és nem ír (NIT, pa
     );
 
     $this->artisan('ventpay:prune-integration-abandon-reasons')->assertFailed();
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('integration_setups')->where('id', $id)->value('abandon_reason'))->toBe('Most adták fel.');
 })->with([0, -1, -30]);

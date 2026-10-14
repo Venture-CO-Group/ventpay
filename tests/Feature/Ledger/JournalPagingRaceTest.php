@@ -9,6 +9,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use Illuminate\Support\Carbon;
@@ -43,13 +44,15 @@ beforeEach(function () {
         'slug' => 'race-'.Str::random(6), 'name' => 'Race Kft.', 'timezone' => 'Europe/Budapest',
     ]);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     // A tulajdonosi kapcsolat is RLS alatt van (FORCE), tehát a sajátjára is
     // be kell állítani a bérlőt — különben a beszúrás a policy-n bukna el.
-    $this->owner->statement('select set_config(?, ?, false)', [
+    $this->owner->statement('select set_config(?, ?, false), set_config(?, ?, false)', [
         (string) config('ventpay.tenancy.session_variable'),
         $this->tenant->id,
+        (string) config('ventpay.tenancy.mode_variable'),
+        'false',
     ]);
 });
 

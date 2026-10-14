@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Console\Command;
@@ -43,16 +44,21 @@ use Illuminate\Console\Command;
  */
 final class VentpayReopenFiscalDocumentCommand extends Command
 {
+    use ChoosesMode;
+
     protected $signature = 'ventpay:reopen-fiscal-document
         {tenant : The tenant id}
         {document : The fiscal document id — not the billing document}
         {--reason= : What was established at the provider, and how}
-        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}';
+        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}
+        {--mode= : test or live (required once live payments are on)}';
 
     protected $description = 'Return a failed or abandoned fiscal document to the queue after a person has checked it.';
 
     public function handle(TenantContext $context, FiscalIssuance $issuance): int
     {
+        $mode = $this->chosenMode();
+
         $reason = trim((string) $this->option('reason'));
         $operator = trim((string) $this->option('operator'));
 
@@ -72,7 +78,7 @@ final class VentpayReopenFiscalDocumentCommand extends Command
 
         $context->runFor((string) $this->argument('tenant'), function () use ($issuance, $documentId, $reason, $operator): void {
             $issuance->reopen($documentId, $reason, $operator);
-        });
+        }, $mode);
 
         $this->line("Fiscal document {$documentId} is pending again, and its issuance job is queued.");
         $this->line('Its attempt count was kept: the provider was asked those times, and reopening does not unmake that.');

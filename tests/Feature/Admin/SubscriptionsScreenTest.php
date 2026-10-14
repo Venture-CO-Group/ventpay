@@ -6,6 +6,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -37,7 +38,7 @@ beforeEach(function () {
     // A fixtúrák az alkalmazás-kapcsolaton írnak, ahol a policy él — kötetlen
     // bérlő mellett a `products` beszúrása is elhasal. Ez az RLS dolga, nem a
     // teszté: a kötés itt a valós út utánzása, nem kerülőút.
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->session = [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
@@ -192,6 +193,7 @@ it('a lapozás KURZOROS, és nem hagy ki sort, ha közben új érkezik', functio
     $first = app(TenantContext::class)->runFor(
         $this->tenant->id,
         fn () => $browse->page(limit: 2),
+        Mode::Test,
     );
 
     expect($first->subscriptions)->toHaveCount(2)
@@ -203,6 +205,7 @@ it('a lapozás KURZOROS, és nem hagy ki sort, ha közben új érkezik', functio
     $second = app(TenantContext::class)->runFor(
         $this->tenant->id,
         fn () => $browse->page(cursor: $first->nextCursor, limit: 2),
+        Mode::Test,
     );
 
     $firstIds = array_map(fn ($s): string => $s->id, $first->subscriptions);
@@ -244,6 +247,7 @@ it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function (string $cur
     $page = app(TenantContext::class)->runFor(
         $this->tenant->id,
         fn () => app(SubscriptionBrowse::class)->page(cursor: $cursor),
+        Mode::Test,
     );
 
     expect($page->subscriptions)->toHaveCount(1);
@@ -298,6 +302,7 @@ it('a lapméret KORLÁTOZOTT — egy URL nem kérheti el az egész bázist', fun
     $page = app(TenantContext::class)->runFor(
         $this->tenant->id,
         fn () => app(SubscriptionBrowse::class)->page(limit: 10_000),
+        Mode::Test,
     );
 
     // A fizetési út ugyanazon az adatbázison fut (spec 22): egy kérés nem
@@ -321,7 +326,7 @@ it('AZONOS pillanatban létrejött sorok is végiglapozhatók', function () {
 
     // Egyesével, hogy minden lapváltás a holtversenyen menjen át.
     for ($i = 0; $i < 3; $i++) {
-        $page = $context->runFor($this->tenant->id, fn () => $browse->page(cursor: $cursor, limit: 1));
+        $page = $context->runFor($this->tenant->id, fn () => $browse->page(cursor: $cursor, limit: 1), Mode::Test);
 
         foreach ($page->subscriptions as $subscription) {
             $seen[] = $subscription->id;
@@ -353,6 +358,7 @@ it('egy MÁSIK bérlő előfizetése nem jelenik meg', function () {
     app(TenantContext::class)->runFor(
         $beta->id,
         fn () => subscription_in($beta->id, SubscriptionState::Active),
+        Mode::Test,
     );
 
     $this->withSession($this->session)

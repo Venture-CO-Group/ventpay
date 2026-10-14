@@ -10,6 +10,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -37,7 +38,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('invoicer_accounts')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
@@ -86,7 +87,7 @@ it('más esemény nem indít számlázást', function () {
 it('a saját sorára megy, nem a közösre', function () {
     // Egy havi riport vagy egy levélküldés nem állhat egy számla elé, és a
     // számla sem egy fizetési értesítés elé.
-    $job = new IssueFiscalDocument('t', 'd');
+    $job = new IssueFiscalDocument('t', 'd', Mode::Test);
 
     expect($job->queue)->toBe('invoicing')
         ->and(IssueFiscalDocument::QUEUE)->toBe('invoicing');
@@ -113,9 +114,9 @@ it('a bérlőt a munka viszi magával', function () {
     // Ahogy a workerben: semmi nincs bekötve.
     $this->context->forget();
 
-    app()->call([new IssueFiscalDocument($this->tenant->id, $documentId), 'handle']);
+    app()->call([new IssueFiscalDocument($this->tenant->id, $documentId, Mode::Test), 'handle']);
 
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     /** @var object{state: string, number: string} $row */
     $row = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->first();
@@ -137,7 +138,7 @@ it('és utána NEM hagyja bekötve', function () {
     $this->context->forget();
 
     try {
-        app()->call([new IssueFiscalDocument($this->tenant->id, $documentId), 'handle']);
+        app()->call([new IssueFiscalDocument($this->tenant->id, $documentId, Mode::Test), 'handle']);
     } catch (RuntimeException) {
         // A hiba a soré; itt az utána maradó állapot a kérdés.
     }
@@ -146,7 +147,7 @@ it('és utána NEM hagyja bekötve', function () {
 });
 
 it('a várakozás nő, de van teteje', function () {
-    $backoff = (new IssueFiscalDocument('t', 'd'))->backoff();
+    $backoff = (new IssueFiscalDocument('t', 'd', Mode::Test))->backoff();
 
     expect($backoff)->not->toBeEmpty();
 
@@ -159,14 +160,14 @@ it('a várakozás nő, de van teteje', function () {
 
     // Ahányszor a queue próbálkozik, annyiszor kérdezünk — és a
     // max_attempts a dokumentum sorára is ugyanezt a határt teszi.
-    expect((new IssueFiscalDocument('t', 'd'))->tries)
+    expect((new IssueFiscalDocument('t', 'd', Mode::Test))->tries)
         ->toBeLessThanOrEqual((int) config('ventpay.invoicing.max_attempts'));
 });
 
 it('a feladás nyomot hagy', function () {
     Log::spy();
 
-    (new IssueFiscalDocument('t-1', 'd-1'))->failed(new RuntimeException('a szolgáltató nem válaszol'));
+    (new IssueFiscalDocument('t-1', 'd-1', Mode::Test))->failed(new RuntimeException('a szolgáltató nem válaszol'));
 
     Log::shouldHaveReceived('error')->withArgs(
         fn (string $message): bool => str_contains($message, 'fiscal')

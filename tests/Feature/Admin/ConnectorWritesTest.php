@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -32,7 +33,7 @@ beforeEach(function () {
     config()->set('ventpay.invoicing.driver', 'null');
 
     $this->tenant = Tenant::create(['slug' => 'conw-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
     $this->sessionAs = fn (string $role): array => [
         RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
@@ -163,6 +164,9 @@ it('másik szolgáltató fiókjára nem vált — ahhoz konfiguráció és fiók
 
 it('valódi szolgáltatónál a számlázófiók-váltás TILTOTT a #22-ig — a null driver a kivétel (HUMAN-QUEUE #95 a, tulajdonosi döntés 2026-10-01)', function () {
     config()->set('ventpay.invoicing.driver', 'szamlazz');
+    // The admin session is in the test world: its driver is the Számlázz.hu
+    // test account once that key is set (A3).
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'teszt-fiok-kulcs');
 
     $old = ($this->invoicer)(true, 'szamlazz');
     $other = ($this->invoicer)(false, 'szamlazz');
@@ -180,6 +184,9 @@ it('valódi szolgáltatónál a számlázófiók-váltás TILTOTT a #22-ig — a
 
 it('az ELSŐ számlázófiók-aktiválás valódi szolgáltatónál is engedett — nincs mitől váltani (HUMAN-QUEUE #95 a, PR #101 review SHOULD 6)', function () {
     config()->set('ventpay.invoicing.driver', 'szamlazz');
+    // The admin session is in the test world: its driver is the Számlázz.hu
+    // test account once that key is set (A3).
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'teszt-fiok-kulcs');
 
     // Egyetlen fiók sincs AKTÍVVÁ jelölve — ez nem váltás, hanem az első
     // kijelölés, tehát valódi szolgáltatónál is engedett.
@@ -206,4 +213,17 @@ it('nem UUID azonosítóra 404, nem 500 — és a sikeres írást a képernyő v
     ($this->post)('/admin/connectors/gateways/nem-uuid/stop', 'owner')->assertNotFound();
 
     ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner')->assertSessionHas('connectorWritten', 'gateway_stopped');
+});
+
+it('NULL fiókról az első valódi fiókra vált — az nem két sor ugyanazzal a hitelesítővel (A3)', function () {
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'teszt-fiok-kulcs');
+
+    $old = ($this->invoicer)(true, 'null');
+    $first = ($this->invoicer)(false, 'szamlazz');
+
+    ($this->post)("/admin/connectors/invoicers/{$first}/activate", 'owner', ['reason' => 'A Számlázz.hu teszt fiók átveszi a null helyét.'])
+        ->assertRedirect('/admin/connectors');
+
+    expect(DB::table('invoicer_accounts')->where('id', $first)->value('active'))->toBeTrue()
+        ->and(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeFalse();
 });

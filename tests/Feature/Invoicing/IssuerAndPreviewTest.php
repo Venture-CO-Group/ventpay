@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Infrastructure\NullInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
@@ -81,9 +82,9 @@ it('nem létező kibocsátóra hivatkozó konfiguráció hangos hiba', function 
 })->throws(InvalidArgumentException::class);
 
 it('a Null invoicer előnézetet tárol: kibocsátó, belföldi 27%, nem fiskális', function () {
-    $result = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request()));
+    $result = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request()), Mode::Test);
 
-    $preview = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(InvoicePreviews::class)->latest(1)[0]);
+    $preview = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(InvoicePreviews::class)->latest(1)[0], Mode::Test);
 
     expect($result->isFiscal)->toBeFalse()
         ->and($preview['null_label'])->toBe($result->number)
@@ -97,9 +98,9 @@ it('a Null invoicer előnézetet tárol: kibocsátó, belföldi 27%, nem fiskál
 });
 
 it('fordított adózású EU B2B előnézet: 0%, a vevő adószáma megvan', function () {
-    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request(taxNumber: 'DE123456789', country: 'DE', rate: 'AAM', outside: true)));
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request(taxNumber: 'DE123456789', country: 'DE', rate: 'AAM', outside: true)), Mode::Test);
 
-    $preview = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(InvoicePreviews::class)->latest(1)[0]);
+    $preview = app(TenantContext::class)->runFor($this->tenant->id, fn () => app(InvoicePreviews::class)->latest(1)[0], Mode::Test);
 
     expect($preview['vat']['rate'])->toBe('AAM')
         ->and($preview['vat']['treatment'])->toBe('outside_hungarian_vat')
@@ -111,7 +112,7 @@ it('az előnézet nem tárol személyes adatot a vevőről (név, cím)', functi
         app(NullInvoicer::class)->issue(preview_request());
 
         return DB::table('invoice_previews')->value('payload');
-    });
+    }, Mode::Test);
 
     expect($raw)->not->toBe('');
 
@@ -124,16 +125,16 @@ it('ugyanaz az idempotencia-kulcs egy előnézetet ad, nem kettőt', function ()
         app(NullInvoicer::class)->issue(preview_request());
 
         return DB::table('invoice_previews')->count();
-    });
+    }, Mode::Test);
 
     expect($count)->toBe(1);
 });
 
 it('az előnézet bérlőhöz kötött (RLS): más bérlő nem látja', function () {
     $other = Tenant::create(['slug' => 'masik', 'name' => 'Másik', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request()));
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request()), Mode::Test);
 
-    expect(app(TenantContext::class)->runFor($other->id, fn () => app(InvoicePreviews::class)->latest(10)))->toBe([]);
+    expect(app(TenantContext::class)->runFor($other->id, fn () => app(InvoicePreviews::class)->latest(10), Mode::Test))->toBe([]);
 });
 
 it('a Venture CO Scribers Kft. adatai ki vannak töltve (HUMAN-QUEUE #111)', function () {

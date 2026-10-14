@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\Route;
 use Tests\Concerns\RefreshesSchema;
@@ -20,7 +21,7 @@ beforeEach(function () {
         'client_id' => 'ventos',
         'name' => 'ventOS reporting',
         'scopes' => ['reporting.read'],
-    ]));
+    ]), Mode::Test);
 
     // Routes the middleware can be measured on; the real /v1 surface is M1.
     Route::middleware('tenant.scope')->get('/_test/tenant', fn () => [
@@ -88,4 +89,77 @@ it('a kérés után nem marad kötött tenant', function () {
     $this->withToken(scoped_service_token($this->alpha->id))->getJson('/_test/tenant')->assertOk();
 
     expect(app(TenantContext::class)->has())->toBeFalse();
+});
+
+/*
+ * U2b (ADR 0004 §7, §10): a /v1 hívó módja a service client hitelesítő
+ * adatáé — a Stripe-kulcs mintáján —, soha nem a kérésé. Éles kliens
+ * kikapcsolt PAYMENTS_LIVE mellett olvashat (üres világot), de nem írhat.
+ */
+function mode_route(): void
+{
+    Route::middleware('tenant.scope')->get('/_test/mode', fn () => ['mode' => app(TenantContext::class)->mode()->value]);
+    Route::middleware('tenant.scope')->post('/_test/mode', fn () => ['mode' => app(TenantContext::class)->mode()->value]);
+}
+
+function live_client(string $tenantId): void
+{
+    app(TenantContext::class)->runFor($tenantId, fn () => active_service_client([
+        'client_id' => 'ventos-live',
+        'name' => 'ventOS reporting (live)',
+        'scopes' => ['reporting.read'],
+        'livemode' => true,
+    ]), Mode::Test);
+}
+
+it('a teszt kliens a teszt világot köti be', function () {
+    mode_route();
+
+    $this->withToken(scoped_service_token($this->alpha->id))
+        ->getJson('/_test/mode')
+        ->assertOk()
+        ->assertJson(['mode' => 'test']);
+});
+
+it('az éles kliens az éles világot köti be, és kikapcsolt PAYMENTS_LIVE mellett is olvashat', function () {
+    config()->set('ventpay.live.payments', false);
+    mode_route();
+    live_client($this->alpha->id);
+
+    $this->withToken(scoped_service_token($this->alpha->id, 'ventos-live'))
+        ->getJson('/_test/mode')
+        ->assertOk()
+        ->assertJson(['mode' => 'live']);
+});
+
+it('az éles kliens írása kikapcsolt PAYMENTS_LIVE mellett 409 live-mode-unavailable', function () {
+    config()->set('ventpay.live.payments', false);
+    mode_route();
+    live_client($this->alpha->id);
+
+    $this->withToken(scoped_service_token($this->alpha->id, 'ventos-live'))
+        ->postJson('/_test/mode')
+        ->assertStatus(409)
+        ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'live-mode-unavailable'));
+});
+
+it('bekapcsolt PAYMENTS_LIVE mellett az éles kliens írhat az éles világba', function () {
+    config()->set('ventpay.live.payments', true);
+    mode_route();
+    live_client($this->alpha->id);
+
+    $this->withToken(scoped_service_token($this->alpha->id, 'ventos-live'))
+        ->postJson('/_test/mode')
+        ->assertOk()
+        ->assertJson(['mode' => 'live']);
+});
+
+it('a session-hívó a telepítés világát kapja', function () {
+    Route::middleware(['web', 'tenant.scope'])->get('/_test/mode-session', fn () => ['mode' => app(TenantContext::class)->mode()->value]);
+
+    config()->set('ventpay.live.payments', false);
+    $this->withSession([RequestTenantResolver::SESSION_KEY => $this->beta->id])
+        ->getJson('/_test/mode-session')
+        ->assertOk()
+        ->assertJson(['mode' => 'test']);
 });

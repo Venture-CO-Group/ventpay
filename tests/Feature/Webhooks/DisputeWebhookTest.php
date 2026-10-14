@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\UnknownGatewayObject;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -53,7 +54,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
     DB::table('gateway_accounts')->insert([
         'id' => (string) Str::uuid(),
@@ -341,14 +342,14 @@ it('egy MÁSIK bérlő valódi fizetésére szóló válasz itt semmit nem ír',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-    });
+    }, Mode::Test);
 
     Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_needs_response', ['payment_intent' => 'pi_3Oq1aB2eZvKYlo2Cbetafizet']))]);
 
     expect(fn () => $this->processor->process(dispute_event('charge.dispute.created')))->toThrow(UnknownGatewayObject::class);
 
     expect(DB::table('disputes')->count())->toBe(0)
-        ->and($this->context->runFor($other->id, fn (): int => DB::table('disputes')->count()))->toBe(0);
+        ->and($this->context->runFor($other->id, fn (): int => DB::table('disputes')->count(), Mode::Test))->toBe(0);
 });
 
 /**

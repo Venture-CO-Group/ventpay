@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
@@ -20,7 +21,9 @@ use Throwable;
  */
 final class VentpayRunDunningCommand extends Command
 {
-    protected $signature = 'ventpay:run-dunning {--tenant= : Only this tenant}';
+    use ChoosesMode;
+
+    protected $signature = 'ventpay:run-dunning {--tenant= : Only this tenant} {--mode= : test or live (default: every world this deployment serves)}';
 
     protected $description = 'Attempt the payments that are due for retry, and move unpaid subscriptions down the entitlement ladder.';
 
@@ -30,27 +33,29 @@ final class VentpayRunDunningCommand extends Command
         $failed = 0;
 
         foreach ($tenants->all() as $tenant) {
-            if (is_string($only) && $only !== '' && $tenant->id !== $only) {
-                continue;
-            }
+            foreach ($this->modesToSweep() as $mode) {
+                if (is_string($only) && $only !== '' && $tenant->id !== $only) {
+                    continue;
+                }
 
-            try {
-                $outcome = $context->runFor($tenant->id, fn (): array => $dunning->handle());
+                try {
+                    $outcome = $context->runFor($tenant->id, fn (): array => $dunning->handle(), $mode);
 
-                $this->line(sprintf(
-                    '%s: %d attempt(s), %d recovered, %d exhausted, %d subscription(s) moved.',
-                    $tenant->slug,
-                    $outcome['attempted'],
-                    $outcome['recovered'],
-                    $outcome['exhausted'],
-                    $outcome['moved'],
-                ));
-            } catch (Throwable $e) {
-                $failed++;
+                    $this->line(sprintf(
+                        '%s: %d attempt(s), %d recovered, %d exhausted, %d subscription(s) moved.',
+                        $this->inMode($tenant->slug, $mode),
+                        $outcome['attempted'],
+                        $outcome['recovered'],
+                        $outcome['exhausted'],
+                        $outcome['moved'],
+                    ));
+                } catch (Throwable $e) {
+                    $failed++;
 
-                // The class, not the message: a QueryException's message is the
-                // statement with its bindings, and this line reaches a log.
-                $this->error($tenant->slug.': dunning failed ('.$e::class.').');
+                    // The class, not the message: a QueryException's message is the
+                    // statement with its bindings, and this line reaches a log.
+                    $this->error($this->inMode($tenant->slug, $mode).': dunning failed ('.$e::class.').');
+                }
             }
         }
 
