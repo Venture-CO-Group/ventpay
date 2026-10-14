@@ -55,6 +55,8 @@ return new class extends Migration
         $list = fn (array $values): string => "'".implode("', '", $values)."'";
 
         DB::transaction(function () use ($determination, $document, $list): void {
+            // A short wait for the lock, not a queue behind a long transaction.
+            DB::statement("set local lock_timeout = '5s'");
             DB::statement('alter table tax_determinations drop constraint tax_determinations_reason_allowed');
             DB::statement('alter table tax_determinations add constraint tax_determinations_reason_allowed
                 check (review_reason is null or review_reason in ('.$list($determination).'))');

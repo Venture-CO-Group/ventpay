@@ -11,10 +11,14 @@ namespace App\Modules\Tax\Domain;
  * Lenient on spelling, strict on identity: case, accents, punctuation and the
  * legal form ("Kft.", "GmbH", "Ltd") are not the name, and a service that
  * returns "BEISPIEL GMBH" for a buyer billing as "Beispiel GmbH." agrees.
- * What must agree are the words that remain — all of the shorter side's
- * words found on the longer side. Anything else is not "probably the same
- * company": it goes to a person, which is the cost of being wrong in the
- * cheap direction.
+ *
+ * DIRECTIONAL (security review): every word the BUYER bills under must be in
+ * the registered name — a billing name may shorten the company's, never add
+ * to it. Symmetric containment let "Hans Müller" pass for "MÜLLER GMBH", the
+ * very case #75 is about: a person quoting a company's valid number. And a
+ * billing name that comes down to a single word must be the whole registered
+ * name, or "Müller" would pass for every Müller company there is. Anything
+ * else goes to a person — the cost of being wrong in the cheap direction.
  */
 final class TraderName
 {
@@ -28,16 +32,18 @@ final class TraderName
 
     public static function matches(string $reported, string $billing): bool
     {
-        $a = self::words($reported);
-        $b = self::words($billing);
+        $registered = self::words($reported);
+        $billed = self::words($billing);
 
-        if ($a === [] || $b === []) {
+        if ($registered === [] || $billed === []) {
             return false;
         }
 
-        [$shorter, $longer] = count($a) <= count($b) ? [$a, $b] : [$b, $a];
+        if (array_diff($billed, $registered) !== []) {
+            return false;
+        }
 
-        return array_diff($shorter, $longer) === [];
+        return count($billed) > 1 || count($registered) === 1;
     }
 
     /** @return list<string> */

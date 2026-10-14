@@ -1684,8 +1684,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         // The community number (#119) only when there is one: appended
         // unconditionally it would change the digest of every document issued
-        // before the field existed, and a retry of one of those would read as
-        // a different request.
+        // before the field existed. A pending EU-buyer document retried after
+        // this change DOES read as a different request — its number moved
+        // from `adoszam` to `adoszamEU`, which is the fix, and the attempt
+        // history says so.
         if ($request->buyer->euVatNumber !== null && $request->buyer->euVatNumber !== '') {
             $parts[] = 'eu:'.$request->buyer->euVatNumber;
         }

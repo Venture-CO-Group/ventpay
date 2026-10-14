@@ -16,6 +16,14 @@ A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, é
   rövidítése/titkosítása. Javaslat: (a) — a PSP-alakú azonosító és a `client_secret` így ki sem megy.
 - **#86 feloldás:** a ragadt `requires_confirmation` fizetésre a riasztás megépült (`v1.8.0`); a feloldás
   módja — újrakérdezés a claim saját idempotencia-kulcsával, vagy a claim visszaadása — pénzmozgás, döntés kell.
+- **Kártyaország belföldön (A7 security review, `INVOICING_LIVE` előtt):** a kártya kibocsátó országa
+  (`v1.9.0`) a `tax.md` következetességi szabálya szerint ellentmondásnak számít, ha a címtől eltér — így egy
+  magyar címmel, litván/ír kibocsátású (Revolut, Wise) kártyával fizető belföldi vevő kézi elbírálásra megy.
+  Kérdés: ellentmondás legyen-e belföldön, vagy csak megerősítő bizonyíték (ahol egyezik, számít; ahol nem,
+  nem)? A neobankos kártyák miatt a volumen nagy lehet. Javaslat: belföldön és Unión kívül csak megerősítő;
+  határon átnyúló uniós B2C-nél maradjon ellentmondás.
+- **Régi VIES-cache név nélkül:** a `v1.9.0` előtti cache-sorokban nincs `trader_name`, így a cache-ablakon
+  belüli kimaradásnál ott nincs névellenőrzés — átmeneti, a `VIES_CACHE_DAYS` után elfogy.
 - **#84 — a token-csomag tételszövege a számlán:** könyvelői kérdés (mit kell megnevezni az egycélú
   utalványon); a sor pillanatképe (`token_product_key`, `token_count`) megvan. B3.
 - **#107 (c) — az azonosító-igazolás országkötése:** a spec 11.3 megerősítő aktusa (ami a

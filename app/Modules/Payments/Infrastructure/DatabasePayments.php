@@ -1319,7 +1319,7 @@ final class DatabasePayments implements Payments
 
         $cleared = $this->table('payment_methods')
             ->where('customer_id', $customerId)
-            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four'))
+            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four')->orWhereNotNull('card_country'))
             ->update(['brand' => null, 'last_four' => null, 'card_country' => null, 'updated_at' => Date::now()]);
 
         $this->audit->record(
