@@ -93,13 +93,13 @@ final class VentpayPruneMailDispatchesCommand extends Command
                 $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
 
                 if ($dryRun) {
-                    $total += $this->count($owner, $tenantId, ['sent', 'failed'], $cutoff);
+                    $total += $this->count($owner, $tenantId, ['sent', 'failed', 'suppressed'], $cutoff);
                     $stuckTotal += $this->count($owner, $tenantId, ['pending'], $stuckCutoff);
 
                     continue;
                 }
 
-                $total += $this->prune($owner, $connectionName, $tenantId, ['sent', 'failed'], $cutoff, $days, stuck: false);
+                $total += $this->prune($owner, $connectionName, $tenantId, ['sent', 'failed', 'suppressed'], $cutoff, $days, stuck: false);
                 $stuckTotal += $this->prune($owner, $connectionName, $tenantId, ['pending'], $stuckCutoff, $stuckDays, stuck: true);
             }
         } finally {

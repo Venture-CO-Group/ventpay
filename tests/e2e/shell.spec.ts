@@ -34,6 +34,18 @@ test('test mode is said on every screen', async ({ page }) => {
   await expect(page.getByTestId('mode')).toContainText(/Test mode|Teszt mód/)
 })
 
+test('the world switch moves the screens to live and back (ADR 0004 §7)', async ({ page }) => {
+  await login(page, 'readonly', '/admin/subscriptions')
+
+  await page.getByTestId('mode-switch').click()
+  await page.getByTestId('mode-live').click()
+  await expect(page.getByTestId('mode')).toContainText(/Live|Éles/)
+
+  await page.getByTestId('mode-switch').click()
+  await page.getByTestId('mode-test').click()
+  await expect(page.getByTestId('mode')).toContainText(/Test mode|Teszt mód/)
+})
+
 test('the platform view is offered to the owner only', async ({ page }) => {
   await login(page, 'admin')
   await page.getByTestId('group-overview').click()

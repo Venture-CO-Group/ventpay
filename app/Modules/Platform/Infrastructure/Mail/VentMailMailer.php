@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Mail\MailMessage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -38,6 +39,18 @@ final readonly class VentMailMailer implements Mailer
 
     public function send(MailMessage $message): void
     {
+        // The test world never mails a person (ADR 0004 §Integrációk): a test
+        // customer's address may well be a real one. Logged as the null
+        // mailer logs, whatever VENTMAIL_ENABLED says.
+        if (! $this->tenants->mode()->isLive()) {
+            Log::info('ventMail: the test world does not send mail; suppressed.', [
+                'template' => $message->template,
+                'subject' => $message->subject,
+            ]);
+
+            return;
+        }
+
         $tenantId = $this->tenants->id();
         $id = (string) Str::uuid();
         $now = Date::now();

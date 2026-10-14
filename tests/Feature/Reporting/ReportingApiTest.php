@@ -80,6 +80,12 @@ function reporting_token(string $tenantId, string $scope = 'reporting.read'): st
 
 function get_report(string $uri, string $tenantId, string $scope = 'reporting.read'): TestResponse
 {
+    // The fixtures live in the test world, and a report reads live unless asked
+    // (ADR 0004 §8) — so these ask, unless a test names the world itself.
+    if (! str_contains($uri, 'livemode=')) {
+        $uri .= (str_contains($uri, '?') ? '&' : '?').'livemode=false';
+    }
+
     return test()->withHeaders(['Authorization' => 'Bearer '.reporting_token($tenantId, $scope)])
         ->getJson($uri);
 }
@@ -252,4 +258,47 @@ it('a naplótétel NEM adja ki a globális sorszámot', function () {
 
     expect($entry)->not->toHaveKey('sequence')
         ->and($entry)->toHaveKeys(['id', 'occurred_at', 'description', 'lines']);
+});
+
+function live_reporting_client(string $tenantId): string
+{
+    app(TenantContext::class)->runFor($tenantId, fn () => active_service_client([
+        'client_id' => 'ventos-live', 'name' => 'ventOS (éles)', 'scopes' => ['reporting.read'], 'livemode' => true,
+    ]), Mode::Test);
+
+    return 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'ventos-live', 'tenant_id' => $tenantId, 'scope' => 'reporting.read',
+    ]));
+}
+
+it('a teszt credential paraméter nélkül a saját, teszt világát kapja — a régi hívó ugyanazt látja (ADR 0004 §7, §8)', function () {
+    test()->withHeaders(['Authorization' => 'Bearer '.reporting_token($this->tenant->id)])
+        ->getJson('/v1/reporting/revenue')
+        ->assertOk()
+        ->assertHeader('Ventpay-Livemode', 'false')
+        ->assertJsonPath('monthly.HUF.amount_minor', 11_900);
+});
+
+it('a teszt credential az éles riportot nem kérheti: 403', function (string $uri) {
+    get_report($uri.'?livemode=true', $this->tenant->id)->assertForbidden();
+})->with(['/v1/reporting/revenue', '/v1/reporting/subscriptions', '/v1/reporting/ledger']);
+
+it('az éles credential alapból az éles világot olvassa, kérésre a tesztet', function () {
+    $token = live_reporting_client($this->tenant->id);
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$token])
+        ->getJson('/v1/reporting/revenue')
+        ->assertOk()
+        ->assertHeader('Ventpay-Livemode', 'true')
+        ->assertJsonMissingPath('monthly.HUF');
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$token])
+        ->getJson('/v1/reporting/revenue?livemode=false')
+        ->assertOk()
+        ->assertHeader('Ventpay-Livemode', 'false')
+        ->assertJsonPath('monthly.HUF.amount_minor', 11_900);
+});
+
+it('értelmetlen livemode 422, nem csendes alapérték', function () {
+    get_report('/v1/reporting/revenue?livemode=talan', $this->tenant->id)->assertStatus(422);
 });

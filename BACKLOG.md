@@ -2,6 +2,19 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
+## Tulajdonosi döntésre vár (2026-10-14, a tulajdonos távollétében gyűjtve)
+
+A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, és a munka menjen tovább.
+
+- **Riport-világ (U2c review):** a `/v1/reporting/*` alapértelmezése a hitelesítő világa (teszt kliens →
+  teszt, éles kliens → éles), teszt kliens élest kérve 403 — szigorúbb az ADR §8 szövegénél. Megerősítés,
+  vagy a §8 szó szerinti változata (mindig éles alapértelmezés).
+- **HUMAN-QUEUE #136:** a `PAYMENTS_LIVE` visszakapcsolása után az éles Stripe-események sorsa ((a) elutasítás
+  marad / (b) tárolás, feldolgozás csak bekapcsolt kapcsolónál — javaslat: (b)).
+- **HUMAN-QUEUE #134 (folyamatban):** a Számlázz.hu teszt kulcs felvitele a szerveren (`set-secret.sh`,
+  a `v1.7.0` óta a beillesztett záró szóköz/CR nem akadály); utána redeploy és `ventpay:register-invoicer-account`.
+  A chatben megosztott kulcsot érdemes újragenerálni.
+
 ## M0 — Alap (blokkoló, track nélkül)
 
 | # | Packet | Ág | Állapot |

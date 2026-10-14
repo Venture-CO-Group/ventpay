@@ -26,6 +26,8 @@ declare(strict_types=1);
  */
 it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', function () {
     $expected = [
+        // The world in view: the session only, no money (ADR 0004 §7).
+        'POST admin/mode' => 'none',
         'POST admin/tenant' => 'none',
 
         // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés

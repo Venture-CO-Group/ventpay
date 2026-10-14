@@ -41,7 +41,7 @@ beforeEach(function () {
     config()->set('ventpay.mail.ventmail.max_attempts', 5);
 
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
 
     $this->message = new MailMessage(
         to: 'anna@example.test',
@@ -152,7 +152,7 @@ it('5xx válaszra ÚJRAPRÓBÁLHATÓ kivétel terjed tovább, a sor nem áll elm
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailTemporarilyUnavailable::class);
 
@@ -173,7 +173,7 @@ it('időtúllépésre (kapcsolati hiba) is ÚJRAPRÓBÁLHATÓ kivétel terjed to
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailTemporarilyUnavailable::class);
 });
@@ -187,7 +187,7 @@ it('a 4xx-et a job saját maga MailRefused kivétellel osztályozza, elkapva, ne
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
 
     // MailRefused-t belül kapja el — a handle() maga nem dob, a queue tehát
     // nem próbálja újra.
@@ -208,7 +208,7 @@ it('401/403-ra konfigurációs hibaként terjed tovább a kivétel — a sor pen
 
     Log::spy();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailMisconfigured::class);
 
@@ -237,7 +237,7 @@ it('a job kilép, ha a sor státusza már nem pending — nem kérdezi meg ventM
 
     Http::fake();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
     app()->call([$job, 'handle']);
 
     Http::assertNothingSent();
@@ -257,12 +257,12 @@ it('BLOCKER: a job kötetlen tenant-kontextusban (valódi worker esete) is végi
     // és ami miatt a sor örökre pending maradt volna, PII-vel.
     app(TenantContext::class)->forget();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
     app()->call([$job, 'handle']);
 
     // Az assertekhez vissza kell kötni — a job a saját futása végén a
     // korábbi (üres) kötést állítja vissza, ahogy `runFor()`-nak kell.
-    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
 
     $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
 
@@ -281,10 +281,10 @@ it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja
 
     app(TenantContext::class)->forget();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
     $job->failed(MailRefused::withCode('VALIDATION_ERROR'));
 
-    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
 
     $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
 
@@ -299,7 +299,7 @@ it('SHOULD (replayability): MailMisconfigured-nél a tries kimerülése UTÁN is
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
     // A queue ezt hívja, miután minden retry elfogyott.
     $job->failed(MailMisconfigured::withCode('UNAUTHENTICATED'));
 
@@ -316,7 +316,7 @@ it('SHOULD (replayability): MailTemporarilyUnavailable-nél a tries kimerülése
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
     $job->failed(MailTemporarilyUnavailable::because('connection timed out'));
 
     $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
@@ -339,7 +339,7 @@ it('SHOULD (replayability): 401 → tries kimerül → a kulcs javítása után 
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Test);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id, Mode::Live);
 
     // Egy valódi próbálkozás a rossz kulccsal.
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailMisconfigured::class);
@@ -410,4 +410,37 @@ it('ugyanazzal a hívói idempotencia-kulccsal nem ír második sort', function 
 
     expect(DB::table('mail_dispatches')->count())->toBe(1);
     Queue::assertPushed(SendVentMailMessage::class, 1);
+});
+
+it('a teszt világ soha nem küld levelet — bekapcsolt ventMail mellett sem, csak naplóz (ADR 0004)', function () {
+    Queue::fake();
+    Http::preventStrayRequests();
+    Log::spy();
+
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(Mailer::class)->send($this->message), Mode::Test);
+
+    Queue::assertNothingPushed();
+    expect(app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('mail_dispatches')->count(), Mode::Test))->toBe(0);
+    Log::shouldHaveReceived('info')->withArgs(fn (string $message): bool => str_contains($message, 'test world does not send'))->once();
+});
+
+it('a teszt világ sorba állt levelét a küldő job sem küldi el — elfojtja, újrapróbálás nélkül (U2c review)', function () {
+    // A row queued in the test world before the mailer refused to: copied
+    // from a live one into the test world, as an old release would have left it.
+    Queue::fake();
+    Http::preventStrayRequests();
+    app(Mailer::class)->send($this->message);
+    $live = (array) DB::table('mail_dispatches')->first();
+    $id = (string) Str::uuid();
+
+    app(TenantContext::class)->runFor($this->tenant->id, function () use ($live, $id): void {
+        unset($live['livemode']);
+        DB::table('mail_dispatches')->insert(['id' => $id, 'idempotency_key' => null] + $live);
+    }, Mode::Test);
+
+    app()->call([new SendVentMailMessage($id, $this->tenant->id, Mode::Test), 'handle']);
+
+    $status = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('mail_dispatches')->where('id', $id)->value('status'), Mode::Test);
+    expect($status)->toBe('suppressed');
+    Http::assertNothingSent();
 });

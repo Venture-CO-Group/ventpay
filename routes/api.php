@@ -93,7 +93,7 @@ Route::prefix('v1')
             ->post('usage', [UsageController::class, 'record']);
 
         Route::prefix('reporting')
-            ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting'])
+            ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting', 'reporting.world'])
             ->group(function (): void {
                 Route::get('revenue', [ReportingController::class, 'revenue']);
                 Route::get('subscriptions', [ReportingController::class, 'subscriptions']);

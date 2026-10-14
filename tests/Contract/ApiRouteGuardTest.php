@@ -273,6 +273,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // mögött, és az azonosítót a bérlő-listához méri — ellenőrizetlenül
         // egy bejelentkezett adminisztrátor bármilyen sztringet köthetne az
         // adatbázis-munkamenetre.
+        // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
+        'POST admin/mode',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.

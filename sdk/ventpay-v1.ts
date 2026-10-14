@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 4b7785876a75d51c204c2684de6fbf276ac3714738c3886d7bb67c9e4352bb22
+// Source: 3222482442b2c1188ebf9f532cb06002abeab690a6014cafe34c1ecc3bbe434f
 
-export const VENTPAY_OPENAPI_SHA256 = '4b7785876a75d51c204c2684de6fbf276ac3714738c3886d7bb67c9e4352bb22'
+export const VENTPAY_OPENAPI_SHA256 = '3222482442b2c1188ebf9f532cb06002abeab690a6014cafe34c1ecc3bbe434f'
 
 export interface CheckoutSession {
   id: string
@@ -596,6 +596,12 @@ export type DeactivateTokenPackageResponse = {
   data: TokenPackageAdmin
 }
 
+/** Path and query parameters of `revenueReport`. */
+export interface RevenueReportParams {
+  /** Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben megmondja, melyik világé. */
+  livemode?: boolean
+}
+
 /** Successful response body of `revenueReport`. */
 export type RevenueReportResponse = {
   as_of: string
@@ -615,6 +621,8 @@ export type RevenueReportResponse = {
 
 /** Path and query parameters of `subscriptionsReport`. */
 export interface SubscriptionsReportParams {
+  /** Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben megmondja, melyik világé. */
+  livemode?: boolean
   from?: string
   to?: string
 }
@@ -637,6 +645,8 @@ export type SubscriptionsReportResponse = {
 
 /** Path and query parameters of `ledgerReport`. */
 export interface LedgerReportParams {
+  /** Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben megmondja, melyik világé. */
+  livemode?: boolean
   /** Amit az előző lap adott. Átlátszatlan — ne számold ki. */
   cursor?: string
   limit?: number

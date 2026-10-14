@@ -47,7 +47,11 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
         }
 
         $this->database->connection()->transaction(function () use ($accountId, $reason, $stop): void {
-            $row = $this->database->connection()->table('gateway_accounts')->where('id', $accountId)->lockForUpdate()->first();
+            // The bound world's account only (ADR 0004 §11, U2c review): the table
+            // is not policy-filtered, so a test-world session must not reach
+            // the live account by its id.
+            $row = $this->database->connection()->table('gateway_accounts')->where('id', $accountId)
+                ->where('livemode', $this->tenants->mode()->isLive())->lockForUpdate()->first();
 
             if ($row === null) {
                 throw new InvalidArgumentException("No gateway account {$accountId} in this tenant.");

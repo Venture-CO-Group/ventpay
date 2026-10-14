@@ -203,6 +203,10 @@ expect "refuses the live slot while PAYMENTS_LIVE=false" '[ "$rc" -ne 0 ] && ! g
 rc=0; printf '%s\n' "$TEST_KEY" | "$SET" STRIPE_LIVE_SECRET >/dev/null 2>&1 || rc=$?
 expect "refuses a test key in the live slot" '[ "$rc" -ne 0 ]'
 AGENT_VALUE="probe$(openssl rand -hex 8)"
+printf ' %s \r\n' "$AGENT_VALUE" | "$SET" SZAMLAZZ_AGENT_KEY >/dev/null 2>&1
+expect "trims the space and carriage return a paste brings along" 'grep -qx "SZAMLAZZ_AGENT_KEY=$AGENT_VALUE" "$APP_DIR/.env"'
+rc=0; printf 'two words\n' | "$SET" SZAMLAZZ_AGENT_KEY >/dev/null 2>&1 || rc=$?
+expect "still refuses whitespace inside a value" '[ "$rc" -ne 0 ]'
 printf '%s\n' "$AGENT_VALUE" | "$SET" SZAMLAZZ_TEST_AGENT_KEY >/dev/null 2>&1
 expect "stores the Számlázz.hu test account key" 'grep -qx "SZAMLAZZ_TEST_AGENT_KEY=$AGENT_VALUE" "$APP_DIR/.env"'
 rc=0; printf 'pk_test_abc\n' | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?

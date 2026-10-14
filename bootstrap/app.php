@@ -10,6 +10,7 @@ use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Integrations\Http\Middleware\RequireWizardEnabled;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
+use App\Modules\Platform\Http\Middleware\ChooseReportingWorld;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\SetRequestLocale;
@@ -66,6 +67,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             // Binds the caller's tenant, and tells PostgreSQL, for one request.
             'tenant.scope' => ScopeTenant::class,
+            // A report's world: live unless asked for test (ADR 0004 §8).
+            'reporting.world' => ChooseReportingWorld::class,
             // Every state-changing request carries a key, and a repeat gets the
             // first answer instead of a second charge.
             'idempotency' => RequireIdempotencyKey::class,
