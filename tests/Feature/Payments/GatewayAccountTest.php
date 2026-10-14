@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Payments\Infrastructure\GatewayCustomerReferences;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -126,4 +127,15 @@ it('fiók nélkül nem indul hívás', function () {
 
     expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))
         ->toThrow(RuntimeException::class);
+});
+
+it('a szolgáltatói ügyfél-hivatkozás csak a kötött világ fiókjával él — fiók nélkül hangos hiba', function () {
+    gateway_account(['livemode' => false]);
+
+    $references = app(GatewayCustomerReferences::class);
+
+    app(TenantContext::class)->runFor(app(TenantContext::class)->id(), function () use ($references): void {
+        expect(fn () => $references->customerOf('cus_Pr0beCustomer01'))
+            ->toThrow(RuntimeException::class, 'account on record for this world');
+    }, Mode::Live);
 });

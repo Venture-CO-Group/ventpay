@@ -6,6 +6,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -130,5 +131,41 @@ it('a hibaüzenet a kulcsot nem tartalmazza', function () {
 
     $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])
         ->doesntExpectOutputToContain('sk_test_register')
+        ->assertFailed();
+});
+
+it('egy világon belül másik fiókra csak --replace-szel mutat át, auditálva', function () {
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => Http::response(['id' => 'acct_2OTHER', 'object' => 'account'])]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertFailed();
+    expect(gateway_rows($this->tenant->id)[0]->external_account_id)->toBe('acct_1TEST');
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])->assertSuccessful();
+
+    $rows = gateway_rows($this->tenant->id);
+    $audit = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('audit_logs')->where('action', 'gateway_account.re_registered')->count(), Mode::Test);
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0]->external_account_id)->toBe('acct_2OTHER')
+        ->and((bool) $rows[0]->livemode)->toBeFalse()
+        ->and($audit)->toBe(1);
+});
+
+it('elérhetetlen Stripe mellett semmit nem rögzít', function () {
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => fn () => throw new ConnectionException('down')]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])
+        ->expectsOutputToContain('could not be reached')
+        ->assertFailed();
+
+    expect(gateway_rows($this->tenant->id))->toBe([]);
+});
+
+it('nem támogatott szolgáltatót nem rögzít', function () {
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', 'provider' => 'simplepay'])
+        ->expectsOutputToContain('not supported')
         ->assertFailed();
 });
