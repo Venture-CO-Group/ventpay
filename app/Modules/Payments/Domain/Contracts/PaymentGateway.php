@@ -17,6 +17,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 
@@ -130,6 +131,16 @@ interface PaymentGateway
         ?string $currency = null,
         ?string $cursor = null,
     ): BalanceTransactionPage;
+
+    /**
+     * A harmless authenticated read: does the provider answer our credential?
+     *
+     * The connectors screen's "connection test" (UI v2 U8). It moves nothing
+     * and creates nothing — it asks the provider who we are, and reports only
+     * the outcome in the core's words, never the provider's message and never
+     * the credential. A failure to answer is an outcome, not an exception.
+     */
+    public function checkConnection(): ConnectionOutcome;
 
     public function detachPaymentMethod(string $token): void;
 

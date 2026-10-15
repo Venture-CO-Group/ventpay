@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
@@ -142,6 +143,22 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/audit', AuditController::class)->name('audit');
         });
 
+        // The connectors' "connection test" (UI v2 U8): a harmless authenticated
+        // read per connector. `finance` and up — the Domain services ask for
+        // the same role again — with an Idempotency-Key, and a tight rate
+        // limit because every call leaves the building.
+        // The screen itself is `finance` too (owner decision, UI v2 U8): the
+        // writes on it stay `owner`, and the page says so via `canManage`.
+        Route::middleware('admin.session:finance')->group(function (): void {
+            Route::get('/connectors', ConnectorsController::class)->name('connectors');
+        });
+
+        Route::middleware(['admin.session:finance', 'admin.tenant', 'idempotency', 'throttle:ventpay-admin-connection-test'])->group(function (): void {
+            Route::post('/connectors/gateways/{account}/test', [ConnectorTestController::class, 'gateway'])->whereUuid('account')->name('connectors.gateway.test');
+            Route::post('/connectors/invoicers/{account}/test', [ConnectorTestController::class, 'invoicer'])->whereUuid('account')->name('connectors.invoicer.test');
+            Route::post('/connectors/fx/test', [ConnectorTestController::class, 'fx'])->name('connectors.fx.test');
+        });
+
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
         //
         // AND THIS GUARDS THE AGGREGATE, NOT THE DATA — said plainly because
@@ -163,7 +180,6 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // Provider accounts and the live switches — the spec's super_admin.
             // No secret is stored to show (HUMAN-QUEUE #22) and a LIVE switch
             // is never flipped from here or from code.
-            Route::get('/connectors', ConnectorsController::class)->name('connectors');
 
             // HUMAN-QUEUE #71 (b), (c): the owner's writes on the accounts —
             // a gateway's switch for new charges, and which invoicer account

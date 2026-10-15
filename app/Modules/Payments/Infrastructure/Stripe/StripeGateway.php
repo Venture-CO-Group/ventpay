@@ -36,6 +36,7 @@ use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
@@ -1358,6 +1359,31 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             // one the reconciliation must not invent a counterpart for.
             default => BalanceTransactionType::Other,
         };
+    }
+
+    public function checkConnection(): ConnectionOutcome
+    {
+        try {
+            // `GET /v1/account`: who the key belongs to. Read only, nothing
+            // created, and the same account gate as every other call.
+            $body = $this->client->get('account', []);
+        } catch (RuntimeException) {
+            // No account on record for this world, or no key of the right
+            // kind: there is nothing to test with. The message is not carried.
+            return ConnectionOutcome::NotConfigured;
+        }
+
+        $error = $body['error'] ?? null;
+
+        if (! is_array($error)) {
+            return is_string($body['id'] ?? null) ? ConnectionOutcome::Ok : ConnectionOutcome::Unavailable;
+        }
+
+        // The key was refused: Stripe's own words for it, read here and
+        // nowhere else.
+        return in_array($error['type'] ?? null, ['authentication_error', 'permission_error'], true)
+            ? ConnectionOutcome::AuthFailed
+            : ConnectionOutcome::Unavailable;
     }
 
     public function detachPaymentMethod(string $token): void

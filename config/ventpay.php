@@ -1666,6 +1666,8 @@ return [
          * reads, on the database specifikáció 22 says must not compete with
          * the payment path.
          */
+        // The connectors' connection test: every call reaches a provider (UI v2 U8).
+        'admin_connection_test_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_CONNECTION_TEST_RATE_LIMIT', 6),
         'admin_platform_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_PLATFORM_RATE_LIMIT', 10),
 
         // The inbound webhook ceiling. Higher still, because the caller is a

@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Contracts\InvoicePreviews;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
+use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
@@ -21,6 +22,7 @@ use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
+use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerConnectionTest;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
@@ -45,6 +47,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             FiscalHealth::class => DatabaseFiscalHealth::class,
             InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             InvoicerAccountSwitch::class => DatabaseInvoicerAccountSwitch::class,
+            InvoicerConnectionTest::class => DatabaseInvoicerConnectionTest::class,
             Issuers::class => ConfigIssuers::class,
             InvoicePreviews::class => DatabaseInvoicePreviews::class,
         ];
