@@ -374,8 +374,9 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // táblás olvasást futtatná, limiter nélkül.
     // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
-    // complete, abandon), + the world switch (U2c, ADR 0004 §7).
-    expect($routes)->toHaveCount(39);
+    // complete, abandon), + the world switch (U2c, ADR 0004 §7), + the
+    // developer log and its replay (U12).
+    expect($routes)->toHaveCount(41);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

@@ -61,12 +61,19 @@ final class AuditController
             [$type, $id] = [null, null];
         }
 
-        [$page, $entries] = $scope->forTenant($tenantId, function () use ($trail, $request, $type, $id, $reasons): array {
+        $actor = $this->filterValue($request->query('actor'));
+        $action = $this->filterValue($request->query('action'));
+        $kind = $this->filterValue($request->query('resource'));
+
+        [$page, $entries] = $scope->forTenant($tenantId, function () use ($trail, $request, $type, $id, $reasons, $actor, $action, $kind): array {
             $page = $trail->page(
                 cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
                 limit: PageSize::from($request->query('limit')),
                 resourceType: $type,
                 resourceId: $id,
+                actorId: $actor,
+                action: $action,
+                resourceKind: $kind,
             );
 
             $refsPerEntry = array_map(fn (AuditEntry $entry): array => $this->refKeysOf($entry), $page->entries);
@@ -94,6 +101,7 @@ final class AuditController
         return Inertia::render('Audit', [
             'tenant' => $tenantId,
             'filter' => $type === null ? null : ['resourceType' => $type, 'resourceId' => $id],
+            'filters' => ['actor' => $actor, 'action' => $action, 'resource' => $kind],
             'entries' => $entries,
             'nextCursor' => $page->nextCursor,
         ]);

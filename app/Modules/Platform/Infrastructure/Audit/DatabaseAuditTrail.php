@@ -29,6 +29,9 @@ final readonly class DatabaseAuditTrail implements AuditTrail
         int $limit = 25,
         ?string $resourceType = null,
         ?string $resourceId = null,
+        ?string $actorId = null,
+        ?string $action = null,
+        ?string $resourceKind = null,
     ): AuditPage {
         $limit = max(1, min($limit, 100));
 
@@ -48,6 +51,20 @@ final readonly class DatabaseAuditTrail implements AuditTrail
 
         // "Rows before this one", because the list runs backwards. Bound as
         // an integer: `SequenceCursor` lets through nothing else.
+        if ($actorId !== null) {
+            $query->where('actor_id', $actorId);
+        }
+
+        if ($action !== null) {
+            $query->where('action', $action);
+        }
+
+        // A resource KIND alone — the whole history of a type, not of one
+        // record. The id-bound form above wins when both are given.
+        if ($resourceKind !== null && ($resourceType === null || $resourceId === null)) {
+            $query->where('resource_type', $resourceKind);
+        }
+
         $before = SequenceCursor::decode($cursor);
 
         if ($before !== null) {

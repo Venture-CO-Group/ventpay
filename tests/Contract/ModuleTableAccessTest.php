@@ -42,7 +42,7 @@ $ownership = [
     // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs
     // bérlőre szűrve. Egy jövőbeli Reporting- vagy Admin-lekérdezés rajta
     // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
-    'Webhooks' => ['gateway_events', 'gateway_event_processing'],
+    'Webhooks' => ['gateway_events', 'gateway_event_processing', 'api_request_logs'],
     'Fx' => ['fx_rates'],
     'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
     'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts', 'fiscal_buyers', 'invoice_previews'],

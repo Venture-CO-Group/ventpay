@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { computed, ref } from 'vue'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtDataTable, VtFilterBar, VtGlassPanel, VtTimeline } from '@venture-co-group/ui'
+import type { VtDataColumn, VtFilter, VtFilterField, VtTimelineEvent } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -38,6 +40,7 @@ const REF_LABEL_KEYS: Record<string, string> = {
 const props = defineProps<{
   tenant: string | null
   filter?: { resourceType: string; resourceId: string } | null
+  filters?: { actor: string | null; action: string | null; resource: string | null }
   entries: Entry[]
   nextCursor?: string | null
 }>()
@@ -60,13 +63,87 @@ function historyOf(entry: Entry): string {
   return `/admin/audit?resourceType=${encodeURIComponent(entry.resourceType)}&resourceId=${encodeURIComponent(entry.resourceId ?? '')}`
 }
 
-function moreHref(): string {
-  const filter = props.filter
-    ? `&resourceType=${encodeURIComponent(props.filter.resourceType)}&resourceId=${encodeURIComponent(props.filter.resourceId)}`
-    : ''
+// The filters live in the URL, so a page of results can be linked and the
+// back button works. Text typed here only ever travels as a query value.
+const FILTER_KEYS = ['actor', 'action', 'resource'] as const
+type FilterKey = (typeof FILTER_KEYS)[number]
 
-  return `/admin/audit?cursor=${props.nextCursor}${filter}`
+const fields = computed<VtFilterField[]>(() => FILTER_KEYS.map((key) => ({ key, label: t(`audit.filter.${key}`) })))
+const operators = computed(() => [{ key: 'is', label: t('audit.filter.is') }])
+
+const active = computed<VtFilter[]>(() =>
+  FILTER_KEYS.flatMap((key) => {
+    const value = props.filters?.[key]
+
+    return value ? [{ field: key, operator: 'is', value }] : []
+  }),
+)
+
+function queryOf(filters: VtFilter[], cursor?: string): Record<string, string> {
+  const query: Record<string, string> = {}
+
+  for (const filter of filters) {
+    if (FILTER_KEYS.includes(filter.field as FilterKey) && filter.value !== '') query[filter.field] = filter.value
+  }
+
+  if (props.filter) {
+    query.resourceType = props.filter.resourceType
+    query.resourceId = props.filter.resourceId
+  }
+
+  if (cursor) query.cursor = cursor
+
+  return query
 }
+
+function applyFilters(filters: VtFilter[]): void {
+  router.get('/admin/audit', queryOf(filters), { preserveScroll: true })
+}
+
+const hasCursor = computed(() => new URLSearchParams(window.location.search).has('cursor'))
+
+function older(): void {
+  if (props.nextCursor) router.get('/admin/audit', queryOf(active.value, props.nextCursor))
+}
+
+function newer(): void {
+  window.history.back()
+}
+
+type Row = Entry & Record<string, unknown> & { who: string; what: string }
+
+const rows = computed<Row[]>(() =>
+  props.entries.map((entry) => ({
+    ...entry,
+    who: t(`audit.actor.${entry.actorType}`, { id: entry.actorId ?? '—' }),
+    what: entry.resourceId ? `${entry.resourceType} ${entry.resourceId}` : entry.resourceType,
+  })),
+)
+
+const columns = computed<VtDataColumn<Row>[]>(() => [
+  { key: 'at', label: t('audit.col.at'), mono: true },
+  { key: 'action', label: t('audit.col.action'), mono: true },
+  { key: 'who', label: t('audit.col.actor') },
+  { key: 'what', label: t('audit.col.resource'), mono: true },
+])
+
+const opened = ref<string | null>(null)
+const detail = computed(() => props.entries.find((entry) => entry.id === opened.value) ?? null)
+
+function open(row: Row): void {
+  opened.value = opened.value === row.id ? null : row.id
+}
+
+// One resource's history reads as a timeline: what happened to it, in order.
+const timeline = computed<VtTimelineEvent[]>(() =>
+  props.entries.map((entry) => ({
+    id: entry.id,
+    time: entry.at,
+    datetime: entry.at,
+    title: entry.action,
+    description: t(`audit.actor.${entry.actorType}`, { id: entry.actorId ?? '—' }),
+  })),
+)
 </script>
 
 <template>
@@ -83,48 +160,73 @@ function moreHref(): string {
         <Link href="/admin/audit" class="audit__link">{{ t('audit.clear') }}</Link>
       </p>
 
-      <p v-if="!entries.length" class="audit__empty">{{ t('audit.none') }}</p>
+      <VtFilterBar
+        class="audit__bar"
+        :model-value="active"
+        :fields="fields"
+        :operators="operators"
+        :labels="{
+          addFilter: t('audit.filter.add'),
+          clearAll: t('audit.filter.clear'),
+          remove: t('audit.filter.remove'),
+          operator: t('audit.filter.operator'),
+          value: t('audit.filter.value'),
+          filters: t('audit.filter.label'),
+        }"
+        @update:model-value="applyFilters"
+      />
 
-      <ol v-else class="audit__list">
-        <li v-for="entry in entries" :key="entry.id">
-          <VtGlassPanel class="audit__entry">
-            <div class="audit__head">
-              <span class="audit__action">{{ entry.action }}</span>
-              <time class="audit__at" :datetime="entry.at">{{ entry.at }}</time>
-            </div>
+      <VtTimeline v-if="filter && entries.length" class="audit__timeline" :events="timeline" :label="t('audit.timeline')" />
 
-            <p class="audit__who">
-              {{ t(`audit.actor.${entry.actorType}`, { id: entry.actorId ?? '—' }) }}
-              <span v-if="entry.actorCountry"> · {{ entry.actorCountry }}</span>
-            </p>
+      <VtDataTable
+        :columns="columns"
+        :rows="rows"
+        row-key="id"
+        :caption="t('nav.audit')"
+        clickable
+        glass
+        :has-next="Boolean(nextCursor)"
+        :has-prev="hasCursor"
+        :labels="{
+          selectAll: t('table.selectAll'),
+          selectRow: t('table.selectRow'),
+          previous: t('audit.newer'),
+          next: t('audit.older'),
+          loading: t('table.loading'),
+          empty: t('audit.none'),
+          pagination: t('table.pagination'),
+        }"
+        @row-click="open"
+        @next="older"
+        @prev="newer"
+      >
+        <template #empty>
+          <p class="audit__empty">{{ t('audit.none') }}</p>
+        </template>
+      </VtDataTable>
 
-            <p class="audit__what">
-              {{ entry.resourceType }}
-              <Link v-if="entry.resourceId" :href="historyOf(entry)" class="audit__link audit__code">
-                {{ entry.resourceId }}
-              </Link>
-            </p>
+      <VtGlassPanel v-if="detail" class="audit__detail">
+        <p class="audit__trace audit__code">
+          <Link v-if="detail.resourceId" :href="historyOf(detail)" class="audit__link">{{ t('audit.historyLink') }}</Link>
+          <span v-if="detail.actorCountry"> · {{ detail.actorCountry }}</span>
+        </p>
 
-            <dl v-if="entry.changes" class="audit__changes">
-              <div v-for="(value, field) in entry.changes" :key="field" class="audit__change">
-                <dt class="audit__code">{{ field }}</dt>
-                <dd class="audit__code audit__value">{{ show(value) }}</dd>
-              </div>
-            </dl>
+        <dl v-if="detail.changes" class="audit__changes">
+          <div v-for="(value, field) in detail.changes" :key="field" class="audit__change">
+            <dt class="audit__code">{{ field }}</dt>
+            <dd class="audit__code audit__value">{{ show(value) }}</dd>
+          </div>
+        </dl>
 
-            <dl v-if="Object.keys(entry.refs).length" class="audit__changes">
-              <div v-for="(text, key) in entry.refs" :key="key" class="audit__change">
-                <dt class="audit__code">{{ refLabel(key) }}</dt>
-                <dd class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</dd>
-              </div>
-            </dl>
+        <dl v-if="Object.keys(detail.refs).length" class="audit__changes">
+          <div v-for="(text, key) in detail.refs" :key="key" class="audit__change">
+            <dt class="audit__code">{{ refLabel(key) }}</dt>
+            <dd class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</dd>
+          </div>
+        </dl>
 
-            <p v-if="entry.traceId" class="audit__trace audit__code">{{ t('audit.trace', { id: entry.traceId }) }}</p>
-          </VtGlassPanel>
-        </li>
-      </ol>
-
-      <Link v-if="nextCursor" :href="moreHref()" class="audit__more">{{ t('audit.older') }}</Link>
+        <p v-if="detail.traceId" class="audit__trace audit__code">{{ t('audit.trace', { id: detail.traceId }) }}</p>
+      </VtGlassPanel>
     </template>
   </AdminLayout>
 </template>
@@ -145,36 +247,19 @@ function moreHref(): string {
   color: var(--vt-text-subtle);
 }
 
-.audit__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.audit__bar,
+.audit__timeline {
+  margin-block-end: var(--vt-space-4);
 }
 
-.audit__entry {
+.audit__detail {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-2);
+  margin-block-start: var(--vt-space-4);
   padding: var(--vt-space-4);
 }
 
-.audit__head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--vt-space-3);
-}
-
-.audit__action {
-  font-weight: var(--vt-weight-semibold);
-}
-
-.audit__at,
-.audit__who,
-.audit__what,
 .audit__trace {
   margin: 0;
   color: var(--vt-text-subtle);
@@ -203,14 +288,8 @@ function moreHref(): string {
   margin: 0;
 }
 
-.audit__link,
-.audit__more {
+.audit__link {
   color: var(--vt-accent);
-}
-
-.audit__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
 }
 
 .audit__empty {

@@ -32,7 +32,7 @@ Route::prefix('v1')
     // The unauthenticated ceiling comes first: ScopeTenant aborts with 401
     // before anything after it runs, so a limiter behind it never sees a
     // request with a bad token.
-    ->middleware(['throttle:ventpay-unauthenticated', 'tenant.scope', 'throttle.tenant:ventpay-api'])
+    ->middleware(['throttle:ventpay-unauthenticated', 'tenant.scope', 'throttle.tenant:ventpay-api', 'api.log'])
     ->group(function (): void {
         Route::prefix('subscriptions')->group(function (): void {
             // A preview changes nothing, but it is a POST: the question has a
@@ -94,6 +94,9 @@ Route::prefix('v1')
 
         Route::prefix('reporting')
             ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting', 'reporting.world'])
+            // Reporting reads inside a READ ONLY transaction (a contract test holds it): the
+            // developer log's insert would be a write, so these reads are not logged.
+            ->withoutMiddleware('api.log')
             ->group(function (): void {
                 Route::get('revenue', [ReportingController::class, 'revenue']);
                 Route::get('subscriptions', [ReportingController::class, 'subscriptions']);

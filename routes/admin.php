@@ -12,6 +12,7 @@ use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
+use App\Modules\Admin\Http\Controllers\DeveloperLogController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
@@ -32,6 +33,7 @@ use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Controllers\TokensController;
 use App\Modules\Admin\Http\Controllers\TokenWalletController;
+use App\Modules\Admin\Http\Controllers\WebhookReplayController;
 use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use Illuminate\Support\Facades\Route;
 
@@ -140,6 +142,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // `admin` — customer data changes and connector changes are in it.
         Route::middleware('admin.session:admin')->group(function (): void {
             Route::get('/audit', AuditController::class)->name('audit');
+            // U12: the redacted developer log. Reading is `admin`; the replay below is owner only.
+            Route::get('/developer', DeveloperLogController::class)->name('developer');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
@@ -180,6 +184,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/developer/deliveries/{delivery}/replay', WebhookReplayController::class)->whereUuid('delivery')->name('developer.replay');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

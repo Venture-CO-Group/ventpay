@@ -42,6 +42,7 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/connectors/gateways/{account}/stop' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
+        'POST admin/developer/deliveries/{delivery}/replay' => 'guarded',
 
         // A wizard (ADR 0003, HUMAN-QUEUE #80 review 1a): minden lépés ÚJ
         // service clientet, webhook-végpontot vagy aláírókulcsot hoz létre
