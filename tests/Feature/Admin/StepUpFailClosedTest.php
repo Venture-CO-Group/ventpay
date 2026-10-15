@@ -18,6 +18,7 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -175,4 +176,105 @@ it('a kanonikus törzs: kulcsok szerint rendezve minden szinten, a tömbsorrend 
         ->and(CanonicalBody::json(['reason' => 'Árvíztűrő / tükörfúrógép']))->toBe('{"reason":"Árvíztűrő / tükörfúrógép"}')
         ->and(CanonicalBody::hash(['a' => 1, 'b' => 2]))->toBe(CanonicalBody::hash(['b' => 2, 'a' => 1]))
         ->and(CanonicalBody::hash(['a' => 1]))->not->toBe(CanonicalBody::hash(['a' => 2]));
+});
+
+/** What the Domain raises when it refuses BEFORE any money could move (a stand-in). */
+final class PreMoneyProbeRefusal extends RuntimeException {}
+
+describe('a step-up elköltése és a napi foglalás felszabadítása', function () {
+    beforeEach(function () {
+        $now = now();
+        DB::table('role_limits')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'role' => 'finance', 'currency' => 'HUF',
+            'per_transaction_limit_minor' => 200_000, 'daily_limit_minor' => 300_000, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $this->used = fn (?string $day = null): int => (int) DB::table('role_limit_usages')
+            ->where('sso_sub', 'sso-anna')->when($day, fn ($q) => $q->where('day', $day))->sum('used_minor');
+
+        $this->perform = fn (SensitiveOperation $op, Closure $perform, array $safe = []) => app(AuthorizeSensitiveOperation::class)
+            ->run($op, $perform, $safe);
+    });
+
+    it('a step-up bizonyítékot a pénzmozgás ELŐTT elkölti: előbb consume, aztán a művelet', function () {
+        $order = [];
+        app()->instance(StepUpVerifier::class, new class($order) implements StepUpVerifier
+        {
+            public function __construct(private array &$order) {}
+
+            public function evidenceFor(StepUpBinding $binding): ?StepUpEvidence
+            {
+                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], null);
+            }
+
+            public function consume(StepUpBinding $binding): void
+            {
+                $this->order[] = 'consume';
+            }
+        });
+
+        ($this->perform)(($this->operation)(150_000), function () use (&$order) {
+            $order[] = 'perform';
+
+            return 'done';
+        });
+
+        expect($order)->toBe(['consume', 'perform'])
+            ->and(DB::table('audit_logs')->where('action', 'step_up.consumed')->count())->toBe(1);
+    });
+
+    it('ha a bizonyíték nem költhető el, a művelet nem fut, a foglalás visszamegy — zárt marad', function () {
+        app()->instance(StepUpVerifier::class, new class implements StepUpVerifier
+        {
+            public function evidenceFor(StepUpBinding $binding): ?StepUpEvidence
+            {
+                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], null);
+            }
+
+            public function consume(StepUpBinding $binding): void
+            {
+                throw new RuntimeException('ventSSO says the challenge was already used.');
+            }
+        });
+
+        $e = ($this->refusal)(fn () => ($this->perform)(($this->operation)(150_000, 'sso-anna', ['finance']), function () {
+            $this->performed++;
+
+            return 'done';
+        }));
+
+        expect($e->problem)->toBe('step_up_required')
+            ->and($this->performed)->toBe(0)
+            ->and(($this->used)())->toBe(0)
+            ->and(json_decode((string) DB::table('audit_logs')->where('action', 'step_up.rejected')->value('changes'), true)['cause'])->toBe('consume_failed')
+            ->and((string) DB::table('audit_logs')->where('action', 'step_up.rejected')->value('changes'))->not->toContain('already used');
+    });
+
+    it('általános InvalidArgumentException NEM szabadítja fel a foglalást (a kimenetel ismeretlen lehet)', function () {
+        $op = ($this->operation)(50_000, 'sso-anna', ['finance']);
+
+        expect(fn () => ($this->perform)($op, fn () => throw new InvalidArgumentException('could be anywhere')))
+            ->toThrow(InvalidArgumentException::class)
+            ->and(($this->used)())->toBe(50_000);
+
+        // A megnevezett, pénzmozgás előtti elutasítás felszabadít.
+        expect(fn () => ($this->perform)($op, fn () => throw new PreMoneyProbeRefusal, [PreMoneyProbeRefusal::class]))
+            ->toThrow(PreMoneyProbeRefusal::class)
+            ->and(($this->used)())->toBe(50_000);
+    });
+
+    it('a felszabadítás a foglalás SAJÁT budapesti napjára megy, nem a mostanira', function () {
+        Carbon::setTestNow('2026-10-15 21:59:00'); // Budapest: 23:59, 15-e
+        $op = ($this->operation)(50_000, 'sso-anna', ['finance']);
+
+        $run = fn () => ($this->perform)($op, function () {
+            Carbon::setTestNow('2026-10-15 22:01:00'); // Budapest: 00:01, 16-a — éjfél a művelet közben
+
+            throw new PreMoneyProbeRefusal;
+        }, [PreMoneyProbeRefusal::class]);
+
+        expect($run)->toThrow(PreMoneyProbeRefusal::class)
+            ->and(($this->used)('2026-10-15'))->toBe(0)
+            ->and(DB::table('role_limit_usages')->where('day', '2026-10-16')->count())->toBe(0);
+    });
 });

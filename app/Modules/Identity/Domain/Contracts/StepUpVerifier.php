@@ -28,8 +28,10 @@ interface StepUpVerifier
 
     /**
      * Spends the challenge: one step-up lets exactly one request through.
-     * Called only after the operation it was for has succeeded — a refusal
-     * before the money moves leaves it, and the Idempotency-Key, usable.
+     * Called BEFORE the operation runs, once everything that can refuse it
+     * short of the Domain has held: the evidence is claimed first, so it cannot
+     * be used again while the money is moving. An implementation that cannot
+     * claim it throws, and the operation is refused (fail-closed).
      */
     public function consume(StepUpBinding $binding): void;
 }

@@ -99,14 +99,20 @@ final readonly class DatabaseRoleLimits implements RoleLimits
         return (int) $this->usage($subject)->value('used_minor');
     }
 
-    public function reserve(string $subject, int $amountMinor, int $dailyLimitMinor): bool
+    public function day(): string
+    {
+        return $this->today();
+    }
+
+    public function reserve(string $subject, int $amountMinor, int $dailyLimitMinor, ?string $day = null): bool
     {
         if ($amountMinor <= 0) {
             throw new InvalidArgumentException('A reservation is for a positive amount.');
         }
 
-        return $this->database->connection()->transaction(function () use ($subject, $amountMinor, $dailyLimitMinor): bool {
+        return $this->database->connection()->transaction(function () use ($subject, $amountMinor, $dailyLimitMinor, $day): bool {
             $now = Date::now();
+            $day ??= $this->today();
 
             // The row first, so there is something to lock; the lock is what
             // serialises two parallel reservations of the same person.
@@ -114,30 +120,30 @@ final readonly class DatabaseRoleLimits implements RoleLimits
                 'tenant_id' => $this->tenants->id(),
                 'livemode' => $this->tenants->mode()->isLive(),
                 'sso_sub' => $subject,
-                'day' => $this->today(),
+                'day' => $day,
                 'used_minor' => 0,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
 
-            $used = (int) $this->usage($subject)->lockForUpdate()->value('used_minor');
+            $used = (int) $this->usage($subject, $day)->lockForUpdate()->value('used_minor');
 
             if ($used + $amountMinor > $dailyLimitMinor) {
                 return false;
             }
 
-            $this->usage($subject)->update(['used_minor' => $used + $amountMinor, 'updated_at' => $now]);
+            $this->usage($subject, $day)->update(['used_minor' => $used + $amountMinor, 'updated_at' => $now]);
 
             return true;
         });
     }
 
-    public function release(string $subject, int $amountMinor): void
+    public function release(string $subject, int $amountMinor, ?string $day = null): void
     {
-        $this->database->connection()->transaction(function () use ($subject, $amountMinor): void {
-            $used = (int) $this->usage($subject)->lockForUpdate()->value('used_minor');
+        $this->database->connection()->transaction(function () use ($subject, $amountMinor, $day): void {
+            $used = (int) $this->usage($subject, $day)->lockForUpdate()->value('used_minor');
 
-            $this->usage($subject)->update(['used_minor' => max(0, $used - $amountMinor), 'updated_at' => Date::now()]);
+            $this->usage($subject, $day)->update(['used_minor' => max(0, $used - $amountMinor), 'updated_at' => Date::now()]);
         });
     }
 
@@ -170,13 +176,13 @@ final readonly class DatabaseRoleLimits implements RoleLimits
         return Date::now()->setTimezone(self::ZONE)->toDateString();
     }
 
-    private function usage(string $subject): Builder
+    private function usage(string $subject, ?string $day = null): Builder
     {
         return $this->table('role_limit_usages')
             ->where('tenant_id', $this->tenants->id())
             ->where('livemode', $this->tenants->mode()->isLive())
             ->where('sso_sub', $subject)
-            ->where('day', $this->today());
+            ->where('day', $day ?? $this->today());
     }
 
     private function table(string $name): Builder

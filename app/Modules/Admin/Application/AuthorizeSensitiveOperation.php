@@ -20,7 +20,6 @@ use Closure;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
-use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -38,8 +37,15 @@ use Throwable;
  *  4. the STEP-UP, when the reference amount is strictly above the threshold
  *     — the owner included. FAIL-CLOSED: no evidence, unavailable verifier,
  *     or evidence that does not hold up when re-checked here → refused;
- *  5. the execution: the daily count is reserved (a locked row), the action
- *     runs, the challenge is spent.
+ *  5. the execution: the daily count is reserved (a locked row), the
+ *     challenge is SPENT, then the action runs.
+ *
+ * The challenge is spent before the money moves, not after. Spending it last
+ * leaves a window in which the money has gone and the same single-use
+ * evidence is still good for another request; and a failure to spend it after
+ * the fact can only be reported, not undone. Spent first, a failure to spend
+ * refuses the operation (fail-closed), and the price is that a refusal that
+ * comes after it needs a fresh step-up.
  *
  * Every refusal happens before the Idempotency-Key is used, so the same key
  * may be sent again once the cause is gone.
@@ -65,13 +71,15 @@ final readonly class AuthorizeSensitiveOperation
      * @param  Closure(): T  $perform  the Domain call; runs only when everything above held
      * @param  list<class-string<Throwable>>  $refusedBeforeMoney  what the Domain throws when it
      *                                                             refuses BEFORE any money could move — those release the day's reservation;
-     *                                                             any other failure keeps it (the outcome may be unknown: conservative)
+     *                                                             any other failure keeps it (the outcome may be unknown: conservative).
+     *                                                             Empty by default, and a generic exception belongs in it only if the
+     *                                                             caller knows nothing it can come from was done yet
      * @return array{result: T, referenceMinor: int, fxRateIds: list<string>}
      *
      * @throws SensitiveOperationRefused
      * @throws Throwable whatever `$perform` throws, rethrown unchanged (the Domain refusals the caller maps)
      */
-    public function run(SensitiveOperation $operation, Closure $perform, array $refusedBeforeMoney = [InvalidArgumentException::class]): array
+    public function run(SensitiveOperation $operation, Closure $perform, array $refusedBeforeMoney = []): array
     {
         $this->authorization->require('finance', $operation->name);
 
@@ -91,31 +99,58 @@ final readonly class AuthorizeSensitiveOperation
         }
 
         $reserved = false;
+        // Taken once: a release that read the clock again after midnight would
+        // credit a day that was never charged.
+        $day = $this->limits->day();
 
         if ($limit !== null) {
-            $reserved = $this->limits->reserve($operation->identity->subject, $referenceMinor, $limit->dailyMinor);
+            $reserved = $this->limits->reserve($operation->identity->subject, $referenceMinor, $limit->dailyMinor, $day);
 
             if (! $reserved) {
                 $this->deny($operation, 'daily_limit_exceeded', $referenceMinor, $rateIds, $limit->dailyMinor, 'The daily limit would be exceeded.');
             }
         }
 
+        if ($binding !== null) {
+            $this->spend($operation, $binding, $referenceMinor, $rateIds, $reserved, $day);
+        }
+
         try {
             $result = $perform();
         } catch (Throwable $e) {
             if ($reserved && $this->refusedBeforeMoney($e, $refusedBeforeMoney)) {
-                $this->limits->release($operation->identity->subject, $referenceMinor);
+                $this->limits->release($operation->identity->subject, $referenceMinor, $day);
             }
 
             throw $e;
         }
 
-        if ($binding !== null) {
+        return ['result' => $result, 'referenceMinor' => $referenceMinor, 'fxRateIds' => $rateIds];
+    }
+
+    /**
+     * Claims the single-use evidence BEFORE the money moves. Anything that
+     * goes wrong claiming it refuses the operation: the reservation goes back
+     * (nothing has happened yet), and the reason is audited as a code — never
+     * the verifier's message, which is ventSSO's text.
+     *
+     * @param  list<string>  $rateIds
+     */
+    private function spend(SensitiveOperation $operation, StepUpBinding $binding, int $referenceMinor, array $rateIds, bool $reserved, string $day): void
+    {
+        try {
             $this->stepUp->consume($binding);
-            $this->record($operation, 'step_up.consumed', ['reference_minor' => $referenceMinor]);
+        } catch (Throwable) {
+            if ($reserved) {
+                $this->limits->release($operation->identity->subject, $referenceMinor, $day);
+            }
+
+            $this->record($operation, 'step_up.rejected', ['reference_minor' => $referenceMinor, 'fx_rate_ids' => $rateIds, 'cause' => 'consume_failed']);
+
+            throw new SensitiveOperationRefused('step_up_required', 'The second factor could not be used; a fresh one is required.');
         }
 
-        return ['result' => $result, 'referenceMinor' => $referenceMinor, 'fxRateIds' => $rateIds];
+        $this->record($operation, 'step_up.consumed', ['reference_minor' => $referenceMinor]);
     }
 
     /**

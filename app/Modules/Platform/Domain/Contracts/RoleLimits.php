@@ -46,14 +46,23 @@ interface RoleLimits
     /** Reserved today by this person (Europe/Budapest day), HUF minor units. */
     public function usedToday(string $subject): int;
 
+    /** The Europe/Budapest day the counters run on, as `Y-m-d`. */
+    public function day(): string;
+
     /**
-     * Adds to today's count if it still fits under `$dailyLimitMinor` — the
+     * Adds to a day's count if it still fits under `$dailyLimitMinor` — the
      * row is locked for the check, so two parallel calls cannot both pass.
      * A reservation is conservative: it stays even if the provider later
      * refuses the money movement, unless the caller releases it for a refusal
      * that happened before any money could move.
+     *
+     * `$day` defaults to today. A caller that may release later takes `day()`
+     * once and passes it to both calls: midnight can pass between them, and a
+     * release that reads the clock again would credit a day that was never
+     * charged.
      */
-    public function reserve(string $subject, int $amountMinor, int $dailyLimitMinor): bool;
+    public function reserve(string $subject, int $amountMinor, int $dailyLimitMinor, ?string $day = null): bool;
 
-    public function release(string $subject, int $amountMinor): void;
+    /** Gives a reservation back, on the day it was made (`$day` defaults to today). */
+    public function release(string $subject, int $amountMinor, ?string $day = null): void;
 }

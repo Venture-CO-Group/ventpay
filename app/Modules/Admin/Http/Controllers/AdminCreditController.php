@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AuthorizeSensitiveOperation;
+use App\Modules\Admin\Application\CreditRefused;
 use App\Modules\Admin\Application\SensitiveOperation;
 use App\Modules\Admin\Application\SensitiveOperationRefused;
 use App\Modules\Admin\Http\Controllers\Concerns\AnswersMoneyActions;
@@ -77,13 +78,18 @@ final class AdminCreditController
         try {
             $done = $authorize->run($operation, function () use ($reasons, $documents, $ref, $amount, $request): string {
                 $reasonRef = $reasons->store('billing_document', $ref->id, 'billing_document.credit', $request->reason());
-                $documents->credit($ref->id, $amount, $request->reasonCode(), $request->reference());
+
+                try {
+                    $documents->credit($ref->id, $amount, $request->reasonCode(), $request->reference());
+                } catch (InvalidArgumentException $e) {
+                    throw CreditRefused::by($e);
+                }
 
                 return $reasonRef;
-            });
+            }, [CreditRefused::class]);
         } catch (SensitiveOperationRefused $e) {
             return $this->refused($request, $e, 'credit', $back);
-        } catch (InvalidArgumentException) {
+        } catch (CreditRefused|InvalidArgumentException) {
             return $this->refusal($request, 'credit_refused', 'The credit note was refused.', 422, 'credit', $back);
         }
 

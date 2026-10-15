@@ -85,7 +85,12 @@ final class AdminRefundController
                 $refund = $payments->refund($ref->id, $amount, $request->reasonCode(), $request->reference());
 
                 return [$refund, $reasonRef];
-            }, [InvalidArgumentException::class, RefundTooLarge::class, PaymentNotSettled::class, RefundReferenceReused::class]);
+            }, [
+                // Raised before the gateway is asked, so no money has moved. A bare
+                // InvalidArgumentException is not on this list: it can also come
+                // from the gateway layer, after the call.
+                RefundTooLarge::class, PaymentNotSettled::class, RefundReferenceReused::class,
+            ]);
         } catch (SensitiveOperationRefused $e) {
             return $this->refused($request, $e, 'refund', $back);
         } catch (RefundTooLarge|PaymentNotSettled) {
