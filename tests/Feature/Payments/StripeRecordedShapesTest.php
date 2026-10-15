@@ -316,3 +316,54 @@ it('a frissen létrehozott, még meg nem erősített setup intent nem használha
         ->and($found?->usable())->toBeFalse()
         ->and($found?->paymentMethodToken)->toBeNull();
 });
+
+/**
+ * The GET of an intent after an off-session `authentication_required` refusal.
+ * No recorded GET of that state exists, so it is composed from the recorded
+ * error's own `payment_intent` object — the same object Stripe returns for the
+ * intent, nothing in it edited. The recorded file stays untouched.
+ *
+ * @return array<string, mixed>
+ */
+function authentication_required_intent(): array
+{
+    /** @var array<string, mixed> $intent */
+    $intent = recorded('payment_intent_authentication_required')['error']['payment_intent'];
+
+    return $intent;
+}
+
+it('a webhook utáni visszakérdezés ugyanazt mondja, mint a hiba: authentication_required → RequiresAction, nem RequiresPaymentMethod', function () {
+    $intent = authentication_required_intent();
+
+    expect($intent['status'])->toBe('requires_payment_method')
+        ->and($intent['last_payment_error']['code'])->toBe('authentication_required');
+
+    Http::fake(['api.stripe.com/*' => Http::response($intent)]);
+
+    $found = $this->gateway->findPaymentIntent($intent['id'], Money::of(31_000, $this->huf));
+
+    expect($found?->status)->toBe(PaymentIntentStatus::RequiresAction)
+        ->and($found?->failureCode)->toBe(GatewayFailure::AuthenticationRequired->value)
+        ->and($found?->reference)->toBe($intent['id']);
+});
+
+it('a decline_code önmagában is elég az authentication_required-hez, a `code` lehet általános', function () {
+    $intent = authentication_required_intent();
+    $intent['last_payment_error']['code'] = 'card_declined';
+    Http::fake(['api.stripe.com/*' => Http::response($intent)]);
+
+    expect($this->gateway->findPaymentIntent($intent['id'], Money::of(31_000, $this->huf))?->status)
+        ->toBe(PaymentIntentStatus::RequiresAction);
+});
+
+it('egy későbbi valódi elutasítás a visszakérdezésnél már nem RequiresAction (a siker a kibontott intent tesztjében marad Succeeded)', function () {
+    // Egy másik, rögzített elutasítás intentje: sima bukás, a szándék élő marad.
+    $declined = recorded('payment_intent_card_declined_generic')['error']['payment_intent'];
+    Http::fake(['api.stripe.com/*' => Http::response($declined)]);
+
+    $failed = $this->gateway->findPaymentIntent($declined['id'], Money::of(31_000, $this->huf));
+
+    expect($failed?->status)->toBe(PaymentIntentStatus::RequiresPaymentMethod)
+        ->and($failed?->failureCode)->toBe(GatewayFailure::Declined->value);
+});

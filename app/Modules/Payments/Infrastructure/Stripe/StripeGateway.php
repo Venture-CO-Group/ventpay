@@ -804,7 +804,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
 
             return new PaymentIntentResult(
                 reference: $answered,
-                status: $this->status($body),
+                status: $this->queriedStatus($body),
                 amount: $this->settledAmount($body, $expected),
                 requiresActionUrl: $this->redirectUrl($body),
                 failureCode: $this->lastFailureCode($body),
@@ -1586,6 +1586,35 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             null => throw new InvalidArgumentException('The refund response carries no status.'),
             default => $this->status($body),
         };
+    }
+
+    /**
+     * The status of an intent we ASKED about, held to the rule the refusal
+     * itself follows (see `statusAfterFailure()`).
+     *
+     * An off-session confirm refused with `authentication_required` leaves the
+     * intent in `requires_payment_method`, and the confirm path reads that as
+     * RequiresAction. A webhook then asks again, and the answer is the same
+     * intent with the same `last_payment_error` — read at its word it would
+     * move the payment back to RequiresPaymentMethod, raise `payment.failed`
+     * after `payment.requires_action`, and tell the customer twice. The
+     * refusal's reason says the customer's presence is the cure, so it says so
+     * here too. Only while the intent still sits in `requires_payment_method`:
+     * a later success, cancel or different failure is a different fact.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function queriedStatus(array $body): PaymentIntentStatus
+    {
+        $status = $this->status($body);
+        $error = $body['last_payment_error'] ?? null;
+
+        if ($status === PaymentIntentStatus::RequiresPaymentMethod && is_array($error)
+            && $this->client->failureIn(['error' => $error], $this->errors) === GatewayFailure::AuthenticationRequired) {
+            return PaymentIntentStatus::RequiresAction;
+        }
+
+        return $status;
     }
 
     /**
