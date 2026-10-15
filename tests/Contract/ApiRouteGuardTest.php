@@ -256,7 +256,6 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
-        'POST admin/connectors/fx/test',
         'POST admin/catalog/coupons',
         'POST admin/catalog/coupons/validate',
         'POST admin/catalog/plans',
@@ -266,6 +265,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/catalog/token-packages',
         'POST admin/catalog/token-packages/validate',
         'POST admin/catalog/token-packages/{package}/publish',
+        'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/gateways/{account}/test',
