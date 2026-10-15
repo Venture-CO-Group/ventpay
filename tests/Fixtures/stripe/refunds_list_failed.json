@@ -1,0 +1,71 @@
+{
+    "object": "list",
+    "count": 1,
+    "data": [
+        {
+            "id": "re_3UQteYHeGp0bw5jA0q1FsGpM",
+            "object": "refund",
+            "amount": 3100000,
+            "balance_transaction": {
+                "id": "txn_3UQteYHeGp0bw5jA0n18kAG2",
+                "object": "balance_transaction",
+                "amount": -3100000,
+                "available_on": 1792627200,
+                "balance_type": "payments",
+                "created": 1792089924,
+                "currency": "huf",
+                "description": "REFUND FOR CHARGE",
+                "exchange_rate": null,
+                "fee": 0,
+                "fee_details": [],
+                "net": -3100000,
+                "reporting_category": "refund",
+                "source": "re_3UQteYHeGp0bw5jA0q1FsGpM",
+                "status": "pending",
+                "type": "refund"
+            },
+            "charge": "ch_3UQteYHeGp0bw5jA0VLBfZ7r",
+            "created": 1792089924,
+            "currency": "huf",
+            "customer": "cus_VRnEhaaxX7vHtV",
+            "customer_account": null,
+            "destination_details": {
+                "card": {
+                    "reference_status": "unavailable",
+                    "reference_type": "acquirer_reference_number",
+                    "type": "refund"
+                },
+                "type": "card"
+            },
+            "failure_balance_transaction": {
+                "id": "txn_1UQtgjHeGp0bw5jAu0Y9vL0X",
+                "object": "balance_transaction",
+                "amount": 3100000,
+                "available_on": 1792627200,
+                "balance_type": "payments",
+                "created": 1792090056,
+                "currency": "huf",
+                "description": "Credit for failed refund re_3UQteYHeGp0bw5jA0q1FsGpM",
+                "exchange_rate": null,
+                "fee": 0,
+                "fee_details": [],
+                "net": 3100000,
+                "reporting_category": "refund_failure",
+                "source": "re_3UQteYHeGp0bw5jA0q1FsGpM",
+                "status": "pending",
+                "type": "refund_failure"
+            },
+            "failure_reason": "expired_or_canceled_card",
+            "metadata": [],
+            "payment_intent": "pi_3UQteYHeGp0bw5jA0r1dS3Zi",
+            "payment_method": "pm_1UQteYHeGp0bw5jAhuRKaMuK",
+            "reason": null,
+            "receipt_number": null,
+            "source_transfer_reversal": null,
+            "status": "failed",
+            "transfer_reversal": null
+        }
+    ],
+    "has_more": false,
+    "url": "/v1/refunds"
+}

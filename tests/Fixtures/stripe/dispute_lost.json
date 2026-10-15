@@ -1,0 +1,93 @@
+{
+    "id": "du_1UQth1HeGp0bw5jA92lplFBq",
+    "object": "dispute",
+    "amount": 3100000,
+    "balance_transaction": "txn_1UQth1HeGp0bw5jAHGy3VA1E",
+    "balance_transactions": [
+        {
+            "id": "txn_1UQth1HeGp0bw5jAHGy3VA1E",
+            "object": "balance_transaction",
+            "amount": -3100000,
+            "available_on": 1792090075,
+            "balance_type": "payments",
+            "created": 1792090075,
+            "currency": "huf",
+            "description": "Chargeback withdrawal for ch_3UQtgzHeGp0bw5jA03kv9GvU",
+            "exchange_rate": null,
+            "fee": 700000,
+            "fee_details": [
+                {
+                    "amount": 700000,
+                    "application": null,
+                    "currency": "huf",
+                    "description": "Dispute fee",
+                    "type": "stripe_fee"
+                }
+            ],
+            "net": -3800000,
+            "reporting_category": "dispute",
+            "source": "du_1UQth1HeGp0bw5jA92lplFBq",
+            "status": "available",
+            "type": "adjustment"
+        }
+    ],
+    "charge": "ch_3UQtgzHeGp0bw5jA03kv9GvU",
+    "created": 1792090075,
+    "currency": "huf",
+    "enhanced_eligibility_types": [],
+    "evidence": {
+        "access_activity_log": null,
+        "appeal": null,
+        "billing_address": null,
+        "cancellation_policy": null,
+        "cancellation_policy_disclosure": null,
+        "cancellation_rebuttal": null,
+        "customer_communication": null,
+        "customer_email_address": null,
+        "customer_name": null,
+        "customer_purchase_ip": null,
+        "customer_signature": null,
+        "duplicate_charge_documentation": null,
+        "duplicate_charge_explanation": null,
+        "duplicate_charge_id": null,
+        "enhanced_evidence": [],
+        "product_description": null,
+        "receipt": null,
+        "refund_policy": null,
+        "refund_policy_disclosure": null,
+        "refund_refusal_explanation": null,
+        "service_date": null,
+        "service_documentation": null,
+        "shipping_address": null,
+        "shipping_carrier": null,
+        "shipping_date": null,
+        "shipping_documentation": null,
+        "shipping_tracking_number": null,
+        "uncategorized_file": null,
+        "uncategorized_text": "losing_evidence"
+    },
+    "evidence_details": {
+        "due_by": 1792799999,
+        "enhanced_eligibility": [],
+        "has_evidence": true,
+        "past_due": false,
+        "submission_count": 1,
+        "submission_method": "manual"
+    },
+    "intended_submission_method": "prefer_manual",
+    "is_charge_refundable": false,
+    "livemode": false,
+    "metadata": [],
+    "payment_intent": "pi_3UQtgzHeGp0bw5jA0iO1fwBj",
+    "payment_method_details": {
+        "card": {
+            "brand": "visa",
+            "case_type": "chargeback",
+            "network": "visa",
+            "network_reason_code": "10.4"
+        },
+        "type": "card"
+    },
+    "reason": "fraudulent",
+    "status": "lost"
+}

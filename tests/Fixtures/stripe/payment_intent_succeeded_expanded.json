@@ -1,0 +1,177 @@
+{
+    "id": "pi_3UQteRHeGp0bw5jA0vj4PtJW",
+    "object": "payment_intent",
+    "allowed_payment_method_types": null,
+    "amount": 3100000,
+    "amount_capturable": 0,
+    "amount_details": {
+        "tip": []
+    },
+    "amount_received": 3100000,
+    "application": null,
+    "application_fee_amount": null,
+    "automatic_payment_methods": null,
+    "canceled_at": null,
+    "cancellation_reason": null,
+    "capture_method": "automatic_async",
+    "client_secret": "example-client-secret-placeholder",
+    "confirmation_method": "automatic",
+    "created": 1792089915,
+    "currency": "huf",
+    "customer": "cus_VRnEhaaxX7vHtV",
+    "customer_account": null,
+    "description": null,
+    "excluded_payment_method_types": null,
+    "last_payment_error": null,
+    "latest_charge": {
+        "id": "ch_3UQteRHeGp0bw5jA0BuWlcsL",
+        "object": "charge",
+        "amount": 3100000,
+        "amount_captured": 3100000,
+        "amount_refunded": 0,
+        "application": null,
+        "application_fee": null,
+        "application_fee_amount": null,
+        "balance_transaction": null,
+        "billing_details": {
+            "address": {
+                "city": null,
+                "country": null,
+                "line1": null,
+                "line2": null,
+                "postal_code": null,
+                "state": null
+            },
+            "email": null,
+            "name": null,
+            "phone": null,
+            "tax_id": null
+        },
+        "calculated_statement_descriptor": "Stripe",
+        "captured": true,
+        "created": 1792089915,
+        "currency": "huf",
+        "customer": "cus_VRnEhaaxX7vHtV",
+        "description": null,
+        "destination": null,
+        "dispute": null,
+        "disputed": false,
+        "failure_balance_transaction": null,
+        "failure_code": null,
+        "failure_message": null,
+        "fraud_details": [],
+        "livemode": false,
+        "metadata": {
+            "ventpay_fixture_recording": "c24771a79760"
+        },
+        "on_behalf_of": null,
+        "order": null,
+        "outcome": {
+            "advice_code": null,
+            "network_advice_code": null,
+            "network_decline_code": null,
+            "network_status": "approved_by_network",
+            "reason": null,
+            "risk_level": "normal",
+            "risk_score": 31,
+            "seller_message": "Payment complete.",
+            "type": "authorized"
+        },
+        "paid": true,
+        "payment_intent": "pi_3UQteRHeGp0bw5jA0vj4PtJW",
+        "payment_method": "pm_1UQteQHeGp0bw5jAjVIO9FIb",
+        "payment_method_details": {
+            "card": {
+                "amount_authorized": 3100000,
+                "authorization_code": "307683",
+                "brand": "visa",
+                "checks": {
+                    "address_line1_check": null,
+                    "address_postal_code_check": null,
+                    "cvc_check": "pass"
+                },
+                "country": "US",
+                "electronic_commerce_indicator": "07",
+                "exp_month": 10,
+                "exp_year": 2027,
+                "extended_authorization": {
+                    "status": "disabled"
+                },
+                "fingerprint": "example-fingerprint",
+                "funding": "credit",
+                "incremental_authorization": {
+                    "status": "unavailable"
+                },
+                "installments": null,
+                "last4": "4242",
+                "mandate": null,
+                "multicapture": {
+                    "status": "unavailable"
+                },
+                "network": "visa",
+                "network_token": {
+                    "used": false
+                },
+                "network_transaction_id": "571211061216611",
+                "overcapture": {
+                    "maximum_amount_capturable": 3100000,
+                    "status": "unavailable"
+                },
+                "regulated_status": "unregulated",
+                "three_d_secure": null,
+                "transaction_link_id": null,
+                "wallet": null
+            },
+            "type": "card"
+        },
+        "radar_options": [],
+        "receipt_email": null,
+        "receipt_number": null,
+        "receipt_url": "https://pay.stripe.com/receipts/payment/CAcaFwoVYWNjdF8xVVBxODdIZUdwMGJ3NWpBKLu-xNYGMgbkLu1D0as6LBaXd1DlTZcoq3HDjLZQfJO8MnzVUtESpbMpuj7keowusIwmAoWgNIMnYeMA",
+        "refunded": false,
+        "review": null,
+        "shipping": null,
+        "source": null,
+        "source_transfer": null,
+        "statement_descriptor": null,
+        "statement_descriptor_suffix": null,
+        "status": "succeeded",
+        "transfer_data": null,
+        "transfer_group": null
+    },
+    "livemode": false,
+    "managed_payments": {
+        "enabled": false
+    },
+    "metadata": {
+        "ventpay_fixture_recording": "c24771a79760"
+    },
+    "next_action": null,
+    "on_behalf_of": null,
+    "payment_method": "pm_1UQteQHeGp0bw5jAjVIO9FIb",
+    "payment_method_configuration_details": null,
+    "payment_method_options": {
+        "card": {
+            "installments": null,
+            "mandate_options": null,
+            "network": null,
+            "request_three_d_secure": "automatic"
+        }
+    },
+    "payment_method_types": [
+        "card"
+    ],
+    "payment_record": null,
+    "processing": null,
+    "receipt_email": null,
+    "review": null,
+    "setup_future_usage": null,
+    "shared_payment_granted_token": null,
+    "shipping": null,
+    "source": null,
+    "statement_descriptor": null,
+    "statement_descriptor_suffix": null,
+    "status": "succeeded",
+    "transfer_data": null,
+    "transfer_group": null
+}

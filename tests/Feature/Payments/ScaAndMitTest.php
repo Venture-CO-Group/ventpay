@@ -450,7 +450,7 @@ it('a feladott fizetés lemondható, és a bizonylat újra beszedhető', functio
         // A lemondás a SZOLGÁLTATÓNÁL történik meg előbb: a nyitva hagyott
         // 3DS-kihívást a vevő különben befejezhetné, és fizetne egy olyan
         // számláért, amit közben más beszedett.
-        ->push(['id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'object' => 'payment_intent', 'status' => 'canceled'], 200)
+        ->push(['id' => stripe_body('payment_intent_requires_action')['id'], 'object' => 'payment_intent', 'status' => 'canceled'], 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
@@ -638,7 +638,7 @@ it('ha a vevő a lemondás pillanatában fizet, azt NEM dobjuk el', function () 
                 'type' => 'invalid_request_error',
                 'code' => 'payment_intent_unexpected_state',
                 'payment_intent' => [
-                    'id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'status' => 'succeeded',
+                    'id' => stripe_body('payment_intent_requires_action')['id'], 'status' => 'succeeded',
                     'amount' => 3_100_000, 'currency' => 'huf',
                 ],
             ],
@@ -774,7 +774,7 @@ it('a lemondás közben elmozduló fizetést nem írja felül', function () {
         ->push([
             'error' => [
                 'type' => 'invalid_request_error', 'code' => 'payment_intent_unexpected_state',
-                'payment_intent' => ['id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'status' => 'succeeded'],
+                'payment_intent' => ['id' => stripe_body('payment_intent_requires_action')['id'], 'status' => 'succeeded'],
             ],
         ], 400),
     ]);
@@ -1464,9 +1464,9 @@ it('az első terhelés előbb létrehozza a szolgáltatói ügyfelet, és azt id
     expect($requests[0]->url())->toEndWith('/v1/customers')
         ->and($requests[0]['metadata']['ventpay_customer'])->toBe($customer)
         ->and($requests[1]->url())->toEndWith('/v1/payment_intents')
-        ->and($requests[1]['customer'])->toBe('cus_Pr0beCustomer01')
+        ->and($requests[1]['customer'])->toBe(stripe_body('customer_created')['id'])
         ->and($requests[1]->body())->not->toContain($customer)
-        ->and(DB::table('gateway_customers')->where('customer_id', $customer)->value('gateway_reference'))->toBe('cus_Pr0beCustomer01');
+        ->and(DB::table('gateway_customers')->where('customer_id', $customer)->value('gateway_reference'))->toBe(stripe_body('customer_created')['id']);
 });
 
 it('az ÚTON LÉVŐ pénz a processing fizetés — a requires_action nem az (#67)', function () {
