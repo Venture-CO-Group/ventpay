@@ -4,6 +4,11 @@ import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
+import ListDrawer from '../Components/Lists/ListDrawer.vue'
+import ListOpenButton from '../Components/Lists/ListOpenButton.vue'
+import ListToolbar from '../Components/Lists/ListToolbar.vue'
+import type { ListExtras } from '../Composables/lists'
+import { listHref, useListNavigation } from '../Composables/useListNavigation'
 
 // Formatted amounts and plain facts. No provider reference reaches this page.
 type Row = {
@@ -19,16 +24,20 @@ type Row = {
   attention: boolean
 }
 
-const props = defineProps<{
-  tenant: string | null
-  state?: PaymentRailState | null
-  payments: Row[]
-  nextCursor?: string | null
-}>()
+const props = defineProps<
+  {
+    tenant: string | null
+    state?: PaymentRailState | null
+    payments: Row[]
+    nextCursor?: string | null
+  } & ListExtras
+>()
+
+const navigation = useListNavigation('/admin/payments', 'payments')
 
 const { t } = useI18n()
 
-const filters: PaymentRailState[] = [
+const stateOptions: PaymentRailState[] = [
   'requires_payment_method',
   'requires_confirmation',
   'requires_action',
@@ -39,9 +48,8 @@ const filters: PaymentRailState[] = [
   'unknown',
 ]
 
-function moreHref(): string {
-  return `/admin/payments?cursor=${props.nextCursor}${props.state ? `&state=${props.state}` : ''}`
-}
+// The state pills and "load more" keep every other filter the URL holds.
+const moreHref = (): string => listHref('/admin/payments', props.filters, { cursor: props.nextCursor ?? null })
 </script>
 
 <template>
@@ -53,14 +61,23 @@ function moreHref(): string {
     <p v-if="!tenant" class="pays__empty">{{ t('dashboard.pickTenant') }}</p>
 
     <template v-else>
+      <ListToolbar
+        kind="payments"
+        path="/admin/payments"
+        :filters="filters"
+        :filter-fields="filterFields"
+        :views="views"
+        :active-view-id="activeViewId"
+      />
+
       <nav class="pays__filters" :aria-label="t('payments.filter')">
-        <Link href="/admin/payments" class="pays__filter" :aria-current="!state ? 'page' : undefined">
+        <Link :href="listHref('/admin/payments', filters, { state: null })" class="pays__filter" :aria-current="!state ? 'page' : undefined">
           {{ t('payments.all') }}
         </Link>
         <Link
-          v-for="option in filters"
+          v-for="option in stateOptions"
           :key="option"
-          :href="`/admin/payments?state=${option}`"
+          :href="listHref('/admin/payments', filters, { state: option })"
           class="pays__filter"
           :aria-current="state === option ? 'page' : undefined"
         >
@@ -78,6 +95,7 @@ function moreHref(): string {
                 {{ row.customerName ?? t('payments.unknownCustomer') }}
               </Link>
               <span class="pays__meta">{{ row.createdAt }}</span>
+              <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
             <!-- The payment's state straight through: the rail maps, it never decides. -->
             <div class="pays__rail">
@@ -96,6 +114,8 @@ function moreHref(): string {
       </ul>
 
       <Link v-if="nextCursor" :href="moreHref()" class="pays__more">{{ t('payments.more') }}</Link>
+
+      <ListDrawer kind="payments" :open="open" :drawer="drawer" @close="navigation.close()" />
     </template>
   </AdminLayout>
 </template>

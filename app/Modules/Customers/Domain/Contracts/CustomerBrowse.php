@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Domain\Contracts;
 
 use App\Modules\Customers\Domain\CustomerPage;
 use App\Modules\Customers\Domain\CustomerProfile;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 
 /**
  * The customer base for people who look at it — the admin list and profile.
@@ -25,7 +26,7 @@ interface CustomerBrowse
      * @param  string|null  $cursor  a `KeysetCursor` token; anything malformed
      *                               starts from the beginning
      */
-    public function page(?string $cursor = null, int $limit = 25): CustomerPage;
+    public function page(?string $cursor = null, int $limit = 25, ListFilter $filter = new ListFilter): CustomerPage;
 
     /**
      * One customer, whole — or null when there is none by that id in the

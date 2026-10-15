@@ -12,6 +12,7 @@ use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use Illuminate\Database\DatabaseManager;
@@ -32,7 +33,7 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
         private Currencies $currencies,
     ) {}
 
-    public function page(?string $cursor = null, int $limit = 25, ?DocumentStatus $status = null): DocumentPage
+    public function page(?string $cursor = null, int $limit = 25, ?DocumentStatus $status = null, ListFilter $filter = new ListFilter): DocumentPage
     {
         $limit = max(1, min($limit, 100));
 
@@ -43,6 +44,19 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
 
         if ($status !== null) {
             $query->where('status', $status->value);
+        }
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
+        }
+
+        if ($filter->currency !== null) {
+            $query->where('currency', $filter->currency);
         }
 
         $after = KeysetCursor::decode($cursor);

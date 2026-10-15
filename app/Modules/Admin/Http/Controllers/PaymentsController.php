@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -24,22 +25,23 @@ use Inertia\Response;
  */
 final class PaymentsController
 {
-    public function __invoke(Request $request, AdminScope $scope, PaymentBrowse $payments, CustomerBrowse $customers): Response
+    public function __invoke(ListQueryRequest $request, AdminScope $scope, PaymentBrowse $payments, CustomerBrowse $customers, ListPageExtras $extras): Response
     {
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Payments', ['tenant' => null, 'payments' => []]);
+            return Inertia::render('Payments', ['tenant' => null, 'payments' => [], ...$extras->none()]);
         }
 
-        $wanted = $request->query('state');
-        $state = is_string($wanted) ? PaymentState::tryFrom($wanted) : null;
+        $criteria = $request->criteria();
+        $state = PaymentState::tryFrom((string) $criteria->state);
 
-        [$page, $names, $outflows] = $scope->forTenant($tenantId, function () use ($payments, $customers, $request, $state): array {
+        [$page, $names, $outflows] = $scope->forTenant($tenantId, function () use ($payments, $customers, $criteria, $state): array {
             $page = $payments->page(
-                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: PageSize::from($request->query('limit')),
+                cursor: $criteria->cursor,
+                limit: $criteria->limit,
                 state: $state,
+                filter: $criteria->filter,
             );
 
             return [
@@ -71,6 +73,7 @@ final class PaymentsController
                 'attention' => $outflows[$payment->id]->needsAttention(),
             ], $page->payments),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
     }
 }

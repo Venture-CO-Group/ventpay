@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Providers;
 
 use App\Modules\Admin\Application\RaiseAlarmNotification;
+use App\Modules\Admin\Domain\Contracts\AdminExports;
 use App\Modules\Admin\Domain\Contracts\AdminNotifications;
+use App\Modules\Admin\Domain\Contracts\AdminSavedViews;
+use App\Modules\Admin\Infrastructure\DatabaseAdminExports;
 use App\Modules\Admin\Infrastructure\DatabaseAdminNotifications;
+use App\Modules\Admin\Infrastructure\DatabaseAdminSavedViews;
 use App\Modules\Platform\Domain\Outbox\OutboxAlarmRaised;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -25,6 +29,8 @@ final class AdminServiceProvider extends ModuleServiceProvider
     {
         return [
             AdminNotifications::class => DatabaseAdminNotifications::class,
+            AdminSavedViews::class => DatabaseAdminSavedViews::class,
+            AdminExports::class => DatabaseAdminExports::class,
         ];
     }
 

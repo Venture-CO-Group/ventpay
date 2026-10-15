@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain\Contracts;
 
+use App\Modules\Platform\Domain\Listing\ListFilter;
+use App\Modules\Subscriptions\Domain\SubscriptionEvent;
 use App\Modules\Subscriptions\Domain\SubscriptionPage;
+use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 
 /**
@@ -27,5 +30,15 @@ interface SubscriptionBrowse
      * @param  string|null  $cursor  where the previous page ended
      * @param  SubscriptionState|null  $state  narrow to one state, or all of them
      */
-    public function page(?string $cursor = null, int $limit = 25, ?SubscriptionState $state = null): SubscriptionPage;
+    public function page(?string $cursor = null, int $limit = 25, ?SubscriptionState $state = null, ListFilter $filter = new ListFilter): SubscriptionPage;
+
+    /** Null for anything that is not this tenant's subscription, a non-id included. */
+    public function detail(string $subscriptionId): ?SubscriptionRef;
+
+    /**
+     * The lifecycle, newest last — what the drawer's timeline reads.
+     *
+     * @return list<SubscriptionEvent>
+     */
+    public function events(string $subscriptionId): array;
 }

@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Customers\Domain\CustomerSummary;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -24,17 +25,20 @@ use Inertia\Response;
  */
 final class CustomersController
 {
-    public function __invoke(Request $request, AdminScope $scope, CustomerBrowse $browse): Response
+    public function __invoke(ListQueryRequest $request, AdminScope $scope, CustomerBrowse $browse, ListPageExtras $extras): Response
     {
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Customers', ['tenant' => null, 'customers' => []]);
+            return Inertia::render('Customers', ['tenant' => null, 'customers' => [], ...$extras->none()]);
         }
 
+        $criteria = $request->criteria();
+
         $page = $scope->forTenant($tenantId, fn () => $browse->page(
-            cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-            limit: PageSize::from($request->query('limit')),
+            cursor: $criteria->cursor,
+            limit: $criteria->limit,
+            filter: $criteria->filter,
         ));
 
         return Inertia::render('Customers', [
@@ -46,6 +50,7 @@ final class CustomersController
                 'createdAt' => $customer->createdAt->toDateString(),
             ], $page->customers),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
     }
 }

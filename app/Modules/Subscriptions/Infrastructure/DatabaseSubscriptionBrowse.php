@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Infrastructure;
 
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
+use App\Modules\Subscriptions\Domain\SubscriptionEvent;
 use App\Modules\Subscriptions\Domain\SubscriptionPage;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 /**
  * The subscription base, a page at a time.
@@ -37,7 +40,7 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
 {
     public function __construct(private DatabaseManager $database) {}
 
-    public function page(?string $cursor = null, int $limit = 25, ?SubscriptionState $state = null): SubscriptionPage
+    public function page(?string $cursor = null, int $limit = 25, ?SubscriptionState $state = null, ListFilter $filter = new ListFilter): SubscriptionPage
     {
         // Bounded, because the caller is a URL. Without a ceiling one request
         // asks for the whole base on a database the payment path shares
@@ -55,6 +58,19 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
 
         if ($state !== null) {
             $query->where('state', $state->value);
+        }
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
+        }
+
+        if ($filter->currency !== null) {
+            $query->where('currency', $filter->currency);
         }
 
         // THE CURSOR IS PLATFORM'S. Three review rounds went into getting
@@ -80,6 +96,36 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
                 ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
                 : null,
         );
+    }
+
+    public function detail(string $subscriptionId): ?SubscriptionRef
+    {
+        if (! Str::isUuid($subscriptionId)) {
+            return null;
+        }
+
+        $row = $this->database->connection()->table('subscriptions')->where('id', $subscriptionId)->first();
+
+        return $row === null ? null : $this->toRef($row);
+    }
+
+    public function events(string $subscriptionId): array
+    {
+        if (! Str::isUuid($subscriptionId)) {
+            return [];
+        }
+
+        return $this->database->connection()->table('subscription_events')
+            ->where('subscription_id', $subscriptionId)
+            ->orderBy('occurred_at')->orderBy('sequence')
+            ->limit(100)->get()
+            ->map(fn (object $row): SubscriptionEvent => new SubscriptionEvent(
+                id: (string) $row->id,
+                from: $row->from_state === null ? null : SubscriptionState::from((string) $row->from_state),
+                to: SubscriptionState::from((string) $row->to_state),
+                reason: (string) $row->reason_code,
+                occurredAt: Carbon::parse((string) $row->occurred_at),
+            ))->all();
     }
 
     private function toRef(object $row): SubscriptionRef

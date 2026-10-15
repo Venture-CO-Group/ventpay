@@ -25,6 +25,20 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/notifications' => 'readonly',
         'POST admin/notifications/read-all' => 'readonly',
         'POST admin/notifications/{notification}/read' => 'readonly',
+        // U5: a mentett nézetek és az export-letöltések: minden admin szerepnek;
+        // a lista szerepkörét az export és a nézet-létrehozás BELÜL ellenőrzi.
+        'POST admin/views' => 'readonly',
+        'PATCH admin/views/{view}' => 'readonly',
+        'DELETE admin/views/{view}' => 'readonly',
+        'GET admin/exports/stream/{list}' => 'readonly',
+        'GET admin/exports/{export}' => 'readonly',
+        'GET admin/exports/{export}/download' => 'readonly',
+        'POST admin/subscriptions/export' => 'readonly',
+        'POST admin/customers/export' => 'support',
+        'POST admin/documents/export' => 'finance',
+        'POST admin/payments/export' => 'finance',
+        'POST admin/dunning/export' => 'finance',
+        'POST admin/tokens/export' => 'finance',
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',
         'GET admin/customers/{customer}' => 'support',
