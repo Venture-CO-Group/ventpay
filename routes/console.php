@@ -261,3 +261,11 @@ Schedule::command('ventpay:deliver-webhooks')
     ->everyMinute()
     ->name('ventpay:deliver-webhooks')
     ->withoutOverlapping(5);
+
+// Period-end revaluation of the open foreign-currency positions (ADR 0011,
+// owner decision 2026-10-15), for the balance-sheet date: the previous year's
+// last day, once its quotation is surely in. Idempotent per day.
+Schedule::command('ventpay:revalue-fx')
+    ->yearlyOn(1, 3, '06:30')
+    ->name('ventpay:revalue-fx')
+    ->withoutOverlapping(60);

@@ -40,7 +40,9 @@ function post_pair(string $debitAccount, string $creditAccount, int $minor): voi
 it('a számlatükör a spec 14.2 szerint van feltöltve', function () {
     $accounts = DB::table('ledger_accounts')->orderBy('code')->pluck('name', 'code')->all();
 
-    expect($accounts)->toHaveCount(14)
+    // 17 since 2026-10-15: 4800 Árfolyamnyereség, 4900 Egyéb bevétel, 5400
+    // Árfolyamveszteség (ADR 0011).
+    expect($accounts)->toHaveCount(17)
         ->and($accounts['1100'])->toBe('PSP követelés')
         ->and($accounts['2200'])->toBe('Halasztott bevétel')
         ->and($accounts['2300'])->toBe('Token-kötelezettség')

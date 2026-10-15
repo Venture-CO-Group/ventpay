@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Domain\Contracts;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Support\Carbon;
 
 /**
  * What can be done to a billing document once it exists.
@@ -142,6 +143,18 @@ interface BillingDocuments
      *                            tax fell and not who decided it should.
      */
     public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef;
+
+    /**
+     * Money that arrived on a written-off claim (HUMAN-QUEUE #91, owner
+     * decision 2026-10-15): recorded on the document under its lock and
+     * booked as other income, the VAT restored where it was reversed, the
+     * rest owed back. Once per payment, durably; a no-op on a document that
+     * is not written off.
+     */
+    public function recordRecovery(string $documentId, string $paymentId, Money $arrived, ?Carbon $settledAt): void;
+
+    /** Whether this payment's money was booked as a recovery (#91). */
+    public function wasRecovery(string $paymentId): bool;
 
     /**
      * One credit note, by its id.

@@ -1,0 +1,25 @@
+{
+  "name": "Leírt követelés megtérülése, ÁFA-visszafordítás ELŐTT — részben",
+  "source": "HUMAN-QUEUE #91, a döntés másik ága: ha a leírt bizonylat ÁFÁ-ja még NINCS visszafordítva, az ÁFA a követelésen áll (1200 = 2700), és a fizetendő adó is. A befolyt pénz adó része ezt a követelést vezeti ki (1200 K), nem új adót keletkeztet; a nettó rész egyéb bevétel (4900). Részleges befolyás: 6350 Ft a 12 700-ból, [10000, 2700] arányban largest remainder szerint 5000 + 1350. A végállapot: 1200 = 1350 (a még álló adó-rész), 2100 = 2700. ÚJ fixture, meglévő nem változott.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-35", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.uncollectible", "payload": {"billing_document_id": "bd-35", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.recovered", "payload": {"payment_id": "p-35", "billing_document_id": "bd-35", "amount_minor": 6350, "ledger_recovered_net_minor": 5000, "ledger_restored_tax_minor": 0, "ledger_receivable_tax_minor": 1350, "ledger_excess_minor": 0, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Billing document written off as uncollectible", "currency": "HUF", "lines": [
+      ["5300", "D", 10000, 10000],
+      ["1200", "C", 10000, 10000]
+    ]},
+    {"description": "Written-off receivable recovered", "currency": "HUF", "lines": [
+      ["1100", "D", 6350, 6350],
+      ["4900", "C", 5000, 5000],
+      ["1200", "C", 1350, 1350]
+    ]}
+  ]
+}

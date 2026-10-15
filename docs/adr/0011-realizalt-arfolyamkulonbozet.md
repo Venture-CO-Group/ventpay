@@ -113,3 +113,18 @@ A tulajdonos 2026-10-15-i döntései:
 2. Visszaállított ÁFA melletti visszatérítésnél közvetlenül 2100 T könyvelhető-e a 77. § (7) vizsgálata nélkül?
 3. A helyesbítő napi árfolyama összhangban van-e a Számlázz.hu helyesbítő forint-ÁFÁ-jával?
 4. A leírás továbbra is a véglegesítés jegyzésén váltson-e (#94 h)?
+
+## Megvalósítás (v1.15.0, 2026-10-15)
+
+- **Séma:** `fx_lots` (FIFO, `seq` identity), `journal_entries.billing_document_id` / `realises_entry_id` /
+  `realises_currency`, 4800/4900/5400, `billing_documents.recovered_minor` / `recovered_tax_minor`,
+  `billing_document_recoveries` (migráció `2026_11_24_100000`).
+- **Realizálás:** `LedgerPoster::realise()` a fő tétel tranzakciójában, `FifoConsumption` (property-teszt). Csak
+  valódi (UUID) bizonylat-azonosítóra nyílik pozíció; a régi aranyminták `bd-…` azonosítói érintetlenek.
+- **#70 (b):** `PostLedgerEntries::CONVERT_AT_BOOKED_QUOTE` — a helyesbítő kikerült belőle; a termelő a saját
+  pillanatát küldi. A 28-as aranyminta nem változott (a payloadja a régi szabályt hordozza, és zöld).
+- **#91:** `BillingDocuments::recordRecovery()` + `RecoverySplit` (property-teszt); a `reverseVat` levonja a megtérült
+  adót. A megtérült pénz visszatérítése MA hibanaplót ad kézi könyvelésre (az ellentételező leképzés nyitva).
+- **Átértékelés:** `ventpay:revalue-fx` (évente, január 3-án a mérlegfordulónapra), `LedgerRevaluation`.
+- **Ismert korlát:** a vevői jóváírás (#93 b) 2400-as pozíciója nem bizonylathoz kötött, ezért annak a kiegyenlítésén
+  nem realizálódik különbözet; a fordulónapi átértékelés ezt sem fogja (nincs lotja).

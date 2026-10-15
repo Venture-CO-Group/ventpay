@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Providers;
 
+use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
@@ -18,6 +19,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\Payouts as PayoutsContract;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
+use App\Modules\Payments\Infrastructure\DatabaseActionLinks;
 use App\Modules\Payments\Infrastructure\DatabaseCheckouts;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
@@ -54,6 +56,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
 
         $this->app->scoped(Payments::class, DatabasePayments::class);
         $this->app->bind(ChargingPolicy::class, ConfiguredChargingPolicy::class);
+        $this->app->bind(ActionLinks::class, DatabaseActionLinks::class);
         $this->app->bind(GatewayAccountRegistration::class, FactoryGatewayAccountRegistration::class);
 
         // The v2 skeleton's seam. Only the Null implementation exists, and it

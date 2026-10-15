@@ -255,8 +255,12 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // kerekített, egész forintos összeget kapja. A 31. a díj saját devizájú
     // könyvelése (HUMAN-QUEUE #97 b): EUR terhelés, HUF díj, két külön tétel,
     // FX-konverzió nélkül. A 32. a lezárt bizonylatra befutó pénz (HUMAN-QUEUE
-    // #85): visszajáró, majd visszatérítés.
-    expect(ledger_scenarios())->toHaveCount(32);
+    // #85): visszajáró, majd visszatérítés. A 33. a visszajött visszatérítés
+    // jóváírása a következő bizonylaton (#93 b): kiegyenlítés, nem engedmény.
+    // A 34–35. a leírt követelés megtérülése (#91), a visszafordítás után és
+    // előtt. A 36. a realizált árfolyamnyereség (ADR 0011): a devizás
+    // követelés FIFO-lotja és a kifizetés forintja közti különbözet.
+    expect(ledger_scenarios())->toHaveCount(36);
 });
 
 /**

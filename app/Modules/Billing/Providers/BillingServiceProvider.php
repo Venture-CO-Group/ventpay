@@ -10,19 +10,24 @@ use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\CustomerCredits;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingCycleDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocumentBrowse;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingRun;
+use App\Modules\Billing\Infrastructure\DatabaseCustomerCredits;
 use App\Modules\Billing\Infrastructure\DatabaseTokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Billing module — Billing runs, billing documents, lines and discount application.
@@ -41,6 +46,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
             BillingDocuments::class => DatabaseBillingDocuments::class,
             TokenPackageDocuments::class => DatabaseTokenPackageDocuments::class,
             BillingCycleDocuments::class => DatabaseBillingCycleDocuments::class,
+            CustomerCredits::class => DatabaseCustomerCredits::class,
         ];
     }
 
@@ -50,6 +56,76 @@ final class BillingServiceProvider extends ModuleServiceProvider
 
         $this->creditPaidTokenOrders();
         $this->activateCheckedOutSubscriptions();
+        $this->openCreditsForReturnedRefunds();
+        $this->alarmOnRefundsOfRecoveries();
+    }
+
+    /**
+     * A refund of money that was booked as a recovery of a written-off claim
+     * (#91): the ordinary refund mapping takes it from 2400, where only the
+     * excess sits, while the income and the restored VAT stay. Not guessed
+     * at — said loudly, for a person to book the offset.
+     */
+    private function alarmOnRefundsOfRecoveries(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'payment.refunded' || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            $paymentId = $event->payload['payment_id'] ?? null;
+
+            if (! is_string($paymentId)) {
+                return;
+            }
+
+            $recovered = $this->app->make(TenantContext::class)->runFor(
+                $event->tenantId,
+                fn (): bool => $this->app->make(BillingDocuments::class)->wasRecovery($paymentId),
+                $event->mode ?? $this->app->make(TenantContext::class)->mode(),
+            );
+
+            if ($recovered) {
+                Log::error('A payment booked as the recovery of a written-off claim was refunded; book the offset of its income and VAT by hand.', [
+                    'payment_id' => $paymentId,
+                    'refund_id' => $event->payload['refund_id'] ?? null,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * A refund that came back becomes the customer's credit (HUMAN-QUEUE #93
+     * (b)), settled on their next document. Synchronous and idempotent on the
+     * refund, like the listeners below: a throw leaves the event undelivered
+     * and the relay retries it.
+     */
+    private function openCreditsForReturnedRefunds(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'payment.refund_reversed' || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            $customerId = $event->payload['customer_id'] ?? null;
+            $refundId = $event->payload['refund_id'] ?? null;
+            $amount = $event->payload['amount_minor'] ?? null;
+            $currency = $event->payload['currency'] ?? null;
+
+            if (! is_string($customerId) || ! is_string($refundId) || ! is_int($amount) || ! is_string($currency)) {
+                return;
+            }
+
+            $this->app->make(TenantContext::class)->runFor(
+                $event->tenantId,
+                fn () => $this->app->make(CustomerCredits::class)->open(
+                    $customerId,
+                    Money::of($amount, $this->app->make(Currencies::class)->get($currency)),
+                    $refundId,
+                ),
+                $event->mode ?? $this->app->make(TenantContext::class)->mode(),
+            );
+        });
     }
 
     /**

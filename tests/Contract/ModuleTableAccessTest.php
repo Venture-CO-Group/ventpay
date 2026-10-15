@@ -18,13 +18,15 @@ $ownership = [
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
-    'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items'],
+    'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items', 'customer_credits', 'billing_document_recoveries'],
     'Ledger' => [
         'ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot',
         // A rekonciliáció tételei emberi szabad szöveget és SSO-alanyt
         // tartalmaznak; a zárás pedig azt mondja ki, hogy egy hónap számai
         // véglegesek. Egyik sem más modul nyers lekérdezésének való.
         'reconciliation_runs', 'reconciliation_items', 'accounting_periods',
+        // ADR 0011: the FIFO lots of the exchange positions.
+        'fx_lots',
     ],
     // A fizetési modul táblái. A `gateway_object_owners` külön figyelmet
     // érdemel: RLS nélküli, tehát egy másik modul lekérdezése bérlőhatáron át
@@ -33,6 +35,8 @@ $ownership = [
         'gateway_accounts', 'payment_methods', 'mandates', 'payments',
         'payment_attempts', 'refunds', 'disputes', 'gateway_object_owners',
         'gateway_customers', 'checkout_sessions',
+        // RLS-free like `gateway_object_owners`: a capability store (#25/#90).
+        'payment_action_links',
     ],
     // Ugyanez, még élesebben: a `gateway_events.payload` egy szolgáltató szó
     // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs

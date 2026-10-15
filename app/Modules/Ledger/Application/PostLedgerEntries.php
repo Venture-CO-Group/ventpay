@@ -20,6 +20,7 @@ use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -50,7 +51,7 @@ final readonly class PostLedgerEntries
 
     /**
      * Events that correct a booked document (HUMAN-QUEUE #70). Each waits for
-     * the entry that booked the document, and converts at ITS quotation.
+     * the entry that booked the document.
      *
      * @var list<string>
      */
@@ -60,6 +61,21 @@ final readonly class PostLedgerEntries
         'billing_document.uncollectible',
         'billing_document.vat_reversed',
         'token_package.credited',
+        'token_package.voided',
+    ];
+
+    /**
+     * The corrections that convert at the booked entry's quotation — all but
+     * the credit notes, which since the owner's decision of 2026-10-15 (#70 b,
+     * ADR 0011) convert at their own day's rate; the forint difference that
+     * leaves on the receivable is realised as an exchange difference.
+     *
+     * @var list<string>
+     */
+    private const CONVERT_AT_BOOKED_QUOTE = [
+        'billing_document.voided',
+        'billing_document.uncollectible',
+        'billing_document.vat_reversed',
         'token_package.voided',
     ];
 
@@ -141,8 +157,10 @@ final readonly class PostLedgerEntries
                     throw AwaitingEarlierEvent::for($event->name, 'finalisation', $documentId);
                 }
 
-                $bookedQuote = $booked['fx_quote_date'];
-                $bookedRate = $booked['fx_rate_id'];
+                if (in_array($event->name, self::CONVERT_AT_BOOKED_QUOTE, true)) {
+                    $bookedQuote = $booked['fx_quote_date'];
+                    $bookedRate = $booked['fx_rate_id'];
+                }
             }
 
             // The day the entry is for, which decides the quotation. Two
@@ -184,11 +202,19 @@ final readonly class PostLedgerEntries
                 ));
             }
 
+            // The document the entry moves, for its exchange positions (ADR
+            // 0011): named by the event, or by a ledger-only field where the
+            // event itself is about a payment.
+            $documentId = $event->payload['billing_document_id'] ?? $event->payload['ledger_billing_document_id'] ?? null;
+
             return $this->poster->postForEvent(
                 $normalised->entry,
                 $event->id,
                 $normalised->rateIds,
                 $normalised->quoteDate,
+                // A UUID or nothing: the column is one, and an event naming no
+                // real document has no position to move.
+                is_string($documentId) && Str::isUuid($documentId) ? $documentId : null,
             );
         }, $mode);
     }

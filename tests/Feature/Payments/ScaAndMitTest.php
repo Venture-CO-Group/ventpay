@@ -263,11 +263,39 @@ it('a 3DS-t kérő első fizetés átirányítási adatot ad, nem hibát', funct
 
     $payload = json_decode($event->payload, true);
 
-    expect($payload['action_url'])->toStartWith('https://hooks.stripe.com/')
+    // HUMAN-QUEUE #25/#90 (a), tulajdonosi döntés 2026-10-15: a kimenő
+    // eseményben a SAJÁT, rövid élettartamú átirányító címünk áll — a PSP
+    // címe (`pi_…`, `client_secret`) sem az outboxba, sem a kézbesítési
+    // sorba nem kerül.
+    expect($payload['action_url'])->toStartWith(rtrim((string) config('app.url'), '/').'/r/')
+        ->and($payload['action_url'])->not->toContain('stripe')
+        ->and((string) $event->payload)->not->toContain('hooks.stripe.com')
         ->and($payload['off_session'])->toBeFalse();
+
+    // A cím a vevőt a PSP kihívásához viszi.
+    $response = $this->get((string) parse_url($payload['action_url'], PHP_URL_PATH))->assertRedirect();
+    expect((string) $response->headers->get('Location'))->toStartWith('https://hooks.stripe.com/');
 
     // A bizonylat nem lett kifizetett.
     expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open');
+});
+
+it('a 3DS-átirányító lejárt címe 410, az ismeretlen 404 — és semmit nem árul el (#25/#90)', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_requires_action'))]);
+    $this->payments->payDocument($this->documentId, $this->method->id);
+    $payload = json_decode((string) DB::table('outbox_events')->where('name', 'payment.requires_action')->value('payload'), true);
+    $path = (string) parse_url($payload['action_url'], PHP_URL_PATH);
+
+    $this->get('/r/'.str_repeat('A', 43))->assertNotFound();
+
+    Carbon::setTestNow(Carbon::now()->addHours((int) config('ventpay.payments.action_link_hours') + 1));
+    $this->get($path)->assertStatus(410)->assertDontSee('stripe');
+    Carbon::setTestNow();
+
+    // A tárban a cím titkosítva áll, a token csak hash-ként.
+    $row = DB::table('payment_action_links')->first();
+    expect((string) $row->url_encrypted)->not->toContain('stripe')
+        ->and((string) $row->token_hash)->not->toBe(basename($path));
 });
 
 it('a MIT-en kért hitelesítés NEM néma újrapróbálás — értesítés keletkezik', function () {
@@ -1454,4 +1482,39 @@ it('az ÚTON LÉVŐ pénz a processing fizetés — a requires_action nem az (#6
 
     expect($this->payments->documentsWithMoneyInFlight([$this->documentId, (string) Str::uuid()]))->toBe([$this->documentId])
         ->and($this->payments->documentsWithMoneyInFlight([]))->toBe([]);
+});
+
+it('a LEÍRT követelésre befutó pénz megtérülésként könyvelődik — egyszer, és az ÁFA-visszafordítás már nem éri (#91)', function () {
+    $intent = stripe_body('payment_intent_requires_action');
+    $reference = (string) $intent['id'];
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push($intent)
+        ->whenEmpty(Http::response(['status' => 'succeeded'] + $intent)),
+    ]);
+
+    $this->payments->payDocument($this->documentId, $this->method->id);
+    $row = DB::table('billing_documents')->where('id', $this->documentId)->first();
+
+    // Leírva a 3DS alatt, az ÁFA még NEM visszafordítva.
+    DB::table('billing_documents')->where('id', $this->documentId)->update(['status' => 'uncollectible', 'written_off_at' => now()]);
+
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    $events = DB::table('outbox_events')->where('name', 'billing_document.recovered')->get();
+    $payload = json_decode((string) $events[0]->payload, true);
+    $after = DB::table('billing_documents')->where('id', $this->documentId)->first();
+
+    expect($events)->toHaveCount(1)
+        ->and(DB::table('billing_document_recoveries')->count())->toBe(1)
+        ->and($payload['ledger_recovered_net_minor'] + $payload['ledger_receivable_tax_minor'])->toBe((int) $row->total_minor)
+        ->and($payload['ledger_receivable_tax_minor'])->toBe((int) $row->tax_minor)
+        ->and($payload['ledger_restored_tax_minor'])->toBe(0)
+        ->and((int) $after->recovered_minor)->toBe((int) $row->total_minor)
+        ->and((int) $after->recovered_tax_minor)->toBe((int) $row->tax_minor);
+
+    // A megtérült adót visszafordítani alulbevallás lenne: nincs mit.
+    expect(fn () => app(BillingDocuments::class)->reverseVat($this->documentId, 'próba', 'Könyvelő Kata'))
+        ->toThrow(InvalidArgumentException::class, 'no VAT left to reverse');
 });
