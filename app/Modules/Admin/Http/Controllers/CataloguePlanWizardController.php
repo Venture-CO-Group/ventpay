@@ -27,9 +27,9 @@ use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use InvalidArgumentException;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 /**
  * The plan wizard (UI v2, U7): product and plan, a draft version, prices,
@@ -269,10 +269,10 @@ final class CataloguePlanWizardController
     private function options(): array
     {
         return [
-            'currencies' => array_values(array_map(
+            'currencies' => array_map(
                 fn (Currency $c): array => ['code' => $c->code, 'exponent' => $c->exponent],
                 $this->currencies->all(),
-            )),
+            ),
             'models' => array_map(fn (PricingModel $m): string => $m->value, PricingModel::cases()),
             'intervals' => self::INTERVALS,
         ];

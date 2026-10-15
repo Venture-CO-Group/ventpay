@@ -10,7 +10,6 @@ use App\Modules\Catalog\Domain\Contracts\CatalogueBrowse;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
-use App\Modules\Catalog\Domain\PlanRef;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -21,9 +20,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Validation\Rule;
-use InvalidArgumentException;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 /**
  * The coupon wizard (UI v2, U7): the discount, how long it lasts and its
@@ -54,7 +53,7 @@ final class CouponWizardController
         $plans = $tenantId === null ? [] : $this->scope->forTenant($tenantId, fn () => $this->browse->plans(null, 100)->plans);
 
         return Inertia::render('CouponWizard', [
-            'currencies' => array_values(array_map(fn (Currency $c): array => ['code' => $c->code, 'exponent' => $c->exponent], $this->currencies->all())),
+            'currencies' => array_map(fn (Currency $c): array => ['code' => $c->code, 'exponent' => $c->exponent], $this->currencies->all()),
             'durations' => array_map(fn (CouponDuration $d): string => $d->value, CouponDuration::cases()),
             'plans' => array_map(fn ($p): array => [
                 'id' => $p->id,
