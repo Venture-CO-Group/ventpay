@@ -5,6 +5,9 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\CataloguePlanWizardController;
+use App\Modules\Admin\Http\Controllers\CouponWizardController;
+use App\Modules\Admin\Http\Controllers\TokenPackageWizardController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
@@ -131,9 +134,36 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
             // Prices, and coupon codes — a live code is a redeemable discount.
             Route::get('/catalog', CatalogueController::class)->name('catalog');
+            // The wizards (UI v2, U7). The `new` pages come BEFORE the
+            // `{plan}` wildcard, which would otherwise read "new" as an id.
+            Route::get('/catalog/plans/new', [CataloguePlanWizardController::class, 'create'])->name('catalog.plan.new');
             Route::get('/catalog/plans/{plan}', CataloguePlanController::class)->name('catalog.plan');
+            Route::get('/catalog/plans/{plan}/versions/{version}/setup', [CataloguePlanWizardController::class, 'setup'])->whereUuid(['plan', 'version'])->name('catalog.plan.setup');
             Route::get('/catalog/coupons', CouponsController::class)->name('catalog.coupons');
+            Route::get('/catalog/coupons/new', [CouponWizardController::class, 'create'])->name('catalog.coupon.new');
             Route::get('/catalog/token-packages', CatalogueTokenPackagesController::class)->name('catalog.token-packages');
+            Route::get('/catalog/token-packages/new', [TokenPackageWizardController::class, 'create'])->name('catalog.token-package.new');
+
+            // The wizards' steps that only CHECK a step (nothing written, so
+            // no key) — the same rules the write uses, run on the server.
+            Route::middleware('admin.tenant')->group(function (): void {
+                Route::post('/catalog/coupons/validate', [CouponWizardController::class, 'validateStep'])->name('catalog.coupon.validate');
+                Route::post('/catalog/token-packages/validate', [TokenPackageWizardController::class, 'validateStep'])->name('catalog.token-package.validate');
+            });
+
+            // The wizards' WRITES: the catalogue contracts' own calls — each
+            // audited by the Catalog module — behind an Idempotency-Key, and
+            // refused on a kivezetett (offboarded) tenant like every other
+            // admin write with money behind it (prices are).
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/catalog/plans', [CataloguePlanWizardController::class, 'store'])->name('catalog.plan.store');
+                Route::post('/catalog/plans/{plan}/versions', [CataloguePlanWizardController::class, 'draft'])->whereUuid('plan')->name('catalog.plan.draft');
+                Route::post('/catalog/plans/{plan}/versions/{version}/prices', [CataloguePlanWizardController::class, 'addPrice'])->whereUuid(['plan', 'version'])->name('catalog.plan.price');
+                Route::post('/catalog/plans/{plan}/versions/{version}/publish', [CataloguePlanWizardController::class, 'publish'])->whereUuid(['plan', 'version'])->name('catalog.plan.publish');
+                Route::post('/catalog/coupons', [CouponWizardController::class, 'store'])->name('catalog.coupon.store');
+                Route::post('/catalog/token-packages', [TokenPackageWizardController::class, 'store'])->name('catalog.token-package.store');
+                Route::post('/catalog/token-packages/{package}/publish', [TokenPackageWizardController::class, 'publish'])->whereUuid('package')->name('catalog.token-package.publish');
+            });
         });
 
         // Every write, who and what changed: the widest view there is, so
