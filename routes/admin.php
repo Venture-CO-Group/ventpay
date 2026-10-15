@@ -22,10 +22,12 @@ use App\Modules\Admin\Http\Controllers\IntegrationSetupsController;
 use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
+use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
+use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
@@ -89,6 +91,22 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
             // The world in view (ADR 0004 §7): the session's, test or live.
             Route::post('/mode', SelectModeController::class)->name('mode.select');
+
+            // The command palette (ADR 0010). A POST so a name or an e-mail
+            // never reaches a URL; a read, so no Idempotency-Key. What it
+            // returns is narrowed by role inside, to what the lists show.
+            Route::post('/search', SearchController::class)
+                ->middleware('throttle:ventpay-admin-search')
+                ->name('search');
+
+            // The bell (U3). Any admin role: an alarm is a question for
+            // whoever is looking. The two writes are bound to the session's
+            // tenant and world and carry an Idempotency-Key.
+            Route::get('/notifications', [NotificationsController::class, 'index'])->name('notifications');
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/notifications/read-all', [NotificationsController::class, 'readAll'])->name('notifications.read-all');
+                Route::post('/notifications/{notification}/read', [NotificationsController::class, 'read'])->whereUuid('notification')->name('notifications.read');
+            });
         });
 
         // Who the customers ARE: names, e-mail addresses, tax identities.

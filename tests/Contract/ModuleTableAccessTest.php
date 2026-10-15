@@ -55,6 +55,8 @@ $ownership = [
         'meters', 'usage_records', 'usage_reference_digests',
         'token_wallets', 'token_transactions', 'token_allocations', 'token_compacted_keys',
     ],
+    // U3: the operator's bell. Written by the Admin listener on an outbox alarm.
+    'Admin' => ['admin_notifications'],
     // ADR 0003: the wizard's own state machine and probe log.
     'Integrations' => ['integration_setups', 'integration_probes'],
 ];

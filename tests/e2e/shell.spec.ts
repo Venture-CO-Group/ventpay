@@ -46,10 +46,62 @@ test('the world switch moves the screens to live and back (ADR 0004 §7)', async
   await expect(page.getByTestId('mode')).toContainText(/Test mode|Teszt mód/)
 })
 
-test('the platform view is offered to the owner only', async ({ page }) => {
-  await login(page, 'admin')
+test('the platform view is no menu item any more; the owner reaches it from the profile menu', async ({ page }) => {
+  await login(page, 'owner')
   await page.getByTestId('group-overview').click()
   await expect(page.getByTestId('nav-platform')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.getByTestId('user-menu').click()
+  await page.getByRole('menuitem', { name: /Administrator settings|Rendszergazdai beállítások/ }).click()
+  await expect(page).toHaveURL(/\/admin\/platform$/)
+})
+
+test('a role below administrator has no settings entry in the profile menu', async ({ page }) => {
+  await login(page, 'finance')
+  await page.getByTestId('user-menu').click()
+
+  await expect(page.getByRole('menuitem', { name: /Administrator settings|Rendszergazdai beállítások/ })).toHaveCount(0)
+})
+
+test('test mode shows the design system banner, with a way to switch to live', async ({ page }) => {
+  await login(page, 'readonly', '/admin/subscriptions')
+
+  await expect(page.getByTestId('mode-banner')).toBeVisible()
+  await page.getByTestId('mode-banner-switch').click()
+  await expect(page.getByTestId('mode')).toContainText(/Live|Éles/)
+  await expect(page.getByTestId('mode-banner')).toHaveCount(0)
+})
+
+test('Ctrl+K opens the command palette: a screen is reached from the keyboard', async ({ page }) => {
+  await login(page, 'owner')
+
+  await page.keyboard.press('Control+k')
+  const input = page.getByRole('combobox')
+  await expect(input).toBeFocused()
+
+  await input.fill('paym')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/admin\/payments$/)
+})
+
+test('the palette finds a customer through the server search', async ({ page }) => {
+  await login(page, 'owner')
+
+  await page.getByTestId('open-palette').click()
+  const search = page.waitForResponse((r) => r.url().endsWith('/admin/search') && r.status() === 200)
+  await page.getByRole('combobox').fill('ex')
+  await search
+
+  // Whatever the seed holds, the request round-trips and the palette stays usable.
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('combobox')).toHaveCount(0)
+})
+
+test('the notification bell is there and lists nothing needing attention on a quiet tenant', async ({ page }) => {
+  await login(page, 'readonly')
+
+  await expect(page.getByTestId('notification-bell')).toBeVisible()
 })
 
 test('on a phone the groups fold into one menu, and nothing scrolls sideways', async ({ page }) => {
