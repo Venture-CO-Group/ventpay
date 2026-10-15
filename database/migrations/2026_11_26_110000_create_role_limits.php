@@ -24,8 +24,14 @@ use Illuminate\Support\Facades\Schema;
  *    row is locked `FOR UPDATE` while a reservation is checked, so two
  *    parallel refunds cannot both slip under the daily limit.
  *
- * Existing tenants get the ADR's default (100 000 HUF, daily equal to it — the
- * strictest sensible value until the owner decides, HUMAN-QUEUE #128).
+ * Only tenants that EXISTED when this ran got rows (100 000 HUF per
+ * transaction, daily equal to it — the strictest sensible value until the
+ * owner decided; a later migration moved the daily default to 500 000,
+ * HUMAN-QUEUE #128). A tenant created afterwards gets NO row, so every
+ * non-owner role's limit is 0: only the owner can refund or credit until the
+ * owner sets the limits on the settings page. That is deliberate and
+ * fail-closed, pending an owner decision on a default for new tenants — not an
+ * oversight in the provisioning.
  */
 return new class extends Migration
 {

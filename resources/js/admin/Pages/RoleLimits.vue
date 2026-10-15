@@ -14,6 +14,8 @@ const props = defineProps<{
   tenant: string | null
   currency: string
   thresholdMinor: number
+  defaultPerTransactionMinor: number
+  defaultDailyMinor: number
   limits: Limit[]
 }>()
 
@@ -26,7 +28,15 @@ const errors = computed(() => (page.props.errors ?? {}) as Record<string, Bag>)
 // One form state and one Idempotency-Key per role, the key renewed only after a
 // write went through.
 const form = reactive<Record<string, { perTransaction: string; daily: string }>>(
-  Object.fromEntries(props.limits.map((l) => [l.role, { perTransaction: String(l.perTransactionMinor), daily: String(l.dailyMinor) }])),
+  Object.fromEntries(
+    props.limits.map((l) => [
+      l.role,
+      l.configured
+        ? { perTransaction: String(l.perTransactionMinor), daily: String(l.dailyMinor) }
+        : // Offered, not enforced: nothing is allowed until the owner saves.
+          { perTransaction: String(props.defaultPerTransactionMinor), daily: String(props.defaultDailyMinor) },
+    ]),
+  ),
 )
 const keys = reactive<Record<string, string>>({})
 const busy = ref<string | null>(null)

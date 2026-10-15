@@ -15,6 +15,16 @@ final readonly class RoleLimit
 {
     public const CURRENCY = 'HUF';
 
+    /**
+     * What the owner is OFFERED for a role with no row, and what the shipped
+     * rows were moved to (HUMAN-QUEUE #128, 2026-10-16): 100 000 HUF a
+     * transaction, five times that a day. Never enforced by itself — a role
+     * with no row still has limit 0.
+     */
+    public const DEFAULT_PER_TRANSACTION_MINOR = 100_000;
+
+    public const DEFAULT_DAILY_MINOR = 500_000;
+
     public function __construct(
         public string $role,
         public int $perTransactionMinor,

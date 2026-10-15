@@ -34,6 +34,8 @@ final class RoleLimitsController
         return Inertia::render('RoleLimits', [
             'tenant' => $tenantId,
             'currency' => RoleLimit::CURRENCY,
+            'defaultPerTransactionMinor' => RoleLimit::DEFAULT_PER_TRANSACTION_MINOR,
+            'defaultDailyMinor' => RoleLimit::DEFAULT_DAILY_MINOR,
             'thresholdMinor' => (int) Config::get('ventpay.identity.step_up.threshold_minor'),
             'limits' => array_map(fn (RoleLimit $l): array => [
                 'role' => $l->role,

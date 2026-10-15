@@ -1399,7 +1399,7 @@ export default {
         title: 'Role limits',
         intro: 'What each role may refund or credit from the admin, in {currency} (whole forints). The limit applies to people in this interface, never to /v1 machine calls.',
         ownerNote: 'The owner has no amount limit. Above {threshold} a fresh ventSSO second factor is required for everyone, the owner included; it is not available yet, so such an action is refused.',
-        notConfigured: 'not configured — 0, nothing allowed',
+        notConfigured: 'no limit set — only the owner can refund',
         perTransaction: 'Per action ({currency})',
         daily: 'Per day, per person ({currency})',
         dailyHint: 'At least the per-action limit. The day is the Budapest day.',

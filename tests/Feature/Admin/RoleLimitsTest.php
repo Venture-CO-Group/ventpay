@@ -171,3 +171,43 @@ it('a napi számláló budapesti napra számol', function () {
 
     Carbon::setTestNow();
 });
+
+it('HUMAN-QUEUE #128: a napi alapérték 500 000 Ft, az új migráció csak a régi alapértéket emeli', function () {
+    $now = now();
+    $row = fn (string $tenantId, string $role, int $perTransaction, int $daily) => [
+        'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'role' => $role, 'currency' => 'HUF',
+        'per_transaction_limit_minor' => $perTransaction, 'daily_limit_minor' => $daily,
+        'created_at' => $now, 'updated_at' => $now,
+    ];
+
+    // Két tenant, mindkettő a régi alapértékkel; az egyiken az owner már átállított egyet.
+    foreach ([$this->tenant, $this->other] as $tenant) {
+        app(TenantContext::class)->bind($tenant->id, Mode::Test);
+        DB::table('role_limits')->insert([
+            $row($tenant->id, 'admin', 100_000, 100_000),
+            $row($tenant->id, 'finance', 100_000, 100_000),
+            $row($tenant->id, 'support', 40_000, 40_000),
+            $row($tenant->id, 'readonly', 100_000, 250_000),
+        ]);
+    }
+
+    (require base_path('database/migrations/2026_11_27_100000_raise_the_default_daily_role_limit.php'))->up();
+
+    foreach ([$this->tenant, $this->other] as $tenant) {
+        app(TenantContext::class)->bind($tenant->id, Mode::Test);
+        $daily = DB::table('role_limits')->pluck('daily_limit_minor', 'role')->map(fn ($v) => (int) $v)->all();
+
+        expect($daily)->toEqual(['admin' => 500_000, 'finance' => 500_000, 'support' => 40_000, 'readonly' => 250_000])
+            ->and((int) DB::table('role_limits')->where('role', 'admin')->value('per_transaction_limit_minor'))->toBe(100_000);
+    }
+});
+
+it('a beállítatlan szerepkör űrlapja az alapértéket ajánlja, a kikényszerített limit 0 marad', function () {
+    $this->withSession(($this->sessionAs)('owner'))->get('/admin/settings/role-limits')
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('defaultPerTransactionMinor', 100_000)
+            ->where('defaultDailyMinor', 500_000)
+            ->where('limits.0.dailyMinor', 0)
+            ->where('limits.0.configured', false)
+            ->etc());
+});

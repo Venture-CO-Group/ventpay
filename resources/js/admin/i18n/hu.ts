@@ -1364,7 +1364,7 @@ export default {
         title: 'Szerepkör-limitek',
         intro: 'Mennyit téríthet vissza vagy írhat jóvá egy szerepkör az adminból, {currency}-ban (egész forint). A limit az ebben a felületen dolgozó emberekre vonatkozik, a /v1 gépi hívásaira soha.',
         ownerNote: 'Az ownernek nincs összeghatára. {threshold} felett mindenkinek — az ownernek is — friss ventSSO második faktor kell; ez még nem érhető el, ezért az ilyen műveletet elutasítjuk.',
-        notConfigured: 'nincs beállítva — 0, semmi nem engedett',
+        notConfigured: 'nincs limit beállítva — csak az owner téríthet',
         perTransaction: 'Műveletenként ({currency})',
         daily: 'Naponta, személyenként ({currency})',
         dailyHint: 'Legalább annyi, mint a műveletenkénti. A nap a budapesti nap.',
