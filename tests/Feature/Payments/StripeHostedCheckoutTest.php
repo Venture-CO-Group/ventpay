@@ -197,7 +197,7 @@ it('nem setup módú oldalt nem olvas checkoutnak, és másik objektumról szól
         ->and(fn () => $this->gateway->findCheckoutSession('cs_test_Pr0be01'))->toThrow(GatewayContradiction::class);
 });
 
-it('a kártyamentésből csak a márka és az utolsó négy jön át — lejárat nem', function () {
+it('a kártyamentésből a márka, az utolsó négy és (D1) a lejárat jön át — semmi más', function () {
     Http::fake(['api.stripe.com/v1/setup_intents/*' => Http::response(hosted_setup())]);
 
     $setup = $this->gateway->findSetup('seti_Pr0be01');
@@ -207,7 +207,8 @@ it('a kártyamentésből csak a márka és az utolsó négy jön át — lejára
         ->and($setup?->brand)->toBe('visa')
         ->and($setup?->lastFour)->toBe('4242')
         ->and($setup?->customerReference)->toBe('cus_Pr0beCustomer01')
-        ->and(json_encode($setup))->not->toContain('2034');
+        ->and($setup?->expMonth)->toBe(12)
+        ->and($setup?->expYear)->toBe(2034);
 
     Http::assertSent(fn (Request $request): bool => str_contains(urldecode($request->url()), 'expand[0]=payment_method'));
 });

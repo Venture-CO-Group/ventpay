@@ -15,5 +15,7 @@ final readonly class PaymentMethodSummary
         public ?string $brand,
         public ?string $lastFour,
         public ?Carbon $detachedAt,
+        public ?int $expMonth = null,
+        public ?int $expYear = null,
     ) {}
 }
