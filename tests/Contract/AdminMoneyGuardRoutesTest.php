@@ -40,6 +40,10 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // unguarded; a visszaengedés és a számlázófiók-aktiválás mindkettő
         // ÚJ pénzmozgást vagy ÚJ fiskális sorszámtartományt nyit — guarded.
         'POST admin/connectors/gateways/{account}/stop' => 'unguarded',
+
+        // Egy vevő-értesítés kapcsolója (U10): nem mozgat pénzt, és a kikapcsolás
+        // kivezetett bérlőn is elérhető maradjon — unguarded.
+        'POST admin/notifications/{event}' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
 

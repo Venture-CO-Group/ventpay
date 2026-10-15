@@ -14,6 +14,10 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Contracts\NotificationCatalogue;
+use App\Modules\Platform\Domain\Contracts\NotificationSettings;
+use App\Modules\Platform\Infrastructure\Notifications\DatabaseNotificationSettings;
+use App\Modules\Platform\Infrastructure\Notifications\TaggedNotificationCatalogue;
 use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
@@ -87,6 +91,8 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             // ← Infrastructure, and a job importing an adapter class is that
             // boundary crossed from the inside.
             MailTransport::class => VentMailClient::class,
+            NotificationCatalogue::class => TaggedNotificationCatalogue::class,
+            NotificationSettings::class => DatabaseNotificationSettings::class,
         ];
     }
 

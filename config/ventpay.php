@@ -117,6 +117,7 @@ return [
             'refunds',
             'disputes',
             'dunning_dispute_holds',
+            'notification_settings',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -174,6 +175,7 @@ return [
             'refunds',
             'disputes',
             'dunning_dispute_holds',
+            'notification_settings',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -870,6 +872,10 @@ return [
             // SendVentMailMessage's own ceiling — the same relationship
             // invoicing.max_attempts has to IssueFiscalDocument.
             'max_attempts' => (int) env('VENTMAIL_MAX_ATTEMPTS', 5),
+            // Where ventMail's template editor lives, for the notifications
+            // screen's deep link. Empty = no link (disabled).
+            // TODO ventMail: confirm the path scheme once M7 publishes the keys.
+            'templates_url' => env('VENTMAIL_TEMPLATES_URL', ''),
         ],
     ],
 

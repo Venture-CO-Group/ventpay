@@ -39,6 +39,9 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
         'GET admin/ledger' => 'finance',
         'GET admin/ledger/journal' => 'finance',
+        // Vevő-értesítések (U10): olvasni `admin`, kapcsolni a tulajdonos.
+        'GET admin/notifications' => 'admin',
+        'POST admin/notifications/{event}' => 'owner',
         'GET admin/tokens' => 'finance',
         'GET admin/tokens/{wallet}' => 'finance',
         // Árak és kuponkódok: egy élő kód beváltható kedvezmény.

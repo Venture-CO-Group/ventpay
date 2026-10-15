@@ -189,6 +189,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
         'GET admin/ledger',
         'GET admin/ledger/journal',
+        // A vevő-értesítések (U10): `admin.session:admin`; mely esemény melyik
+        // ventMail-sablonnal és milyen változókkal megy ki.
+        'GET admin/notifications',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
@@ -278,6 +281,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // adatbázis-munkamenetre.
         // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
         'POST admin/mode',
+        // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
+        'POST admin/notifications/{event}',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.

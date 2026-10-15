@@ -22,6 +22,8 @@ use App\Modules\Admin\Http\Controllers\IntegrationSetupsController;
 use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
+use App\Modules\Admin\Http\Controllers\NotificationsController;
+use App\Modules\Admin\Http\Controllers\NotificationWritesController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
@@ -140,6 +142,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // `admin` — customer data changes and connector changes are in it.
         Route::middleware('admin.session:admin')->group(function (): void {
             Route::get('/audit', AuditController::class)->name('audit');
+            // Which notifications reach a customer, and the variables ventPay
+            // sends ventMail for each. Read-only here; the switch is the owner's.
+            Route::get('/notifications', NotificationsController::class)->name('notifications');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
@@ -180,6 +185,12 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+            // The owner's switch for one customer notification (U10): audited,
+            // Idempotency-Key. Not `admin.tenant.active` — it moves no money
+            // and switching a notice OFF must stay reachable.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/notifications/{event}', NotificationWritesController::class)->where('event', '[a-z0-9_.]+')->name('notifications.update');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

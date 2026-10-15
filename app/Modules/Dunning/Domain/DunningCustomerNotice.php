@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Dunning\Domain;
+
+use App\Modules\Platform\Domain\Contracts\NotificationSource;
+use App\Modules\Platform\Domain\Mail\MailMessage;
+use App\Modules\Platform\Domain\Notifications\NotificationDefinition;
+use App\Modules\Platform\Domain\Notifications\NotificationVariable;
+
+/**
+ * The "action needed on your payment" notice to a customer — the ONE place
+ * its ventMail message is built, and the place its variable contract lives.
+ *
+ * `DatabaseDunningProcesses` sends what `message()` builds; the notifications
+ * screen previews what `payload()` returns for a sample; the contract test
+ * holds `notifications()`' variable list equal to that payload's keys. A
+ * variable added to the payload without a line in the contract (or the other
+ * way round) is a red test, not a template that quietly renders empty.
+ */
+final class DunningCustomerNotice implements NotificationSource
+{
+    public const EVENT = 'dunning.customer_action_required';
+
+    public const TEMPLATE = 'dunning.customer_action_required';
+
+    // TODO ventMail: the subject belongs to the template once M7 publishes the keys.
+    public const SUBJECT = 'Action needed on your payment';
+
+    /**
+     * The code, not a sentence about it. What the customer is told is
+     * ventMail's template to decide.
+     *
+     * @return array<string, scalar|null>
+     */
+    public static function payload(string $billingDocumentId, ?string $failureCode): array
+    {
+        return [
+            'billing_document_id' => $billingDocumentId,
+            'failure_code' => $failureCode,
+        ];
+    }
+
+    public static function message(
+        string $to,
+        string $billingDocumentId,
+        ?string $failureCode,
+        string $idempotencyKey,
+        string $subjectRef,
+    ): MailMessage {
+        return new MailMessage(
+            to: $to,
+            subject: self::SUBJECT,
+            template: self::TEMPLATE,
+            data: self::payload($billingDocumentId, $failureCode),
+            idempotencyKey: $idempotencyKey,
+            subjectRef: $subjectRef,
+        );
+    }
+
+    public function notifications(): array
+    {
+        return [new NotificationDefinition(
+            event: self::EVENT,
+            template: self::TEMPLATE,
+            subject: self::SUBJECT,
+            variables: [
+                new NotificationVariable('billing_document_id', 'string', false, '0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11'),
+                new NotificationVariable('failure_code', 'string', true, 'card_declined'),
+            ],
+            sample: self::payload('0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11', 'card_declined'),
+        )];
+    }
+}
