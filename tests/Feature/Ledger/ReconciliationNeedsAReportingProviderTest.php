@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -94,6 +95,11 @@ it('a MAGOT is méri: a hazudó adaptert a CORE fogja meg, nem az adapter maga',
     // csinált. A magnak kell megállítania, nem az adapter jóindulatának.
     $liar = new class implements PaymentGateway
     {
+        public function checkConnection(): ConnectionOutcome
+        {
+            return ConnectionOutcome::NotConfigured;
+        }
+
         public function capabilities(): GatewayCapabilities
         {
             return new GatewayCapabilities(['recurring', 'mit']);
