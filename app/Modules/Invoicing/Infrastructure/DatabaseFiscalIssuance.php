@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\SupplyDate;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
@@ -96,6 +99,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TaxDeterminations $determinations,
         private Tenants $tenantRecords,
         private Outbox $outbox,
+        private TokenPackageDocuments $tokenDocuments,
+        private TokenPackages $tokenPackages,
     ) {}
 
     public function retainBuyer(string $customerId): void
@@ -1002,8 +1007,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // the period the supply did; dating it to the day somebody
             // noticed would move it into a month that has nothing to do
             // with it.
-            fulfilmentDate: $this->supplyDate($document->periodEnd),
-            dueDate: $this->dueDate($this->supplyDate($document->periodEnd)),
+            fulfilmentDate: $this->supplyDate($document),
+            dueDate: $this->dueDate($this->supplyDate($document)),
             paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             documentReference: $this->correctionReference($creditId),
@@ -1123,17 +1128,41 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 gross: $document->total,
                 rate: $this->rateFor($billingDocumentId),
             ),
-            // The period's end is the supply, not today: a document finalised
-            // in August for a July period was supplied in July, and the
-            // fulfilment date is a tax statement.
-            fulfilmentDate: $this->supplyDate($document->periodEnd),
-            dueDate: $this->dueDate($this->supplyDate($document->periodEnd)),
+            // The period's last day, not today: a document finalised in
+            // August for a July period was supplied in July, and the
+            // fulfilment date is a tax statement. In advance, the day it was
+            // raised (#119 (d)) — `SupplyDate` says which.
+            fulfilmentDate: $this->supplyDate($document),
+            dueDate: $this->dueDate($this->supplyDate($document)),
             paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             idempotencyKey: $idempotencyKey,
             taxReference: $this->taxNote($billingDocumentId),
             outsideHungarianVat: $this->outsideHungarianVat($billingDocumentId),
+            lineDescription: $document->sellsTokens() ? $this->packageName($billingDocumentId) : null,
+            remark: $document->sellsTokens() ? $this->voucherNote() : null,
         );
+    }
+
+    /**
+     * What a token package's invoice line is called: the package's own name
+     * (HUMAN-QUEUE #84, owner decision 2026-10-15) — "WhatsApp értesítés S
+     * csomag", not "Szolgáltatás". Frozen once the package is published, so
+     * the name read now is the name it was sold under.
+     */
+    private function packageName(string $billingDocumentId): string
+    {
+        $sale = $this->tokenDocuments->sale($billingDocumentId)
+            ?? throw RequestNotBuildable::because("Billing document {$billingDocumentId} sells tokens but records no sale.");
+
+        return $this->tokenPackages->package($sale->packageId)->name;
+    }
+
+    private function voucherNote(): ?string
+    {
+        $note = Config::get('ventpay.invoicing.szamlazz.voucher_note');
+
+        return is_string($note) && trim($note) !== '' ? $note : null;
     }
 
     /**
@@ -1347,9 +1376,13 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * asked for a different day — across a rate change the invoice stated a
      * rate that was not in force on the date it printed (PR #63).
      */
-    private function supplyDate(Carbon $periodEnd): string
+    private function supplyDate(DocumentRef $document): string
     {
-        return SupplyDate::of($periodEnd, $this->tenantRecords->timezone());
+        if ($document->raisedAt === null) {
+            throw RequestNotBuildable::because("Billing document {$document->id} does not say when it was raised.");
+        }
+
+        return SupplyDate::of($document->periodEnd, $this->tenantRecords->timezone(), $document->raisedAt);
     }
 
     private function dueDate(string $fulfilmentDate): string
@@ -1690,6 +1723,19 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         // history says so.
         if ($request->buyer->euVatNumber !== null && $request->buyer->euVatNumber !== '') {
             $parts[] = 'eu:'.$request->buyer->euVatNumber;
+        }
+
+        // A token package's line name and voucher note (#84), the same way:
+        // only when present, so no earlier digest moves. The note comes from
+        // configuration, and a token invoice first attempted before this
+        // release and retried after it does send a different document — the
+        // history has to say so, not "the same thing was asked again".
+        if ($request instanceof IssueInvoiceRequest && $request->lineDescription !== null) {
+            $parts[] = 'desc:'.$request->lineDescription;
+        }
+
+        if ($request instanceof IssueInvoiceRequest && $request->remark !== null) {
+            $parts[] = 'remark:'.$request->remark;
         }
 
         return hash('sha256', implode('|', $parts));

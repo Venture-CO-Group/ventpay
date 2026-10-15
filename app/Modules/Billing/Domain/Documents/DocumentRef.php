@@ -45,6 +45,11 @@ final readonly class DocumentRef
          */
         public ?Carbon $vatReversedAt = null,
         public DocumentSource $source = DocumentSource::Subscription,
+        /**
+         * When the draft was raised — the day a period billed in advance is
+         * supplied on (`SupplyDate`). Null only for a ref built by hand.
+         */
+        public ?Carbon $raisedAt = null,
     ) {}
 
     public function sellsTokens(): bool

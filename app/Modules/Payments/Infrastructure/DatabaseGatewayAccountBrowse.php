@@ -38,8 +38,9 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
             ->orderBy('provider')
             ->get();
 
-        // The stop reason through its reference (#108 (a)); a stop recorded
-        // before the reference existed still shows its own text.
+        // The stop reason through its reference only (#108 (a)). The old text
+        // column is no longer read: it is emptied and dropped (owner approval,
+        // 2026-10-15), and this release is the one that must not need it.
         $texts = $this->reasons->findMany(array_values(array_filter($rows->pluck('new_charges_stopped_reason_ref')->map(fn ($id) => $id === null ? null : (string) $id)->all())));
 
         return $rows
@@ -52,9 +53,9 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
                 webhookConfigured: (bool) $row->webhook_configured,
                 verifiedAt: $row->verified_at === null ? null : Carbon::parse((string) $row->verified_at),
                 newChargesStoppedAt: $row->new_charges_stopped_at === null ? null : Carbon::parse((string) $row->new_charges_stopped_at),
-                newChargesStoppedReason: $row->new_charges_stopped_reason_ref !== null
-                    ? ($texts[(string) $row->new_charges_stopped_reason_ref] ?? null)
-                    : ($row->new_charges_stopped_reason === null ? null : (string) $row->new_charges_stopped_reason),
+                newChargesStoppedReason: $row->new_charges_stopped_reason_ref === null
+                    ? null
+                    : ($texts[(string) $row->new_charges_stopped_reason_ref] ?? null),
             ))
             ->values()
             ->all();

@@ -86,6 +86,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
             $price,
             [['amount' => $price, 'tax_point_at' => $orderedAt]],
             $supplyEnds,
+            $orderedAt,
             $package->taxRateKind,
         );
 

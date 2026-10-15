@@ -250,8 +250,10 @@ final readonly class RuleTaxEngine implements TaxEngine
             return ReviewReason::ViesNameMismatch;
         }
 
+        $evidence = $this->weighedEvidence($context);
+
         $agreeing = array_filter(
-            $context->evidence,
+            $evidence,
             fn (Evidence $evidence): bool => $evidence->country === $context->customerCountry,
         );
 
@@ -262,10 +264,10 @@ final readonly class RuleTaxEngine implements TaxEngine
             // another country, holding a VAT number of the country they claim,
             // is the case where the number is the thing most likely to be
             // wrong. The indications are recorded either way.
-            return $context->evidence !== [] && $agreeing === [] ? ReviewReason::ContradictingEvidence : null;
+            return $evidence !== [] && $agreeing === [] ? ReviewReason::ContradictingEvidence : null;
         }
 
-        if (count($agreeing) !== count($context->evidence)) {
+        if (count($agreeing) !== count($evidence)) {
             return ReviewReason::ContradictingEvidence;
         }
 
@@ -341,7 +343,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             $independentKinds = [EvidenceKind::IpCountry, EvidenceKind::PaymentMethodCountry];
 
             $independent = array_filter(
-                $context->evidence,
+                $evidence,
                 fn (Evidence $evidence): bool => in_array($evidence->kind, $independentKinds, true),
             );
 
@@ -367,6 +369,44 @@ final readonly class RuleTaxEngine implements TaxEngine
     }
 
     /**
+     * The evidence the decision weighs: all of it, except a card issued in
+     * another country than the customer's, domestically and outside the Union.
+     *
+     * The owner's decision of 2026-10-15: there the card's country only
+     * CORROBORATES — it counts where it agrees and is silent where it does not.
+     * A Hungarian paying with a Lithuanian-issued Revolut card is the everyday
+     * case, not a contradiction, and the billing address is what decides
+     * (B4 #107). Across a Union border the card still contradicts: that is the
+     * case where the two indications pick between two member states' rates.
+     * Silent here means not weighed — the indication is still recorded with
+     * the decision, in the row an audit reads.
+     *
+     * Except a card issued INSIDE the Union for a customer claiming to be
+     * outside it (A12 security review): that is the one case where accepting
+     * the claim means charging nothing on what may be a Union sale, and where
+     * the card may be the only true signal behind a VPN and a typed address.
+     * It still goes to a person. At home no silenced card can lower the tax —
+     * the home rate applies whatever it says.
+     *
+     * @return list<Evidence>
+     */
+    private function weighedEvidence(TaxContext $context): array
+    {
+        if ($this->crossBorderUnion($context)) {
+            return $context->evidence;
+        }
+
+        $claimsOutside = ! $this->inUnion($context->customerCountry);
+
+        return array_values(array_filter(
+            $context->evidence,
+            fn (Evidence $evidence): bool => $evidence->kind !== EvidenceKind::PaymentMethodCountry
+                || $evidence->country === $context->customerCountry
+                || ($claimsOutside && $this->inUnion($evidence->country)),
+        ));
+    }
+
+    /**
      * What established the country, said rather than left to be inferred.
      */
     private function grounds(TaxContext $context, ViesOutcome|string|null $check): DecisionGrounds
@@ -376,7 +416,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             // word — which the evidence rule permits domestically and outside
             // the Union, and which the row should say rather than claiming
             // evidence it does not have.
-            return $context->evidence === []
+            return $this->weighedEvidence($context) === []
                 ? DecisionGrounds::CustomerDeclaration
                 : DecisionGrounds::Evidence;
         }

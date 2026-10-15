@@ -95,6 +95,22 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
         ->and(app(Reasons::class)->find($resumeChanges['reason_ref']))->toBe('Vége a karbantartásnak.');
 });
 
+it('a hivatkozás ELŐTTI, szöveges leállítás is visszaengedhető — a régi oszlopot csak kiüríti (#108)', function () {
+    // A régi szöveges oszlop törlésre megy (tulajdonosi jóváhagyás,
+    // 2026-10-15). Ez a kiadás nem olvassa, és csak akkor írja, ha egy régi
+    // leállítás még szöveget tart: a sor CHECK-je együtt üresnek akarja őket.
+    DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'régi, szöveges leállítás',
+    ]);
+
+    ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/resume", 'owner', ['reason' => 'Vége.'])->assertRedirect('/admin/connectors');
+
+    $row = DB::table('gateway_accounts')->where('id', $this->gatewayId)->first();
+
+    expect($row->new_charges_stopped_at)->toBeNull()
+        ->and($row->new_charges_stopped_reason)->toBeNull();
+});
+
 it('indok nélkül nem kapcsol, és az ismétlés nem auditál kétszer', function () {
     ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner', ['reason' => ''])
         ->assertSessionHasErrorsIn('gateway-'.$this->gatewayId, 'reason');

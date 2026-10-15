@@ -64,6 +64,8 @@ trait BuildsFiscalRequests
             idempotencyKey: $overrides['idempotencyKey'] ?? 'inv-abc123',
             taxReference: $overrides['taxReference'] ?? null,
             outsideHungarianVat: $overrides['outsideHungarianVat'] ?? false,
+            lineDescription: $overrides['lineDescription'] ?? null,
+            remark: $overrides['remark'] ?? null,
         );
     }
 }

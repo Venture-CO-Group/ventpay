@@ -18,6 +18,9 @@ paths: ["app/Modules/Tax/**", "app/Modules/Billing/**"]
 - A **KÖVETKEZETESSÉG** viszont mindenhol köt: ha van jelzés és az MÁS országba mutat, mint amit
   a vevő állít, a dokumentum nem véglegesíthető automatikusan — emberi elbírálás.
   „A legvalószínűbb" soha nem válasz.
+  Kivétel (tulajdonosi döntés, 2026-10-15): belföldön és az Unión kívül a **kártya kibocsátó
+  országa csak megerősítő** — ahol egyezik, számít, ahol eltér, nem ellentmondás (Revolut/Wise).
+  Határon átnyúló uniós B2C-nél ellentmondás marad. A mérvadó a számlázási cím (B4 #107).
 - Bizonyíték nélküli döntés alapja `customer_declaration`, nem `evidence`. Egy sor, ami
   bizonyítékra hivatkozik és nincs mögötte, hazugság abban a sorban, amit egy ellenőrzés olvas.
 - Bizonyíték között **nyers IP nincs**, csak országkód.

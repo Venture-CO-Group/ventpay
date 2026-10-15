@@ -588,8 +588,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             paymentMethod: $request->paymentMethod,
             language: $request->language,
             idempotencyKey: $request->idempotencyKey,
-            note: $request->taxReference,
-            description: $this->lineDescription(),
+            // The tax reference FIRST: the note is cut to one line, and a
+            // long configured remark must never cut the legally required
+            // reference off the end.
+            note: implode(' ', array_filter(
+                [$request->taxReference, $request->remark],
+                fn (?string $part): bool => $part !== null && trim($part) !== '',
+            )),
+            description: $request->lineDescription === null || trim($request->lineDescription) === ''
+                ? $this->lineDescription()
+                : $this->oneLine($request->lineDescription),
             negate: false,
             withoutHungarianVat: $request->outsideHungarianVat,
         );

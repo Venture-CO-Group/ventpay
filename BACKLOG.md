@@ -2,44 +2,44 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
-## Tulajdonosi döntésre vár (2026-10-14, a tulajdonos távollétében gyűjtve)
+## Eldöntve 2026-10-15 — építendő (a tulajdonos két körben válaszolt)
 
-A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, és a munka menjen tovább.
+Ami megépült, a `v1.11.0` (A12) hozta: MNB `http` (#5), kártyaország csak megerősítő belföldön és az
+Unión kívül (#107), teljesítési dátum = kiállítás napja előre számlázásnál (#119 d), token-számla tételneve
+és utalvány-megjegyzése (#84, #82 c), a #108 régi oszlopainak „release A”-ja. A riport alapértelmezett
+világa (a hitelesítőé) megerősítve; #86 marad riasztás.
 
-- **Riport-világ (U2c review):** a `/v1/reporting/*` alapértelmezése a hitelesítő világa (teszt kliens →
-  teszt, éles kliens → éles), teszt kliens élest kérve 403 — szigorúbb az ADR §8 szövegénél. Megerősítés,
-  vagy a §8 szó szerinti változata (mindig éles alapértelmezés).
-- **HUMAN-QUEUE #136:** a `PAYMENTS_LIVE` visszakapcsolása után az éles Stripe-események sorsa ((a) elutasítás
-  marad / (b) tárolás, feldolgozás csak bekapcsolt kapcsolónál — javaslat: (b)).
-- **#25/#90 — a 3DS `action_url` a kimenő webhookban (`PAYMENTS_LIVE` előtt):** (a) saját, rövid élettartamú
-  átirányító végpont a PSP-cím helyett, vagy (b) az `outbox_events` és a kézbesítési sor megőrzésének
-  rövidítése/titkosítása. Javaslat: (a) — a PSP-alakú azonosító és a `client_secret` így ki sem megy.
-- **#86 feloldás:** a ragadt `requires_confirmation` fizetésre a riasztás megépült (`v1.8.0`); a feloldás
-  módja — újrakérdezés a claim saját idempotencia-kulcsával, vagy a claim visszaadása — pénzmozgás, döntés kell.
-- **HUMAN-QUEUE #5 — MNB csak `http`-n (mérve 2026-10-15):** a `https` végpont 404; (a) `http` + kiugrás-őr, vagy
-  (b) más forrás TLS-en (EKB-árfolyam bejelentése, B4). `FX_LIVE` előtt.
-- **Kártyaország belföldön (A7 security review, `INVOICING_LIVE` előtt):** a kártya kibocsátó országa
-  (`v1.9.0`) a `tax.md` következetességi szabálya szerint ellentmondásnak számít, ha a címtől eltér — így egy
-  magyar címmel, litván/ír kibocsátású (Revolut, Wise) kártyával fizető belföldi vevő kézi elbírálásra megy.
-  Kérdés: ellentmondás legyen-e belföldön, vagy csak megerősítő bizonyíték (ahol egyezik, számít; ahol nem,
-  nem)? A neobankos kártyák miatt a volumen nagy lehet. Javaslat: belföldön és Unión kívül csak megerősítő;
-  határon átnyúló uniós B2C-nél maradjon ellentmondás.
-- **Régi VIES-cache név nélkül:** a `v1.9.0` előtti cache-sorokban nincs `trader_name`, így a cache-ablakon
-  belüli kimaradásnál ott nincs névellenőrzés — átmeneti, a `VIES_CACHE_DAYS` után elfogy.
-- **Destruktív lépés jóváhagyásra (#108):** a `gateway_accounts.new_charges_stopped_reason` és a
-  `usage_records.void_reason` szöveges oszlop `v1.10.0` óta nem íródik (a hivatkozás a `reasons`-ba mutat);
-  a meglévő szövegek kiürítése és az oszlopok eldobása külön, jóváhagyott migráció. Addig a `ventpay:forget-customer`
-  a `v1.10.0` előtt sztornózott használati sorok régi `void_reason` szövegét nem éri el (A11 security review).
-- **#84 — a token-csomag tételszövege a számlán:** könyvelői kérdés (mit kell megnevezni az egycélú
-  utalványon); a sor pillanatképe (`token_product_key`, `token_count`) megvan. B3.
-- **#107 (c) — az azonosító-igazolás országkötése:** a spec 11.3 megerősítő aktusa (ami a
-  `tax_identities.validated_at`-et írja) még nem épült; ha megépül, csak a tárolt országra igazolhat.
-- **#76 (a) olvasója:** a `billing_document.awaiting_payment_method` eseményt (`v1.8.0`) ma csak a napló jelzi;
-  kell rá a ventMail-értesítés (TODO ventMail) és egy admin-lista. Nem döntés, U-packet.
-- **#76 (b):** melyik `canceled` fizetés jelent „terheld újra"-t (változatlanul nyitott, A6).
-- **HUMAN-QUEUE #134 (folyamatban):** a Számlázz.hu teszt kulcs felvitele a szerveren (`set-secret.sh`,
-  a `v1.7.0` óta a beillesztett záró szóköz/CR nem akadály); utána redeploy és `ventpay:register-invoicer-account`.
-  A chatben megosztott kulcsot érdemes újragenerálni.
+**A13 — főkönyvi döntések (aranymintákkal, `venture-security` + második reviewer):**
+- **#70 (b):** a helyesbítő a HELYESBÍTÉS NAPJÁNAK árfolyamán (a ma épített „alapszámla árfolyama”
+  helyett); az árfolyamkülönbözet sorai; a 28-as aranyminta módosítása külön review-val (14. tiltás).
+- **#85:** void bizonylatra befutó pénz → 1100 D / 2400 K „visszajáró”, riasztással; runbook a visszatérítésre.
+- **#91:** leírt követelés megtérülése → egyéb bevétel (új bevételi számla), a visszafordított ÁFA visszaállítva.
+- **#114 (c):** a havi exportba a `billing_documents` is (minden 8 évig).
+- **#108:** a két régi szöveges oszlop kiürítése és eldobása (a `v1.11.0` már nem használja őket).
+- **A teljesítési nap tárolása (A12 review-k):** a `fiscal_documents` rögzítse a kiírt `fulfilment_date`-et, és a
+  helyesbítő azt olvassa, ne számolja újra — így egy szabályváltás (mint a #119 d) után sem írhat más napot, mint
+  az eredeti számla. Ma nincs kockázat: `INVOICING_LIVE=false`, fiskális számla még nincs; a `v1.11.0` előtt
+  felmért, előre számlázott draftok (teszt mód) a kiállítás napját írják ki.
+
+**A14 — fizetés és dunning:**
+- **#67:** `processing` fizetés mellett a jogosultsági létra megáll; `requires_action` mellett megy.
+- **#105 (a):** elvesztett vita utáni `unpaid` előfizetés 30 nap után megszűnik. (b)(c) eldöntetlen.
+- **#93 (b):** a visszajött visszatérítés kifizetése jóváírással a következő számlán.
+- **#136 (b):** éles Stripe-esemény kikapcsolt kapcsolónál is igazol és tárolódik; feldolgozás csak bekapcsolva.
+- **#25/#90 (a):** saját, rövid élettartamú 3DS-átirányító végpont az `action_url` helyett.
+
+**Műveleti:**
+- **A8:** a Számlázz.hu teszt kulcs fent van; a konténerek újraindítása (redeploy), a
+  `ventpay:register-invoicer-account <tenant> --mode=test`, és egy próbaszámla — a redeploy emberi lépés.
+- **A4:** jóváhagyva — Stripe **teszt** fixture-ök újrarögzítése a szerveren (vita, visszatérítés, decline).
+- **Deploy-szkriptek:** a `deploy.sh` nem frissíti önmagát és társait (`set-secret.sh`, `init-env.sh`);
+  a release image-ből kell telepíteni őket.
+
+**Még nyitott:**
+- **#105 (b)(c)**, **#82 (a)**, **#97 (c)**, **#107 (b)(c)**, **#108 (c)**, **#76 (b)**.
+- **Régi VIES-cache név nélkül:** a `v1.9.0` előtti cache-sorokban nincs `trader_name` — átmeneti, a
+  `VIES_CACHE_DAYS` után elfogy.
+- **#76 (a) olvasója:** a `billing_document.awaiting_payment_method` értesítése (TODO ventMail) és admin-lista.
 
 ## M0 — Alap (blokkoló, track nélkül)
 
