@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\CsvWriter;
 use App\Modules\Admin\Application\GenerateListExport;
 use App\Modules\Admin\Application\ListExporter;
+use App\Modules\Admin\Domain\AdminExport;
 use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Admin\Domain\Contracts\AdminExports;
 use App\Modules\Admin\Http\Requests\ListQueryRequest;
@@ -130,6 +131,7 @@ final class ListExportController
         $found = $this->exports->find($this->subject($request), $export);
 
         abort_if($found === null, 404);
+        $this->abortUnlessMayRead($request, $found);
 
         $ready = $found->isDownloadable(CarbonImmutable::now());
 
@@ -155,6 +157,7 @@ final class ListExportController
         $found = $this->exports->find($subject, $export);
 
         abort_if($found === null, 404);
+        $this->abortUnlessMayRead($request, $found);
         abort_unless($found->isDownloadable(CarbonImmutable::now()) && $found->path !== null, 410);
 
         $disk = Storage::disk('local');
@@ -166,6 +169,19 @@ final class ListExportController
         ]);
 
         return $disk->download($found->path, $found->kind->value.'-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+    }
+
+    /**
+     * The role is the list's, here as in `stream`: the row names the person
+     * who asked, not what they may still read. An administrator demoted since
+     * (finance to support) keeps their subject and loses the payments list.
+     */
+    private function abortUnlessMayRead(Request $request, AdminExport $export): void
+    {
+        $identity = $request->attributes->get('admin_identity');
+
+        abort_unless($identity instanceof SsoIdentity, 401);
+        abort_unless(AdminRole::named($export->kind->minRole())->satisfiedBy($identity), 403);
     }
 
     private function subject(Request $request): string

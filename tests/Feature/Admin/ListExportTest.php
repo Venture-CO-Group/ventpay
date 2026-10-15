@@ -247,6 +247,26 @@ it('az export fájlja 0600, a könyvtára 0700 — a CSV nevet és e-mailt tarta
         ->and(fileperms(dirname($file)) & 0777)->toBe(0700);
 });
 
+it('a lefokozott admin a sorba állított export státuszát és fájlját sem éri el: a lista role-ja ott is számít', function () {
+    config()->set('ventpay.lists.export.sync_max_rows', 1);
+    ($this->payment)('succeeded');
+    ($this->payment)('failed');
+
+    $id = ($this->request)('/admin/payments/export')->json('id');
+    (new GenerateListExport($id, $this->tenant->id, Mode::Test))->handle(
+        app(TenantContext::class), app(AdminExports::class), app(ListExporter::class),
+    );
+
+    $finance = ($this->sessionAs)('sso-anna', 'finance');
+    $link = $this->withSession($finance)->getJson("/admin/exports/{$id}")->assertOk()->json('download');
+    $this->withSession($finance)->get($link)->assertOk();
+
+    // Ugyanaz a subject, de azóta support: a fizetés-lista nem az övé.
+    $demoted = ($this->sessionAs)('sso-anna', 'support');
+    $this->withSession($demoted)->getJson("/admin/exports/{$id}")->assertForbidden();
+    $this->withSession($demoted)->get($link)->assertForbidden();
+});
+
 it('a lejárt export 410, és a státusz „expired"; a job a lejárt fájlt eltakarítja', function () {
     config()->set('ventpay.lists.export.sync_max_rows', 1);
     ($this->customer)('A');
