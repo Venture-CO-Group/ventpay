@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
-use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
@@ -19,7 +19,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
 {
     public function __construct(
         private DatabaseManager $database,
-        private Encrypter $encrypter,
+        private StringEncrypter $encrypter,
     ) {}
 
     public function issue(string $paymentId, string $providerUrl): string
