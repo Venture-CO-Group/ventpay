@@ -157,8 +157,14 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Árak és kuponkódok; csak olvasás.
         'GET admin/catalog',
         'GET admin/catalog/coupons',
+        // A katalógus-varázslók (UI v2, U7): ugyanaz a `finance` őr és
+        // ütemkorlát; az írások kulcsosak és `admin.tenant.active`-osak.
+        'GET admin/catalog/coupons/new',
+        'GET admin/catalog/plans/new',
         'GET admin/catalog/plans/{plan}',
+        'GET admin/catalog/plans/{plan}/versions/{version}/setup',
         'GET admin/catalog/token-packages',
+        'GET admin/catalog/token-packages/new',
         // A connectorok: `admin.session:owner`, `throttle:ventpay-admin`, `web`.
         // Csak olvasás — titok nincs tárolva (#22), kapcsolót kód nem billent.
         'GET admin/connectors',
@@ -251,6 +257,15 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
         'POST admin/connectors/fx/test',
+        'POST admin/catalog/coupons',
+        'POST admin/catalog/coupons/validate',
+        'POST admin/catalog/plans',
+        'POST admin/catalog/plans/{plan}/versions',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish',
+        'POST admin/catalog/token-packages',
+        'POST admin/catalog/token-packages/validate',
+        'POST admin/catalog/token-packages/{package}/publish',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/gateways/{account}/test',

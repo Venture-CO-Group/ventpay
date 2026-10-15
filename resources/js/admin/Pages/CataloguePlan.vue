@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtButton, VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -49,6 +49,11 @@ defineProps<{
 
 const { t } = useI18n()
 
+const draftKey = crypto.randomUUID()
+const newVersion = (planId: string): void => {
+  router.post(`/admin/catalog/plans/${planId}/versions`, {}, { headers: { 'Idempotency-Key': draftKey } })
+}
+
 const priceColumns = computed<VtColumn<Price>[]>(() => [
   { key: 'currency', label: t('cataloguePlan.currency'), mono: true },
   { key: 'interval', label: t('cataloguePlan.interval') },
@@ -73,6 +78,8 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
       <span v-if="!plan.active" class="cp__warn">{{ t('catalog.inactive') }}</span>
     </p>
 
+    <VtButton v-if="plan.draftVersion === null" type="button" variant="glass" @click="newVersion(plan.id)">{{ t('catalogWizard.newVersion') }}</VtButton>
+
     <VtGlassPanel v-for="v in versions" :key="v.id" as="section" class="cp__panel" :aria-label="t('cataloguePlan.version', { n: v.version })">
       <h2 class="cp__heading">
         {{ t('cataloguePlan.version', { n: v.version }) }}
@@ -80,6 +87,7 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
         <span v-else-if="v.superseded" class="cp__warn">{{ t('cataloguePlan.superseded') }}</span>
         <span v-else-if="!v.published" class="cp__warn">{{ t('cataloguePlan.draft') }}</span>
       </h2>
+      <Link v-if="!v.published && !v.superseded" :href="`/admin/catalog/plans/${plan.id}/versions/${v.id}/setup`" class="cp__status">{{ t('catalogWizard.continueSetup') }}</Link>
       <p class="cp__meta">
         <template v-if="v.publishedAt">{{ t('cataloguePlan.publishedAt', { date: v.publishedAt }) }}</template>
         <template v-else>{{ t('cataloguePlan.notFrozen') }}</template>

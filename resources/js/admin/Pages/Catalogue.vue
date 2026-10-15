@@ -35,6 +35,8 @@ const { t } = useI18n()
       <Link href="/admin/catalog/coupons" class="cat__tab">{{ t('catalog.coupons') }}</Link>
       <Link href="/admin/catalog/token-packages" class="cat__tab">{{ t('catalog.tokenPackages') }}</Link>
     </nav>
+    <Link href="/admin/catalog/plans/new" class="cat__more cat__new">{{ t('catalogWizard.newPlan') }}</Link>
+
 
     <p v-if="!tenant" class="cat__meta">{{ t('dashboard.pickTenant') }}</p>
 
@@ -144,5 +146,8 @@ const { t } = useI18n()
   .cat__row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.cat__new {
+  margin-block: 0 var(--vt-space-4);
 }
 </style>

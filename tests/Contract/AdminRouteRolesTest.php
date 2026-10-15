@@ -56,6 +56,21 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/catalog/plans/{plan}' => 'finance',
         'GET admin/catalog/coupons' => 'finance',
         'GET admin/catalog/token-packages' => 'finance',
+        // A katalógus-varázslók (UI v2, U7): árak és kuponkódok írása, ugyanaz
+        // a `finance` küszöb, mint az olvasásuk.
+        'GET admin/catalog/plans/new' => 'finance',
+        'GET admin/catalog/plans/{plan}/versions/{version}/setup' => 'finance',
+        'GET admin/catalog/coupons/new' => 'finance',
+        'GET admin/catalog/token-packages/new' => 'finance',
+        'POST admin/catalog/plans' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'finance',
+        'POST admin/catalog/coupons' => 'finance',
+        'POST admin/catalog/coupons/validate' => 'finance',
+        'POST admin/catalog/token-packages' => 'finance',
+        'POST admin/catalog/token-packages/validate' => 'finance',
+        'POST admin/catalog/token-packages/{package}/publish' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

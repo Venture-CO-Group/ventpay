@@ -1,0 +1,385 @@
+<script setup lang="ts">
+import { Head, Link } from '@inertiajs/vue3'
+import { VtButton, VtField, VtGlassPanel, VtInput, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useCatalogueWizard } from '../Composables/useCatalogueWizard'
+import { useWizardStep } from '../Composables/useWizardStep'
+import AdminLayout from '../Layouts/AdminLayout.vue'
+
+type Tier = { upTo: number | null; unitAmount: string; flatAmount: string | null }
+type Price = {
+  currency: string
+  interval: 'day' | 'week' | 'month' | 'year'
+  intervalCount: number
+  model: string
+  // Formatted by the backend.
+  amount: string | null
+  packageSize: number | null
+  meterKey: string | null
+  tiers: Tier[]
+}
+
+const props = defineProps<{
+  // Null on the first step: nothing exists yet.
+  plan: { id: string; productKey: string; planKey: string; name: string } | null
+  version: { id: string; version: number; published: boolean } | null
+  prices: Price[]
+  currencies: { code: string; exponent: number }[]
+  models: string[]
+  intervals: string[]
+}>()
+
+const { t } = useI18n()
+const { errorText } = useCatalogueWizard()
+// One error bag per kind of write: an error on one must not light up another.
+const planStep = useWizardStep('plan')
+const priceStep = useWizardStep('price')
+const publishStep = useWizardStep('publish')
+
+// Everything typed is text; the backend parses it. The screen never turns a
+// field into a number.
+const plan = reactive({ productKey: '', planKey: '', name: '' })
+const blankTier = () => ({ upTo: '', unitAmount: '', flatAmount: '' })
+const price = reactive({
+  currency: props.currencies[0]?.code ?? '',
+  interval: 'month',
+  intervalCount: '1',
+  model: 'flat',
+  amount: '',
+  packageSize: '',
+  meterKey: '',
+  tiers: [blankTier()],
+})
+
+// With a plan the wizard opens on the prices; without one, on the plan.
+const step = ref(props.plan ? 1 : 0)
+watch(() => props.plan?.id, (id) => {
+  if (id) {
+    step.value = 1
+  }
+})
+
+const steps = computed<VtStep[]>(() => [
+  { id: 'plan', label: t('catalogWizard.plan.stepPlan') },
+  { id: 'prices', label: t('catalogWizard.plan.stepPrices') },
+  { id: 'publish', label: t('catalogWizard.plan.stepPublish') },
+])
+
+const isTiered = computed(() => price.model === 'tiered_graduated' || price.model === 'tiered_volume')
+const hasAmount = computed(() => !isTiered.value)
+const exponent = computed(() => props.currencies.find((c) => c.code === price.currency)?.exponent ?? 0)
+
+const currencyOptions = computed<VtSelectOption[]>(() => props.currencies.map((c) => ({ value: c.code, label: c.code })))
+const intervalOptions = computed<VtSelectOption[]>(() => props.intervals.map((i) => ({ value: i, label: t(`interval.${i}`, 1) })))
+const modelOptions = computed<VtSelectOption[]>(() => props.models.map((m) => ({ value: m, label: t(`pricingModel.${m}`) })))
+
+// A convenience only — the server validates every step.
+const canAdvance = (index: number): boolean => {
+  if (index === 0) {
+    return props.plan !== null || (plan.productKey !== '' && plan.planKey !== '' && plan.name !== '')
+  }
+  if (index === 1) {
+    return props.prices.length > 0
+  }
+  return true
+}
+
+const base = computed(() => (props.plan && props.version ? `/admin/catalog/plans/${props.plan.id}/versions/${props.version.id}` : ''))
+
+const onNext = (from: number): void => {
+  if (from === 0 && !props.plan) {
+    // The write itself: it comes back as a redirect to the setup page.
+    planStep.submit('/admin/catalog/plans', { product_key: plan.productKey, plan_key: plan.planKey, name: plan.name })
+    return
+  }
+  step.value = from + 1
+}
+const onBack = (from: number): void => {
+  step.value = from - 1
+}
+
+const addTier = (): void => {
+  price.tiers.push(blankTier())
+}
+const removeTier = (index: number): void => {
+  price.tiers.splice(index, 1)
+}
+
+const addPrice = (): void => {
+  const common = { currency: price.currency, interval: price.interval, interval_count: price.intervalCount || null, model: price.model }
+  const body = isTiered.value
+    ? { ...common, tiers: price.tiers.map((x) => ({ up_to: x.upTo || null, unit_amount: x.unitAmount, flat_amount: x.flatAmount || null })) }
+    : {
+        ...common,
+        amount: price.amount,
+        package_size: price.model === 'package' ? price.packageSize : null,
+        meter_key: price.model === 'metered' ? price.meterKey : null,
+      }
+
+  priceStep.submit(`${base.value}/prices`, body, () => {
+    price.amount = ''
+    price.packageSize = ''
+    price.meterKey = ''
+    price.tiers = [blankTier()]
+  })
+}
+
+const onFinish = (): void => publishStep.submit(`${base.value}/publish`, {})
+
+const columns = computed<VtColumn<Price>[]>(() => [
+  { key: 'currency', label: t('catalogWizard.plan.currency'), mono: true },
+  { key: 'interval', label: t('catalogWizard.plan.interval') },
+  { key: 'model', label: t('catalogWizard.plan.model') },
+  { key: 'amount', label: t('catalogWizard.plan.amount'), align: 'right', mono: true },
+])
+
+const tierError = (index: number, field: string): string | undefined =>
+  errorText((priceStep.errors.value as Record<string, string | undefined>)[`tiers.${index}.${field}`])
+</script>
+
+<template>
+  <AdminLayout>
+    <Head :title="t('catalogWizard.plan.title')" />
+
+    <Link href="/admin/catalog" class="cw__back">{{ t('cataloguePlan.back') }}</Link>
+    <h1 class="cw__title">{{ t('catalogWizard.plan.title') }}</h1>
+    <p v-if="plan && version" class="cw__meta">
+      <span class="cw__code">{{ props.plan?.productKey }} / {{ props.plan?.planKey }}</span> · {{ props.plan?.name }}
+    </p>
+
+    <VtGlassPanel class="cw__panel">
+      <p
+        v-for="bag in [planStep, publishStep]"
+        :key="bag === planStep ? 'plan' : 'publish'"
+        v-show="bag.errors.value.wizard || bag.errors.value.tenant_offboarded"
+        class="cw__error"
+        role="alert"
+      >
+        {{ errorText(bag.errors.value.wizard ?? 'tenant_offboarded') }}
+      </p>
+
+      <VtWizard
+        :steps="steps"
+        :model-value="step"
+        :can-advance="canAdvance"
+        :busy="planStep.busy.value || publishStep.busy.value"
+        :label="t('catalogWizard.stepsLabel')"
+        :labels="{ back: t('catalogWizard.back'), next: t('catalogWizard.next'), finish: t('catalogWizard.plan.publish') }"
+        :status-labels="{ complete: t('catalogWizard.step.complete'), current: t('catalogWizard.step.current'), upcoming: t('catalogWizard.step.upcoming') }"
+        @next="onNext"
+        @back="onBack"
+        @finish="onFinish"
+      >
+        <template #plan>
+          <div v-if="props.plan" class="cw__fields">
+            <p class="cw__meta"><span class="cw__code">{{ props.plan.productKey }} / {{ props.plan.planKey }}</span> · {{ props.plan.name }}</p>
+            <p v-if="version" class="cw__meta">{{ t('catalogWizard.plan.draftNote', { n: version.version }) }}</p>
+          </div>
+          <div v-else class="cw__fields">
+            <VtField :label="t('catalogWizard.plan.productKey')" :hint="t('catalogWizard.plan.productKeyHint')" :error="errorText(planStep.errors.value.product_key)" required>
+              <VtInput v-model="plan.productKey" :invalid="!!planStep.errors.value.product_key" />
+            </VtField>
+            <VtField :label="t('catalogWizard.plan.planKey')" :error="errorText(planStep.errors.value.plan_key)" required>
+              <VtInput v-model="plan.planKey" :invalid="!!planStep.errors.value.plan_key" />
+            </VtField>
+            <VtField :label="t('catalogWizard.plan.name')" :error="errorText(planStep.errors.value.name)" required>
+              <VtInput v-model="plan.name" :invalid="!!planStep.errors.value.name" />
+            </VtField>
+          </div>
+        </template>
+
+        <template #prices>
+          <div class="cw__fields cw__fields--wide">
+            <h2 v-if="version" class="cw__heading">{{ t('catalogWizard.plan.pricesTitle', { n: version.version }) }}</h2>
+
+            <p v-if="!prices.length" class="cw__meta">{{ t('catalogWizard.plan.noPrices') }}</p>
+            <div v-else class="cw__scroll">
+              <VtTable :columns="columns" :rows="prices" :caption="t('cataloguePlan.prices')">
+                <template #cell="{ row, column, value }">
+                  <template v-if="column.key === 'interval'">{{ t(`interval.${row.interval}`, row.intervalCount) }}</template>
+                  <template v-else-if="column.key === 'model'">{{ t(`pricingModel.${row.model}`) }}</template>
+                  <template v-else-if="column.key === 'amount'">
+                    <template v-if="row.tiers.length">
+                      <span v-for="(tier, i) in row.tiers" :key="i" class="cw__tier">
+                        {{ tier.upTo === null ? t('cataloguePlan.above') : t('cataloguePlan.upTo', { n: tier.upTo }) }}:
+                        {{ tier.unitAmount }}<template v-if="tier.flatAmount !== null"> + {{ tier.flatAmount }}</template>
+                      </span>
+                    </template>
+                    <template v-else>{{ value }}</template>
+                  </template>
+                  <template v-else>{{ value }}</template>
+                </template>
+              </VtTable>
+            </div>
+
+            <p v-if="priceStep.errors.value.wizard || priceStep.errors.value.tenant_offboarded" class="cw__error" role="alert">
+              {{ errorText(priceStep.errors.value.wizard ?? 'tenant_offboarded') }}
+            </p>
+
+            <div class="cw__fields">
+              <VtField :label="t('catalogWizard.plan.currency')" :error="errorText(priceStep.errors.value.currency)" required>
+                <VtSelect v-model="price.currency" :options="currencyOptions" />
+              </VtField>
+              <VtField :label="t('catalogWizard.plan.interval')" :error="errorText(priceStep.errors.value.interval)">
+                <VtSelect v-model="price.interval" :options="intervalOptions" />
+              </VtField>
+              <VtField :label="t('catalogWizard.plan.intervalCount')" :error="errorText(priceStep.errors.value.interval_count)">
+                <VtInput v-model="price.intervalCount" :invalid="!!priceStep.errors.value.interval_count" />
+              </VtField>
+              <VtField :label="t('catalogWizard.plan.model')" :error="errorText(priceStep.errors.value.model)">
+                <VtSelect v-model="price.model" :options="modelOptions" />
+              </VtField>
+
+              <VtField v-if="hasAmount" :label="t('catalogWizard.plan.amount')" :hint="t('catalogWizard.plan.amountHint', { n: exponent })" :error="errorText(priceStep.errors.value.amount)" required>
+                <VtInput v-model="price.amount" :invalid="!!priceStep.errors.value.amount" />
+              </VtField>
+              <VtField v-if="price.model === 'package'" :label="t('catalogWizard.plan.packageSize')" :error="errorText(priceStep.errors.value.package_size)" required>
+                <VtInput v-model="price.packageSize" :invalid="!!priceStep.errors.value.package_size" />
+              </VtField>
+              <VtField v-if="price.model === 'metered'" :label="t('catalogWizard.plan.meterKey')" :error="errorText(priceStep.errors.value.meter_key)" required>
+                <VtInput v-model="price.meterKey" :invalid="!!priceStep.errors.value.meter_key" />
+              </VtField>
+
+              <fieldset v-if="isTiered" class="cw__tiers">
+                <legend class="cw__legend">{{ t('catalogWizard.plan.tiers') }}</legend>
+                <p v-if="priceStep.errors.value.tiers" class="cw__error" role="alert">{{ errorText(priceStep.errors.value.tiers) }}</p>
+                <div v-for="(tier, index) in price.tiers" :key="index" class="cw__tier-row">
+                  <VtField :label="t('catalogWizard.plan.upTo')" :error="tierError(index, 'up_to')">
+                    <VtInput v-model="tier.upTo" />
+                  </VtField>
+                  <VtField :label="t('catalogWizard.plan.unitAmount')" :hint="t('catalogWizard.plan.amountHint', { n: exponent })" :error="tierError(index, 'unit_amount')" required>
+                    <VtInput v-model="tier.unitAmount" />
+                  </VtField>
+                  <VtField :label="t('catalogWizard.plan.flatAmount')" :error="tierError(index, 'flat_amount')">
+                    <VtInput v-model="tier.flatAmount" />
+                  </VtField>
+                  <VtButton v-if="price.tiers.length > 1" type="button" variant="ghost" size="sm" @click="removeTier(index)">
+                    {{ t('catalogWizard.plan.removeTier') }}
+                  </VtButton>
+                </div>
+                <VtButton type="button" variant="subtle" size="sm" @click="addTier">{{ t('catalogWizard.plan.addTier') }}</VtButton>
+              </fieldset>
+
+              <VtButton type="button" variant="glass" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
+            </div>
+          </div>
+        </template>
+
+        <template #publish>
+          <div class="cw__fields cw__fields--wide">
+            <h2 v-if="version" class="cw__heading">{{ t('catalogWizard.plan.reviewTitle', { n: version.version }) }}</h2>
+            <div class="cw__scroll">
+              <VtTable :columns="columns" :rows="prices" :caption="t('cataloguePlan.prices')">
+                <template #cell="{ row, column, value }">
+                  <template v-if="column.key === 'interval'">{{ t(`interval.${row.interval}`, row.intervalCount) }}</template>
+                  <template v-else-if="column.key === 'model'">{{ t(`pricingModel.${row.model}`) }}</template>
+                  <template v-else-if="column.key === 'amount'">
+                    <template v-if="row.tiers.length">
+                      <span v-for="(tier, i) in row.tiers" :key="i" class="cw__tier">
+                        {{ tier.upTo === null ? t('cataloguePlan.above') : t('cataloguePlan.upTo', { n: tier.upTo }) }}:
+                        {{ tier.unitAmount }}<template v-if="tier.flatAmount !== null"> + {{ tier.flatAmount }}</template>
+                      </span>
+                    </template>
+                    <template v-else>{{ value }}</template>
+                  </template>
+                  <template v-else>{{ value }}</template>
+                </template>
+              </VtTable>
+            </div>
+            <p class="cw__warn">{{ t('catalogWizard.plan.reviewWarning') }}</p>
+          </div>
+        </template>
+      </VtWizard>
+    </VtGlassPanel>
+  </AdminLayout>
+</template>
+
+<style scoped>
+.cw__back {
+  display: inline-block;
+  margin-block-end: var(--vt-space-3);
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.cw__title {
+  margin: 0 0 var(--vt-space-2);
+  font-family: var(--vt-font-display);
+  font-size: var(--vt-fs-h2);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.cw__heading {
+  margin: 0;
+  font-size: var(--vt-fs-body);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.cw__panel {
+  margin-block-start: var(--vt-space-4);
+  padding: var(--vt-space-5);
+}
+
+.cw__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-4);
+  max-inline-size: calc(var(--vt-space-32) * 4);
+}
+
+.cw__fields--wide {
+  max-inline-size: none;
+}
+
+.cw__tiers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  margin: 0;
+  padding: var(--vt-space-3);
+  border: thin solid var(--vt-border-strong);
+  border-radius: var(--vt-radius-md);
+}
+
+.cw__legend {
+  padding-inline: var(--vt-space-2);
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.cw__tier-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--vt-space-3);
+  align-items: end;
+}
+
+.cw__tier {
+  display: block;
+}
+
+.cw__scroll {
+  overflow-x: auto;
+}
+
+.cw__code {
+  font-family: var(--vt-font-mono);
+}
+
+.cw__meta {
+  margin: 0;
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.cw__warn {
+  margin: 0;
+  color: var(--vt-color-warning);
+}
+
+.cw__error {
+  margin: 0;
+  color: var(--vt-color-danger);
+}
+</style>
