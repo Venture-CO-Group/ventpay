@@ -55,8 +55,10 @@ final readonly class DocumentTax
      * @param  Carbon  $periodEnd  the end of the window served; the day of
      *                             supply the fiscal document will state is
      *                             derived from it (`SupplyDate`)
+     * @param  Carbon  $raisedAt  when the draft was raised: the day of supply
+     *                            when that is earlier (billed in advance)
      */
-    public function assess(string $customerId, Money $subtotal, array $lines, Carbon $periodEnd, string $rateKind = 'standard'): AssessedTax
+    public function assess(string $customerId, Money $subtotal, array $lines, Carbon $periodEnd, Carbon $raisedAt, string $rateKind = 'standard'): AssessedTax
     {
         $country = $this->customers->billingCountry($customerId);
 
@@ -150,7 +152,7 @@ final readonly class DocumentTax
         // The day the fiscal document will state as its fulfilment date, from
         // the same function the invoicer reads — the rate is asked for THAT
         // day. The lines' own tax points are checked against it below.
-        $suppliedOn = SupplyDate::of($periodEnd, $this->tenants->timezone());
+        $suppliedOn = SupplyDate::of($periodEnd, $this->tenants->timezone(), $raisedAt);
         $dates = $this->supplyDates($lines, $suppliedOn);
 
         try {

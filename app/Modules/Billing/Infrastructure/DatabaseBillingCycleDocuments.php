@@ -18,6 +18,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 use RuntimeException;
 
 final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocuments
@@ -77,6 +78,9 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
                 'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
             ])->all(),
             Carbon::parse((string) $row->period_end),
+            $row->created_at === null
+                ? throw new InvalidArgumentException("Billing document {$documentId} does not say when it was raised.")
+                : Carbon::parse((string) $row->created_at),
             // What the document was raised to ask for: `standard` for a
             // subscription's, the package's kind for a token sale.
             (string) $row->tax_rate_kind,

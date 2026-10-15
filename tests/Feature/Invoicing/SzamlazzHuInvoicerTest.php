@@ -1076,3 +1076,34 @@ it('a közösségi adószám az adoszamEU elembe kerül, nem a magyar adoszam-ba
         return true;
     });
 });
+
+it('a token-csomag tétele a CSOMAG NEVÉT viseli, a megjegyzés az egycélú utalványt (#84)', function () {
+    // Tulajdonosi döntés (2026-10-15, B3): a tétel neve a csomagé (pl.
+    // „WhatsApp értesítés S csomag”), a megjegyzésbe kerül, hogy egycélú
+    // utalvány, az Áfa tv. 18/A. §-ára hivatkozva. Az adóügyi hivatkozás áll
+    // ELŐL: a megjegyzés egy sorra vágódik, és egy hosszú beállított szöveg
+    // nem vághatja le a kötelező hivatkozást.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request([
+        'lineDescription' => 'WhatsApp értesítés S csomag',
+        'remark' => 'Egycélú utalvány (Áfa tv. 18/A. §)',
+        'taxReference' => 'Fordított adózás',
+    ]));
+
+    Http::assertSent(function (Request $request): bool {
+        $body = (string) $request->body();
+
+        return str_contains($body, '<megnevezes>WhatsApp értesítés S csomag</megnevezes>')
+            && str_contains($body, '<megjegyzes>Fordított adózás Egycélú utalvány (Áfa tv. 18/A. §)</megjegyzes>');
+    });
+});
+
+it('tételnév nélkül a beállított alapszöveg marad', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request());
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<megnevezes>Szolgáltatás</megnevezes>')
+        && ! str_contains((string) $request->body(), '<megjegyzes>'));
+});

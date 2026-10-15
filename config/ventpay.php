@@ -707,6 +707,10 @@ return [
             // is; the two have to move together, and a translated invoice
             // whose only line says "Szolgáltatás" is a half-finished switch.
             'line_description' => env('SZAMLAZZ_LINE_DESCRIPTION', 'Szolgáltatás'),
+            // A token package's invoice names the package on its line and says
+            // in the note that it is a single-purpose voucher (owner decision,
+            // 2026-10-15, HUMAN-QUEUE #84 and #82 (c)).
+            'voucher_note' => env('SZAMLAZZ_VOUCHER_NOTE', 'Egycélú utalvány (Áfa tv. 18/A. §)'),
 
             /*
              * WHAT A ZERO-RATED DOCUMENT SAYS, AND UNDER WHICH CODE.
@@ -889,8 +893,11 @@ return [
             // The published SOAP endpoint. Pinned in configuration rather than
             // in the adapter so a move does not need a deployment — and
             // checked against the live service before FX_LIVE is flipped
-            // (HUMAN-QUEUE #5).
-            'endpoint' => env('MNB_ENDPOINT', 'https://www.mnb.hu/arfolyamok.asmx'),
+            // (HUMAN-QUEUE #5). Plain HTTP by owner decision (2026-10-15): the
+            // service answers every https POST with 404, and its own WSDL
+            // names the http address. The step guard above is the mitigation;
+            // move to https the day the MNB serves it.
+            'endpoint' => env('MNB_ENDPOINT', 'http://www.mnb.hu/arfolyamok.asmx'),
         ],
     ],
 

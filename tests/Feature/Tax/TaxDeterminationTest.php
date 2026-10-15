@@ -496,12 +496,13 @@ it('EU-n KÍVÜLI FOGYASZTÓ EGYETLEN FÜGGETLEN bizonyítékkal (kártya- vagy 
 
 it('EU-n KÍVÜLI FOGYASZTÓNÁL a FÜGGETLEN bizonyíték ELLENTMONDÁSA is elbírálásra megy — mint eddig', function () {
     // A KÖVETKEZETESSÉG ellenőrzése nem új — ez már ma is mindenhol köt. Itt
-    // csak megerősíti, hogy a #46 szűkítése nem gyengítette.
+    // csak megerősíti, hogy a #46 szűkítése nem gyengítette. IP-országgal: a
+    // kártya országa az Unión kívül 2026-10-15 óta csak megerősítő.
     tax_rate('HU', 'standard', 2_700);
 
     $decision = $this->engine->determine(tax_context('US', evidence: [
         new Evidence(EvidenceKind::BillingAddress, 'US'),
-        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+        new Evidence(EvidenceKind::IpCountry, 'DE'),
     ]));
 
     expect($decision->treatment)->toBe(TaxTreatment::ManualReview)

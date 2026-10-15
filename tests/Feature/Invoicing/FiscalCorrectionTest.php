@@ -160,9 +160,15 @@ it('a HELYESBÍTŐ az eredeti TELJESÍTÉS napjára szól, nem a maira', functio
     app(FiscalIssuance::class)->correctFor($creditId);
 
     // Az eredeti bizonylat teljesítési napja: a kiszolgált periódus utolsó
-    // napja a bérlő naptárában (félig nyitott periódus, ezért a vég előtti).
+    // napja a bérlő naptárában (félig nyitott periódus, ezért a vég előtti) —
+    // vagy, ha korábbi, a bizonylat kiállításáé (előre számlázás, #119 d). A
+    // fixture előre számlázott alakú, tehát itt a kiállítás napja.
     $zone = (string) DB::table('tenants')->where('id', app(TenantContext::class)->id())->value('timezone');
-    $expected = $this->documents->find($documentId)->periodEnd->copy()->subSecond()->setTimezone($zone)->format('Y-m-d');
+    $document = $this->documents->find($documentId);
+    $expected = min(
+        $document->periodEnd->copy()->subSecond()->setTimezone($zone)->format('Y-m-d'),
+        $document->raisedAt->copy()->setTimezone($zone)->format('Y-m-d'),
+    );
 
     expect($invoicer->lastCorrection->fulfilmentDate)->toBe($expected);
 });

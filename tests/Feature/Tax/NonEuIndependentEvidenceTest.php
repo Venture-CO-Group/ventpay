@@ -117,10 +117,60 @@ it('EVIDENCE MÁTRIX: ország × bizonyíték-készlet → elbánás, ok és ala
     'EU-n KÍVÜLI fogyasztó, FÜGGETLEN bizonyíték (IP-ország) ÖNMAGÁBAN — ÚJ: áll' => [
         'US', false, [[EvidenceKind::IpCountry, 'US']], TaxTreatment::OutsideScope, null, DecisionGrounds::Evidence,
     ],
-    'EU-n KÍVÜLI fogyasztó, FÜGGETLEN bizonyíték ELLENTMOND — elbírálás, mint eddig' => [
+    'EU-n KÍVÜLI fogyasztó, az IP-ország ELLENTMOND — elbírálás, mint eddig' => [
         'US', false, [
             [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::IpCountry, 'DE'],
+        ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null,
+    ],
+    // Tulajdonosi döntés (2026-10-15): belföldön és az Unión kívül a kártya
+    // országa CSAK MEGERŐSÍTŐ — ahol egyezik, számít, ahol nem, nem számít,
+    // de ellentmondásnak sem. Itt tehát nem ellentmondás, hanem kevés: a cím
+    // egyedül nem független.
+    'EU-n KÍVÜLI fogyasztó, ELTÉRŐ, NEM uniós kártya-ország a cím mellett — ÚJ: nem ellentmondás, de kevés' => [
+        'US', false, [
+            [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::PaymentMethodCountry, 'GB'],
+        ], TaxTreatment::ManualReview, ReviewReason::InsufficientEvidence, null,
+    ],
+    // A12 security review: az Unióba mutató kártya az Unión kívüli állításnál
+    // ELLENTMONDÁS marad — VPN és begépelt cím mögött ez lehet az egyetlen igaz
+    // jel, és elfogadva nulla ÁFA menne egy uniós fogyasztóra.
+    'EU-n KÍVÜLI fogyasztó, egyező IP, UNIÓS kártya — ellentmondás marad' => [
+        'US', false, [
+            [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::IpCountry, 'US'],
             [EvidenceKind::PaymentMethodCountry, 'DE'],
+        ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null,
+    ],
+    'EU-n KÍVÜLI fogyasztó, ELTÉRŐ kártya-ország, EGYEZŐ IP-ország — ÚJ: áll' => [
+        'US', false, [
+            [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::IpCountry, 'US'],
+            [EvidenceKind::PaymentMethodCountry, 'GB'],
+        ], TaxTreatment::OutsideScope, null, DecisionGrounds::Evidence,
+    ],
+
+    'belföldi fogyasztó, KÜLFÖLDI kibocsátású kártya (Revolut) — ÚJ: nem ellentmondás, áll' => [
+        'HU', false, [
+            [EvidenceKind::BillingAddress, 'HU'],
+            [EvidenceKind::PaymentMethodCountry, 'LT'],
+        ], TaxTreatment::Domestic, null, DecisionGrounds::Evidence,
+    ],
+    'belföldi fogyasztó, CSAK az eltérő kártya-ország — ÚJ: áll, a vevő szavára' => [
+        'HU', false, [[EvidenceKind::PaymentMethodCountry, 'IE']], TaxTreatment::Domestic, null, DecisionGrounds::CustomerDeclaration,
+    ],
+    'belföldi fogyasztó, ELTÉRŐ IP-ország — a lazítás csak a kártyáé, elbírálás' => [
+        'HU', false, [
+            [EvidenceKind::BillingAddress, 'HU'],
+            [EvidenceKind::IpCountry, 'DE'],
+        ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null,
+    ],
+    'határon átnyúló UNIÓS fogyasztó, ELTÉRŐ kártya + egyező IP — a kártya ITT ellentmondás marad' => [
+        'AT', false, [
+            [EvidenceKind::BillingAddress, 'AT'],
+            [EvidenceKind::IpCountry, 'AT'],
+            [EvidenceKind::PaymentMethodCountry, 'LT'],
         ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null,
     ],
 
@@ -128,6 +178,18 @@ it('EVIDENCE MÁTRIX: ország × bizonyíték-készlet → elbánás, ok és ala
         'US', true, [], TaxTreatment::OutsideScope, null, DecisionGrounds::CustomerDeclaration, true,
     ],
     'EU-n KÍVÜLI ÜZLETI vevő, ELLENŐRZÖTT azonosítóval, ELLENTMONDÓ bizonyítékkal — a KÖVETKEZETESSÉG B2B-re is köt' => [
+        'US', true, [
+            [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::IpCountry, 'DE'],
+        ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null, true,
+    ],
+    'EU-n KÍVÜLI ÜZLETI vevő, ELLENŐRZÖTT azonosítóval, ELTÉRŐ, nem uniós kártya-országgal — ÚJ: csak megerősítő, áll' => [
+        'US', true, [
+            [EvidenceKind::BillingAddress, 'US'],
+            [EvidenceKind::PaymentMethodCountry, 'CA'],
+        ], TaxTreatment::OutsideScope, null, DecisionGrounds::Evidence, true,
+    ],
+    'EU-n KÍVÜLI ÜZLETI vevő, ELLENŐRZÖTT azonosítóval, UNIÓS kártyával — ellentmondás marad' => [
         'US', true, [
             [EvidenceKind::BillingAddress, 'US'],
             [EvidenceKind::PaymentMethodCountry, 'DE'],
@@ -161,13 +223,14 @@ it('EVIDENCE MÁTRIX: ország × bizonyíték-készlet → elbánás, ok és ala
         'US', false, [[EvidenceKind::PhoneCountry, 'US']], TaxTreatment::ManualReview, ReviewReason::InsufficientEvidence, null,
     ],
 
-    // NIT (PR #104 review): két független bizonyíték is ellentmondhat
-    // egymásnak — a KÖVETKEZETESSÉG erre is köt, nem csak a címre.
-    'EU-n KÍVÜLI fogyasztó, KÉT FÜGGETLEN bizonyíték EGYMÁSNAK ellentmond — elbírálás' => [
+    // NIT (PR #104 review) volt: két független bizonyíték egymásnak
+    // ellentmondva elbírálásra ment. A 2026-10-15-i döntés óta az Unión kívül
+    // az eltérő kártya-ország nem ellentmondás — az IP-ország dönt.
+    'EU-n KÍVÜLI fogyasztó, egyező IP, ELTÉRŐ kártya — ÚJ: az IP dönt, áll' => [
         'US', false, [
             [EvidenceKind::IpCountry, 'US'],
             [EvidenceKind::PaymentMethodCountry, 'CA'],
-        ], TaxTreatment::ManualReview, ReviewReason::ContradictingEvidence, null,
+        ], TaxTreatment::OutsideScope, null, DecisionGrounds::Evidence,
     ],
     // A cím ellentmond, miközben a FÜGGETLEN bizonyíték egyezik — ez sem áll:
     // a következetesség-ellenőrzés a teljes bizonyíték-listát nézi, nem csak a

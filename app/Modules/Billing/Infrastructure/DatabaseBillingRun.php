@@ -813,6 +813,8 @@ final class DatabaseBillingRun implements BillingRun
             $subtotal,
             array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
             $closing->end,
+            // The row's own `created_at` below: in advance, the day of supply.
+            $now,
         );
         $total = $subtotal->plus($assessed->tax);
 

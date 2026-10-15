@@ -3,6 +3,27 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.11.0] — 2026-10-15 — the owner's answers, first batch (go-live A12)
+
+### Changed
+- **Card country corroborates, domestically and outside the Union** (owner decision 2026-10-15, HUMAN-QUEUE #107): a
+  card issued in another country than the customer's (Revolut, Wise) is no longer a contradiction there — it counts
+  where it agrees and is not weighed where it does not; the billing address decides. Across a Union border it still
+  contradicts. The indication is recorded with the decision either way.
+- **An invoice billed in advance is supplied on the day it is raised** (#119 (d), B4): `SupplyDate` is the earlier of
+  the period's last day and the day the document was raised — unchanged in arrears; in advance the issue day, for the
+  fulfilment date, the due date and the tax rate alike.
+- **A token package's invoice names the package** (#84, #82 (c), B3): the line is the package's name, the note says
+  "Egycélú utalvány (Áfa tv. 18/A. §)" (`SZAMLAZZ_VOUCHER_NOTE`), ahead of any tax reference.
+- **MNB over plain HTTP** (#5): the default endpoint is `http://www.mnb.hu/arfolyamok.asmx` — the service answers
+  every https POST with 404; the daily step guard is the mitigation.
+- **The old free-text columns are neither read nor written** (#108, release A): a stop from before the reference
+  shows no reason and is cleared on resume; the columns are dropped in the next release (owner approval).
+
+### Docs
+- Every answer of 2026-10-15 recorded in HUMAN-QUEUE (#1, #4, #5, #22, #45, #79, #84, #89, #106 closed) and the
+  decided-but-unbuilt items in BACKLOG (A13 ledger, A14 payments and dunning).
+
 ## [1.10.0] — 2026-10-15 — outbound pinning and free text on a retention (go-live A11)
 
 ### Security

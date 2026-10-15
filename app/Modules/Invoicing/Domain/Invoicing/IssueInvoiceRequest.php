@@ -59,5 +59,15 @@ final readonly class IssueInvoiceRequest
          * VAT invoice bearing a rate that is not a domestic one.
          */
         public bool $outsideHungarianVat = false,
+        /**
+         * What the document's one line is called; null is the configured
+         * default. A token package names itself (HUMAN-QUEUE #84).
+         */
+        public ?string $lineDescription = null,
+        /**
+         * A note printed after the tax reference — for a token package,
+         * that it is a single-purpose voucher (HUMAN-QUEUE #84).
+         */
+        public ?string $remark = null,
     ) {}
 }

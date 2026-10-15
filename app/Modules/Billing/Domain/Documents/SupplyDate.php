@@ -22,11 +22,24 @@ use Illuminate\Support\Carbon;
  * in the tenant's calendar. The period is half-open — `[start, end)` — so
  * the last day is the one before `end`; and the tenant's zone, because
  * midnight in Budapest is 23:00 the day before in UTC.
+ *
+ * Unless the document was raised before that day: a period billed in advance
+ * (HUMAN-QUEUE #119 (a)) is supplied on the day it is invoiced — the owner's
+ * decision of 2026-10-15, on the tax adviser's question (#119 (d)). The
+ * period's end would put the fulfilment date, and the due date with it, a
+ * month after the charge. So it is the EARLIER of the two days: in arrears
+ * the period's last day, as before; in advance the day the document was
+ * raised. Raised, not finalised or issued: the tax decision is made when the
+ * draft is, and a document held for a tax review must not drift to another
+ * day — and so another rate — than the one its tax was asked for.
  */
 final class SupplyDate
 {
-    public static function of(Carbon $periodEnd, string $timezone): string
+    public static function of(Carbon $periodEnd, string $timezone, Carbon $raisedAt): string
     {
-        return $periodEnd->copy()->subSecond()->setTimezone($timezone)->toDateString();
+        $lastDay = $periodEnd->copy()->subSecond()->setTimezone($timezone)->toDateString();
+        $raisedOn = $raisedAt->copy()->setTimezone($timezone)->toDateString();
+
+        return min($lastDay, $raisedOn);
     }
 }

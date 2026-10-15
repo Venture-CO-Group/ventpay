@@ -448,3 +448,21 @@ it('az eldöntött adójú bizonylat véglegesíthető, és a fej adója megy ki
     expect($ref->tax->amountMinor)->toBe(8_370)
         ->and($ref->total->amountMinor)->toBe(39_370);
 });
+
+it('ELŐRE számlázva a kulcs a KIÁLLÍTÁS napjáé — a periódus végi kulcsváltás nem viszi elbírálásra (#119 d)', function () {
+    // Tulajdonosi döntés (2026-10-15, B4): az előre kiállított számla
+    // teljesítési napja a kiállítás napja. A kulcsot is arra a napra kell
+    // kérdezni, amit a számla kiír — a periódus vége itt nem a teljesítés.
+    config()->set('ventpay.billing.timing', 'advance');
+    $this->loadTaxRate('HU', 'standard', 2700, '2020-01-01', '2026-03-15');
+    $this->loadTaxRate('HU', 'standard', 2500, '2026-03-16');
+    $subscription = taxed_subscription(taxed_customer('Kovács Bt.', 'HU'), $this->pro);
+
+    taxed_sweep('2026-03-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect($document)->not->toBeNull()
+        ->and($document->tax_review_reason)->toBeNull()
+        ->and((int) $document->tax_minor)->toBe(8_370);
+});

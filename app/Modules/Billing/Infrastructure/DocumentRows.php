@@ -51,6 +51,9 @@ final readonly class DocumentRows
             // Read directly too: a select that left it out must fail, not
             // read a token document as a subscription's.
             source: DocumentSource::from((string) $row->source),
+            // Null stays null — `Carbon::parse('')` would read it as "now" and
+            // quietly date the supply today. The fiscal side refuses it.
+            raisedAt: $row->created_at === null ? null : Carbon::parse((string) $row->created_at),
         );
     }
 }
