@@ -277,6 +277,28 @@ final readonly class DatabaseFxRates implements FxRates, FxRateWatch
         );
     }
 
+    public function find(string $rateId): ?StoredRate
+    {
+        if (! Str::isUuid($rateId)) {
+            return null;
+        }
+
+        $row = $this->table()->where('id', $rateId)->first();
+
+        if ($row === null) {
+            return null;
+        }
+
+        return new StoredRate(
+            id: (string) $row->id,
+            currency: (string) $row->currency,
+            unit: (int) $row->unit,
+            rate: (string) $row->rate,
+            quoteDate: Str::before((string) $row->quote_date, ' '),
+            source: (string) $row->source,
+        );
+    }
+
     public function applicableOn(string $currency, string $onDate): ?StoredRate
     {
         $source = $this->source();

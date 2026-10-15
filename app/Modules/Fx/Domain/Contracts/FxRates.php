@@ -43,4 +43,12 @@ interface FxRates
      * newest applies — not the one whose row was written last.
      */
     public function applicableOn(string $currency, string $onDate): ?StoredRate;
+
+    /**
+     * One stored quotation by its id (UI v2 U6: "which rate was this
+     * converted at"). Null when the id names none. Ignores the configured
+     * source: a quotation a document cites stays readable whatever the
+     * deployment publishes from today.
+     */
+    public function find(string $rateId): ?StoredRate;
 }
