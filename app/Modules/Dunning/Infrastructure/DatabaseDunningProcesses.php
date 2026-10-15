@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningClaim;
+use App\Modules\Dunning\Domain\DunningCustomerNotice;
 use App\Modules\Dunning\Domain\DunningDecision;
 use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcess;
@@ -20,11 +21,11 @@ use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Contracts\NotificationSettings;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
-use App\Modules\Platform\Domain\Mail\MailMessage;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -62,6 +63,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         private Customers $customers,
         private Outbox $outbox,
         private Mailer $mailer,
+        private NotificationSettings $notifications,
         private AuditLog $audit,
         private CurrentActor $actors,
         private DunningSchedule $schedule,
@@ -787,6 +789,16 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
+        // The tenant may have switched this notice off (U10) — the decision to
+        // ask the customer stands and is announced above; only the mail is not.
+        if (! $this->notifications->isEnabled(DunningCustomerNotice::EVENT)) {
+            Log::info('The dunning customer notice is switched off for this tenant.', [
+                'dunning_process_id' => $id,
+            ]);
+
+            return;
+        }
+
         // ventMail owns e-mail. Until it is wired up the message is logged by
         // the null mailer with its own TODO, and what matters here is that the
         // decision to notify is recorded and testable rather than implied.
@@ -796,17 +808,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // inside, a rolled-back attempt would still tell the customer to act
         // on a state that never existed. With no transaction open it runs at
         // once.
-        $message = new MailMessage(
+        $message = DunningCustomerNotice::message(
             to: $email,
-            subject: 'Action needed on your payment',
-            template: 'dunning.customer_action_required',
-            data: [
-                'billing_document_id' => $billingDocumentId,
-                // The code, not a sentence about it. What the customer is told
-                // is ventMail's template to decide, and a failure reason
-                // written here would be a second place to keep it right.
-                'failure_code' => $failureCode,
-            ],
+            billingDocumentId: $billingDocumentId,
+            failureCode: $failureCode,
             // One ask, one row — a replayed `payment.failed` event or a
             // re-run sweep reaching this same process at the same attempt
             // count must not write (and send) a second notice. `$attempt` is

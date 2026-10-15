@@ -148,3 +148,24 @@ it('e-mail nélküli ügyfélre nem ír mail_dispatches sort és nem hív ventMa
     Http::assertNothingSent();
     expect(DB::table('mail_dispatches')->count())->toBe(0);
 });
+
+it('a tenant által kikapcsolt értesítésnél a döntés megmarad, de nem készül mail_dispatches sor (U10)', function () {
+    Queue::fake();
+    app(\App\Modules\Platform\Domain\Contracts\CurrentActor::class)->bind(\App\Modules\Platform\Domain\Audit\AuditActor::member('sso-owner'), ['owner']);
+    app(\App\Modules\Platform\Domain\Contracts\NotificationSettings::class)->set('dunning.customer_action_required', false);
+
+    /** @var object{customer_id: string} $document */
+    $document = DB::table('billing_documents')->where('id', $this->documentId)->first();
+
+    Event::dispatch(new OutboxEvent('payment.failed', [
+        'payment_id' => (string) Str::uuid(),
+        'billing_document_id' => $this->documentId,
+        'customer_id' => (string) $document->customer_id,
+        'payment_state' => 'failed',
+        'failure_code' => 'authentication_required',
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect(DB::table('mail_dispatches')->count())->toBe(0)
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer');
+    Queue::assertNothingPushed();
+});

@@ -375,8 +375,9 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
     // complete, abandon), + the world switch (U2c, ADR 0004 §7).
-    // + the connectors' three connection tests (UI v2 U8).
-    expect($routes)->toHaveCount(42);
+    // + the connectors' three connection tests (UI v2 U8), + the customer-notification
+    // matrix (U10): GET and the owner's POST.
+    expect($routes)->toHaveCount(48);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

@@ -77,6 +77,7 @@ const groups: Group[] = [
       { key: 'catalog', href: '/admin/catalog' },
       { key: 'connectors', href: '/admin/connectors' },
       { key: 'integrations', href: '/admin/integrations', visible: () => wizardReachable.value },
+      { key: 'customerNotifications', href: '/admin/customer-notifications', visible: () => identity.value?.isAdmin === true },
       { key: 'audit', href: '/admin/audit' },
     ],
   },
