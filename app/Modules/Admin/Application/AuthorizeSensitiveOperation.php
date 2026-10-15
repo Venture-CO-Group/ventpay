@@ -69,6 +69,7 @@ final readonly class AuthorizeSensitiveOperation
      * @return array{result: T, referenceMinor: int, fxRateIds: list<string>}
      *
      * @throws SensitiveOperationRefused
+     * @throws Throwable whatever `$perform` throws, rethrown unchanged (the Domain refusals the caller maps)
      */
     public function run(SensitiveOperation $operation, Closure $perform, array $refusedBeforeMoney = [InvalidArgumentException::class]): array
     {

@@ -29,7 +29,7 @@ final readonly class DatabaseWorkspaceMembers implements WorkspaceMemberDirector
             ->map(fn (WorkspaceMember $m): MemberView => new MemberView(
                 $m->name,
                 $m->email,
-                array_values((array) $m->roles),
+                (array) $m->roles,
                 $m->last_seen_at,
             ))
             ->values()

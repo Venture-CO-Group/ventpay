@@ -14,6 +14,7 @@ final class CreditDocumentRequest extends MoneyActionRequest
      */
     public const REASON_CODES = ['goodwill', 'billing_error', 'service_issue', 'customer_request', 'other'];
 
+    /** @return list<string> */
     protected function reasonCodes(): array
     {
         return self::REASON_CODES;

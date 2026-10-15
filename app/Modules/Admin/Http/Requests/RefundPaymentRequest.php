@@ -10,6 +10,7 @@ final class RefundPaymentRequest extends MoneyActionRequest
 
     public const REASON_CODES = ['requested_by_customer', 'duplicate', 'fraudulent', 'billing_error', 'goodwill', 'other'];
 
+    /** @return list<string> */
     protected function reasonCodes(): array
     {
         return self::REASON_CODES;

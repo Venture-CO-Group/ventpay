@@ -20,7 +20,11 @@ abstract class MoneyActionRequest extends FormRequest
     /** Each form its own error bag (the screen passes `errorBag`). */
     protected $errorBag = 'money';
 
-    /** The closed list of codes the Domain is given; the person's words go to `Reasons`. */
+    /**
+     * The closed list of codes the Domain is given; the person's words go to `Reasons`.
+     *
+     * @return list<string>
+     */
     abstract protected function reasonCodes(): array;
 
     public function authorize(): bool
