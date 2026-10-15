@@ -114,3 +114,11 @@ function active_service_client(array $attributes): ServiceClient
 {
     return ServiceClient::create($attributes + ['credential_status' => 'active']);
 }
+
+/**
+ * Mode-scoped tables created AFTER the U2b isolation migration (2026_11_14),
+ * each applying `ModePolicy` in its own migration rather than being converted
+ * by that one's frozen list. Read by the two contract tests that compare the
+ * frozen list with `ventpay.tenancy.mode_scoped_tables`.
+ */
+const BORN_MODE_SCOPED = ['dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries'];

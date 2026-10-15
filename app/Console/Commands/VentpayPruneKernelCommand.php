@@ -318,6 +318,17 @@ final class VentpayPruneKernelCommand extends Command
         // cross-tenant read waiting to happen.
         $connection->statement('select set_config(?, ?, false)', [$variable, '']);
 
+        // ventPay's own 3DS links (#25/#90 a): not tenant-scoped, so outside
+        // the loop. A day past expiry — long enough for the 410 — an expired
+        // link is an encrypted capability with no reader, and it goes.
+        $expiredLinks = $connection->table('payment_action_links')->where('expires_at', '<', Date::now()->subDay());
+
+        if ($dryRun) {
+            $wouldDelete += $expiredLinks->count();
+        } else {
+            $deletedKeys += $expiredLinks->delete();
+        }
+
         if ($dryRun) {
             // Two different things, two numbers: a deleted row is gone, a
             // cleared note leaves its event standing.

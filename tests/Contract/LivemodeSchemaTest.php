@@ -128,7 +128,8 @@ function livemode_migration(): object
 it('a migráció befagyasztott táblalistája egyezik a config mód-scoped listájával (+ két attribútum-tábla)', function () {
     $frozen = (new ReflectionClassConstant(livemode_migration(), 'TABLES'))->getValue();
     $expected = [...(array) config('ventpay.tenancy.mode_scoped_tables'), 'invoicer_accounts', 'service_clients'];
-    $expected = array_values(array_diff($expected, ['gateway_customers']));
+    // Born mode-scoped after U2a (their own migration applies the policy).
+    $expected = array_values(array_diff($expected, ['gateway_customers', ...BORN_MODE_SCOPED]));
 
     sort($frozen);
     sort($expected);

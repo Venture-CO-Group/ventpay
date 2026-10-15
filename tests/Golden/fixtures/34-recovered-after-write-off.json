@@ -1,0 +1,30 @@
+{
+  "name": "Leírt követelés megtérülése, a visszafordított ÁFA visszaállításával",
+  "source": "HUMAN-QUEUE #91, tulajdonosi döntés (2026-10-15, B3 #4): a leírás (5300 T nettó) és az ÁFA-visszafordítás (2100 T / 1200 K) UTÁN befutó pénz egyéb bevétel, és a már visszafordított ÁFA-t vissza kell állítani. A befolyt bruttó a bizonylat [nettó, adó] arányában oszlik (largest remainder): a nettó rész a 4900 Egyéb bevétel, az adó rész újra fizetendő ÁFA (2100 K). A ráfordítás (5300) nem csökken — a megtérülés bevétel, nem a leírás visszafordítása. ÚJ fixture, meglévő nem változott.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-34", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.uncollectible", "payload": {"billing_document_id": "bd-34", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.vat_reversed", "payload": {"billing_document_id": "bd-34", "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.recovered", "payload": {"payment_id": "p-34", "billing_document_id": "bd-34", "amount_minor": 12700, "ledger_recovered_net_minor": 10000, "ledger_restored_tax_minor": 2700, "ledger_receivable_tax_minor": 0, "ledger_excess_minor": 0, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Billing document written off as uncollectible", "currency": "HUF", "lines": [
+      ["5300", "D", 10000, 10000],
+      ["1200", "C", 10000, 10000]
+    ]},
+    {"description": "VAT reversed on an uncollectible receivable", "currency": "HUF", "lines": [
+      ["2100", "D", 2700, 2700],
+      ["1200", "C", 2700, 2700]
+    ]},
+    {"description": "Written-off receivable recovered", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["4900", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]}
+  ]
+}

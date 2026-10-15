@@ -30,6 +30,9 @@ beforeEach(function () {
 });
 
 it('az esemény visszakérdezése az aláíró titok világában fut', function (bool $livemode, Mode $expected) {
+    // Éles eseményt csak bekapcsolt kapcsoló mellett dolgoz fel (#136 b);
+    // kikapcsolva várakozik — azt a StripeWebhookTest méri.
+    config()->set('ventpay.live.payments', $livemode);
     $seen = null;
     $owners = Mockery::mock(GatewayObjectOwners::class);
     $owners->shouldReceive('find')->andReturn(new GatewayObjectOwner($this->tenant->id, GatewayObjectKind::PaymentIntent));

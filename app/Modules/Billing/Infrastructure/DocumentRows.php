@@ -54,6 +54,7 @@ final readonly class DocumentRows
             // Null stays null — `Carbon::parse('')` would read it as "now" and
             // quietly date the supply today. The fiscal side refuses it.
             raisedAt: $row->created_at === null ? null : Carbon::parse((string) $row->created_at),
+            creditApplied: Money::of((int) $row->credit_applied_minor, $currency),
         );
     }
 }

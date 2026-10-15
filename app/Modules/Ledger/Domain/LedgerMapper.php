@@ -223,6 +223,13 @@ final class LedgerMapper
             // out on /v1 — the first version of this did exactly that.
             'outstanding' => 'ledger_outstanding_minor',
             'outstanding_tax' => 'ledger_outstanding_tax_minor',
+            // A written-off claim's recovery, split by its producer (#91):
+            // other income, VAT restored, VAT still on the receivable, and what
+            // goes beyond the claim. Internal, like the two above.
+            'recovered_net' => 'ledger_recovered_net_minor',
+            'restored_tax' => 'ledger_restored_tax_minor',
+            'receivable_tax' => 'ledger_receivable_tax_minor',
+            'excess' => 'ledger_excess_minor',
         ];
 
         foreach ($fields as $role => $field) {

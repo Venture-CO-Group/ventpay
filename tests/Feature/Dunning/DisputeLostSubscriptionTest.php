@@ -10,6 +10,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Dunning\Application\ApplyDisputeLost;
+use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
 use App\Modules\Entitlements\Domain\EntitlementAccess;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -565,4 +566,102 @@ it('egy előfizetés nélküli (token-rendelés) vita vesztése csak az esemény
     expect(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before)
         ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1)
         ->and(app(Entitlements::class)->forCustomer($customerId)->access)->toBe(EntitlementAccess::Revoked);
+});
+
+it('#105 (c) egy RÉGI periódus bizonylatának vitája nem rontja le a mostani előfizetést', function () {
+    // Tulajdonosi döntés (2026-10-15): csak a jelenlegi (vagy épp lezárt)
+    // periódus bizonylatának vitája lép; egy hónapokkal korábbi számla
+    // chargebackje a ma rendben fizetett előfizetést nem teszi read_only-vá.
+    ['versionId' => $versionId] = dl_tenant('alpha-105c');
+    $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    DB::table('subscriptions')->where('id', $fixture['subscriptionId'])->update([
+        'current_period_start' => DB::raw("current_period_start + interval '2 months'"),
+        'current_period_end' => DB::raw("current_period_end + interval '2 months'"),
+    ]);
+
+    app(Payments::class)->openDispute($fixture['payment']->id, 'dp_105c', DisputeState::Lost, Money::of(31_000, $this->huf));
+    app(RelayOutbox::class)->handle();
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Active)
+        ->and(DB::table('dunning_dispute_holds')->count())->toBe(0);
+});
+
+it('#105 (a) az elvesztett vita miatt unpaid előfizetés a 30. napon megszűnik', function () {
+    ['versionId' => $versionId] = dl_tenant('alpha-105a');
+    $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    app(Payments::class)->openDispute($fixture['payment']->id, 'dp_105a', DisputeState::Lost, Money::of(31_000, $this->huf));
+    app(RelayOutbox::class)->handle();
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid)
+        ->and(DB::table('dunning_dispute_holds')->whereNull('ended_at')->count())->toBe(1);
+
+    Carbon::setTestNow(Carbon::now()->addDays(29));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid);
+
+    Carbon::setTestNow(Carbon::now()->addDays(1));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Canceled)
+        ->and(DB::table('dunning_dispute_holds')->value('end_reason'))->toBe('canceled');
+});
+
+it('#105 (b) owner/finance indoklással visszaállíthatja — és a 30. napi seprés már nem mond le', function () {
+    ['tenant' => $tenant, 'versionId' => $versionId] = dl_tenant('alpha-105b');
+    $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    app(Payments::class)->openDispute($fixture['payment']->id, 'dp_105b', DisputeState::Lost, Money::of(31_000, $this->huf));
+    app(RelayOutbox::class)->handle();
+
+    // Indoklás nélkül nem.
+    $this->artisan('ventpay:restore-after-lost-dispute', ['tenant' => $tenant->slug, 'subscription' => $fixture['subscriptionId'], '--mode' => 'test'])
+        ->assertFailed();
+
+    $this->artisan('ventpay:restore-after-lost-dispute', [
+        'tenant' => $tenant->slug, 'subscription' => $fixture['subscriptionId'], '--mode' => 'test',
+        '--reason' => 'A vevő a vitatott összeget átutalással rendezte.',
+    ])->assertSuccessful();
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Active)
+        ->and(DB::table('dunning_dispute_holds')->value('end_reason'))->toBe('restored')
+        ->and(DB::table('audit_logs')->where('action', 'subscription.restored_after_lost_dispute')->count())->toBe(1);
+
+    $changes = json_decode((string) DB::table('audit_logs')->where('action', 'subscription.restored_after_lost_dispute')->value('changes'), true);
+    expect($changes)->not->toHaveKey('reason')->and($changes['reason_ref'])->toBeString();
+
+    Carbon::setTestNow(Carbon::now()->addDays(31));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Active);
+});
+
+it('#105 a tartás lezárul, ha az előfizetés közben máshogy lépett tovább; ismételt tartás nem duplikál', function () {
+    ['versionId' => $versionId] = dl_tenant('alpha-105m');
+    $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    app(Payments::class)->openDispute($fixture['payment']->id, 'dp_105m', DisputeState::Lost, Money::of(31_000, $this->huf));
+    app(RelayOutbox::class)->handle();
+
+    $holds = app(DisputeHolds::class);
+    $holds->hold($fixture['subscriptionId'], (string) DB::table('dunning_dispute_holds')->value('dispute_id'), $fixture['documentId']);
+    expect(DB::table('dunning_dispute_holds')->count())->toBe(1);
+
+    // A vevő maga mondta le közben.
+    app(Subscriptions::class)->transition($fixture['subscriptionId'], SubscriptionState::Canceled, 'vevő');
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_dispute_holds')->value('end_reason'))->toBe('moved_on');
+});
+
+it('#105 tartás nélkül a visszaállítás elutasítva — nem lép, nem auditál', function () {
+    ['tenant' => $tenant, 'versionId' => $versionId] = dl_tenant('alpha-105r');
+    $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    $this->artisan('ventpay:restore-after-lost-dispute', [
+        'tenant' => $tenant->slug, 'subscription' => $fixture['subscriptionId'], '--mode' => 'test', '--reason' => 'próba',
+    ])->assertFailed();
+
+    expect(DB::table('audit_logs')->where('action', 'subscription.restored_after_lost_dispute')->count())->toBe(0);
 });

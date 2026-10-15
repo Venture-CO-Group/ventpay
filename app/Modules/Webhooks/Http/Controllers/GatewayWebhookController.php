@@ -155,8 +155,22 @@ final class GatewayWebhookController
         // Null means we already have it. Answering 200 is the point: a repeat
         // delivery is the provider doing its job, and anything else asks it to
         // keep trying.
-        if ($stored !== null) {
+        // A live event with live payments off is HELD: stored, answered, and
+        // left pending until the switch is on again (HUMAN-QUEUE #136 (b));
+        // `ventpay:process-held-live-events` queues it then.
+        if ($stored !== null && ! ($livemode && Config::get('ventpay.live.payments') !== true)) {
             ProcessGatewayEvent::dispatch($stored->id);
+        }
+
+        if ($stored !== null && $livemode && Config::get('ventpay.live.payments') !== true && str_contains($event->type, 'dispute')) {
+            // A held dispute is the one held event with a clock running against
+            // us: the evidence deadline does not wait for the switch (A14
+            // security review). Said loudly, as the outbox alarms are.
+            Log::error('A live dispute event arrived while live payments are off; it is held, and its response deadline is running.', [
+                'provider' => $provider,
+                'event_type' => $event->type,
+                'gateway_event_id' => $stored->id,
+            ]);
         }
 
         return response()->json(['received' => true]);

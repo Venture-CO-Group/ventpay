@@ -92,6 +92,16 @@ tárcából; ez `token_wallet.debited` eseményként érkezik, `revoke:` előtag
 `consumption_key`-jel. Ez nem a fogyasztó app fogyasztása — az előtag foglalt,
 az app maga ilyen kulcsot nem küldhet.
 
+### 3.0.3 `action_url` és `payment.refund_reversed.customer_id` (v1.15.0, 2026-10-15)
+
+- **`payment.requires_action.action_url`** (HUMAN-QUEUE #25/#90 a): a ventPay SAJÁT, rövid életű címe
+  (`https://<ventpay>/r/{token}`), nem a szolgáltatóé. A vevőt erre kell irányítani, változatlanul. **24 óráig él**
+  (`PAYMENTS_ACTION_LINK_HOURS`), utána `410 Gone` — egy napokkal később kiküldött e-mail halott linket ad, ezért
+  az értesítést az esemény beérkezésekor kell elküldeni. A szolgáltató címe és a `client_secret` többé nem jön át.
+- **`payment.refund_reversed`** új mező: `customer_id` (additív). A visszajött visszatérítés a ventPay-ben a vevő
+  jóváírása lesz, és a következő, általa egészben fedezett bizonylatát fizeti ki (#93 b) — az ilyen bizonylatra
+  `billing_document.paid` érkezik, `payment.succeeded` nélkül (nincs kártyás terhelés).
+
 ### 3.0.2 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
 
 **Új esemény: `payment.refund_reversed`** (HUMAN-QUEUE #37). Egy visszatérítés

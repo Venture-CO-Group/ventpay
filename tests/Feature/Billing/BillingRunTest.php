@@ -1259,7 +1259,11 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
     //
     // A `paid_minor` 2026-09-28-án (HUMAN-QUEUE #63): a kifizetett összeg a
     // kifizetéskor mozdul, és csak FELFELÉ — ezt a `CreditSplitTest` méri.
-    $movable = ['status', 'voided_at', 'written_off_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id', 'paid_minor'];
+    //
+    // A `credit_applied_minor` 2026-10-15-én (HUMAN-QUEUE #93 b): a vevő
+    // jóváírása a nyitott bizonylatot egyenlíti ki, csak felfelé és csak
+    // nyitott bizonylaton — ezt a `CustomerCreditTest` méri.
+    $movable = ['status', 'voided_at', 'written_off_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id', 'paid_minor', 'credit_applied_minor'];
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 

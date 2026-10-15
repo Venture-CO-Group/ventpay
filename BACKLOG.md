@@ -14,19 +14,8 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
 
 **A13b — ✅ `v1.13.0`:** #108 — a két régi szöveges oszlop törölve (deploy: előbb `v1.12.0`, utána `v1.13.0`).
 
-**A13c — árfolyam-különbözet és a rá épülő főkönyvi döntések (ADR előbb; aranyminták, `venture-security`):**
-- **Árfolyamnyereség és -veszteség (tulajdonosi döntés, 2026-10-15):** két új számla (javaslat: 4800 Árfolyamnyereség,
-  5400 Árfolyamveszteség). A főkönyv egy tételt egy devizában, egy árfolyamon könyvel (DB-trigger), ezért a
-  különbözet külön HUF-tétel, bizonylatonként követett forint-maradványból — ehhez kell az ADR.
-- **Az 5300 neve:** ma „Árfolyam-különbözet”, de a behajthatatlan leírás könyvel rá; a tulajdonos szerint maradhat az
-  5300 — a valódi árfolyam-különbözet az új számlákra megy, így a név félrevezető marad (átnevezés javasolt).
-- **#91 (az A13 review-k után kivéve):** leírt követelés megtérülése → 4900 Egyéb bevétel, ÁFA visszaállítva. Kell
-  hozzá: a megtérült összeg nyilvántartása a bizonylaton (zár alatt, több befizetésre), az ÁFA-visszafordítás
-  levonással vagy tiltással ugyanazon zár alatt, determinisztikus esemény-azonosító, devizánál az adórész a
-  véglegesítés árfolyamán + árfolyamnyereség/-veszteség (eldöntve, 2026-10-15), és a megtérült pénz visszatérítésének
-  ellentételezése. Az előkészített kód (felosztás + property-teszt, aranyminták 33–34, 4900-migráció) félretéve.
-- **#70 (b):** a helyesbítő a HELYESBÍTÉS NAPJÁNAK árfolyamán (a ma épített „alapszámla árfolyama”
-  helyett); az árfolyamkülönbözet sorai; a 28-as aranyminta módosítása külön review-val (14. tiltás).
+**A13c — ✅ `v1.15.0`:** realizált árfolyam-különbözet (FIFO, 4800/5400), #70 (b), #91, fordulónapi átértékelés.
+Nyitva maradt mellette:
 - **Kettős terhelés (attempt-szintű `money_after_close`):** a már kifizetett bizonylatra egy másik intenten
   befutó pénz ma csak riaszt; ugyanaz a visszajáró-leképzés illene rá — döntés nélkül nem bővítettem.
 - **A teljesítési nap tárolása (A12 review-k):** a `fiscal_documents` rögzítse a kiírt `fulfilment_date`-et, és a
@@ -34,13 +23,31 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
   az eredeti számla. Ma nincs kockázat: `INVOICING_LIVE=false`, fiskális számla még nincs; a `v1.11.0` előtt
   felmért, előre számlázott draftok (teszt mód) a kiállítás napját írják ki.
 
-**A14 — fizetés és dunning:**
-- **#67:** `processing` fizetés mellett a jogosultsági létra megáll; `requires_action` mellett megy.
-- **#105:** (a) elvesztett vita utáni `unpaid` előfizetés 30 nap után megszűnik; (b) visszaút owner/finance
-  admin-művelettel, indoklással; (c) régi bizonylat vitája csak a jelenlegi periódus bizonylatánál ront.
-- **#93 (b):** a visszajött visszatérítés kifizetése jóváírással a következő számlán.
-- **#136 (b):** éles Stripe-esemény kikapcsolt kapcsolónál is igazol és tárolódik; feldolgozás csak bekapcsolva.
-- **#25/#90 (a):** saját, rövid élettartamú 3DS-átirányító végpont az `action_url` helyett.
+**A14 — ✅ `v1.15.0`:** #136 (b) (éles események várakoztatása), #67 (úton lévő pénz mellett áll a létra), #105 (a)(b)(c).
+
+**A15 — ✅ `v1.15.0`:** #93 (b) (jóváírás a következő bizonylaton), #25/#90 (a) (saját 3DS-átirányító).
+
+**Nyitva a v1.15.0 review-k után (pénzügyi, nem blokkoló):**
+- **Részleges jóváírás-felhasználás (#93 b):** ma a vevői jóváírás csak EGÉSZ bizonylatot egyenlít ki; a részleges
+  kiegyenlítéshez a helyesbítőnek, a voidnak, a leírásnak és az ÁFA-visszafordításnak is tudnia kellene róla.
+- **Megtérült fizetés visszatérítése (#91 e):** ma hibanapló + kézi ellentételezés; az ellentételező leképzés
+  (4900 T, 1200 vagy 2100 T, 2400 K) és a `billing_document_recoveries`-alapú felosztás hiányzik.
+- **Helyesbítő saját árfolyamon, majd void/leírás (#70 b):** a 2100/4100 forintja a helyesbítő napjáé, a későbbi
+  void az eredeti jegyzésen vált — forint-maradvány a 2100/4100-on; ADR 0011 nyitott könyvelői kérdés 3.
+- **Devizás megtérülés visszaállított ÁFÁ-ja (#91):** a rendezés napján vált, a visszafordítás a véglegesítésén —
+  2100 forint-maradvány; ADR 0011 nyitott kérdés 1.
+- **Jóváírással fizetett bizonylat helyesbítése (#93 b):** a `paid_minor = total` miatt teljes visszajáró (2400 K)
+  keletkezik, de nincs kártyás fizetés, amit visszatéríteni lehetne — ilyenkor újra vevői jóváírást kellene nyitni.
+- **Devizás vevői jóváírás forint-maradéka (#93 b):** a jóváírás 2400-as pozíciója nem lotos, így a felhasználásakor
+  a két árfolyam közti forint a 2400-on marad; külön pozíció (lot a jóváírásra kulcsolva) kellene.
+- **`ledger_balances` view:** nem hagyja ki az árfolyam-igazító (`realises_currency`) tételeket, a riport (1100, HUF)
+  sora így eltér a `balance()`-tól.
+- **`/r/{token}` a Caddy access logban:** a token 24 órás képesség; a naplóból redaktálni (venture-infra).
+- **28-as aranyminta forrásszövege** a felváltott #70 b szabályt írja le (zöld, mert a payload a régi
+  `ledger_fx_as_of`-ot hordozza); frissítése külön review-val (14. tiltás).
+
+**Hátravan (UI):**
+- **#105 (b) admin gomb:** a visszaállítás az admin felületen (UI v2 packet; ma konzolparancs).
 
 **Műveleti:**
 - **A8:** a Számlázz.hu teszt kulcs fent van; a konténerek újraindítása (redeploy), a

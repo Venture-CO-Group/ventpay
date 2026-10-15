@@ -221,6 +221,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
         // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
         'GET health',
+        // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
+        // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
+        'GET r/{token}',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // A FELÜLBÍRÁLÁS — az admin első pénzmozgató írása (tulajdonosi

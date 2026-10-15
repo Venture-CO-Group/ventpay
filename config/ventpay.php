@@ -116,6 +116,10 @@ return [
             'payment_attempts',
             'refunds',
             'disputes',
+            'dunning_dispute_holds',
+            'customer_credits',
+            'fx_lots',
+            'billing_document_recoveries',
             'reconciliation_runs',
             'reconciliation_items',
             'accounting_periods',
@@ -169,6 +173,10 @@ return [
             'payment_attempts',
             'refunds',
             'disputes',
+            'dunning_dispute_holds',
+            'customer_credits',
+            'fx_lots',
+            'billing_document_recoveries',
             'gateway_customers',
             'checkout_sessions',
             'reconciliation_runs',
@@ -283,6 +291,10 @@ return [
         // How long a payment may sit in `requires_confirmation` before it is
         // no longer a confirmation in progress but a stuck claim (#86).
         'stuck_confirmation_minutes' => (int) env('PAYMENTS_STUCK_CONFIRMATION_MINUTES', 30),
+        // How long ventPay's own challenge link (/r/{token}) leads to the
+        // provider's challenge (HUMAN-QUEUE #25/#90 a). A day: an off-session
+        // renewal's customer reads the email the next morning.
+        'action_link_hours' => (int) env('PAYMENTS_ACTION_LINK_HOURS', 24),
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
         // The consent a card saved on the hosted checkout carries
@@ -517,7 +529,7 @@ return [
             'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
             'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'payment_state', 'failure_code', 'retryable', 'needs_customer'],
             'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency', 'reason_code', 'state'],
-            'payment.refund_reversed' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
+            'payment.refund_reversed' => ['payment_id', 'refund_id', 'customer_id', 'amount_minor', 'currency'],
             'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
             'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
             // `entitlement_decision` (always `revoke`): HUMAN-QUEUE #96 (b),
@@ -1029,6 +1041,10 @@ return [
         'schedule_days' => [1, 3, 5, 7],
         'readonly_after_days' => 14,
         'cancel_after_days' => 30,
+        // How long past the cancellation day a `processing` payment may still
+        // hold the ladder (HUMAN-QUEUE #67, A14 review): money in flight waits,
+        // but a chain of slow payments must not keep access for ever.
+        'in_flight_grace_days' => 14,
         'business_hours_only' => true,
         // How long to wait after OUR side fails — a timeout, a database
         // hiccup. Not one of the customer's scheduled attempts: nothing was
@@ -1294,6 +1310,31 @@ return [
                 // producer states both, the mapper's balance check catches a
                 // wrong split for free, and the clean cases still come out as
                 // two lines because a zero line is dropped.
+                // The customer's own credit — a refund that came back (#93 b) —
+                // settling this document: what we owed them pays what they owe
+                // us. A settlement, not a discount: revenue and VAT are untouched.
+                // Money on a written-off claim (#91, owner decision 2026-10-15):
+                // other income, and the VAT comes back — restored where the
+                // reversal took it, clearing the receivable where it still
+                // stands. Beyond the claim, owed back. Split by `RecoverySplit`,
+                // cumulatively; zero lines drop out.
+                'recovered' => [
+                    'description' => 'Written-off receivable recovered',
+                    'lines' => [
+                        ['account' => '1100', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '4900', 'side' => 'credit', 'amount' => 'recovered_net'],
+                        ['account' => '2100', 'side' => 'credit', 'amount' => 'restored_tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'receivable_tax'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'excess'],
+                    ],
+                ],
+                'credit_applied' => [
+                    'description' => 'Customer credit applied to a billing document',
+                    'lines' => [
+                        ['account' => '2400', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
                 'credited' => [
                     'description' => 'Credit note issued',
                     'skip_scopes' => ['token_package'],

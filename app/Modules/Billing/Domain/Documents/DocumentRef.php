@@ -50,6 +50,15 @@ final readonly class DocumentRef
          * supplied on (`SupplyDate`). Null only for a ref built by hand.
          */
         public ?Carbon $raisedAt = null,
+        /**
+         * What the customer's own credit settled of this document (#93 b) — a
+         * returned refund, applied when the document was finalised. Only ever
+         * the WHOLE document, which is then paid (A15 security review): a
+         * part-settled open document would need every credit note, void,
+         * write-off and VAT reversal to know about it. Informational; the
+         * document's `paid` state carries the settlement. Null only by hand.
+         */
+        public ?Money $creditApplied = null,
     ) {}
 
     public function sellsTokens(): bool

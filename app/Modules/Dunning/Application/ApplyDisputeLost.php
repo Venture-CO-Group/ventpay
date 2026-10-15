@@ -70,6 +70,9 @@ final class ApplyDisputeLost implements ShouldBeUnique, ShouldQueue
         // The world the work belongs to (ADR 0004): a job without one does
         // not start, rather than guessing.
         public readonly Mode $mode,
+        // The disputed document (#105 c). Null on a job queued before it was
+        // carried: the period check is skipped, never guessed.
+        public readonly ?string $billingDocumentId = null,
     ) {
         $this->onQueue(self::QUEUE);
 
@@ -101,7 +104,7 @@ final class ApplyDisputeLost implements ShouldBeUnique, ShouldQueue
         // and row level security means an unbound job sees nothing at all.
         $tenants->runFor(
             $this->tenantId,
-            fn () => $mover->handle($this->subscriptionId, $this->disputeId), $this->mode
+            fn () => $mover->handle($this->subscriptionId, $this->disputeId, $this->billingDocumentId), $this->mode
         );
     }
 

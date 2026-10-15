@@ -226,7 +226,10 @@ it('a RELAY a várakozó helyesbítőt újrapróbálásra teszi, és a végleges
         ->toBe(['Billing document finalised', 'Credit note issued']);
 });
 
-it('ha a véglegesítés napjára azóta MÁS olvasat érkezett, a helyesbítő hangosan megáll — nem csendes maradvány', function () {
+it('ha a véglegesítés napjára azóta MÁS olvasat érkezett, az érvénytelenítés hangosan megáll — nem csendes maradvány', function () {
+    // 2026-10-15 óta a HELYESBÍTŐ a saját napján vált (#70 b, ADR 0011); a
+    // void, a leírás és az ÁFA-visszafordítás marad a véglegesítés jegyzésén,
+    // és rájuk ez az őr továbbra is köt.
     // Devizás átváltás: a valódi árfolyamforrás, ahogy az aranyminták futtatják.
     config()->set('ventpay.fx.provider', 'mnb');
     config()->set('ventpay.live.fx', true);
@@ -250,13 +253,13 @@ it('ha a véglegesítés napjára azóta MÁS olvasat érkezett, a helyesbítő 
     // Egy javított olvasat ugyanarra a napra.
     $reading('401', '2026-08-12T09:20:00Z');
 
-    expect(fn () => $this->posting->handle(new OutboxEvent('billing_document.credited', [
-        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
-        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0, 'currency' => 'EUR',
+    expect(fn () => $this->posting->handle(new OutboxEvent('billing_document.voided', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'ledger_outstanding_minor' => 12_700,
+        'ledger_outstanding_tax_minor' => 2_700, 'currency' => 'EUR',
         'occurred_at' => '2026-08-14T10:00:00+00:00', 'ledger_fx_as_of' => '2026-08-10T10:00:00+00:00',
     ], (string) Str::uuid(), $this->tenant->id)))->toThrow(RuntimeException::class, 'another quotation');
 
-    expect(DB::table('journal_entries')->where('description', 'Credit note issued')->exists())->toBeFalse();
+    expect(DB::table('journal_entries')->where('description', 'Billing document voided')->exists())->toBeFalse();
 });
 
 it('a #70 ELŐTT, véletlen azonosítóval könyvelt véglegesítést is megtalálja — az outbox-soron át', function () {
@@ -277,10 +280,11 @@ it('a #70 ELŐTT, véletlen azonosítóval könyvelt véglegesítést is megtal�
     expect(DB::table('journal_entries')->pluck('description')->all())->toBe(['Billing document finalised', 'Credit note issued']);
 });
 
-it('a helyesbítő a véglegesítés TÉNYLEGES jegyzésén vált — akkor is, ha azóta betöltődött a napi árfolyam', function () {
-    // A véglegesítés 10:00-kor fut, az MNB aznapi jegyzése még nincs bent
-    // (11:15): az ELŐZŐ napi jegyzésen vált. A helyesbítő napokkal később
-    // ugyanarra a napra már a frisset találná — ha a dátumot keresné újra.
+it('a helyesbítő a SAJÁT napján vált, és a követelésen maradó forint árfolyamnyereségként realizálódik (#70 b, ADR 0011)', function () {
+    // Tulajdonosi döntés (2026-10-15): a helyesbítő a helyesbítés napjának
+    // árfolyamán. A véglegesítés 400-on (50 800 Ft) vett fel követelést, a
+    // helyesbítő 410-en (52 070 Ft) veszi le: a különbözet (1 270 Ft) a FIFO
+    // lotból realizált árfolyamnyereség — a követelés forintja nullára zárul.
     config()->set('ventpay.fx.provider', 'mnb');
     config()->set('ventpay.live.fx', true);
 
@@ -297,19 +301,25 @@ it('a helyesbítő a véglegesítés TÉNYLEGES jegyzésén vált — akkor is, 
         'occurred_at' => '2026-08-10T08:00:00+00:00',
     ], FinalizedEvent::idFor($documentId), $this->tenant->id));
 
-    $quote('2026-08-10', '410');
+    $quote('2026-08-14', '410');
 
     $this->posting->handle(new OutboxEvent('billing_document.credited', [
         'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
         'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0, 'currency' => 'EUR',
-        'occurred_at' => '2026-08-14T10:00:00+00:00', 'ledger_fx_as_of' => '2026-08-10T08:00:00+00:00',
+        'occurred_at' => '2026-08-14T10:00:00+00:00', 'ledger_fx_as_of' => '2026-08-14T10:00:00+00:00',
     ], (string) Str::uuid(), $this->tenant->id));
 
-    // 127,00 EUR × 400 = 50 800 Ft mindkét oldalon: nincs maradvány.
     $credit = DB::table('journal_entries')->where('description', 'Credit note issued')->value('id');
+    $gain = DB::table('journal_entries')->where('description', 'Realised exchange gain')->first();
 
-    expect((int) DB::table('journal_lines')->where('journal_entry_id', $credit)->where('account_code', '1200')->value('huf_amount_minor'))->toBe(50_800)
-        ->and((int) DB::table('journal_lines')->sum(DB::raw("case when account_code = '1200' then huf_amount_minor * (case when debit_minor > 0 then 1 else -1 end) else 0 end")))->toBe(0);
+    expect((int) DB::table('journal_lines')->where('journal_entry_id', $credit)->where('account_code', '1200')->value('huf_amount_minor'))->toBe(52_070)
+        ->and($gain)->not->toBeNull()
+        ->and((string) $gain->currency)->toBe('HUF')
+        ->and((string) $gain->realises_entry_id)->toBe((string) $credit)
+        ->and((string) $gain->realises_currency)->toBe('EUR')
+        ->and((int) DB::table('journal_lines')->where('journal_entry_id', $gain->id)->where('account_code', '4800')->value('credit_minor'))->toBe(1_270)
+        ->and((int) DB::table('journal_lines')->sum(DB::raw("case when account_code = '1200' then huf_amount_minor * (case when debit_minor > 0 then 1 else -1 end) else 0 end")))->toBe(0)
+        ->and((int) DB::table('fx_lots')->sum('amount_remaining_minor'))->toBe(0);
 });
 
 it('determinisztikus találatnál a régi, outbox-alapú keresés LE SEM FUT', function () {

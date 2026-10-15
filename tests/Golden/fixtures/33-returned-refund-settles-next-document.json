@@ -1,0 +1,46 @@
+{
+  "name": "Visszajött visszatérítés jóváírásként a következő bizonylaton",
+  "source": "HUMAN-QUEUE #93 (b), tulajdonosi döntés (2026-10-15): a visszajött visszatérítés (a kártya megszűnt) a vevőnek újra jár — a 2400 újra megnyílik (#37) —, és nem átutalással, hanem a következő bizonylaton jóváírásként fizetjük ki. A jóváírás KIEGYENLÍTÉS, nem árengedmény: a második bizonylat bevétele és ÁFÁ-ja változatlan, a 2400 tartozásunk a vevő 1200 tartozását egyenlíti ki. Csak EGÉSZ bizonylatot egyenlít ki (A15 security review): a második bizonylat (5 000) teljes egészében a jóváírásból fizetett, kártyás terhelés nélkül. A végén a 2400 és az 1200 is nulla. ÚJ fixture, meglévő nem változott.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-33a", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-33a", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-33a", "total_minor": 5000, "tax_minor": 1063, "currency": "HUF", "receivable_relief_minor": 0, "refund_due_minor": 5000}},
+    {"name": "payment.refunded", "payload": {"payment_id": "p-33a", "amount_minor": 5000, "currency": "HUF"}},
+    {"name": "payment.refund_reversed", "payload": {"payment_id": "p-33a", "amount_minor": 5000, "currency": "HUF"}},
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-33b", "total_minor": 5000, "tax_minor": 1063, "currency": "HUF"}},
+    {"name": "billing_document.credit_applied", "payload": {"billing_document_id": "bd-33b", "amount_minor": 5000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Credit note issued", "currency": "HUF", "lines": [
+      ["4100", "D", 3937, 3937],
+      ["2100", "D", 1063, 1063],
+      ["2400", "C", 5000, 5000]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 5000, 5000],
+      ["1100", "C", 5000, 5000]
+    ]},
+    {"description": "Refund came back", "currency": "HUF", "lines": [
+      ["1100", "D", 5000, 5000],
+      ["2400", "C", 5000, 5000]
+    ]},
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 5000, 5000],
+      ["4100", "C", 3937, 3937],
+      ["2100", "C", 1063, 1063]
+    ]},
+    {"description": "Customer credit applied to a billing document", "currency": "HUF", "lines": [
+      ["2400", "D", 5000, 5000],
+      ["1200", "C", 5000, 5000]
+    ]}
+  ]
+}

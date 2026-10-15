@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\CreditAppliedEvent;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\CreditSplit;
 use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
@@ -13,6 +14,8 @@ use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Billing\Domain\Documents\RecoveryEvent;
+use App\Modules\Billing\Domain\Documents\RecoverySplit;
 use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -28,9 +31,9 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use RuntimeException;
 
 /**
  * What can be done to a billing document after the run has written it.
@@ -217,6 +220,11 @@ final class DatabaseBillingDocuments implements BillingDocuments
                     TokenPackageEvents::idFor('token_package.purchased', $documentId),
                 ));
             }
+
+            // The customer's own credit settles the document first (#93 (b)),
+            // after its finalisation is recorded — the ledger books the
+            // claim before anything settles it.
+            $this->applyCustomerCredit($frozen, $now);
         });
 
         return $this->find($documentId);
@@ -743,7 +751,9 @@ final class DatabaseBillingDocuments implements BillingDocuments
                     'refund_due_minor' => $credit['refund_due'],
                     'currency' => $currency->code,
                     'occurred_at' => $credit['at'],
-                    'ledger_fx_as_of' => $this->finalisedMoment($row),
+                    // Its OWN day's rate (#70 b, ADR 0011), like the document
+                    // credit below; the receivable's difference is realised.
+                    'ledger_fx_as_of' => $credit['at'],
                 ],
                 TokenPackageEvents::idFor('token_package.credited', $credit['id']),
             ));
@@ -965,12 +975,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
             'receivable_relief_minor' => $relief->amountMinor,
             'refund_due_minor' => $refundDue->amountMinor,
             'occurred_at' => $now->toIso8601String(),
-            // The ORIGINAL invoice's quotation (HUMAN-QUEUE #70 b, owner
-            // decision of 2026-09-28, for the accountant to confirm): a credit
-            // note converted at its own day's rate leaves a forint residue on
-            // 4100, 2100 and 1200 against a supply that is undone — the rule
-            // golden 18 set for voids.
-            'ledger_fx_as_of' => $this->finalisedMoment($row),
+            // The credit note's OWN day's rate (HUMAN-QUEUE #70 b, owner
+            // decision of 2026-10-15, replacing that of 2026-09-28): revenue
+            // and VAT come off at the correction's rate; the forint difference
+            // that leaves on the receivable is realised against 4800/5400
+            // (ADR 0011), not left as a residue.
+            'ledger_fx_as_of' => $now->toIso8601String(),
         ] + $this->ledgerScope($row)));
 
         return [
@@ -981,19 +991,89 @@ final class DatabaseBillingDocuments implements BillingDocuments
         ];
     }
 
-    /**
-     * When the document was finalised, as the quotation its corrections
-     * convert at.
-     */
-    private function finalisedMoment(object $row): string
+    public function recordRecovery(string $documentId, string $paymentId, Money $arrived, ?Carbon $settledAt): void
     {
-        if ($row->finalized_at === null) {
-            // A credit note is refused on a draft; a finalised document
-            // without the moment is corrupt, not "use today".
-            throw new RuntimeException("Billing document {$row->id} has no finalisation moment to convert its credit at.");
-        }
+        $this->database->connection()->transaction(function () use ($documentId, $paymentId, $arrived, $settledAt): void {
+            // The document's lock — the one `reverseVat()` takes — so a VAT
+            // reversal and a recovery cannot interleave (A13 reviews).
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
 
-        return Carbon::parse((string) $row->finalized_at)->toIso8601String();
+            if ($row === null || (string) $row->status !== DocumentStatus::Uncollectible->value) {
+                return;
+            }
+
+            if ($arrived->currency->code !== (string) $row->currency) {
+                // Settled in another currency than the claim (an EUR invoice paid
+                // in forints): no split across two currencies is honest. The
+                // alarm (`payment.money_after_close`) already stands; a person
+                // books it.
+                Log::error('Money on a written-off claim arrived in another currency; it was not booked as a recovery.', [
+                    'billing_document_id' => $documentId,
+                    'payment_id' => $paymentId,
+                ]);
+
+                return;
+            }
+
+            $split = RecoverySplit::of($this->toRef($row), (int) $row->recovered_minor, (int) $row->recovered_tax_minor, $arrived);
+            $target = $row->vat_reversed_at === null ? 'receivable' : 'restored';
+            $now = Date::now();
+
+            // The durable once-per-payment mark, first: a replay inserts
+            // nothing and books nothing.
+            $inserted = $this->database->connection()->table('billing_document_recoveries')->insertOrIgnore([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => (string) $row->tenant_id,
+                'billing_document_id' => $documentId,
+                'payment_id' => $paymentId,
+                'currency' => $arrived->currency->code,
+                'amount_minor' => $arrived->amountMinor,
+                'net_minor' => $split->net->amountMinor,
+                'tax_minor' => $split->tax->amountMinor,
+                'excess_minor' => $split->excess->amountMinor,
+                'tax_target' => $target,
+                'created_at' => $now,
+            ]);
+
+            if ($inserted === 0) {
+                return;
+            }
+
+            $recovered = $split->net->amountMinor + $split->tax->amountMinor;
+
+            if ($recovered > 0) {
+                $this->documents()->where('id', $documentId)->update([
+                    'recovered_minor' => (int) $row->recovered_minor + $recovered,
+                    'recovered_tax_minor' => (int) $row->recovered_tax_minor + $split->tax->amountMinor,
+                    'updated_at' => $now,
+                ]);
+            }
+
+            $this->audit->record(
+                action: RecoveryEvent::NAME,
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: ['payment_id' => $paymentId, 'amount_minor' => $arrived->amountMinor, 'net_minor' => $split->net->amountMinor, 'tax_minor' => $split->tax->amountMinor, 'excess_minor' => $split->excess->amountMinor, 'tax_target' => $target],
+            );
+
+            $this->outbox->record(new OutboxEvent(RecoveryEvent::NAME, [
+                'billing_document_id' => $documentId,
+                'payment_id' => $paymentId,
+                'amount_minor' => $arrived->amountMinor,
+                'currency' => $arrived->currency->code,
+                'ledger_recovered_net_minor' => $split->net->amountMinor,
+                'ledger_restored_tax_minor' => $target === 'restored' ? $split->tax->amountMinor : 0,
+                'ledger_receivable_tax_minor' => $target === 'receivable' ? $split->tax->amountMinor : 0,
+                'ledger_excess_minor' => $split->excess->amountMinor,
+                'ledger_fx_as_of' => ($settledAt ?? $now)->toIso8601String(),
+            ], RecoveryEvent::idFor($paymentId)));
+        });
+    }
+
+    public function wasRecovery(string $paymentId): bool
+    {
+        return $this->database->connection()->table('billing_document_recoveries')->where('payment_id', $paymentId)->exists();
     }
 
     public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef
@@ -1052,9 +1132,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // through its own `2100 debit` line; reversing the original would
             // reduce the same tax twice. The second reviewer reproduced that
             // too: 2 700 reversed after a credit note had already taken 1 063.
-            $tax = $this->toRef($row)->outstandingTax()->amountMinor;
+            // Less what a recovery already brought back (#91, A13 reviews): that
+            // tax was paid, and reversing it as well would under-declare. Read
+            // under the same lock a recovery takes, so the two cannot interleave.
+            $tax = $this->toRef($row)->outstandingTax()->amountMinor - (int) $row->recovered_tax_minor;
 
-            if ($tax === 0) {
+            if ($tax <= 0) {
                 // Reverse charge, a zero-rated supply, or a document whose tax
                 // has already gone back with its credit notes. A zero event
                 // would reach the mapper, lose both its lines as zero, and
@@ -1142,7 +1225,9 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // Nothing to reverse on a document that carried no VAT — reverse
             // charge, or one whose tax has already gone back with its credit
             // notes. Listing those would be a queue that can never empty.
-            ->whereRaw('tax_minor > credited_tax_minor')
+            // Less what a recovery brought back (#91): a fully recovered claim has
+            // nothing to reverse, and listing it would be a worklist that never empties.
+            ->whereRaw('tax_minor > credited_tax_minor + recovered_tax_minor')
             // By WHEN IT WAS WRITTEN OFF. `updated_at` moves on any write —
             // a dunning pass, a credit note — so a claim given up on a year
             // ago and touched last week sorted to the bottom of a list whose
@@ -1157,6 +1242,87 @@ final class DatabaseBillingDocuments implements BillingDocuments
             ->get()
             ->map(fn (object $row): DocumentRef => $this->toRef($row))
             ->all();
+    }
+
+    /**
+     * Settle what this document says from the customer's own credit, oldest
+     * first (HUMAN-QUEUE #93 (b), owner decision 2026-10-15): a refund that came
+     * back is paid out on the next invoice it covers WHOLE, which it then pays
+     * — no charge. Under the credits' lock and the document's (held by
+     * `finalize()`), in the document's currency only.
+     */
+    private function applyCustomerCredit(object $document, Carbon $now): void
+    {
+        $outstanding = $this->rows->toRef($document)->outstanding();
+
+        if (! $outstanding->isPositive()) {
+            return;
+        }
+
+        $credits = $this->database->connection()->table('customer_credits')
+            ->where('customer_id', (string) $document->customer_id)
+            ->where('currency', (string) $document->currency)
+            ->where('remaining_minor', '>', 0)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id', 'remaining_minor', 'source_refund_id']);
+
+        // The WHOLE document or nothing (A15 security review): a part-settled
+        // open document would need every credit note, void, write-off and VAT
+        // reversal to account for the part — none of them does, and a wrong
+        // guess there is a wrong book. A credit smaller than the next document
+        // waits for one it covers.
+        if ($credits->sum(fn (object $credit): int => (int) $credit->remaining_minor) < $outstanding->amountMinor) {
+            return;
+        }
+
+        $left = $outstanding->amountMinor;
+        $used = [];
+
+        foreach ($credits as $credit) {
+            $take = min((int) $credit->remaining_minor, $left);
+
+            $this->database->connection()->table('customer_credits')->where('id', $credit->id)->update([
+                'remaining_minor' => (int) $credit->remaining_minor - $take,
+                'updated_at' => $now,
+            ]);
+
+            $used[] = ['credit_id' => (string) $credit->id, 'refund_id' => (string) $credit->source_refund_id, 'amount_minor' => $take];
+            $left -= $take;
+
+            if ($left === 0) {
+                break;
+            }
+        }
+
+        $applied = $outstanding->amountMinor - $left;
+        $documentId = (string) $document->id;
+
+        $this->documents()->where('id', $documentId)->update([
+            'credit_applied_minor' => (int) $document->credit_applied_minor + $applied,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: CreditAppliedEvent::NAME,
+            resourceType: 'billing_document',
+            resourceId: $documentId,
+            actor: $this->actors->actor(),
+            changes: ['amount_minor' => $applied, 'currency' => (string) $document->currency, 'credits' => $used],
+        );
+
+        // 2400 D / 1200 K: what we owed the customer settles what they owe
+        // us. Not a discount — revenue and VAT stay what the invoice says.
+        $this->outbox->record(new OutboxEvent(CreditAppliedEvent::NAME, [
+            'billing_document_id' => $documentId,
+            'customer_id' => (string) $document->customer_id,
+            'amount_minor' => $applied,
+            'currency' => (string) $document->currency,
+            'occurred_at' => $now->toIso8601String(),
+        ], CreditAppliedEvent::idFor($documentId)));
+
+        $this->markPaid($documentId, 'customer_credit');
     }
 
     /**

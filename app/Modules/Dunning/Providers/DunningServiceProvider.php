@@ -7,8 +7,10 @@ namespace App\Modules\Dunning\Providers;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Application\ApplyDisputeLost;
 use App\Modules\Dunning\Application\MoveSubscriptionForLostDispute;
+use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Infrastructure\DatabaseDisputeHolds;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -149,7 +151,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
         }
 
         try {
-            $this->app->make(MoveSubscriptionForLostDispute::class)->handle($subscriptionId, $disputeId);
+            $this->app->make(MoveSubscriptionForLostDispute::class)->handle($subscriptionId, $disputeId, $documentId);
         } catch (Throwable $e) {
             // ForbiddenTransition (an expired-but-unswept trial's stored row)
             // and ConcurrentStateChange (a genuine race with another writer)
@@ -166,7 +168,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
                 'exception' => $e::class,
             ]);
 
-            ApplyDisputeLost::dispatch($event->tenantId, $disputeId, $subscriptionId, $event->mode ?? $this->app->make(TenantContext::class)->mode());
+            ApplyDisputeLost::dispatch($event->tenantId, $disputeId, $subscriptionId, $event->mode ?? $this->app->make(TenantContext::class)->mode(), $documentId);
         }
     }
 
@@ -178,6 +180,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
         return [
             DunningBrowse::class => DatabaseDunningBrowse::class,
             DunningProcesses::class => DatabaseDunningProcesses::class,
+            DisputeHolds::class => DatabaseDisputeHolds::class,
         ];
     }
 }

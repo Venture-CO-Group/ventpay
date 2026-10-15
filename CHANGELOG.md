@@ -3,6 +3,54 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.15.0] — 2026-10-15 — the rest of the owner's answers, in one release (go-live A14, A15, A13c)
+
+One release by the owner's request: the A14, A15 and A13c packets together, with `@venture-co-group/ui` 0.4.0
+(U1) beside it. v1.14.0 was never tagged.
+
+### Added
+- **Realised exchange differences** (ADR 0011, owner decisions 2026-10-15): a foreign-currency receivable (1200) or
+  refund liability (2400) is a position per document and currency; an increase opens a FIFO lot with its own forints
+  (`fx_lots`), a decrease takes the oldest lots, and the forint difference is booked on its own HUF entry against the
+  new **4800 Árfolyamnyereség** / **5400 Árfolyamveszteség** (`journal_entries.realises_entry_id`,
+  `realises_currency`) — the one-currency-per-entry rule stays whole. Property-tested (`FifoConsumption`); golden `36`.
+- **The credit note converts at its own day's rate** (#70 (b), owner decision 2026-10-15, replacing 2026-09-28):
+  revenue and VAT come off at the correction's rate; the receivable's difference is realised. Voids, write-offs and
+  VAT reversals still convert at the finalisation's quotation.
+- **Period-end revaluation** (`ventpay:revalue-fx`, yearly for the balance-sheet date; owner: "kell átértékelés"):
+  open lots and the provider balance (1100) per foreign currency at the quotation of the day, citing it (`fx_rate_id`);
+  lots carry the new value. Per-currency balances leave the forint adjustments out, so the provider reconciliation is
+  unchanged; an entry that moved an exchange position is not reversed on its own.
+- **Money on a written-off claim** (#91, B3): other income (new **4900 Egyéb bevétel**), the VAT restored where it was
+  reversed or clearing the receivable where it stands, the excess owed back — recorded on the document under its lock
+  (`recovered_minor`, `recovered_tax_minor`, `billing_document_recoveries` once per payment), split cumulatively
+  (`RecoverySplit`, property-tested), and the VAT reversal takes off only what was not recovered. Goldens `34`, `35`.
+  A refund of a recovered payment logs an error for a hand-booked offset; a recovery in another currency than the
+  claim is not split, and says so.
+- **A returned refund becomes customer credit** (#93 (b)): `customer_credits`, opened on `payment.refund_reversed`
+  (which now publishes `customer_id`), applied oldest first to the customer's next document it covers WHOLE, which it
+  then pays without a charge — `billing_document.credit_applied`, 2400 D / 1200 K, a settlement, not a discount (golden
+  `33`). A part-settled open document is never made (A15 security review); a later credit note treats the credit as
+  paid.
+- **ventPay's own 3DS link** (#25/#90 (a)): `payment.requires_action` carries `/r/{token}`, never the provider's
+  address (a capability); `payment_action_links` keeps the token as a hash and the address encrypted, for
+  `PAYMENTS_ACTION_LINK_HOURS` (24). 302 / 410 / 404, nothing else.
+
+### Changed
+- **Live events are held, not refused, while live payments are off** (HUMAN-QUEUE #136 (b), owner decision 2026-10-15):
+  the live webhook secret verifies whatever the switch says; the event is stored and answered, and neither the
+  controller nor the processor acts on it. `ventpay:process-held-live-events` (hourly, a no-op while off) queues them
+  once the switch is on, and the processor asks the provider for each object's state then. Before, a refund or a
+  dispute sent while the switch was back off was lost after the provider's three days of retries.
+- **The entitlement ladder waits for money in flight** (#67): no step against access and no write-off while a
+  `processing` payment is out for the document (`Payments::hasMoneyInFlightFor`). `requires_action` is not in flight —
+  the customer still has to act — and the ladder goes on.
+- **A lost dispute's `unpaid` subscription has an end** (#105): (a) cancelled after `cancel_after_days` (30), on its own
+  clock in `dunning_dispute_holds` — a paid document has no dunning process, so nothing moved it before; (b) restored
+  only by an owner or finance person with a reason (`ventpay:restore-after-lost-dispute`, reason by reference in the
+  audit; the admin button is a UI v2 packet); (c) a dispute on an earlier period's document no longer moves a
+  subscription that is paid up today.
+
 ## [1.13.0] — 2026-10-15 — the old free-text columns dropped (go-live A13b)
 
 ### Removed

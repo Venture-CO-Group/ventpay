@@ -8,6 +8,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -100,6 +101,7 @@ final class DatabasePayments implements Payments
         // tenant has left.
         private readonly Tenants $tenantStanding,
         private readonly GatewayCustomerReferences $gatewayCustomers,
+        private readonly ActionLinks $actionLinks,
     ) {}
 
     public function storePaymentMethod(
@@ -852,6 +854,8 @@ final class DatabasePayments implements Payments
                 $this->outbox->recordOnce(
                     new OutboxEvent('payment.refunded', [
                         'payment_id' => $paymentId,
+                        // The document whose refund liability this pays (ADR 0011).
+                        'ledger_billing_document_id' => $this->find($paymentId)->billingDocumentId,
                         'refund_id' => $refundId,
                         'amount_minor' => $amount->amountMinor,
                         'currency' => $amount->currency->code,
@@ -1024,6 +1028,8 @@ final class DatabasePayments implements Payments
                 $this->outbox->recordOnce(
                     new OutboxEvent('payment.refunded', [
                         'payment_id' => $refund->paymentId,
+                        // The document whose refund liability this pays (ADR 0011).
+                        'ledger_billing_document_id' => $this->find($refund->paymentId)->billingDocumentId,
                         'refund_id' => $refund->id,
                         'amount_minor' => $refund->amount->amountMinor,
                         'currency' => $refund->amount->currency->code,
@@ -1041,6 +1047,12 @@ final class DatabasePayments implements Payments
                 $first = $this->outbox->recordOnce(
                     new OutboxEvent('payment.refund_reversed', [
                         'payment_id' => $refund->paymentId,
+                        // NO document link (A15 security review): the money becomes the
+                        // customer's credit, settled on ANOTHER document — an exchange
+                        // lot opened here on this one would never be consumed, and the
+                        // revaluation would book a phantom on a settled liability.
+                        // Whose credit it becomes (#93 b): Billing opens it on this.
+                        'customer_id' => $this->find($refund->paymentId)->customerId,
                         'refund_id' => $refund->id,
                         'amount_minor' => $refund->amount->amountMinor,
                         'currency' => $refund->amount->currency->code,
@@ -1243,6 +1255,25 @@ final class DatabasePayments implements Payments
             ->value('id');
 
         return $id === null ? null : (string) $id;
+    }
+
+    public function documentsWithMoneyInFlight(array $billingDocumentIds): array
+    {
+        if ($billingDocumentIds === []) {
+            return [];
+        }
+
+        /** @var list<string> $ids */
+        $ids = $this->table('payments')
+            ->whereIn('billing_document_id', $billingDocumentIds)
+            ->where('state', PaymentState::Processing->value)
+            ->distinct()
+            ->pluck('billing_document_id')
+            ->map(fn (mixed $id): string => (string) $id)
+            ->values()
+            ->all();
+
+        return $ids;
     }
 
     public function retainsMoneyFor(string $billingDocumentId): bool
@@ -2665,7 +2696,12 @@ final class DatabasePayments implements Payments
                     'billing_document_id' => $payment->billingDocumentId,
                     'customer_id' => $payment->customerId,
                     'off_session' => $offSession,
-                    'action_url' => $result->requiresActionUrl,
+                    // Our own short-lived address, never the provider's (#25/#90 a):
+                    // its query string is a capability, and this payload is kept
+                    // for 30 days and delivered to the tenant's endpoints.
+                    'action_url' => $result->requiresActionUrl === null
+                        ? null
+                        : $this->actionLinks->issue($paymentId, $result->requiresActionUrl),
                 ]),
                 // The URL is in the key, not only the attempt. A challenge
                 // the customer never finished can be replaced by a new one on
@@ -2964,10 +3000,8 @@ final class DatabasePayments implements Payments
      * nothing, so the money is owed back, and the runbook's refund clears
      * exactly that liability. A person still decides what happens next.
      *
-     * Written off is NOT booked here: money on a written-off claim (#91) is
-     * other income with the VAT restored, which needs what was already
-     * recovered held on the document and the VAT reversal to account for it
-     * (A13b). Until then it stays the alarm it was.
+     * Written off (#91): other income with the VAT restored, recorded by
+     * Billing on the document — see `BillingDocuments::recordRecovery()`.
      *
      * Deterministic id and the settlement's own quotation, so a replay long
      * after the outbox row is pruned books nothing twice and converts at the
@@ -2975,6 +3009,14 @@ final class DatabasePayments implements Payments
      */
     private function bookMoneyAfterClose(PaymentRef $payment, DocumentStatus $status): void
     {
+        if ($status === DocumentStatus::Uncollectible) {
+            // A written-off claim (#91): Billing records it on the document,
+            // under the lock its VAT reversal takes, once per payment.
+            $this->documents->recordRecovery($payment->billingDocumentId, $payment->id, $payment->amount, $payment->settledAt);
+
+            return;
+        }
+
         if ($status !== DocumentStatus::Void && $status !== DocumentStatus::Credited) {
             return;
         }

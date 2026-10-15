@@ -6,6 +6,7 @@ namespace App\Modules\Dunning\Application;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
@@ -50,6 +51,7 @@ final readonly class RunDunning
         private DatabaseManager $database,
         private SubscriptionStateMachine $machine,
         private GatewayStopHistory $gatewayStops,
+        private DisputeHolds $disputeHolds,
     ) {}
 
     /**
@@ -94,6 +96,11 @@ final readonly class RunDunning
         }
 
         $moved = $this->walkTheLadder($now);
+
+        // A lost dispute's subscription runs out on the same day count as
+        // the ladder (HUMAN-QUEUE #105 (a)) — on its own clock, because no
+        // dunning process exists for a document that was paid.
+        $moved += $this->disputeHolds->expire($now);
 
         return [
             'attempted' => $attempted,
@@ -409,6 +416,13 @@ final readonly class RunDunning
             ->orderBy('id')
             ->get();
 
+        // ONE query for the pass, not one per process (A14 review): which of
+        // these documents have a `processing` payment out (#67).
+        $inFlight = $held ? [] : array_flip($this->payments->documentsWithMoneyInFlight(
+            $open->pluck('billing_document_id')->map(fn (mixed $id): string => (string) $id)->unique()->values()->all()
+        ));
+        $grace = (int) Config::get('ventpay.dunning.in_flight_grace_days', 14);
+
         foreach ($open as $row) {
             $documentId = (string) $row->billing_document_id;
 
@@ -468,6 +482,20 @@ final readonly class RunDunning
                 }
 
                 if ($held) {
+                    continue;
+                }
+
+                if (isset($inFlight[$documentId]) && $days < $cancelAfter + $grace) {
+                    // The customer's money is on its way (HUMAN-QUEUE #67, owner
+                    // decision 2026-10-15): no step against their access and no
+                    // write-off while a `processing` payment is out. It settles —
+                    // and the document closes above on a later pass — or it
+                    // fails, and the ladder resumes from where the calendar is.
+                    //
+                    // BOUNDED (A14 security review): at most `in_flight_grace_days`
+                    // past the cancellation day, however many slow payments
+                    // follow one another — a chain of them must not hold access
+                    // for ever.
                     continue;
                 }
 

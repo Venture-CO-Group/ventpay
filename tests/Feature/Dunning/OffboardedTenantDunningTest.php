@@ -101,6 +101,7 @@ function offboarded_dunning_fake_payments(callable $onCharge): void
     $payments->shouldReceive('detachPaymentMethod')->andReturnNull();
     $payments->shouldReceive('latestOffSessionFor')->andReturnNull()->byDefault();
     $payments->shouldReceive('takesNewCharges')->andReturnTrue()->byDefault();
+    $payments->shouldReceive('documentsWithMoneyInFlight')->andReturn([])->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturnUsing(
         fn (string $customerId): ?string => DB::table('payment_methods')
             ->where('customer_id', $customerId)

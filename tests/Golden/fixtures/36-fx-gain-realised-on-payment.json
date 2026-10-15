@@ -1,0 +1,27 @@
+{
+  "name": "Devizás követelés kifizetése elmozdult árfolyamon — realizált árfolyamnyereség",
+  "source": "ADR 0011, tulajdonosi döntések (2026-10-15): a devizás követelés (1200) bizonylatonkénti pozíció; a véglegesítés egy FIFO-lotot nyit a saját forintértékével (127,00 EUR × 400 = 50 800 Ft), a kifizetés a saját napján vált (× 410 = 52 070 Ft), és a lotból elvitt forint (50 800) és a kifizetés forintja közti különbözet (1 270 Ft) külön, FORINT devizájú tételként árfolyamnyereség (4800). A tételenkénti egy-deviza szabály ép marad; a követelés forintja nullára zárul. A bizonylat-azonosító valódi UUID — a pozíció csak valódi bizonylatra nyílik. ÚJ fixture, meglévő nem változott.",
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "36000000-0000-4000-8000-000000000036", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-36", "billing_document_id": "36000000-0000-4000-8000-000000000036", "amount_minor": 12700, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50800],
+      ["4100", "C", 10000, 40000],
+      ["2100", "C", 2700, 10800]
+    ]},
+    {"description": "Payment succeeded", "currency": "EUR", "lines": [
+      ["1100", "D", 12700, 52070],
+      ["1200", "C", 12700, 52070]
+    ]},
+    {"description": "Realised exchange gain", "currency": "HUF", "lines": [
+      ["1200", "D", 1270, 1270],
+      ["4800", "C", 1270, 1270]
+    ]}
+  ]
+}

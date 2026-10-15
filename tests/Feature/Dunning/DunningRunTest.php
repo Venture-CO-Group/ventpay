@@ -124,6 +124,7 @@ function fake_payments(callable $onCharge): void
     $payments->shouldReceive('detachPaymentMethod')->andReturnNull();
     $payments->shouldReceive('latestOffSessionFor')->andReturnNull()->byDefault();
     $payments->shouldReceive('takesNewCharges')->andReturnTrue()->byDefault();
+    $payments->shouldReceive('documentsWithMoneyInFlight')->andReturn([])->byDefault();
     // A fizethető mód kérdése mostantól a Payments dolga — a dunning nem
     // olvassa a tábláját. A teszt ugyanazt adja, amit a valódi: a nem
     // leválasztott, legutóbb hozzáadott kártyát.
@@ -714,9 +715,12 @@ it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
     // küszöb pont azt engedné vissza, amit mérni akar — az első alakom 12-t
     // mondott, és a mutáció zölden átsétált rajta.
     //
+    // TIZENEGY 2026-10-15 óta: a #105 (a) vitatartásainak EGY lekérdezése
+    // passzonként (`DisputeHolds::expire()`), szintén nem folyamatonként.
+    //
     // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
     // és akkor valaki elolvassa. Ez a szándék.
-    expect($queries)->toBeLessThanOrEqual(10, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
+    expect($queries)->toBeLessThanOrEqual(11, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {
@@ -802,6 +806,7 @@ it('a menet közben LOPOTTNAK jelzett kártya megállítja az ütemtervet', func
     $payments->shouldReceive('chargeOffSession')->andReturn(charged('failed_stolen'));
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn($this->methodId);
     $payments->shouldReceive('takesNewCharges')->andReturnTrue();
+    $payments->shouldReceive('documentsWithMoneyInFlight')->andReturn([]);
     $payments->shouldReceive('find')->andReturn(new PaymentRef(
         id: (string) Str::uuid(),
         billingDocumentId: $this->documentId,
@@ -1842,3 +1847,57 @@ it('ha a Payments choke point menet közben TenantOffboardedet dob (TOCTOU), nem
 // kivezetés jelzőjét csak az OWNER kapcsolat írhatja, és egy másik kapcsolat
 // nem látja ennek a fájlnak a (visszagörgetett) tranzakciójában még el nem
 // köteleződött bérlő-sort.
+
+it('ÚTON LÉVŐ pénz (processing) mellett a létra MEGÁLL — nem mond le és nem ír le (#67)', function () {
+    // Tulajdonosi döntés (2026-10-15, HUMAN-QUEUE #67): a `processing` fizetés
+    // pénze már úton van — a vevő hozzáférését nem a mi meg nem hozott
+    // döntésünk veheti el. `requires_action` mellett viszont a vevőnek kell
+    // lépnie, ott a létra megy tovább (lent).
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    app(Payments::class)->shouldReceive('documentsWithMoneyInFlight')->andReturn([$this->documentId]);
+
+    dunning_start($this->documentId, $this->customerId);
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->not->toBe('canceled')
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
+});
+
+it('ha a pénz már nincs úton, a létra UGYANAZON a folyamaton onnan folytatja, ahol a naptár tart (#67)', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    $inFlight = [$this->documentId];
+    app(Payments::class)->shouldReceive('documentsWithMoneyInFlight')->andReturnUsing(function () use (&$inFlight): array {
+        return $inFlight;
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open');
+
+    // A fizetés elbukott: a következő passz a naptár szerint lép.
+    $inFlight = [];
+    Carbon::setTestNow(Carbon::parse('2026-06-03T12:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('uncollectible');
+});
+
+it('az úton lévő pénz sem tart örökké — a lemondási nap után legfeljebb in_flight_grace_days napig (#67)', function () {
+    config()->set('ventpay.dunning.in_flight_grace_days', 14);
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    app(Payments::class)->shouldReceive('documentsWithMoneyInFlight')->andReturn([$this->documentId]);
+
+    dunning_start($this->documentId, $this->customerId);
+
+    // A 30 + 14. napon már lép, akárhány lassú fizetés váltja is egymást.
+    Carbon::setTestNow(Carbon::parse('2026-06-17T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('uncollectible');
+});

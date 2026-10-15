@@ -169,6 +169,20 @@ interface Payments
     public function retainsMoneyFor(string $billingDocumentId): bool;
 
     /**
+     * Which of these documents have money already on its way — a payment the
+     * provider reports as `processing` (HUMAN-QUEUE #67, owner decision
+     * 2026-10-15). The entitlement ladder holds for those (bounded by
+     * `in_flight_grace_days`): the customer paid, and their access must not be
+     * taken by a decision nobody made yet. `requires_action` is not in flight —
+     * the customer still has to act. One query for many documents: the ladder
+     * asks once per pass, not once per process.
+     *
+     * @param  list<string>  $billingDocumentIds
+     * @return list<string> those with money in flight
+     */
+    public function documentsWithMoneyInFlight(array $billingDocumentIds): array;
+
+    /**
      * Whether the tenant's gateway account takes NEW money (HUMAN-QUEUE #71
      * b). Asked BEFORE a sale is raised — an invoice issued, its VAT owed, and
      * then a charge refused, is the outcome worse than no sale.

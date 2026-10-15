@@ -180,6 +180,13 @@ Schedule::command('ventpay:prune-gateway-events')
     ->weeklyOn(1, '03:40')
     ->name('ventpay:prune-gateway-events');
 
+// Live events held while live payments were off (HUMAN-QUEUE #136 (b)),
+// queued within the hour of the switch coming back on. A no-op until then.
+Schedule::command('ventpay:process-held-live-events')
+    ->hourlyAt(25)
+    ->name('ventpay:process-held-live-events')
+    ->withoutOverlapping(30);
+
 // The kernel's working data has a retention period, and this is what ends it.
 // On the owner connection: the application role has no DELETE on these tables,
 // and it should not get one just to enable a prune.
@@ -254,3 +261,13 @@ Schedule::command('ventpay:deliver-webhooks')
     ->everyMinute()
     ->name('ventpay:deliver-webhooks')
     ->withoutOverlapping(5);
+
+// Period-end revaluation of the open foreign-currency positions (ADR 0011,
+// owner decision 2026-10-15), for the balance-sheet date: the previous year's
+// last day — early on 1 January, so the positions are those of the date (the
+// command also leaves out lots opened after it); the year's last quotation is
+// in by then. Idempotent per day.
+Schedule::command('ventpay:revalue-fx')
+    ->yearlyOn(1, 1, '02:30')
+    ->name('ventpay:revalue-fx')
+    ->withoutOverlapping(60);

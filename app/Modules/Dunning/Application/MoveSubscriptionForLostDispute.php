@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Application;
 
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
+use App\Modules\Dunning\Domain\CurrentDocument;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -50,6 +53,8 @@ final readonly class MoveSubscriptionForLostDispute
         private Subscriptions $subscriptions,
         private SubscriptionStateMachine $machine,
         private Tenants $tenants,
+        private BillingDocuments $documents,
+        private DisputeHolds $holds,
     ) {}
 
     /**
@@ -61,7 +66,7 @@ final readonly class MoveSubscriptionForLostDispute
      * @throws ConcurrentStateChange when another writer raced this read —
      *                               retryable, against whatever the row has since become.
      */
-    public function handle(string $subscriptionId, string $disputeId): void
+    public function handle(string $subscriptionId, string $disputeId, ?string $billingDocumentId = null): void
     {
         if ($this->tenants->isOffboarded()) {
             // HUMAN-QUEUE #80 (a). The dispute's OWN booking (the ledger
@@ -78,6 +83,21 @@ final readonly class MoveSubscriptionForLostDispute
 
             return;
         }
+
+        if ($billingDocumentId !== null && $this->isFromAnEarlierPeriod($subscriptionId, $billingDocumentId)) {
+            // HUMAN-QUEUE #105 (c), owner decision 2026-10-15: a chargeback on
+            // an invoice from months ago does not take the access of a
+            // subscription that is paid up today. The dispute's own booking
+            // and event went out regardless; this is only the access step.
+            Log::info("A lost dispute on an earlier period's document does not move the subscription.", [
+                'dispute_id' => $disputeId,
+                'subscription_id' => $subscriptionId,
+            ]);
+
+            return;
+        }
+
+        $madeUnpaid = false;
 
         foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid] as $step) {
             $ref = $this->subscriptions->find($subscriptionId);
@@ -96,6 +116,7 @@ final readonly class MoveSubscriptionForLostDispute
 
             try {
                 $this->subscriptions->transition($subscriptionId, $step, "dispute_lost:{$disputeId}:{$step->value}");
+                $madeUnpaid = $step === SubscriptionState::Unpaid;
             } catch (ForbiddenTransition $e) {
                 // Told apart from a genuinely forbidden path — which the
                 // pre-check above already refuses without ever reaching
@@ -114,5 +135,23 @@ final readonly class MoveSubscriptionForLostDispute
                 return;
             }
         }
+
+        // Made unpaid BY THIS DISPUTE — held on its own clock (#105 (a)(b)):
+        // cancelled after `cancel_after_days` unless a person restores it with
+        // a reason. Not when the ladder had already made it unpaid over
+        // another document (A14 review): a restore of that hold would hand
+        // back access the ladder is withholding for a debt still owed.
+        if ($madeUnpaid) {
+            $this->holds->hold($subscriptionId, $disputeId, $billingDocumentId);
+        }
+    }
+
+    /** The rule itself lives in `CurrentDocument` (#105 (c)). */
+    private function isFromAnEarlierPeriod(string $subscriptionId, string $billingDocumentId): bool
+    {
+        return ! CurrentDocument::is(
+            $this->documents->find($billingDocumentId),
+            $this->subscriptions->find($subscriptionId)->currentPeriodStart,
+        );
     }
 }

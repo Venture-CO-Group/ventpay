@@ -32,9 +32,12 @@ DB CHECK-kel kötve (`ledger_accounts_type_known`).
 | 4100 | Előfizetési bevétel | bevétel | igen | 9. Értékesítés nettó árbevétele |
 | 4200 | Token bevétel | bevétel | igen | 9. |
 | 4300 | Egyszeri díj bevétel | bevétel | igen, **de nem könyvel rá semmi** | 9. |
+| 4800 | Árfolyamnyereség | bevétel | igen — realizált és átértékelési különbözet (ADR 0011) | 9. (97. Pénzügyi műveletek bevételei) |
+| 4900 | Egyéb bevétel | bevétel | igen — leírt követelés megtérülése (#91) | 9. (96. Egyéb bevételek) |
 | 5100 | PSP díj | ráfordítás | igen | 8. Egyéb szolgáltatások |
 | 5200 | Chargeback díj | ráfordítás | igen | 8. |
 | 5300 | Árfolyam-különbözet | ráfordítás | igen, **de ma a behajthatatlan leírás könyvel rá, nem árfolyam** | 8. (átnevezés kérdéses, ld. 4. pont) |
+| 5400 | Árfolyamveszteség | ráfordítás | igen — realizált és átértékelési különbözet (ADR 0011) | 8. (87. Pénzügyi műveletek ráfordításai) |
 
 `active=false` csak az 1300 és 2500 kódra van beállítva
 (`create_ledger_accounts_table.php:63`) — ez a séma szerint létező, de a v2 facilitátor módig
@@ -65,6 +68,9 @@ rögzítve és ott is ellenőrizve (`tests/Golden/LedgerScenarioTest.php`).
 | `payment.refunded` | Visszatérítés kiment | 2400 D `amount` · 1100 K `amount` | `05`, `06` |
 | `payment.refund_reversed` | A visszatérítés visszajött (HUMAN-QUEUE #37) | 1100 D `amount` · 2400 K `amount` | `26`, `27-refund-reversed-fx.json` |
 | `payment.received_on_closed_document` | Pénz void vagy teljesen helyesbített bizonylatra (#85) | 1100 D `amount` · 2400 K `amount` | `32-money-on-voided-document.json` |
+| `billing_document.credit_applied` | Vevői jóváírás (visszajött visszatérítés) kiegyenlít (#93 b) | 2400 D `amount` · 1200 K `amount` | `33` |
+| `billing_document.recovered` | Leírt követelés megtérülése (#91) | 1100 D `amount` · 4900 K `recovered_net` · 2100 K `restored_tax` · 1200 K `receivable_tax` · 2400 K `excess` | `34`, `35` |
+| *(nem esemény)* realizált különbözet | Devizás 1200/2400 pozíció csökkenése, FIFO (ADR 0011) | HUF-tétel: 1200 D / 4800 K vagy 5400 D / 1200 K; 2400 D / 4800 K vagy 5400 D / 2400 K | `36` |
 | `psp_fee.observed`‡ | PSP díja, amikor ismertté válik | 5100 D `fee` · 1100 K `fee` | `01`, `02`, `30`, `31` |
 | `dispute.lost` | Elveszített chargeback | 1200 D `amount` · 1100 K `amount` | `07-dispute-lost.json` |
 | `dispute.fee_charged`‡ | Chargeback díj | 5200 D `fee` · 1100 K `fee` | `07-dispute-lost.json` |
