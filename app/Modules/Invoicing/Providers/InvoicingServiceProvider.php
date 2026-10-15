@@ -16,6 +16,7 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
+use App\Modules\Invoicing\Domain\Contracts\SearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
@@ -24,6 +25,7 @@ use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerConnectionTest;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
+use App\Modules\Invoicing\Infrastructure\DatabaseSearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -42,6 +44,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
+            SearchFiscalDocuments::class => DatabaseSearchFiscalDocuments::class,
             FiscalIssuance::class => DatabaseFiscalIssuance::class,
             FiscalRecords::class => DatabaseFiscalRecords::class,
             FiscalHealth::class => DatabaseFiscalHealth::class,

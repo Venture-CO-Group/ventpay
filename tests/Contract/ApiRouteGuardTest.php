@@ -192,6 +192,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
+        // U3: az értesítések listája — admin.session:readonly, tenant- és módkötött.
+        'GET admin/notifications',
         'GET admin/payments',
         'GET admin/payments/{payment}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
@@ -281,6 +283,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // adatbázis-munkamenetre.
         // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
         'POST admin/mode',
+        // U3: a bell írásai (admin.session:readonly + admin.tenant + idempotency)
+        // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
+        'POST admin/notifications/read-all',
+        'POST admin/notifications/{notification}/read',
+        'POST admin/search',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.

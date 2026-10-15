@@ -19,6 +19,12 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/subscriptions' => 'readonly',
         'POST admin/mode' => 'readonly',
         'POST admin/tenant' => 'readonly',
+        // U3: a keresés a szerepkört BELÜL szűri (ADR 0010: a lista-
+        // képernyők szerint); az értesítések minden admin szerepnek szólnak.
+        'POST admin/search' => 'readonly',
+        'GET admin/notifications' => 'readonly',
+        'POST admin/notifications/read-all' => 'readonly',
+        'POST admin/notifications/{notification}/read' => 'readonly',
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',
         'GET admin/customers/{customer}' => 'support',

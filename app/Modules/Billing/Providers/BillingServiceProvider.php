@@ -12,12 +12,14 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\CustomerCredits;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Contracts\SearchDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingCycleDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocumentBrowse;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingRun;
 use App\Modules\Billing\Infrastructure\DatabaseCustomerCredits;
+use App\Modules\Billing\Infrastructure\DatabaseSearchDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseTokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -40,6 +42,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
+            SearchDocuments::class => DatabaseSearchDocuments::class,
             ProrationPlanner::class => PhaseProrationPlanner::class,
             BillingRun::class => DatabaseBillingRun::class,
             BillingDocumentBrowse::class => DatabaseBillingDocumentBrowse::class,
