@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Contracts;
 
+use App\Modules\Billing\Domain\Documents\NextInvoicePreview;
 use Illuminate\Support\Carbon;
 
 /**
@@ -25,4 +26,11 @@ interface BillingRun
      * repeated for an hour that has passed — which is what resuming is.
      */
     public function execute(Carbon $scheduledFor): int;
+
+    /**
+     * The invoice the next run will raise for one subscription, or null when
+     * none is owed. Read-only, and computed by the run's own line builders and
+     * tax step (UI v2 U6) — never by a calculator of its own.
+     */
+    public function previewNext(string $subscriptionId): ?NextInvoicePreview;
 }

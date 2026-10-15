@@ -293,11 +293,13 @@ it('a rögzített setup intent kibontott kártyájából csak márka, utolsó n�
         ->and($found->paymentMethodToken)->toBe($setup['payment_method']['id'])
         ->and($found->brand)->toBe($card['brand'])
         ->and($found->lastFour)->toBe($card['last4'])
-        ->and($found->country)->toBe($card['country']);
+        ->and($found->country)->toBe($card['country'])
+        ->and($found->expMonth)->toBe($card['exp_month'])
+        ->and($found->expYear)->toBe($card['exp_year']);
 
     // Nothing else from the card object is carried into our storage.
-    // TODO D1: `exp_month`/`exp_year` may be stored since the owner decision
-    // of 2026-10-14, but the adapter does not read them yet (BACKLOG).
+    // D1 (owner decision 2026-10-14): the expiry month/year ride along with
+    // the brand and last four — read from this queried-back object only.
     $carried = json_encode(get_object_vars($found), JSON_THROW_ON_ERROR);
 
     expect($carried)->not->toContain((string) $card['fingerprint'])

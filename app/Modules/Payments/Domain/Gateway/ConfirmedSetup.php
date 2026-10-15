@@ -30,6 +30,12 @@ final readonly class ConfirmedSetup
          * evidence, not card data.
          */
         public ?string $country = null,
+        /**
+         * The card's expiry (UI v2 D1), read from the provider's queried-back
+         * object only — never from a webhook, never logged or audited.
+         */
+        public ?int $expMonth = null,
+        public ?int $expYear = null,
     ) {}
 
     public function usable(): bool

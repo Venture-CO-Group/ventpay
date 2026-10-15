@@ -49,6 +49,10 @@ const JOURNAL_ACCESS = [
     // Olvasó. A riport-oldal lapoz a tételeken, és semmit nem ír — amit ez a
     // teszt ki is kényszerít, nem elhisz.
     'Ledger/Infrastructure/Query/DatabaseJournal.php' => false,
+    // Olvasó (UI v2 U6): egy esemény könyvelt tétele az esemény azonosítója
+    // alapján — a díj és az árfolyam magyarázatához. Nevesített oszlopok, írás
+    // nélkül; a teszt ezt is kikényszeríti.
+    'Ledger/Infrastructure/DatabaseSourcedEntries.php' => false,
 ];
 
 it('a ledgerbe egyetlen belépési pont vezet', function () {

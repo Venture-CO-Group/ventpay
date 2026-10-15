@@ -9,11 +9,11 @@ use Illuminate\Support\Carbon;
 /**
  * A stored payment method — what the customer recognises, and nothing more.
  *
- * The brand and the last four digits are here because a person picking
- * between two cards needs to tell them apart. The number, the CVC and the
- * expiry are not: `.claude/rules/payments.md` names all three, and SAQ-A holds
- * only because they never reach this system. A card about to expire is the
- * provider's to know about, and it says so through a webhook.
+ * The brand, the last four digits and (UI v2 D1, owner decision 2026-10-14)
+ * the expiry month/year are here because a person picking between two cards
+ * needs to tell them apart. The number and the CVC are not, and SAQ-A holds
+ * because they never reach this system. The expiry comes only from the
+ * provider's queried-back object, and is never logged, audited or published.
  */
 final readonly class PaymentMethodRef
 {
@@ -24,6 +24,8 @@ final readonly class PaymentMethodRef
         public ?string $brand = null,
         public ?string $lastFour = null,
         public ?Carbon $detachedAt = null,
+        public ?int $expMonth = null,
+        public ?int $expYear = null,
     ) {}
 
     public function isUsable(): bool

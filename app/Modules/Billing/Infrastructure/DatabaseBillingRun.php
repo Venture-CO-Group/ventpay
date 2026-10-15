@@ -8,6 +8,8 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Billing\Domain\Documents\NextInvoiceLine;
+use App\Modules\Billing\Domain\Documents\NextInvoicePreview;
 use App\Modules\Billing\Domain\Proration\ProrationLine;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PriceRef;
@@ -23,6 +25,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
@@ -33,6 +36,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -76,6 +80,7 @@ final class DatabaseBillingRun implements BillingRun
         private readonly UsageRecords $usage,
         private readonly Outbox $outbox,
         private readonly DocumentTax $tax,
+        private readonly PeriodCalculator $periods,
         private readonly TaxDeterminations $determinations,
     ) {}
 
@@ -198,7 +203,7 @@ final class DatabaseBillingRun implements BillingRun
                 $runId,
                 $subscription,
                 $period,
-                [...$this->advanceFeeLines($subscription, $period), ...$this->carriedProrationLines($subscription)],
+                $this->advanceLines($subscription, $period),
                 inAdvance: true,
             );
 
@@ -285,13 +290,15 @@ final class DatabaseBillingRun implements BillingRun
      *
      * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
      */
-    private function carriedProrationLines(SubscriptionRef $subscription): array
+    private function carriedProrationLines(SubscriptionRef $subscription, ?Period $previous = null): array
     {
-        if ($subscription->previousPeriodStart === null) {
-            return [];
-        }
+        if ($previous === null) {
+            if ($subscription->previousPeriodStart === null) {
+                return [];
+            }
 
-        $previous = new Period($subscription->previousPeriodStart, $subscription->currentPeriodStart);
+            $previous = new Period($subscription->previousPeriodStart, $subscription->currentPeriodStart);
+        }
 
         if ($this->prorationBilledWithin($subscription->id, $previous)) {
             return [];
@@ -752,6 +759,176 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
+     * The figures a document for these lines carries: subtotal, the tax the
+     * Tax module decided (or the reason it could not), and the total.
+     *
+     * ONE function for the document the run writes and for the next-invoice
+     * preview an operator reads — a second calculation is how the two would
+     * come to disagree by a forint.
+     *
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>  $lines
+     * @return array{0: Money, 1: AssessedTax, 2: Money}
+     */
+    private function priced(SubscriptionRef $subscription, array $lines, Period $closing, mixed $currency, Carbon $raisedAt): array
+    {
+        $subtotal = array_reduce(
+            $lines,
+            fn (Money $carry, array $line): Money => $carry->plus($line['amount']),
+            Money::zero($currency),
+        );
+
+        // Asked of the Tax module, never decided here (HUMAN-QUEUE #73). Until
+        // this, every document carried a hardcoded zero. An undecidable one
+        // stays a draft with the reason on it — `finalize()` and the database
+        // both refuse to issue it. NOTHING re-assesses it yet: that is #73
+        // (2/2), which rewrites this draft's tax in place rather than raising
+        // a new document — the period is settled below either way.
+        //
+        // Inside the subscription's lock, and that includes a VIES call for a
+        // cross-border business customer. Accepted for now and said out loud:
+        // the check is cached (`ventpay.tax.vies_cache_days`), so the slow
+        // path is the first document of a VIES outage, not every month.
+        $assessed = $this->tax->assess(
+            $subscription->customerId,
+            $subtotal,
+            array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
+            $closing->end,
+            // The row's own `created_at`: in advance, the day of supply.
+            $raisedAt,
+        );
+        $total = $subtotal->plus($assessed->tax);
+
+        return [$subtotal, $assessed, $total];
+    }
+
+    /**
+     * The lines of the document the period's END raises: the recurring fee (or
+     * the metered usage) of the closing window, plus the proration of changes
+     * no document carries yet.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function periodEndLines(SubscriptionRef $subscription, Period $closing, mixed $currency): array
+    {
+        return [
+            ...$this->linesFor($subscription, $closing, $currency),
+            ...$this->carriedProrationLines($subscription),
+        ];
+    }
+
+    /**
+     * The lines of the document raised at a period's START when billing in
+     * advance: the whole period's fee, plus the proration carried from the
+     * period before.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function advanceLines(SubscriptionRef $subscription, Period $period, ?Period $previous = null): array
+    {
+        return [...$this->advanceFeeLines($subscription, $period), ...$this->carriedProrationLines($subscription, $previous)];
+    }
+
+    /**
+     * What the next run will raise for this subscription — computed by the
+     * run's OWN line builders and tax step, writing nothing.
+     *
+     * Four cases, mirroring what `execute()` does:
+     *  - billing in advance and the running period's fee is not yet billed:
+     *    that fee is the next document (`billAhead()`);
+     *  - billing in advance and it is billed: the document at the period's
+     *    end is the NEXT period's fee, which has no phase of its own yet — the
+     *    plan in force at the boundary prices it (`billAhead()` after the
+     *    roll);
+     *  - billing in arrears, or a metered price: the closing window's document
+     *    at the period's end (`billOne()`);
+     *  - nothing is owed: null.
+     */
+    public function previewNext(string $subscriptionId): ?NextInvoicePreview
+    {
+        try {
+            $subscription = $this->subscriptions->find($subscriptionId);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        if ($subscription->endedAt !== null && ! $subscription->state->isBillable()) {
+            return null;
+        }
+
+        $currency = $this->currencies->get($subscription->currency);
+        $current = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+        $now = Date::now();
+
+        if ($this->inAdvance() && $subscription->state === SubscriptionState::Active && $subscription->endedAt === null
+            && ! $this->opensOnUsagePrice($subscription, $current)) {
+            $billedAhead = $subscription->advanceBilledPeriodStart !== null
+                && ! $subscription->advanceBilledPeriodStart->lessThan($current->start);
+
+            if (! $billedAhead && ! $this->documentExists($subscription->id, $current)) {
+                return $this->previewOf($subscription, $current, $this->advanceLines($subscription, $current), $currency, true, $now->max($current->start));
+            }
+
+            if ($subscription->cancelAtPeriodEnd) {
+                return null;
+            }
+
+            $next = $this->periods->following(
+                $current,
+                $subscription->anchorAt,
+                $subscription->billingInterval,
+                $subscription->intervalCount,
+                $this->tenantDirectory->timezone(),
+            );
+
+            return $this->previewOf($subscription, $next, $this->advanceLines($subscription, $next, $current), $currency, true, $current->end);
+        }
+
+        $servedEnd = $this->servedEndFor($subscription);
+
+        if (! $servedEnd->greaterThan($subscription->currentPeriodStart)
+            || ! $this->owesForServedPeriod($subscription, $servedEnd)
+            || $this->documentExists($subscription->id, $current)
+            || $this->nothingMeteredToBill($subscription, new Period($subscription->currentPeriodStart, $servedEnd))) {
+            return null;
+        }
+
+        $closing = new Period($subscription->currentPeriodStart, $servedEnd);
+
+        return $this->previewOf($subscription, $closing, $this->periodEndLines($subscription, $closing, $currency), $currency, false, $servedEnd);
+    }
+
+    /**
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>  $lines
+     */
+    private function previewOf(SubscriptionRef $subscription, Period $period, array $lines, mixed $currency, bool $inAdvance, Carbon $raisedAt): ?NextInvoicePreview
+    {
+        if ($lines === []) {
+            return null;
+        }
+
+        [$subtotal, $assessed, $total] = $this->priced($subscription, $lines, $period, $currency, $raisedAt);
+
+        return new NextInvoicePreview(
+            subscriptionId: $subscription->id,
+            periodStart: $period->start,
+            periodEnd: $period->end,
+            inAdvance: $inAdvance,
+            raisedAt: $raisedAt,
+            subtotal: $subtotal,
+            tax: $assessed->tax,
+            total: $total,
+            taxReviewReason: $assessed->reviewReason,
+            lines: array_map(fn (array $line): NextInvoiceLine => new NextInvoiceLine(
+                kind: $line['kind'],
+                quantity: $line['quantity'],
+                amount: $line['amount'],
+                periodStart: $line['period_start'],
+                periodEnd: $line['period_end'],
+            ), $lines),
+        );
+    }
+
+    /**
      * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>|null  $lines  null: the closing period's own lines
      */
     private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing, ?array $lines = null, bool $inAdvance = false): ?string
@@ -775,10 +952,7 @@ final class DatabaseBillingRun implements BillingRun
         // its own, and the mode may have changed since — advance to arrears
         // lost them silently otherwise. Deduplicated on the documents, so a
         // period billed in arrears (which carries its own) adds nothing.
-        $lines ??= [
-            ...$this->linesFor($subscription, $closing, $currency),
-            ...$this->carriedProrationLines($subscription),
-        ];
+        $lines ??= $this->periodEndLines($subscription, $closing, $currency);
 
         if ($lines === []) {
             // No phase in the period, or a plan with no periodic amount. A
@@ -791,32 +965,7 @@ final class DatabaseBillingRun implements BillingRun
             );
         }
 
-        $subtotal = array_reduce(
-            $lines,
-            fn (Money $carry, array $line): Money => $carry->plus($line['amount']),
-            Money::zero($currency),
-        );
-
-        // Asked of the Tax module, never decided here (HUMAN-QUEUE #73). Until
-        // this, every document carried a hardcoded zero. An undecidable one
-        // stays a draft with the reason on it — `finalize()` and the database
-        // both refuse to issue it. NOTHING re-assesses it yet: that is #73
-        // (2/2), which rewrites this draft's tax in place rather than raising
-        // a new document — the period is settled below either way.
-        //
-        // Inside the subscription's lock, and that includes a VIES call for a
-        // cross-border business customer. Accepted for now and said out loud:
-        // the check is cached (`ventpay.tax.vies_cache_days`), so the slow
-        // path is the first document of a VIES outage, not every month.
-        $assessed = $this->tax->assess(
-            $subscription->customerId,
-            $subtotal,
-            array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
-            $closing->end,
-            // The row's own `created_at` below: in advance, the day of supply.
-            $now,
-        );
-        $total = $subtotal->plus($assessed->tax);
+        [$subtotal, $assessed, $total] = $this->priced($subscription, $lines, $closing, $currency, $now);
 
         try {
             // Inside a savepoint. The unique index is the backstop for

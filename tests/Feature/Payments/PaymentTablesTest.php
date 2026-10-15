@@ -159,8 +159,12 @@ it('a fizetési táblák egyetlen oszlopa sem tarthat kártyaadatot', function (
     // A lejárat az, ami ártalmatlannak látszik, és pont ezért csúszik be.
     $forbidden = [
         'cvv', 'cvc', 'pan', 'card_number', 'security_code', 'full_number',
-        'expires_month', 'expires_year', 'exp_month', 'exp_year', 'expiry',
+        'expires_month', 'expires_year', 'expiry',
     ];
+    // D1 (owner decision 2026-10-14): the expiry month/year of a card may be
+    // stored — on `payment_methods`, as exactly these two columns, and nowhere
+    // else. The PAN and the CVV remain forbidden everywhere.
+    $expiryOnlyOnMethods = ['exp_month', 'exp_year'];
 
     $columns = DB::table('information_schema.columns')
         ->where('table_schema', 'public')
@@ -170,6 +174,12 @@ it('a fizetési táblák egyetlen oszlopa sem tarthat kártyaadatot', function (
 
     foreach ($columns as $column) {
         expect(in_array($column, $forbidden, true))->toBeFalse("tiltott oszlop: {$column}");
+    }
+
+    foreach (['mandates', 'payments', 'payment_attempts', 'refunds', 'disputes'] as $table) {
+        $names = DB::table('information_schema.columns')->where('table_schema', 'public')->where('table_name', $table)->pluck('column_name')->all();
+
+        expect(array_intersect($names, $expiryOnlyOnMethods))->toBe([], "lejárat a(z) {$table} táblán");
     }
 });
 

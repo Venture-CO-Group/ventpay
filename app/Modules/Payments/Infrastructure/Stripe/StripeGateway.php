@@ -348,6 +348,16 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         // the card, never from the page's metadata.
         $country = is_string($card['country'] ?? null) && preg_match('/^[A-Z]{2}$/', $card['country']) === 1 ? $card['country'] : null;
 
+        // The expiry (UI v2 D1): from THIS object, which we asked the provider
+        // for — a month 1–12 and a four-digit year, both whole numbers, or
+        // neither. Never logged here, and never taken from a webhook.
+        $expMonth = is_int($card['exp_month'] ?? null) && $card['exp_month'] >= 1 && $card['exp_month'] <= 12 ? $card['exp_month'] : null;
+        $expYear = is_int($card['exp_year'] ?? null) && $card['exp_year'] >= 1000 && $card['exp_year'] <= 9999 ? $card['exp_year'] : null;
+
+        if ($expMonth === null || $expYear === null) {
+            $expMonth = $expYear = null;
+        }
+
         return new ConfirmedSetup(
             reference: $answered,
             succeeded: ($body['status'] ?? null) === 'succeeded',
@@ -358,6 +368,8 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             lastFour: $lastFour,
             mandateReference: $this->string($body, 'mandate'),
             country: $country,
+            expMonth: $expMonth,
+            expYear: $expYear,
         );
     }
 

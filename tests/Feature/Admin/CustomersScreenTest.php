@@ -23,8 +23,8 @@ uses(RefreshesSchema::class);
  * SZEMÉLYES ADAT, és ez dönti el az alakját. Név, e-mail, cím és adóazonosító
  * — ezért a képernyő `support` szerepkört kér, nem `readonly`-t: aki a
  * bevételi számokat nézi, annak nem kell tudnia, ki az ügyfél. A kártyáról
- * márka és utolsó négy jegy, semmi más: a lejárat a második tiltás szerint
- * kártyaadat, és a tábla nem is tárolja.
+ * márka, utolsó négy jegy és (D1, 2026-10-14) a PSP-től visszakérdezett
+ * lejárat, semmi más.
  */
 beforeEach(function () {
     $this->withoutVite();
@@ -148,7 +148,7 @@ it('az AZONOS pillanatban létrehozott ügyfelek is végiglapozhatók', function
     expect($seen)->toEqualCanonicalizing($ids)->and(array_unique($seen))->toHaveCount(3);
 });
 
-it('a profil a számlázáshoz szükséges mindent mutat — és a kártyáról csak a márkát és a négy jegyet', function () {
+it('a profil a számlázáshoz szükséges mindent mutat — és a kártyáról csak a márkát, a négy jegyet és a lejáratot', function () {
     $customers = app(Customers::class);
     $customer = $customers->create('Béta Kft.', 'szamla@beta.test', 'vs:42');
     $address = $customers->setBillingAddress($customer->id, 'HU', '1051', 'Budapest', 'Nádor u. 1.');
@@ -180,7 +180,7 @@ it('a profil a számlázáshoz szükséges mindent mutat — és a kártyáról 
             'kind' => 'eu_vat', 'value' => 'HU12345678', 'country' => 'HU', 'validatedAt' => null,
         ])
         ->and($props['paymentMethods'])->toHaveCount(1)
-        ->and(array_keys($props['paymentMethods'][0]))->toEqualCanonicalizing(['brand', 'lastFour', 'detachedAt']);
+        ->and(array_keys($props['paymentMethods'][0]))->toEqualCanonicalizing(['brand', 'lastFour', 'expiry', 'detachedAt']);
 
     // A PSP tokenje és a szolgáltató neve SEHOL nincs a válaszban — sem
     // mezőként, sem egy sztring belsejében.

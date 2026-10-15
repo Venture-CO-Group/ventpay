@@ -362,6 +362,8 @@ final readonly class DatabaseCheckouts implements Checkouts
                 $setup->brand,
                 $setup->lastFour,
                 $setup->country,
+                $setup->expMonth,
+                $setup->expYear,
             );
 
             if ($method->customerId !== $customerId) {

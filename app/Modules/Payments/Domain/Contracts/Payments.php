@@ -38,6 +38,9 @@ interface Payments
         ?string $lastFour = null,
         // Where the card was issued (#107 (a)), as the provider reported it.
         ?string $cardCountry = null,
+        // The expiry (UI v2 D1): from the provider's queried-back object only.
+        ?int $expMonth = null,
+        ?int $expYear = null,
     ): PaymentMethodRef;
 
     /**
