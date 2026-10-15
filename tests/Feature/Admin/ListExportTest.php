@@ -228,6 +228,25 @@ it('a sorba állított export lefut: fájl, állapot, lejáró link — és csak
     expect(DB::table('audit_logs')->where('action', 'admin_export.downloaded')->count())->toBe(1);
 });
 
+it('az export fájlja 0600, a könyvtára 0700 — a CSV nevet és e-mailt tartalmaz', function () {
+    config()->set('ventpay.lists.export.sync_max_rows', 1);
+    ($this->customer)('A');
+    ($this->customer)('B');
+
+    $id = ($this->request)('/admin/customers/export', [], ($this->sessionAs)('sso-anna', 'support'))->json('id');
+    (new GenerateListExport($id, $this->tenant->id, Mode::Test))->handle(
+        app(TenantContext::class), app(AdminExports::class), app(ListExporter::class),
+    );
+
+    $disk = Storage::disk('local');
+    $file = $disk->path((string) DB::table('admin_exports')->where('id', $id)->value('path'));
+
+    clearstatcache();
+
+    expect(fileperms($file) & 0777)->toBe(0600)
+        ->and(fileperms(dirname($file)) & 0777)->toBe(0700);
+});
+
 it('a lejárt export 410, és a státusz „expired"; a job a lejárt fájlt eltakarítja', function () {
     config()->set('ventpay.lists.export.sync_max_rows', 1);
     ($this->customer)('A');

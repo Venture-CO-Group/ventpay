@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 /**
  * Deletes the kernel's expired working data.
@@ -87,6 +90,10 @@ final class VentpayPruneKernelCommand extends Command
         $reasonsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.reason_days'));
         $viesDays = (int) Config::get('ventpay.retention.unused_vies_check_days');
         $viesBefore = Date::now()->subDays($viesDays);
+        // A queued or failed export never gets an expiry of its own, so its
+        // age is measured from creation, against the same window a finished
+        // file lives for.
+        $exportsStuckBefore = Date::now()->subHours((int) Config::get('ventpay.lists.export.file_hours', 24));
 
         // A check the VIES cache may still serve must not be pruned from under
         // it: the determination citing it would then fail on its foreign key
@@ -106,6 +113,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedChecks = 0;
         $deletedApiLines = 0;
         $deletedReasons = 0;
+        $deletedExports = 0;
         $clearedUsage = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
@@ -268,6 +276,27 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('explanation')
                 ->where('explained_at', '<', $explanationsBefore);
 
+            // The async list exports (UI v2 U5): a finished file past its
+            // expiry (names and e-mail addresses, on the local disk until
+            // ventVault), and a queued or failed row past the window — its
+            // `params` hold the filters somebody typed, free text included.
+            // Without this the only sweep was the next export job of the same
+            // tenant, so a tenant that stopped exporting kept its last file.
+            $exports = $connection->table('admin_exports')
+                ->where('tenant_id', (string) $tenantId)
+                ->where(fn (Builder $query) => $query
+                    ->where('expires_at', '<', Date::now())
+                    ->orWhere(fn (Builder $stuck) => $stuck
+                        ->whereNull('expires_at')
+                        ->whereIn('status', ['queued', 'failed'])
+                        ->where('created_at', '<', $exportsStuckBefore)));
+
+            if ($dryRun) {
+                $wouldDelete += $exports->count();
+            } else {
+                $deletedExports += $this->sweepExports($connection, $exports->get(['id', 'path']), (string) $tenantId);
+            }
+
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
                     + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0)
@@ -349,12 +378,53 @@ final class VentpayPruneKernelCommand extends Command
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
             ."{$deletedDeliveries} delivered webhook(s), {$deletedChecks} unused VIES check(s), "
             ."{$deletedRuns} finished billing run(s), {$deletedApiLines} developer-log line(s), {$deletedDunning} finished dunning process(es), "
-            ."{$deletedSnapshots} superseded entitlement snapshot(s) and {$deletedReasons} expired reason(s); "
+            ."{$deletedSnapshots} superseded entitlement snapshot(s), {$deletedExports} expired list export(s) and {$deletedReasons} expired reason(s); "
             ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'
         );
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The file first, then the row — and the row only once the file is gone.
+     * A row without its file is harmless; a file without its row is personal
+     * data nobody will ever look for again. A file that is already missing
+     * counts as gone (a failed job deletes its own), and a disk error leaves
+     * the row for the next run rather than stopping the others.
+     *
+     * @param  iterable<object>  $expired
+     */
+    private function sweepExports(ConnectionInterface $connection, iterable $expired, string $tenantId): int
+    {
+        $disk = Storage::disk('local');
+        $deleted = 0;
+
+        foreach ($expired as $export) {
+            // A failed run may have left a half-written file with no path
+            // recorded; the job writes to one place only.
+            $path = is_string($export->path) && $export->path !== '' ? $export->path : "exports/{$tenantId}/{$export->id}.csv";
+
+            try {
+                $disk->delete($path);
+
+                if ($disk->exists($path)) {
+                    continue;
+                }
+            } catch (Throwable $e) {
+                // The class, never the message: a message can carry a path.
+                $this->components->warn('An expired export file could not be deleted: '.$e::class);
+
+                continue;
+            }
+
+            $deleted += $connection->table('admin_exports')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $export->id)
+                ->delete();
+        }
+
+        return $deleted;
     }
 }

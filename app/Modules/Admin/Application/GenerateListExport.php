@@ -31,7 +31,9 @@ use Throwable;
  * is the right home for it (and the signed, expiring link its job); until it
  * lives, the app's own private disk holds the file and the download route
  * checks who is asking. The file is deleted when its row expires — each run
- * of this job sweeps its own tenant's expired ones first.
+ * of this job sweeps its own tenant's expired ones first, and `ventpay:prune-kernel`
+ * sweeps every tenant's (a tenant that stopped exporting is not left holding its
+ * last file).
  */
 final class GenerateListExport implements ShouldQueue
 {
@@ -64,8 +66,20 @@ final class GenerateListExport implements ShouldQueue
             }
 
             $path = "exports/{$this->tenantId}/{$export->id}.csv";
-            $disk->makeDirectory("exports/{$this->tenantId}");
-            $handle = fopen($disk->path($path), 'wb');
+            // The file holds names and e-mail addresses: owner-only, whatever
+            // the umask of the worker says. The directory is made 0700 and an
+            // existing one is tightened, the file is born 0600.
+            $directory = $disk->path("exports/{$this->tenantId}");
+            $previous = umask(0o077);
+
+            try {
+                is_dir($directory) || mkdir($directory, 0o700, true);
+                chmod($directory, 0o700);
+                $handle = fopen($disk->path($path), 'wb');
+                $handle === false || chmod($disk->path($path), 0o600);
+            } finally {
+                umask($previous);
+            }
 
             if ($handle === false) {
                 $exports->markFailed($export->id);
