@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentDetails;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
+use App\Modules\Payments\Domain\Payment\PaymentAttempt;
 use App\Modules\Payments\Domain\Payment\PaymentCard;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -129,7 +130,7 @@ final readonly class DatabasePaymentDetails implements PaymentDetails
     }
 
     /**
-     * @param  list<\App\Modules\Payments\Domain\Payment\PaymentAttempt>  $attempts
+     * @param  list<PaymentAttempt>  $attempts
      * @param  array<string, Carbon>  $recorded
      */
     private function outcome(PaymentRef $payment, array $attempts, array $recorded): RailStep

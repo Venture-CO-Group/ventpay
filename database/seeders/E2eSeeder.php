@@ -126,6 +126,7 @@ final class E2eSeeder extends Seeder
         DB::table('payment_methods')->insert([
             'id' => $methodId, 'tenant_id' => $tenantId, 'customer_id' => $customer->id,
             'gateway_token' => 'pm_e2e_example', 'provider' => 'null', 'brand' => 'visa', 'last_four' => '4242',
+            'exp_month' => 10, 'exp_year' => 2027,
             'created_at' => $now, 'updated_at' => $now,
         ]);
         $paymentId = (string) Str::uuid();

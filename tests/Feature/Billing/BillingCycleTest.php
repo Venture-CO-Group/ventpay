@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Application\RunBillingCycle;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Documents\NextInvoicePreview;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -481,6 +482,11 @@ it('egy bérlő hibája nem állítja meg a többit, és a parancs hibával lép
             }
 
             return $this->inner->execute($scheduledFor);
+        }
+
+        public function previewNext(string $subscriptionId): ?NextInvoicePreview
+        {
+            return $this->inner->previewNext($subscriptionId);
         }
     });
 
