@@ -376,8 +376,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
     // complete, abandon), + the world switch (U2c, ADR 0004 §7).
     // + the connectors' three connection tests (UI v2 U8), + the customer-notification
-    // matrix (U10): GET and the owner's POST.
-    expect($routes)->toHaveCount(48);
+    // matrix (U10): GET and the owner's POST, + the developer log and its replay (U12).
+    expect($routes)->toHaveCount(50);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
@@ -391,6 +391,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
             match (true) {
                 $route->uri() === 'admin/platform' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform'],
                 str_ends_with($route->uri(), '/test') && str_starts_with($route->uri(), 'admin/connectors') => ['throttle:ventpay-admin', 'throttle:ventpay-admin-connection-test'],
+                // The command palette's search (UI v2 U3, ADR 0010): its own bucket.
+                $route->uri() === 'admin/search' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-search'],
                 default => ['throttle:ventpay-admin'],
             },
             $route->methods()[0].' '.$route->uri().' nincs ütemkorlátozva.'

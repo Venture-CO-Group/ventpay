@@ -172,6 +172,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ad (spec 21.3), mielőtt bármi az adatbázisig érne.
         'GET admin/customers',
         'GET admin/customers/{customer}',
+        // A fejlesztői napló (U12): `admin.session:admin`, `throttle:ventpay-admin`, `web`. Redaktált naplók, csak olvasás.
+        'GET admin/developer',
         // A számlázási dokumentumok: összegek, adó, fiskális sorszám —
         // `admin.session:finance`, `throttle:ventpay-admin`, `web`. Minden
         // összeg formázva megy ki, a képernyő nem számol.
@@ -256,6 +258,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/connectors/invoicers/{account}/test',
         // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
         'POST admin/customer-notifications/{event}',
+        // U12: kimenő webhook újraküldése — `admin.session:owner`, `admin.tenant`, `admin.tenant.active`, `idempotency`.
+        'POST admin/developer/deliveries/{delivery}/replay',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,

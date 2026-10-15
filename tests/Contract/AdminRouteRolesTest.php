@@ -43,6 +43,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/connectors/gateways/{account}/resume' => 'owner',
         'POST admin/connectors/gateways/{account}/stop' => 'owner',
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
+        'POST admin/developer/deliveries/{delivery}/replay' => 'owner',
         'GET admin/ledger' => 'finance',
         'GET admin/ledger/journal' => 'finance',
         // Vevő-értesítések (U10): olvasni `admin`, kapcsolni a tulajdonos.
@@ -66,6 +67,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/connectors/gateways/{account}/test' => 'finance',
         'POST admin/connectors/invoicers/{account}/test' => 'finance',
         'POST admin/connectors/fx/test' => 'finance',
+        'GET admin/developer' => 'admin',
         // A wizard (ADR 0003): owner ÉS admin — a szerepkör-rangsor miatt
         // `admin` is elég mindkettőnek. A `complete` csak owner-nek megy át,
         // de ezt a DOMÉN kényszeríti ki (`ServiceClients::attestCredential()`

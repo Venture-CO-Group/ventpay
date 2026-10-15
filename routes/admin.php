@@ -13,6 +13,7 @@ use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
+use App\Modules\Admin\Http\Controllers\DeveloperLogController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
@@ -37,6 +38,7 @@ use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Controllers\TokensController;
 use App\Modules\Admin\Http\Controllers\TokenWalletController;
+use App\Modules\Admin\Http\Controllers\WebhookReplayController;
 use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use Illuminate\Support\Facades\Route;
 
@@ -164,6 +166,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // Which notifications reach a customer, and the variables ventPay
             // sends ventMail for each. Read-only here; the switch is the owner's.
             Route::get('/customer-notifications', CustomerNotificationsController::class)->name('customer-notifications');
+            // U12: the redacted developer log. Reading is `admin`; the replay below is owner only.
+            Route::get('/developer', DeveloperLogController::class)->name('developer');
         });
 
         // The connectors' "connection test" (UI v2 U8): a harmless authenticated
@@ -225,6 +229,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // and switching a notice OFF must stay reachable.
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/customer-notifications/{event}', CustomerNotificationWritesController::class)->where('event', '[a-z0-9_.]+')->name('customer-notifications.update');
+            });
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/developer/deliveries/{delivery}/replay', WebhookReplayController::class)->whereUuid('delivery')->name('developer.replay');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

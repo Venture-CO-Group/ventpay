@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Domain\GatewayEventLine;
+use App\Modules\Webhooks\Domain\GatewayEventPage;
+use App\Modules\Webhooks\Domain\KeysetCursor;
 use App\Modules\Webhooks\Domain\PayloadRedaction;
 use App\Modules\Webhooks\Domain\StoredEvent;
 use Illuminate\Database\DatabaseManager;
@@ -24,7 +28,14 @@ use Illuminate\Support\Str;
  */
 final readonly class DatabaseGatewayEvents implements GatewayEvents
 {
-    public function __construct(private DatabaseManager $database) {}
+    private const SCAN_CHUNK = 200;
+
+    private const SCAN_CHUNKS = 10;
+
+    public function __construct(
+        private DatabaseManager $database,
+        private GatewayObjectOwners $owners,
+    ) {}
 
     public function record(string $provider, GatewayEvent $event, string $payload, bool $livemode): ?StoredEvent
     {
@@ -250,6 +261,181 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             ->all();
 
         return $ids;
+    }
+
+    public function pageForTenant(string $tenantId, bool $livemode, ?string $state = null, ?string $cursor = null, int $limit = 25): GatewayEventPage
+    {
+        $limit = max(1, min($limit, 100));
+        $position = KeysetCursor::decode($cursor);
+
+        /** @var list<array{line: GatewayEventLine, at: string, id: string}> $kept */
+        $kept = [];
+        $lastScanned = null;
+        $exhausted = false;
+
+        // The table has no tenant column, so ownership is decided per chunk
+        // against the object-owner register and the scan is bounded: a tenant
+        // with few events among many others gets a short page and a cursor,
+        // never an unbounded query.
+        for ($chunk = 0; $chunk < self::SCAN_CHUNKS && count($kept) <= $limit; $chunk++) {
+            $query = $this->events()
+                ->join('gateway_event_processing', 'gateway_event_processing.gateway_event_id', '=', 'gateway_events.id')
+                ->where('gateway_events.livemode', $livemode)
+                ->select([
+                    'gateway_events.id', 'gateway_events.provider', 'gateway_events.type', 'gateway_events.payload',
+                    'gateway_events.object_reference', 'gateway_events.related_reference',
+                    'gateway_events.livemode', 'gateway_events.received_at', 'gateway_events.created_at',
+                    'gateway_event_processing.state', 'gateway_event_processing.attempts',
+                    'gateway_event_processing.resolved_tenant_id',
+                ])
+                ->orderByDesc('gateway_events.received_at')
+                ->orderByDesc('gateway_events.id')
+                ->limit(self::SCAN_CHUNK);
+
+            $this->narrow($query, $state);
+
+            if ($position !== null) {
+                $query->whereRaw('(gateway_events.received_at, gateway_events.id) < (?::timestamptz, ?::uuid)', [$position->at, $position->id]);
+            }
+
+            $rows = $query->get()->all();
+
+            if ($rows === []) {
+                $exhausted = true;
+
+                break;
+            }
+
+            $owned = $this->ownersOf($rows);
+
+            foreach ($rows as $row) {
+                $lastScanned = ['at' => (string) $row->received_at, 'id' => (string) $row->id];
+
+                if ($this->belongsTo($row, $tenantId, $owned)) {
+                    $kept[] = ['line' => $this->line($row), ...$lastScanned];
+                }
+
+                if (count($kept) > $limit) {
+                    break;
+                }
+            }
+
+            $position = KeysetCursor::at($lastScanned['at'], $lastScanned['id']);
+
+            if (count($rows) < self::SCAN_CHUNK) {
+                $exhausted = true;
+
+                break;
+            }
+        }
+
+        if (count($kept) > $limit) {
+            $kept = array_slice($kept, 0, $limit);
+            $last = $kept[$limit - 1];
+
+            return new GatewayEventPage(array_column($kept, 'line'), KeysetCursor::at($last['at'], $last['id'])->encode());
+        }
+
+        return new GatewayEventPage(
+            array_column($kept, 'line'),
+            $exhausted || $lastScanned === null ? null : KeysetCursor::at($lastScanned['at'], $lastScanned['id'])->encode(),
+        );
+    }
+
+    private function narrow(Builder $query, ?string $state): void
+    {
+        if ($state === 'held') {
+            $query->where('gateway_events.livemode', true)
+                ->where('gateway_event_processing.state', 'pending')
+                ->where('gateway_event_processing.attempts', 0)
+                ->where('gateway_events.created_at', '<', Date::now()->subHour());
+
+            return;
+        }
+
+        if (in_array($state, ['pending', 'processed', 'ignored', 'failed'], true)) {
+            $query->where('gateway_event_processing.state', $state);
+        }
+    }
+
+    /**
+     * @param  list<object>  $rows
+     * @return array<string, array<string, string>> provider => reference => owning tenant
+     */
+    private function ownersOf(array $rows): array
+    {
+        $wanted = [];
+
+        foreach ($rows as $row) {
+            foreach ([$row->object_reference, $row->related_reference] as $reference) {
+                if (is_string($reference) && $reference !== '') {
+                    $wanted[(string) $row->provider][] = $reference;
+                }
+            }
+        }
+
+        $owned = [];
+
+        foreach ($wanted as $provider => $references) {
+            foreach ($this->owners->findMany($provider, $references) as $reference => $owner) {
+                $owned[$provider][(string) $reference] = $owner->tenantId;
+            }
+        }
+
+        return $owned;
+    }
+
+    /** @param  array<string, array<string, string>>  $owned */
+    private function belongsTo(object $row, string $tenantId, array $owned): bool
+    {
+        $provider = (string) $row->provider;
+        $claims = [];
+
+        if ($row->resolved_tenant_id !== null) {
+            $claims[] = (string) $row->resolved_tenant_id;
+        }
+
+        $object = is_string($row->object_reference) ? ($owned[$provider][$row->object_reference] ?? null) : null;
+
+        if ($object !== null) {
+            $claims[] = $object;
+        }
+
+        // An object nobody has claimed (a dispute, say) is vouched for by the
+        // payment it is related to — the same rule the router applies.
+        if ($claims === [] && is_string($row->related_reference) && isset($owned[$provider][$row->related_reference])) {
+            $claims[] = $owned[$provider][$row->related_reference];
+        }
+
+        // Every claim must name this tenant: two sources that disagree are an
+        // event nobody gets to read.
+        return $claims !== [] && array_unique($claims) === [$tenantId];
+    }
+
+    private function line(object $row): GatewayEventLine
+    {
+        $state = (string) $row->state;
+        $attempts = (int) $row->attempts;
+        $live = (bool) $row->livemode;
+
+        $payload = PayloadRedaction::apply((string) $row->payload);
+        $decoded = json_decode($payload, true);
+
+        return new GatewayEventLine(
+            id: (string) $row->id,
+            provider: (string) $row->provider,
+            type: (string) $row->type,
+            objectReference: $row->object_reference === null ? null : (string) $row->object_reference,
+            state: $state,
+            attempts: $attempts,
+            livemode: $live,
+            heldLive: $live && $state === 'pending' && $attempts === 0
+                && Date::parse((string) $row->created_at)->lt(Date::now()->subHour()),
+            receivedAt: Date::parse((string) $row->received_at)->toIso8601String(),
+            payload: is_array($decoded)
+                ? (string) json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : $payload,
+        );
     }
 
     private function events(): Builder

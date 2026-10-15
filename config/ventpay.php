@@ -74,6 +74,7 @@ return [
             'usage_reference_digests',
             'webhook_endpoints',
             'webhook_deliveries',
+            'api_request_logs',
             'service_clients',
             'idempotency_keys',
             'audit_logs',
@@ -181,6 +182,7 @@ return [
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
+            'api_request_logs',
             'gateway_customers',
             'checkout_sessions',
             'reconciliation_runs',
@@ -1180,6 +1182,8 @@ return [
         // neither before the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
+        // The developer log's redacted /v1 request lines (UI v2, U12).
+        'api_request_log_days' => 30,
 
         // Billed usage, once the document it is behind is old enough to be
         // beyond argument. The rows carry a third party's own names for

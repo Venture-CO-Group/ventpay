@@ -82,6 +82,7 @@ final class VentpayPruneKernelCommand extends Command
         $explanationsBefore = Date::now()
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
         $deliveriesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.webhook_log_days'));
+        $apiLogBefore = Date::now()->subDays((int) Config::get('ventpay.retention.api_request_log_days'));
         $usageBefore = Date::now()->subDays((int) Config::get('ventpay.retention.usage_days'));
         $reasonsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.reason_days'));
         $viesDays = (int) Config::get('ventpay.retention.unused_vies_check_days');
@@ -103,6 +104,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedSnapshots = 0;
         $deletedDeliveries = 0;
         $deletedChecks = 0;
+        $deletedApiLines = 0;
         $deletedReasons = 0;
         $clearedUsage = 0;
         $clearedNotes = 0;
@@ -148,6 +150,9 @@ final class VentpayPruneKernelCommand extends Command
             // nobody could say afterwards what a charge was made of. The same
             // rule the change notes already follow: the record stays, the part
             // with an end date goes.
+            $apiLines = $connection->table('api_request_logs')
+                ->where('created_at', '<', $apiLogBefore);
+
             $usageReferences = $connection->table('usage_records')
                 ->whereNotNull('billed_on_document_id')
                 ->where('recorded_at', '<', $usageBefore)
@@ -266,7 +271,7 @@ final class VentpayPruneKernelCommand extends Command
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
                     + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0)
-                    + $reasons->count() + $dunningReasons->count();
+                    + $reasons->count() + $dunningReasons->count() + $apiLines->count();
                 $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
@@ -281,10 +286,10 @@ final class VentpayPruneKernelCommand extends Command
             // not a mix the counts above no longer describe.
             $connection->transaction(function () use (
                 $connection, $dunning, $dunningReasons, $snapshots, $keys, $events, $runs, $deliveries,
-                $pruneChecks, $checks, $reasons, $usageReferences, $notes, $explanations,
+                $pruneChecks, $checks, $reasons, $usageReferences, $notes, $explanations, $apiLines,
                 &$deletedDunning, &$deletedReasons, &$deletedSnapshots, &$deletedKeys, &$deletedEvents,
                 &$deletedRuns, &$deletedDeliveries, &$deletedChecks, &$clearedUsage, &$clearedNotes,
-                &$clearedExplanations,
+                &$clearedExplanations, &$deletedApiLines,
             ): void {
                 // BEFORE `$dunning`, not after — see the long comment on
                 // `$dunningReasons` above for why the order itself is load-
@@ -297,6 +302,7 @@ final class VentpayPruneKernelCommand extends Command
                 $deletedRuns += $runs->delete();
                 $deletedDeliveries += $deliveries->delete();
                 $deletedChecks += $pruneChecks ? $checks->delete() : 0;
+                $deletedApiLines += $apiLines->delete();
                 $deletedReasons += $reasons->delete();
                 // The reference becomes its own id, so the row stays unique
                 // and stops carrying somebody else's string.
@@ -342,7 +348,7 @@ final class VentpayPruneKernelCommand extends Command
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
             ."{$deletedDeliveries} delivered webhook(s), {$deletedChecks} unused VIES check(s), "
-            ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es), "
+            ."{$deletedRuns} finished billing run(s), {$deletedApiLines} developer-log line(s), {$deletedDunning} finished dunning process(es), "
             ."{$deletedSnapshots} superseded entitlement snapshot(s) and {$deletedReasons} expired reason(s); "
             ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
