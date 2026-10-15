@@ -75,4 +75,13 @@ interface Journal
      * cursor gives.
      */
     public function withheld(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): bool;
+
+    /**
+     * Net revenue (credits less debits on accounts of type revenue) per UTC
+     * calendar day in `[$from, $to)`, in forint minor units. Days without
+     * entries are absent. Only settled entries, like every other read here.
+     *
+     * @return array<string, int> `Y-m-d` => HUF minor units
+     */
+    public function revenueByDay(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 }

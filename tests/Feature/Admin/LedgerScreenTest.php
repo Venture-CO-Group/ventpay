@@ -265,6 +265,11 @@ it('ha a Journal VISSZATARTOTT tételt jelez, a képernyő kimondja', function (
         {
             return true;
         }
+
+        public function revenueByDay(Carbon $from, Carbon $to, ?int $settledBelow = null): array
+        {
+            return [];
+        }
     });
 
     expect($this->withSession($this->session)->get('/admin/ledger/journal')->viewData('page')['props']['withheld'])->toBeTrue();

@@ -9,9 +9,11 @@ use App\Modules\Dunning\Application\ApplyDisputeLost;
 use App\Modules\Dunning\Application\MoveSubscriptionForLostDispute;
 use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
+use App\Modules\Dunning\Domain\Contracts\DunningFunnelQuery;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Infrastructure\DatabaseDisputeHolds;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
+use App\Modules\Dunning\Infrastructure\DatabaseDunningFunnelQuery;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -179,6 +181,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
     {
         return [
             DunningBrowse::class => DatabaseDunningBrowse::class,
+            DunningFunnelQuery::class => DatabaseDunningFunnelQuery::class,
             DunningProcesses::class => DatabaseDunningProcesses::class,
             DisputeHolds::class => DatabaseDisputeHolds::class,
         ];

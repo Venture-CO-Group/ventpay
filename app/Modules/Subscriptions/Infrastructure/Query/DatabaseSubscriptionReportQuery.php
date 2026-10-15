@@ -158,6 +158,56 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
      * as far as a churn figure is concerned, and three times as far as the
      * event log is concerned. The first is the question anybody is asking.
      */
+    public function chargesCrossing(Carbon $from, Carbon $to, bool $into): iterable
+    {
+        $paying = self::payingStates();
+
+        $crossed = $this->database->connection()
+            ->table('subscription_events')
+            ->select('subscription_id')
+            ->where('occurred_at', '>=', $from)
+            ->where('occurred_at', '<', $to);
+
+        if ($into) {
+            $crossed->whereIn('to_state', $paying)
+                ->where(fn ($q) => $q->whereNull('from_state')->orWhereNotIn('from_state', $paying));
+        } else {
+            $crossed->whereIn('from_state', $paying)->whereNotIn('to_state', $paying);
+        }
+
+        // One query for every item of every crossed subscription — bounded by
+        // the window, not chunked: a month's churn is rows, not a table.
+        $rows = $this->database->connection()
+            ->table('subscription_items')
+            ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
+            ->whereIn('subscription_items.subscription_id', $crossed->distinct())
+            ->select([
+                'subscription_items.subscription_id',
+                'subscription_items.price_id',
+                'subscription_items.quantity',
+                'subscriptions.state',
+                'subscriptions.currency',
+                'subscriptions.billing_interval',
+                'subscriptions.interval_count',
+                'subscriptions.cancel_at_period_end',
+            ])
+            ->orderBy('subscription_items.id')
+            ->get();
+
+        foreach ($rows as $row) {
+            yield new RecurringCharge(
+                subscriptionId: (string) $row->subscription_id,
+                priceId: (string) $row->price_id,
+                quantity: (int) $row->quantity,
+                state: (string) $row->state,
+                currency: (string) $row->currency,
+                interval: (string) $row->billing_interval,
+                intervalCount: (int) $row->interval_count,
+                cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
+            );
+        }
+    }
+
     private function crossings(Carbon $from, Carbon $to, bool $into): int
     {
         $paying = self::payingStates();

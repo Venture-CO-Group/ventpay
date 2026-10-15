@@ -6,8 +6,10 @@ namespace App\Modules\Fx\Infrastructure;
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\Contracts\FxRateWatch;
 use App\Modules\Fx\Domain\FxQuote;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
+use App\Modules\Fx\Domain\FxWatch;
 use App\Modules\Fx\Domain\StoredRate;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -41,7 +43,7 @@ use LogicException;
  * may cite, and on a shared day the two would otherwise compete with nothing
  * to separate them.
  */
-final readonly class DatabaseFxRates implements FxRates
+final readonly class DatabaseFxRates implements FxRates, FxRateWatch
 {
     /**
      * The driver name that means "no publisher". Its quotations are invented,
@@ -246,6 +248,33 @@ final readonly class DatabaseFxRates implements FxRates
         }
 
         return $stored;
+    }
+
+    public function watch(string $currency, string $onDate): ?FxWatch
+    {
+        $latest = $this->applicableOn($currency, $onDate);
+
+        if ($latest === null) {
+            return null;
+        }
+
+        $previous = $this->table()
+            ->where('currency', $latest->currency)
+            ->where('source', $latest->source)
+            ->where('quote_date', '<', $latest->quoteDate)
+            ->orderByDesc('quote_date')
+            ->orderByDesc('fetched_at')
+            ->orderByDesc('sequence')
+            ->first(['rate', 'unit']);
+
+        return new FxWatch(
+            currency: $latest->currency,
+            quoteDate: $latest->quoteDate,
+            rate: $latest->rate,
+            unit: $latest->unit,
+            previousRate: $previous === null ? null : (string) $previous->rate,
+            previousUnit: $previous === null ? null : (int) $previous->unit,
+        );
     }
 
     public function applicableOn(string $currency, string $onDate): ?StoredRate
