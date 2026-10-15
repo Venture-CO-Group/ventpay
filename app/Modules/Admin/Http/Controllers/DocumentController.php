@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\MoneyActionLimitView;
+use App\Modules\Admin\Http\Requests\CreditDocumentRequest;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentLine;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalRecord;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -39,20 +44,40 @@ final class DocumentController
         TaxDeterminations $taxes,
         FiscalRecords $fiscal,
         PaymentBrowse $payments,
+        Request $request,
+        MoneyActionLimitView $limitView,
+        Tenants $tenants,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
 
-        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal, $payments): ?array {
+        $identity = $request->attributes->get('admin_identity');
+        $locale = MoneyDisplay::requestLocale();
+
+        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal, $payments, $limitView, $tenants, $identity, $locale): ?array {
             $ref = $documents->detail($document);
 
             if ($ref === null) {
                 return null;
             }
 
+            $creditable = $ref->total->minus($ref->credited);
+
             return [
                 'ref' => $ref,
+                // The credit dialog's affordance (UI v2 U9) — a hint; the write
+                // asks the Domain and the limits again.
+                'credit' => $identity instanceof SsoIdentity && ! $ref->sellsTokens() && $creditable->isPositive()
+                    && in_array($ref->status, [DocumentStatus::Open, DocumentStatus::Paid], true) && ! $tenants->isOffboarded()
+                    ? [
+                        'creditable' => $creditable->displayIn($locale),
+                        'creditableMinor' => $creditable->amountMinor,
+                        'currency' => $ref->total->currency->code,
+                        'reasonCodes' => CreditDocumentRequest::REASON_CODES,
+                        'limits' => $limitView->for($identity->roles, $identity->subject, $locale),
+                    ]
+                    : null,
                 'balance' => $documents->balances([$ref])[$ref->id],
                 'lines' => $documents->lines($ref->id),
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
@@ -71,10 +96,11 @@ final class DocumentController
 
         $ref = $found['ref'];
         $tax = $found['tax'];
-        $locale = MoneyDisplay::requestLocale();
 
         return Inertia::render('Document', [
             'tenant' => $tenantId,
+            'credit' => $found['credit'],
+            'creditDone' => session('credited'),
             'document' => [
                 'id' => $ref->id,
                 'customerId' => $ref->customerId,

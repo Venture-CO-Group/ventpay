@@ -5,6 +5,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
+import CreditDialog from '../Components/Money/CreditDialog.vue'
+import type { MoneyLimits } from '../Components/Money/MoneyActionDialog.vue'
 
 type Line = {
   lineNumber: number
@@ -63,6 +65,10 @@ defineProps<{
     withheld: string
     attention: boolean
   }[]
+  // UI v2 U9: null when the document cannot be credited, the role may not, or
+  // the tenant has left — the backend decides, the page only mounts the dialog.
+  credit: { creditable: string; creditableMinor: number; currency: string; reasonCodes: string[]; limits: MoneyLimits } | null
+  creditDone: { credited: boolean; amount: string } | null
 }>()
 
 const { t } = useI18n()
@@ -90,6 +96,12 @@ const columns = computed<VtColumn<Line>[]>(() => [
       {{ document.customerName ?? t('documents.unknownCustomer') }}
       <span class="doc__status" :data-status="document.status">{{ t(`documentStatus.${document.status}`) }}</span>
     </h1>
+
+    <!-- UI v2 U9: the credit note, as its own component. -->
+    <p v-if="creditDone" class="doc__done" role="status">{{ t('creditDialog.done', { amount: creditDone.amount }) }}</p>
+    <div v-if="credit" class="doc__actions">
+      <CreditDialog :document-id="document.id" :credit="credit" />
+    </div>
 
     <div class="doc__grid">
       <VtGlassPanel as="section" class="doc__panel" :aria-label="t('document.amounts')">
@@ -229,6 +241,16 @@ const columns = computed<VtColumn<Line>[]>(() => [
 </template>
 
 <style scoped>
+.doc__done {
+  margin: 0 0 var(--vt-space-3);
+  color: var(--vt-color-success);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.doc__actions {
+  margin-block-end: var(--vt-space-4);
+}
+
 .doc__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);

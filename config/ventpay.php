@@ -122,6 +122,8 @@ return [
             'disputes',
             'dunning_dispute_holds',
             'notification_settings',
+            'role_limits',
+            'role_limit_usages',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -183,6 +185,7 @@ return [
             'disputes',
             'dunning_dispute_holds',
             'notification_settings',
+            'role_limit_usages',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -239,6 +242,7 @@ return [
             'integration_probes',
             'reasons',
             'gateway_account_stops',
+            'role_limits',
         ],
     ],
 
@@ -260,6 +264,29 @@ return [
         'role_aliases' => [
             'superadmin' => 'owner',
             'viewer' => 'readonly',
+        ],
+
+        /*
+         * The step-up (ADR 0005): a fresh ventSSO second factor before an
+         * admin money action above the threshold. ventSSO does not offer it
+         * yet (`ventsso/docs/handoff/ventpay-step-up.md`, HUMAN-QUEUE #125):
+         * until then the verifier REFUSES, and an admin refund or credit
+         * above the threshold is impossible for everybody — no emergency path
+         * (owner decision D11). There is deliberately no switch here: a flag
+         * that opened the door without a verifier behind it would be a way to
+         * bypass the check, not a capability marker.
+         */
+        'step_up' => [
+            // Strictly above this many minor units of HUF (100 000 Ft; HUF has
+            // no minor part) a fresh step-up is required — the owner included.
+            'threshold_minor' => 100_000,
+            'reference_currency' => 'HUF',
+            // `auth_time` must be at most this old (seconds); one challenge, one request.
+            'max_age_seconds' => 300,
+            // RFC 8176 values that count as a second factor.
+            'mfa_amr' => ['mfa', 'otp', 'hwk'],
+            // When set, the token's `acr` must match.
+            'acr' => env('VENTSSO_STEP_UP_ACR') ?: null,
         ],
 
         /*

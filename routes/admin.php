@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Domain\ListKind;
+use App\Modules\Admin\Http\Controllers\AdminCreditController;
+use App\Modules\Admin\Http\Controllers\AdminRefundController;
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
@@ -30,12 +32,15 @@ use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
 use App\Modules\Admin\Http\Controllers\ListExportController;
+use App\Modules\Admin\Http\Controllers\MembersController;
 use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
+use App\Modules\Admin\Http\Controllers\RestoreAfterLostDisputeController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
 use App\Modules\Admin\Http\Controllers\SavedViewsController;
+use App\Modules\Admin\Http\Controllers\RoleLimitsController;
 use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
@@ -181,6 +186,16 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                     Route::post("/{$list}/export", [ListExportController::class, 'store'])->defaults('list', $list)->name("{$list}.export");
                 }
             });
+            // THE HUMAN MONEY ACTIONS (UI v2 U9, ADR 0005): a refund and a
+            // credit note, from the admin. `finance` is the floor; the person's
+            // role limit and the step-up are asked INSIDE
+            // (`AuthorizeSensitiveOperation`), because they depend on the
+            // amount. Never `/v1` (D14). Money moves, so `admin.tenant.active`:
+            // an offboarded tenant takes no refund.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/payments/{payment}/refund', AdminRefundController::class)->whereUuid('payment')->name('payments.refund');
+                Route::post('/documents/{document}/credit', AdminCreditController::class)->whereUuid('document')->name('documents.credit');
+            });
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
             Route::get('/tokens', TokensController::class)->defaults('list', 'tokens')->name('tokens');
@@ -228,6 +243,10 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/customer-notifications', CustomerNotificationsController::class)->name('customer-notifications');
             // U12: the redacted developer log. Reading is `admin`; the replay below is owner only.
             Route::get('/developer', DeveloperLogController::class)->name('developer');
+            // The membership mirror, read-only (ADR 0006): names and e-mail
+            // addresses of colleagues, so `admin` — stricter than `support`,
+            // which may read customers. No write route exists (HUMAN-QUEUE #126).
+            Route::get('/members', MembersController::class)->name('members');
         });
 
         // The connectors' "connection test" (UI v2 U8): a harmless authenticated
@@ -283,6 +302,19 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+            // The per-role money limits (UI v2 U9, ADR 0005): owner only,
+            // audited, Idempotency-Key. `owner` is no row in the table, and
+            // the route refuses it and any unknown role (404).
+            Route::get('/settings/role-limits', [RoleLimitsController::class, 'show'])->name('settings.role-limits');
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/settings/role-limits/{role}', [RoleLimitsController::class, 'update'])->whereIn('role', ['admin', 'finance', 'support', 'readonly'])->name('settings.role-limits.update');
+            });
+            // The restore after a lost dispute (HUMAN-QUEUE #105 b): the same
+            // Domain act as the console command, for the owner, with a reason.
+            // It puts a subscription back into service: `admin.tenant.active`.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/subscriptions/{subscription}/restore-after-dispute', RestoreAfterLostDisputeController::class)->whereUuid('subscription')->name('subscriptions.restore-after-dispute');
             });
             // The owner's switch for one customer notification (U10): audited,
             // Idempotency-Key. Not `admin.tenant.active` — it moves no money

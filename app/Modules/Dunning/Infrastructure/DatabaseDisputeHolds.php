@@ -98,6 +98,23 @@ final readonly class DatabaseDisputeHolds implements DisputeHolds
         });
     }
 
+    public function isHeld(string $subscriptionId): bool
+    {
+        return $this->table()->where('subscription_id', $subscriptionId)->whereNull('ended_at')->exists();
+    }
+
+    public function heldSubscriptionsForDocument(string $billingDocumentId): array
+    {
+        return $this->table()
+            ->where('billing_document_id', $billingDocumentId)
+            ->whereNull('ended_at')
+            ->distinct()
+            ->orderBy('subscription_id')
+            ->pluck('subscription_id')
+            ->map(fn ($id): string => (string) $id)
+            ->all();
+    }
+
     public function expire(Carbon $now): int
     {
         $open = $this->table()->whereNull('ended_at')->orderBy('held_at')->orderBy('id')->get(['id', 'subscription_id', 'dispute_id', 'held_at']);

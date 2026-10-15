@@ -80,6 +80,14 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
         'POST admin/developer/deliveries/{delivery}/replay' => 'guarded',
 
+        // UI v2 U9 (ADR 0005): the human money actions MOVE money — guarded, an
+        // offboarded tenant takes no refund, credit note or restore. The role
+        // limits only set a number: unguarded, like the notification switch.
+        'POST admin/payments/{payment}/refund' => 'guarded',
+        'POST admin/documents/{document}/credit' => 'guarded',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute' => 'guarded',
+        'POST admin/settings/role-limits/{role}' => 'unguarded',
+
         // A wizard (ADR 0003, HUMAN-QUEUE #80 review 1a): minden lépés ÚJ
         // service clientet, webhook-végpontot vagy aláírókulcsot hoz létre
         // vagy aktivál — guarded. Az `abandon` kivétel: csak visszavon
