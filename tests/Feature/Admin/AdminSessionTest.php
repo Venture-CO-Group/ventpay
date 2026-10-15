@@ -377,7 +377,7 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // complete, abandon), + the world switch (U2c, ADR 0004 §7).
     // + the connectors' three connection tests (UI v2 U8), + the customer-notification
     // matrix (U10): GET and the owner's POST.
-    expect($routes)->toHaveCount(44);
+    expect($routes)->toHaveCount(48);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

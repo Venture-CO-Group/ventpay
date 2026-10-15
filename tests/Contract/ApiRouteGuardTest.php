@@ -162,6 +162,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A connectorok: `admin.session:owner`, `throttle:ventpay-admin`, `web`.
         // Csak olvasás — titok nincs tárolva (#22), kapcsolót kód nem billent.
         'GET admin/connectors',
+        // A vevő-értesítések (U10): `admin.session:admin`; mely esemény melyik
+        // ventMail-sablonnal és milyen változókkal megy ki.
+        'GET admin/customer-notifications',
         // Az ügyfél-lista és -profil. SZEMÉLYES ADAT, ezért
         // `admin.session:support` — a `readonly` bevételt olvas, azt nem,
         // hogy kié. Plusz `throttle:ventpay-admin` és `web`. A profil
@@ -189,9 +192,6 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
         'GET admin/ledger',
         'GET admin/ledger/journal',
-        // A vevő-értesítések (U10): `admin.session:admin`; mely esemény melyik
-        // ventMail-sablonnal és milyen változókkal megy ki.
-        'GET admin/customer-notifications',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
@@ -254,6 +254,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
         'POST admin/connectors/invoicers/{account}/test',
+        // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
+        'POST admin/customer-notifications/{event}',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -286,8 +288,6 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // adatbázis-munkamenetre.
         // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
         'POST admin/mode',
-        // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
-        'POST admin/customer-notifications/{event}',
         // U3: a bell írásai (admin.session:readonly + admin.tenant + idempotency)
         // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
         'POST admin/notifications/read-all',
