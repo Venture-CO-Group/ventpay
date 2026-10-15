@@ -292,11 +292,12 @@ final class LedgerPoster implements Ledger
             throw new RuntimeException("Journal entry {$entryId} has already been reversed.");
         }
 
-        if ($this->lots()->where('journal_entry_id', $entryId)->exists()
+        if (($entry->billing_document_id !== null && (string) $entry->currency !== $this->defaultCurrency())
             || $this->entries()->where('realises_entry_id', $entryId)->exists()
             || $entry->realises_currency !== null) {
-            // An exchange position moved with it (ADR 0011): a lot it opened,
-            // a difference it realised, or it IS a difference. A mirror entry
+            // An exchange position moved with it (ADR 0011): any foreign entry
+            // on a document opens or consumes lots — even one consuming at no
+            // difference (A15 re-review) —, or it realised one, or IS one. A mirror entry
             // would leave the lots and the other half standing — refused, for a
             // person to undo the whole move (A15 reviews).
             throw new RuntimeException("Journal entry {$entryId} moved an exchange position; it cannot be reversed on its own.");

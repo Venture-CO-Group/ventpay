@@ -36,6 +36,12 @@ Nyitva maradt mellette:
   void az eredeti jegyzésen vált — forint-maradvány a 2100/4100-on; ADR 0011 nyitott könyvelői kérdés 3.
 - **Devizás megtérülés visszaállított ÁFÁ-ja (#91):** a rendezés napján vált, a visszafordítás a véglegesítésén —
   2100 forint-maradvány; ADR 0011 nyitott kérdés 1.
+- **Jóváírással fizetett bizonylat helyesbítése (#93 b):** a `paid_minor = total` miatt teljes visszajáró (2400 K)
+  keletkezik, de nincs kártyás fizetés, amit visszatéríteni lehetne — ilyenkor újra vevői jóváírást kellene nyitni.
+- **Devizás vevői jóváírás forint-maradéka (#93 b):** a jóváírás 2400-as pozíciója nem lotos, így a felhasználásakor
+  a két árfolyam közti forint a 2400-on marad; külön pozíció (lot a jóváírásra kulcsolva) kellene.
+- **`ledger_balances` view:** nem hagyja ki az árfolyam-igazító (`realises_currency`) tételeket, a riport (1100, HUF)
+  sora így eltér a `balance()`-tól.
 - **`/r/{token}` a Caddy access logban:** a token 24 órás képesség; a naplóból redaktálni (venture-infra).
 - **28-as aranyminta forrásszövege** a felváltott #70 b szabályt írja le (zöld, mert a payload a régi
   `ledger_fx_as_of`-ot hordozza); frissítése külön review-val (14. tiltás).

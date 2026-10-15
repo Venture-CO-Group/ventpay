@@ -48,6 +48,9 @@ final readonly class LedgerRevaluation
 
         $positions = $this->database->connection()->table('fx_lots')
             ->where('amount_remaining_minor', '>', 0)
+            // As of the balance-sheet moment: a lot opened after it is next
+            // year's (A15 re-review).
+            ->where('created_at', '<=', $at)
             ->distinct()
             ->orderBy('billing_document_id')->orderBy('account_code')->orderBy('currency')
             ->get(['billing_document_id', 'account_code', 'currency']);
@@ -67,6 +70,7 @@ final readonly class LedgerRevaluation
                     ->where('account_code', $account)
                     ->where('currency', $code)
                     ->where('amount_remaining_minor', '>', 0)
+                    ->where('created_at', '<=', $at)
                     ->orderBy('seq')
                     ->lockForUpdate()
                     ->get(['id', 'amount_remaining_minor', 'huf_remaining_minor']);
