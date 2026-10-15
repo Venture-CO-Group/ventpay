@@ -266,6 +266,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
+        'PATCH admin/views/{view}',
         'POST admin/catalog/coupons',
         'POST admin/catalog/coupons/validate',
         'POST admin/catalog/plans',
@@ -275,7 +276,6 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/catalog/token-packages',
         'POST admin/catalog/token-packages/validate',
         'POST admin/catalog/token-packages/{package}/publish',
-        'PATCH admin/views/{view}',
         'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
@@ -288,8 +288,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/customers/export',
         'POST admin/developer/deliveries/{delivery}/replay',
         'POST admin/documents/export',
-        'POST admin/dunning/export',
         'POST admin/documents/{document}/credit',
+        'POST admin/dunning/export',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -327,12 +327,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/notifications/read-all',
         'POST admin/notifications/{notification}/read',
         'POST admin/payments/export',
+        'POST admin/payments/{payment}/refund',
         'POST admin/search',
-        'POST admin/subscriptions/export',
         // UI v2 U9: the human money actions (finance / owner), each behind the
         // session role, CSRF, an Idempotency-Key and `throttle:ventpay-admin`.
-        'POST admin/payments/{payment}/refund',
         'POST admin/settings/role-limits/{role}',
+        'POST admin/subscriptions/export',
         'POST admin/subscriptions/{subscription}/restore-after-dispute',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
