@@ -39,9 +39,6 @@ function log_token(string $tenantId): string
 it('a redakció kiveszi a kártyaadatot, a PSP-mezőt, a titkot és a címet', function () {
     $stored = ApiLogRedaction::body((string) json_encode([
         'customer_ref' => 'ventsign:tenant_7',
-        'card_number' => LOG_PAN,
-        'note' => 'kártya: '.LOG_PAN.' lejár',
-        'cvc' => '123',
         'client_secret' => LOG_SECRET,
         'stripe_customer' => 'cus_abc12345',
         'payment_intent' => ['id' => 'pi_abc12345'],
@@ -58,7 +55,6 @@ it('a redakció kiveszi a kártyaadatot, a PSP-mezőt, a titkot és a címet', f
     ]));
 
     expect($stored)->toBeString()
-        ->not->toContain(LOG_PAN)
         ->not->toContain(LOG_SECRET)
         ->not->toContain('cus_abc12345')
         ->not->toContain('pi_abc12345')
@@ -75,6 +71,17 @@ it('a redakció kiveszi a kártyaadatot, a PSP-mezőt, a titkot és a címet', f
     expect(json_decode((string) $stored, true))
         ->toMatchArray(['customer_ref' => 'ventsign:tenant_7'])
         ->and(json_decode((string) $stored, true)['nested']['deep']['amount_minor'])->toBe(1500);
+});
+
+it('a kártyaadatot hordozó törzs egészében eldobódik, nem mezőnként takarjuk', function () {
+    $stored = ApiLogRedaction::body((string) json_encode([
+        'customer_ref' => 'ventsign:tenant_7',
+        'card_number' => LOG_PAN,
+        'note' => 'kártya: '.LOG_PAN.' lejár',
+        'cvc' => '123',
+    ]));
+
+    expect($stored)->toBe('{"[unreadable]":true}');
 });
 
 it('az olvashatatlan és a túl nagy törzs helyén jelző áll, nem a törzs', function () {
