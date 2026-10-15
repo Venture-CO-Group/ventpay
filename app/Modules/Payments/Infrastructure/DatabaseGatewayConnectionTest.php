@@ -6,11 +6,11 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\ConnectionOutcome;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;

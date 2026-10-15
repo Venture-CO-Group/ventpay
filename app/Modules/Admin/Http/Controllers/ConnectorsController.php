@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\LiveSwitches;
 use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
-use App\Modules\Admin\Application\LiveSwitches;
-use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Fx\Domain\Contracts\FxSourceCheck;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;

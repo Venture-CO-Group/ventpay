@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Money\Money;
 use Closure;
 use Illuminate\Support\Carbon;
@@ -131,7 +132,7 @@ final class ScriptedGateway implements PaymentGateway
         return $this->onFindDispute !== null ? ($this->onFindDispute)($reference) : $this->inner->findDispute($reference);
     }
 
-    public function checkConnection(): \App\Modules\Platform\Domain\ConnectionOutcome
+    public function checkConnection(): ConnectionOutcome
     {
         return $this->inner->checkConnection();
     }

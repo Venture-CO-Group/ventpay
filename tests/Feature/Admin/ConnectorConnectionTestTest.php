@@ -8,7 +8,9 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -92,7 +94,7 @@ it('hitelesítési hiba: auth_failed, a korábbi verified_at megmarad', function
     $row = ($this->gatewayRow)();
     expect($row->last_check_outcome)->toBe('auth_failed')
         ->and($row->last_checked_at)->not->toBeNull()
-        ->and(\Illuminate\Support\Carbon::parse((string) $row->verified_at)->equalTo($earlier))->toBeTrue();
+        ->and(Carbon::parse((string) $row->verified_at)->equalTo($earlier))->toBeTrue();
 });
 
 it('a szolgáltató nem elérhető: unavailable (5xx, HTML, időtúllépés)', function (callable $fake) {
@@ -105,7 +107,7 @@ it('a szolgáltató nem elérhető: unavailable (5xx, HTML, időtúllépés)', f
 })->with([
     'json 500' => [fn () => Http::response(['error' => ['type' => 'api_error']], 500)],
     'html 502' => [fn () => Http::response('<html>Bad gateway</html>', 502)],
-    'timeout' => [fn () => fn () => throw new \Illuminate\Http\Client\ConnectionException('timed out')],
+    'timeout' => [fn () => fn () => throw new ConnectionException('timed out')],
 ]);
 
 it('nincs fiók a világban: a másik világ fiókját nem érinti, nincs hívás', function () {
