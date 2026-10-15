@@ -74,4 +74,15 @@ interface SubscriptionReportQuery
      * churn's numerator.
      */
     public function endedBetween(Carbon $from, Carbon $to): int;
+
+    /**
+     * The recurring charges of the subscriptions that crossed INTO (or OUT
+     * OF) the paying states inside `[$from, $to)` — the items of the same
+     * subscriptions `startedBetween` / `endedBetween` count. Valued by the
+     * caller at the CURRENT prices: the lifecycle events record states, not
+     * amounts, so a historical price is not something this can return.
+     *
+     * @return iterable<RecurringCharge>
+     */
+    public function chargesCrossing(Carbon $from, Carbon $to, bool $into): iterable;
 }
