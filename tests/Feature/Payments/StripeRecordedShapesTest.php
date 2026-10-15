@@ -261,21 +261,23 @@ it('a rögzített kibontott intent: a pénzmozgás ideje a charge-é, díj nincs
         ->and($found?->fee)->toBeNull();
 });
 
-it('a rögzített charge-ra illesztett balance transaction ideje és díja az EGYETLEN forrás — a charge ideje nem nyer', function () {
-    // No recording of a settled charge's balance transaction exists yet (the
-    // one above was null). A transaction in the documented shape is set into
-    // the RECORDED charge — the surrounding intent and charge are real.
-    $intent = recorded('payment_intent_succeeded_expanded');
-    $intent['latest_charge']['balance_transaction'] = [
-        'id' => 'txn_probe', 'object' => 'balance_transaction', 'created' => $intent['latest_charge']['created'] + 7,
-        'currency' => 'huf', 'fee' => 32_000, 'exchange_rate' => null, 'fee_details' => [],
-    ];
+it('a rögzített, ELSZÁMOLT intent: a pénzmozgás ideje a balance transaction-é, a díj 1061,50 Ft felfelé kerekítve 1062 Ft', function () {
+    // The same intent re-read about an hour later: the balance transaction
+    // exists now. 106 150 hundredths = 1 061,50 Ft; the one allowed rounding
+    // (half up, at the Stripe boundary) gives 1 062.
+    $intent = recorded('payment_intent_settled_expanded');
+    $transaction = $intent['latest_charge']['balance_transaction'];
+
+    expect($transaction['fee'])->toBe(106_150);
+
     Http::fake(['api.stripe.com/v1/payment_intents/*' => Http::response($intent)]);
 
     $found = $this->gateway->findPaymentIntent($intent['id'], Money::of(31_000, $this->huf));
 
-    expect($found?->settledAt?->getTimestamp())->toBe($intent['latest_charge']['created'] + 7)
-        ->and($found?->fee?->amountMinor)->toBe(320);
+    expect($found?->status)->toBe(PaymentIntentStatus::Succeeded)
+        ->and($found?->settledAt?->getTimestamp())->toBe($transaction['created'])
+        ->and($found?->fee?->amountMinor)->toBe(1_062)
+        ->and($found?->fee?->currency->code)->toBe('HUF');
 });
 
 it('a rögzített setup intent kibontott kártyájából csak márka, utolsó négy, ország és token marad — semmi más nem szivárog', function () {

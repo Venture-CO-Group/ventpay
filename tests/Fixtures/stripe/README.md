@@ -47,8 +47,11 @@ a saját összekötéseként teszi (és a hívás mellett megjegyzi).
 - **`payment_intent_succeeded_expanded.json`:** a `latest_charge.balance_transaction`
   `null` — a felvétel közvetlenül a megerősítés után készült
   (`capture_method: automatic_async`), a tétel még nem létezett. Az adapter ilyenkor a
-  charge `created`-jét adja és díjat nem (ismeretlen, nem nulla). Valódi `fee` /
-  `fee_details` / `exchange_rate` rögzítése még hátravan (BACKLOG).
+  charge `created`-jét adja és díjat nem (ismeretlen, nem nulla). Ugyanennek az
+  intentnek kb. egy órával későbbi újraolvasása a `payment_intent_settled_expanded.json`:
+  ott a balance transaction kitöltött (`fee` 106 150 század, `fee_details`,
+  `exchange_rate: null`); az adapter a tétel `created`-jét és a díjat 1 062 Ft-ra
+  (félnél felfelé kerekítve) olvassa.
 - **`setup_intent_expanded.json`:** a kibontott `payment_method.card` hordozza a
   márkát, az utolsó négy számjegyet, az `exp_month`/`exp_year` értéket és az országot.
   Az adapter ma a márkát, az utolsó négyet és az országot olvassa; a lejárat
