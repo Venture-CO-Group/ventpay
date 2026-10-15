@@ -112,7 +112,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
             // would prove nothing about what actually ships, and an endpoint
             // whose DNS now resolves inward must fail the same way a real
             // delivery would.
-            $this->addresses->assertDeliverable($endpoint->url);
+            $pin = $this->addresses->pinFor($endpoint->url);
         } catch (InvalidArgumentException) {
             return $this->failed($endpoint->id, 'address_refused');
         }
@@ -122,7 +122,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
         $validDocument = $this->document($setupId);
         $validTimestamp = Date::now()->getTimestamp();
         $validSignature = WebhookSignature::sign($validTimestamp, $validDocument, $secret);
-        $validStatus = $this->send($endpoint, $validTimestamp, $validDocument, $validSignature);
+        $validStatus = $this->send($endpoint, $validTimestamp, $validDocument, $validSignature, $pin);
 
         if ($validStatus === null) {
             return $this->failed($endpoint->id, 'valid_leg_unreachable');
@@ -148,7 +148,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
         $tamperedTimestamp = Date::now()->getTimestamp();
         $neverSent = bin2hex(random_bytes(32));
         $tamperedSignature = WebhookSignature::sign($tamperedTimestamp, $neverSent, $secret);
-        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $tamperedDocument, $tamperedSignature);
+        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $tamperedDocument, $tamperedSignature, $pin);
 
         return match (true) {
             $tamperedStatus === null => $this->failed($endpoint->id, 'tampered_leg_unreachable'),
@@ -190,10 +190,11 @@ final readonly class HttpWebhookProbe implements WebhookProbe
      * @return int|null the HTTP status, or null when the request could not
      *                  even be attempted (timeout, connection failure)
      */
-    private function send(WebhookEndpoint $endpoint, int $timestamp, string $document, string $signature): ?int
+    private function send(WebhookEndpoint $endpoint, int $timestamp, string $document, string $signature, ?string $pin): ?int
     {
         try {
-            $response = Http::withHeaders([
+            // Pinned to the address the guard just passed (#102), both legs.
+            $response = Http::withOptions($pin === null ? [] : ['curl' => [CURLOPT_RESOLVE => [$pin]]])->withHeaders([
                 'Content-Type' => 'application/json',
                 'X-VentPay-Event' => 'webhook.test',
                 'X-VentPay-Event-Id' => (string) Str::uuid(),

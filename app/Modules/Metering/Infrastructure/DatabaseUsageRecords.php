@@ -396,17 +396,15 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         // and the reason stored with nothing pointing at it; now all three
         // go down together.
         $this->database->connection()->transaction(function () use ($recordId, $reason, $row): void {
+            // The text lives in `reasons`, on its own retention and covered by
+            // a forget (#108 (b)); the record and the append-only trail both
+            // keep the reference only (#72).
+            $reasonRef = $this->reasons->store('usage_record', $recordId, 'usage_record.voided', $reason);
+
             $this->records()->where('id', $recordId)->update([
                 'voided_at' => Date::now(),
-                'void_reason' => $reason,
+                'void_reason_ref' => $reasonRef,
             ]);
-
-            // The reference only (HUMAN-QUEUE #72 extension, found via the
-            // coordinator's source sweep for free text reaching `AuditLog`):
-            // the text itself stays exactly where it already lived, on
-            // `usage_records.void_reason` — this changes only what goes into
-            // the append-only trail beside it, never the column.
-            $reasonRef = $this->reasons->store('usage_record', $recordId, 'usage_record.voided', $reason);
 
             $this->audit->record(
                 action: 'usage_record.voided',

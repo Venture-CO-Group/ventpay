@@ -22,4 +22,15 @@ interface OutboundAddresses
      * @throws InvalidArgumentException when the URL is unusable or points inward
      */
     public function assertDeliverable(string $url): void;
+
+    /**
+     * The same checks, and the address they passed — to connect to THAT one
+     * (HUMAN-QUEUE #102). Checking a name and then letting the HTTP client
+     * resolve it again is a DNS-rebinding window: the second answer can be
+     * 127.0.0.1. Returns a cURL `RESOLVE` entry (`host:port:address`), or null
+     * when the URL already names a literal address.
+     *
+     * @throws InvalidArgumentException when the URL is unusable or points inward
+     */
+    public function pinFor(string $url): ?string;
 }

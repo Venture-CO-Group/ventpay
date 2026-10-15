@@ -209,7 +209,8 @@ it('az alkalmazás-szerep a REFERENCIÁT nem írhatja, csak a számlázást és 
         ->values()
         ->all();
 
-    expect($columns)->toBe(['billed_on_document_id', 'void_reason', 'voided_at']);
+    // + the void reason's reference (#108 (b)).
+    expect($columns)->toBe(['billed_on_document_id', 'void_reason', 'void_reason_ref', 'voided_at']);
 });
 
 it('a MÉRŐ aggregációja zárt halmaz', function () {

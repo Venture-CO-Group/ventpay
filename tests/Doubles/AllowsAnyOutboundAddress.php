@@ -19,4 +19,10 @@ use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 final readonly class AllowsAnyOutboundAddress implements OutboundAddresses
 {
     public function assertDeliverable(string $url): void {}
+
+    // No pin: the test's fake HTTP client resolves nothing.
+    public function pinFor(string $url): ?string
+    {
+        return null;
+    }
 }

@@ -142,6 +142,82 @@ jobs:
       - name: migrate:refresh
         run: php artisan migrate:refresh --force --database=pgsql_owner
 
+  migrate-as-production-owner:
+    # HUMAN-QUEUE #80 (b), and the v1.6.0 lesson: in production the schema
+    # owner is NOT a superuser, so FORCE ROW LEVEL SECURITY binds it — an
+    # owner-side read or VALIDATE with no tenant bound sees empty tables. The
+    # job above migrates as a superuser and can never show that. This one
+    # migrates as a NOSUPERUSER owner (CREATEROLE, as the infra provisions it),
+    # seeds example rows, walks the recent migrations back and forward WITH
+    # DATA, and fails where production would. Negative control, measured
+    # locally: the v1.6.0 foreign-key migration fails here with 23503.
+    name: migrate with data as a non-superuser owner
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 127.0.0.1:5432:5432
+    env:
+      APP_ENV: testing
+      VENTPAY_E2E: 'true'
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: ventpay_e2e
+      DB_USERNAME: ventpay_app
+      DB_PASSWORD: ''
+      DB_OWNER_USERNAME: ventpay
+      DB_OWNER_PASSWORD: ''
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          ini-values: zend.exception_ignore_args=1
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      # As the infra does it: the owner is an ordinary role that may create
+      # the application role, and the one extension is created by a superuser.
+      - name: Non-superuser owner and database
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "create role ventpay login nosuperuser createrole"
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "create database ventpay_e2e owner ventpay"
+          psql -h 127.0.0.1 -U postgres -d ventpay_e2e -v ON_ERROR_STOP=1 -c "create extension if not exists btree_gist"
+
+      - name: Development secrets
+        run: php artisan ventpay:install
+
+      - name: Application role
+        run: php artisan ventpay:provision-db
+
+      - name: migrate
+        run: php artisan migrate --force --database=pgsql_owner
+
+      - name: example rows
+        run: php artisan db:seed --class=E2eSeeder --force
+
+      # The recent migrations, back and forward over real rows — the shape
+      # every production deploy has.
+      - name: rollback over data
+        run: php artisan migrate:rollback --step=14 --force --database=pgsql_owner
+
+      - name: migrate over data
+        run: php artisan migrate --force --database=pgsql_owner
+
   no-secrets-required:
     name: Full suite with zero credentials
     runs-on: ubuntu-latest

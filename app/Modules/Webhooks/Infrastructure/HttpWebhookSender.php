@@ -346,9 +346,11 @@ final readonly class HttpWebhookSender implements WebhookSender
             // Again, at delivery. Registration checked what DNS said then; a
             // name can be repointed at 127.0.0.1 afterwards, and the endpoint
             // row would not change at all.
-            $this->addresses->assertDeliverable($endpoint->url);
+            // And pinned (#102): the connection goes to the address just
+            // checked, not to whatever a second lookup answers.
+            $pin = $this->addresses->pinFor($endpoint->url);
 
-            $response = Http::withHeaders([
+            $response = Http::withOptions($pin === null ? [] : ['curl' => [CURLOPT_RESOLVE => [$pin]]])->withHeaders([
                 'Content-Type' => 'application/json',
                 'X-VentPay-Event' => (string) $row->event_name,
                 // The id the consumer deduplicates on. It is the same across

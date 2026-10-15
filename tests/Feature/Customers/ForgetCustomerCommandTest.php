@@ -134,6 +134,24 @@ it('a törölt ügyfél dunning-folyamatainak indoklásait is törli (HUMAN-QUEU
         ->and(DB::table('reasons')->where('id', $otherReason)->exists())->toBeTrue();
 });
 
+it('a törölt ügyfél használati sorainak érvénytelenítési indoklásait is törli (#108 b)', function () {
+    $record = (string) Str::uuid();
+    DB::table('usage_records')->insert([
+        'id' => $record, 'tenant_id' => $this->tenant->id, 'subscription_id' => $this->subscription,
+        'meter_key' => 'api_calls', 'quantity' => 10, 'occurred_at' => now(), 'recorded_at' => now(),
+        'reference' => 'ref-'.Str::random(6),
+    ]);
+    $reason = app(Reasons::class)->store('usage_record', $record, 'usage_record.voided', 'Anna kétszer jelentette.');
+    DB::table('usage_records')->where('id', $record)->update(['voided_at' => now(), 'void_reason_ref' => $reason]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->expectsOutputToContain('1 usage void reason(s)')
+        ->assertSuccessful();
+
+    expect(DB::table('reasons')->where('id', $reason)->exists())->toBeFalse()
+        ->and(DB::table('usage_records')->where('id', $record)->exists())->toBeTrue();
+});
+
 it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {
     $now = now();
     $matching = (string) Str::uuid();
