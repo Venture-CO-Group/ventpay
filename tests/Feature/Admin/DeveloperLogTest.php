@@ -117,8 +117,10 @@ describe('gateway-események', function () {
     });
 
     it('a customer.* esemény neve, telefonja, e-mailje és címe sem látszik a nézetben', function () {
+        dev_owner('cus_alpha_1', $this->tenant->id);
+        dev_owner('prod_alpha_1', $this->tenant->id);
         $customer = dev_event('cus_alpha_1', [
-            'type' => 'customer.updated', 'resolved_tenant_id' => $this->tenant->id,
+            'type' => 'customer.updated',
             'payload' => (string) json_encode(['data' => ['object' => [
                 'id' => 'cus_alpha_1', 'object' => 'customer', 'name' => 'Minta Péter', 'phone' => '+36301234567',
                 'description' => 'Minta Kft.', 'metadata' => ['name' => 'Minta Péter'],
@@ -128,7 +130,7 @@ describe('gateway-események', function () {
         ]);
         // Más típusnál a `name` marad: egy termék neve nem személyes adat.
         $product = dev_event('prod_alpha_1', [
-            'type' => 'product.updated', 'resolved_tenant_id' => $this->tenant->id,
+            'type' => 'product.updated',
             'payload' => (string) json_encode(['data' => ['object' => ['id' => 'prod_alpha_1', 'name' => 'Pro csomag']]]),
         ]);
 
