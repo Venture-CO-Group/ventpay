@@ -5,6 +5,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
+import RefundDialog from '../Components/Money/RefundDialog.vue'
+import RestoreAfterDisputeDialog from '../Components/Money/RestoreAfterDisputeDialog.vue'
+import type { MoneyLimits } from '../Components/Money/MoneyActionDialog.vue'
 
 type Attempt = { ordinal: number; offSession: boolean; state: PaymentRailState; failureCode: string | null; attemptedAt: string }
 type Refund = { amount: string; state: PaymentRailState; reasonCode: string; failureCode: string | null; refundedAt: string | null; reversedAt: string | null }
@@ -37,6 +40,13 @@ defineProps<{
   attempts: Attempt[]
   refunds: Refund[]
   disputes: Dispute[]
+  // UI v2 U9: null when nothing can be refunded, the role may not, or the
+  // tenant has left — the backend decides, the page only mounts the dialogs.
+  refund: { refundable: string; refundableMinor: number; currency: string; reasonCodes: string[]; limits: MoneyLimits } | null
+  // HUMAN-QUEUE #105 (b): owner only, while a lost dispute's hold is open.
+  restore: { subscriptionId: string } | null
+  refundDone: { refunded: boolean; amount: string; state: string } | null
+  restoreDone: { restored: boolean } | null
 }>()
 
 const { t } = useI18n()
@@ -106,6 +116,14 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
       </dl>
     </VtGlassPanel>
 
+    <!-- UI v2 U9: the refund and the restore, as separate components. -->
+    <p v-if="refundDone" class="pay__done" role="status">{{ t('refundDialog.done', { amount: refundDone.amount }) }}</p>
+    <p v-if="restoreDone" class="pay__done" role="status">{{ t('restoreDialog.done') }}</p>
+    <div v-if="refund || restore" class="pay__actions">
+      <RefundDialog v-if="refund" :payment-id="payment.id" :refund="refund" />
+      <RestoreAfterDisputeDialog v-if="restore" :subscription-id="restore.subscriptionId" />
+    </div>
+
     <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.attempts')">
       <h2 class="pay__heading">{{ t('payment.attempts') }}</h2>
       <p v-if="!attempts.length" class="pay__empty">{{ t('payment.noAttempts') }}</p>
@@ -160,6 +178,19 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 </template>
 
 <style scoped>
+.pay__done {
+  margin: 0 0 var(--vt-space-3);
+  color: var(--vt-color-success);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.pay__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  margin-block-end: var(--vt-space-4);
+}
+
 .pay__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);

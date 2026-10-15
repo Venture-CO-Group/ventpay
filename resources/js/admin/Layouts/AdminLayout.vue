@@ -78,6 +78,9 @@ const groups: Group[] = [
       { key: 'connectors', href: '/admin/connectors' },
       { key: 'integrations', href: '/admin/integrations', visible: () => wizardReachable.value },
       { key: 'customerNotifications', href: '/admin/customer-notifications', visible: () => identity.value?.isAdmin === true },
+      // UI v2 U9: the member mirror (admin) and the per-role money limits (owner).
+      { key: 'members', href: '/admin/members', visible: () => identity.value?.isAdmin === true },
+      { key: 'roleLimits', href: '/admin/settings/role-limits', visible: () => identity.value?.isOwner === true },
       { key: 'audit', href: '/admin/audit' },
       { key: 'developer', href: '/admin/developer' },
     ],

@@ -21,6 +21,7 @@ use App\Modules\Platform\Domain\Contracts\NotificationSettings;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\Reasons;
+use App\Modules\Platform\Domain\Contracts\RoleLimits;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -30,6 +31,7 @@ use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
 use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
+use App\Modules\Platform\Infrastructure\Authorization\DatabaseRoleLimits;
 use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
@@ -84,6 +86,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
             Authorization::class => RoleAuthorization::class,
+            RoleLimits::class => DatabaseRoleLimits::class,
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
             // Application depends on this, not on the Infrastructure client

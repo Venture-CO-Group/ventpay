@@ -60,6 +60,16 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.
         'GET admin/platform' => 'owner',
+        // UI v2 U9 (ADR 0005, 0006): the member mirror shows colleagues' names
+        // and e-mail addresses — `admin`; the human money actions need
+        // `finance` at the door and the person's limit inside; limits and the
+        // restore after a lost dispute are the owner's.
+        'GET admin/members' => 'admin',
+        'GET admin/settings/role-limits' => 'owner',
+        'POST admin/settings/role-limits/{role}' => 'owner',
+        'POST admin/payments/{payment}/refund' => 'finance',
+        'POST admin/documents/{document}/credit' => 'finance',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute' => 'owner',
         // A connectorok és az éles kapcsolók: a spec super_admin-ja.
         // Owner decision (UI v2 U8): finance sees the screen and runs the
         // connection tests; the writes above stay owner-only.

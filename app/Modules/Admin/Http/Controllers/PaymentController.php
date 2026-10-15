@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\MoneyActionLimitView;
+use App\Modules\Admin\Http\Requests\RefundPaymentRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
+use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\PaymentAttempt;
 use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Platform\Domain\Authorization\RoleRank;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -23,23 +30,52 @@ use Inertia\Response;
  */
 final class PaymentController
 {
-    public function __invoke(string $payment, AdminScope $scope, PaymentBrowse $payments, CustomerBrowse $customers): Response
-    {
+    public function __invoke(
+        string $payment,
+        Request $request,
+        AdminScope $scope,
+        PaymentBrowse $payments,
+        CustomerBrowse $customers,
+        DisputeHolds $holds,
+        MoneyActionLimitView $limitView,
+        Tenants $tenants,
+    ): Response {
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
 
-        $found = $scope->forTenant($tenantId, function () use ($payment, $payments, $customers): ?array {
+        $identity = $request->attributes->get('admin_identity');
+        $locale = MoneyDisplay::requestLocale();
+
+        $found = $scope->forTenant($tenantId, function () use ($payment, $payments, $customers, $holds, $limitView, $tenants, $identity, $locale): ?array {
             $ref = $payments->detail($payment);
 
             if ($ref === null) {
                 return null;
             }
 
+            $outflow = $payments->outflows([$ref])[$ref->id];
+            $refundable = $ref->amount->minus($outflow->refunded)->minus($outflow->refundsInFlight)->minus($outflow->withheld);
+            $isOwner = $identity instanceof SsoIdentity && RoleRank::satisfies($identity->roles, 'owner');
+            $held = $isOwner ? $holds->heldSubscriptionsForDocument($ref->billingDocumentId) : [];
+
             return [
                 'ref' => $ref,
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
-                'outflow' => $payments->outflows([$ref])[$ref->id],
+                'outflow' => $outflow,
+                // The refund dialog's affordance (UI v2 U9). A hint: the write
+                // asks the Domain's ceiling and the limits again.
+                'refund' => $identity instanceof SsoIdentity && $ref->state->isSettled() && $refundable->isPositive() && ! $tenants->isOffboarded()
+                    ? [
+                        'refundable' => $refundable->displayIn($locale),
+                        'refundableMinor' => $refundable->amountMinor,
+                        'currency' => $ref->amount->currency->code,
+                        'reasonCodes' => RefundPaymentRequest::REASON_CODES,
+                        'limits' => $limitView->for($identity->roles, $identity->subject, $locale),
+                    ]
+                    : null,
+                // HUMAN-QUEUE #105 (b): owner only, and only while a hold is open.
+                'restore' => $held === [] || $tenants->isOffboarded() ? null : ['subscriptionId' => $held[0]],
                 'attempts' => $payments->attempts($ref->id),
                 'refunds' => $payments->refunds($ref->id),
                 'disputes' => $payments->disputes($ref->id),
@@ -49,10 +85,13 @@ final class PaymentController
         abort_if($found === null, 404);
 
         $ref = $found['ref'];
-        $locale = MoneyDisplay::requestLocale();
 
         return Inertia::render('Payment', [
             'tenant' => $tenantId,
+            'refund' => $found['refund'],
+            'restore' => $found['restore'],
+            'refundDone' => session('refunded'),
+            'restoreDone' => session('restored'),
             'payment' => [
                 'id' => $ref->id,
                 'billingDocumentId' => $ref->billingDocumentId,

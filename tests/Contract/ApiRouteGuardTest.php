@@ -194,6 +194,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
         'GET admin/ledger',
         'GET admin/ledger/journal',
+        // UI v2 U9: admin.session:admin, throttle:ventpay-admin, web — the member mirror.
+        'GET admin/members',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
@@ -210,6 +212,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A platform-nézet `owner`-t kér, és nem kerüli meg a row level
         // securityt: bérlőnként köt és utólag ad össze.
         'GET admin/platform',
+        // UI v2 U9: admin.session:owner, throttle:ventpay-admin, web — the per-role limits.
+        'GET admin/settings/role-limits',
         // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
         // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
         'GET admin/subscriptions',
@@ -260,6 +264,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/customer-notifications/{event}',
         // U12: kimenő webhook újraküldése — `admin.session:owner`, `admin.tenant`, `admin.tenant.active`, `idempotency`.
         'POST admin/developer/deliveries/{delivery}/replay',
+        'POST admin/documents/{document}/credit',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -296,7 +301,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
         'POST admin/notifications/read-all',
         'POST admin/notifications/{notification}/read',
+        // UI v2 U9: the human money actions (finance / owner), each behind the
+        // session role, CSRF, an Idempotency-Key and `throttle:ventpay-admin`.
+        'POST admin/payments/{payment}/refund',
         'POST admin/search',
+        'POST admin/settings/role-limits/{role}',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.
