@@ -409,14 +409,59 @@ it('az éles titokkal igazolt esemény az éles világé', function () {
     expect((bool) stored_webhook_events()->where('external_event_id', 'evt_live_world')->value('livemode'))->toBeTrue();
 });
 
-it('kikapcsolt PAYMENTS_LIVE mellett az éles titok nem igazol semmit', function () {
+it('kikapcsolt PAYMENTS_LIVE mellett az éles esemény TÁROLÓDIK, de nem dolgozódik fel (#136 b)', function () {
+    // Tulajdonosi döntés (2026-10-15, HUMAN-QUEUE #136 (b)): ha a kapcsoló
+    // élesítés után visszabillen, az éles végpont eseményei (visszatérítés,
+    // vita) nem vesznek el a Stripe háromnapos újrapróbálása után — az éles
+    // titok igazol, az esemény tárolódik, és csak bekapcsolt kapcsolónál
+    // indul a feldolgozás.
+    Queue::fake();
     config()->set('ventpay.live.payments', false);
     config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
     $payload = webhook_event_payload(['id' => 'evt_live_off', 'livemode' => true]);
 
-    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertStatus(400);
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertOk();
 
-    expect(stored_webhook_events()->where('external_event_id', 'evt_live_off')->exists())->toBeFalse();
+    $row = stored_webhook_events()->where('external_event_id', 'evt_live_off')->first();
+
+    expect((bool) $row->livemode)->toBeTrue()
+        ->and(DB::table('gateway_event_processing')->where('gateway_event_id', $row->id)->value('state'))->toBe('pending');
+    Queue::assertNotPushed(ProcessGatewayEvent::class);
+});
+
+it('kikapcsolt PAYMENTS_LIVE mellett a TESZT esemény feldolgozása változatlanul indul', function () {
+    Queue::fake();
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_test_off', 'livemode' => false]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertOk();
+
+    Queue::assertPushed(ProcessGatewayEvent::class, 1);
+});
+
+it('a várakozó éles eseményt a feldolgozó sem érinti kikapcsolt kapcsolónál, és a parancs bekapcsolva sorba állítja', function () {
+    Queue::fake();
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_held', 'livemode' => true]);
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertOk();
+    $id = (string) stored_webhook_events()->where('external_event_id', 'evt_held')->value('id');
+
+    // A második védvonal: egy kézzel sorba tett feladat sem dolgozza fel.
+    app(GatewayEventProcessor::class)->process($id);
+    expect(DB::table('gateway_event_processing')->where('gateway_event_id', $id)->value('state'))->toBe('pending');
+
+    // Kikapcsolva a parancs semmit nem tesz.
+    $this->artisan('ventpay:process-held-live-events')->assertSuccessful();
+    Queue::assertNotPushed(ProcessGatewayEvent::class);
+
+    // Bekapcsolva sorba állítja — egy óránál régebbi, soha nem próbált
+    // eseményt (a normál sorban várót nem küldi újra).
+    config()->set('ventpay.live.payments', true);
+    Carbon::setTestNow(Carbon::now()->addHours(2));
+    $this->artisan('ventpay:process-held-live-events')->assertSuccessful();
+    Queue::assertPushed(ProcessGatewayEvent::class, fn (ProcessGatewayEvent $job): bool => $job->gatewayEventId === $id);
 });
 
 it('a titoknak ellentmondó livemode elutasítva és riasztva, nem tárolva', function () {
@@ -427,4 +472,27 @@ it('a titoknak ellentmondó livemode elutasítva és riasztva, nem tárolva', fu
 
     expect(stored_webhook_events()->where('external_event_id', 'evt_mismatch')->exists())->toBeFalse();
     Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'contradicts the world'))->once();
+});
+
+it('a várakoztatott éles VITA-esemény hangosan naplóz — a válaszhatáridő fut (#136 b)', function () {
+    Queue::fake();
+    Log::spy();
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_live_dispute', 'type' => 'charge.dispute.created', 'livemode' => true]);
+
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertOk();
+
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'response deadline is running'))->once();
+});
+
+it('a frissen, normál úton sorba tett éles esemény NEM kerül újra sorba a paranccsal', function () {
+    Queue::fake();
+    config()->set('ventpay.payments.stripe.live_webhook_secret', 'ventpay-live-webhook-signing-value');
+    $payload = webhook_event_payload(['id' => 'evt_live_on', 'livemode' => true]);
+    post_stripe_webhook($payload, live_webhook_signature_header($payload))->assertOk();
+
+    $this->artisan('ventpay:process-held-live-events')->assertSuccessful();
+
+    Queue::assertPushed(ProcessGatewayEvent::class, 1);
 });

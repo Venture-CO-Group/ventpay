@@ -15,6 +15,7 @@ use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\StoredEvent;
 use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -123,6 +124,14 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             // Already dealt with. The second delivery of an event that raced
             // past the unique index gets here, and doing the round trip again
             // would be harmless and pointless.
+            return;
+        }
+
+        if ($event->livemode && Config::get('ventpay.live.payments') !== true) {
+            // Held (HUMAN-QUEUE #136 (b)): a live event is not acted on while
+            // live payments are off — a second line behind the controller,
+            // which does not queue it. It stays pending, and
+            // `ventpay:process-held-live-events` queues it once the switch is on.
             return;
         }
 

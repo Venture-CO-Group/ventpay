@@ -180,6 +180,13 @@ Schedule::command('ventpay:prune-gateway-events')
     ->weeklyOn(1, '03:40')
     ->name('ventpay:prune-gateway-events');
 
+// Live events held while live payments were off (HUMAN-QUEUE #136 (b)),
+// queued within the hour of the switch coming back on. A no-op until then.
+Schedule::command('ventpay:process-held-live-events')
+    ->hourlyAt(25)
+    ->name('ventpay:process-held-live-events')
+    ->withoutOverlapping(30);
+
 // The kernel's working data has a retention period, and this is what ends it.
 // On the owner connection: the application role has no DELETE on these tables,
 // and it should not get one just to enable a prune.

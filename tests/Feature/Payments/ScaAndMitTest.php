@@ -1440,3 +1440,18 @@ it('az első terhelés előbb létrehozza a szolgáltatói ügyfelet, és azt id
         ->and($requests[1]->body())->not->toContain($customer)
         ->and(DB::table('gateway_customers')->where('customer_id', $customer)->value('gateway_reference'))->toBe('cus_Pr0beCustomer01');
 });
+
+it('az ÚTON LÉVŐ pénz a processing fizetés — a requires_action nem az (#67)', function () {
+    $intent = stripe_body('payment_intent_requires_action');
+    Http::fake(['api.stripe.com/*' => Http::response($intent)]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::RequiresAction)
+        ->and($this->payments->documentsWithMoneyInFlight([$this->documentId]))->toBe([]);
+
+    DB::table('payments')->where('id', $payment->id)->update(['state' => 'processing']);
+
+    expect($this->payments->documentsWithMoneyInFlight([$this->documentId, (string) Str::uuid()]))->toBe([$this->documentId])
+        ->and($this->payments->documentsWithMoneyInFlight([]))->toBe([]);
+});

@@ -1245,6 +1245,25 @@ final class DatabasePayments implements Payments
         return $id === null ? null : (string) $id;
     }
 
+    public function documentsWithMoneyInFlight(array $billingDocumentIds): array
+    {
+        if ($billingDocumentIds === []) {
+            return [];
+        }
+
+        /** @var list<string> $ids */
+        $ids = $this->table('payments')
+            ->whereIn('billing_document_id', $billingDocumentIds)
+            ->where('state', PaymentState::Processing->value)
+            ->distinct()
+            ->pluck('billing_document_id')
+            ->map(fn (mixed $id): string => (string) $id)
+            ->values()
+            ->all();
+
+        return $ids;
+    }
+
     public function retainsMoneyFor(string $billingDocumentId): bool
     {
         $payments = $this->table('payments')

@@ -77,4 +77,12 @@ interface GatewayEvents
      * @return list<string> the ids that were reopened
      */
     public function reopen(?string $id = null): array;
+
+    /**
+     * The live events held while live payments were off (HUMAN-QUEUE #136
+     * (b)): stored, verified, still pending — oldest first.
+     *
+     * @return list<string>
+     */
+    public function heldLive(): array;
 }

@@ -3,6 +3,23 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.14.0] — 2026-10-15 — held live events, money in flight, lost disputes with an end (go-live A14)
+
+### Changed
+- **Live events are held, not refused, while live payments are off** (HUMAN-QUEUE #136 (b), owner decision 2026-10-15):
+  the live webhook secret verifies whatever the switch says; the event is stored and answered, and neither the
+  controller nor the processor acts on it. `ventpay:process-held-live-events` (hourly, a no-op while off) queues them
+  once the switch is on, and the processor asks the provider for each object's state then. Before, a refund or a
+  dispute sent while the switch was back off was lost after the provider's three days of retries.
+- **The entitlement ladder waits for money in flight** (#67): no step against access and no write-off while a
+  `processing` payment is out for the document (`Payments::hasMoneyInFlightFor`). `requires_action` is not in flight —
+  the customer still has to act — and the ladder goes on.
+- **A lost dispute's `unpaid` subscription has an end** (#105): (a) cancelled after `cancel_after_days` (30), on its own
+  clock in `dunning_dispute_holds` — a paid document has no dunning process, so nothing moved it before; (b) restored
+  only by an owner or finance person with a reason (`ventpay:restore-after-lost-dispute`, reason by reference in the
+  audit; the admin button is a UI v2 packet); (c) a dispute on an earlier period's document no longer moves a
+  subscription that is paid up today.
+
 ## [1.13.0] — 2026-10-15 — the old free-text columns dropped (go-live A13b)
 
 ### Removed

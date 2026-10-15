@@ -35,13 +35,14 @@ final class StripeWebhookVerifier
     public function verify(string $payload, array $headers): WebhookVerification
     {
         // One endpoint and one signing secret per world (ADR 0004 §7). The
-        // live secret is tried only while live payments are on: with the
-        // switch off, nothing signed for the live world is accepted.
+        // live secret verifies whatever the switch says (owner decision
+        // 2026-10-15, HUMAN-QUEUE #136 (b)): with the switch off, a live
+        // event is stored and held, not refused — refusing it lost a refund or
+        // a dispute after the provider's three days of retries. Holding is
+        // the webhook controller's and the processor's job, not this one's.
         $secrets = array_filter([
             'test' => (string) Config::get('ventpay.payments.stripe.webhook_secret'),
-            'live' => Config::get('ventpay.live.payments') === true
-                ? (string) Config::get('ventpay.payments.stripe.live_webhook_secret')
-                : '',
+            'live' => (string) Config::get('ventpay.payments.stripe.live_webhook_secret'),
         ], fn (string $secret): bool => $secret !== '');
 
         if ($secrets === []) {

@@ -197,7 +197,9 @@ it('a ledger-egyenleg nézete a módra is szűr, a pillanatkép módonként kulc
 it('a migráció befagyasztott listája egyezik a config mód-scoped listájával', function () {
     $migration = require base_path('database/migrations/2026_11_14_100000_isolate_financial_tables_by_mode.php');
     $frozen = (new ReflectionClassConstant($migration, 'TABLES'))->getValue();
-    $expected = mode_scoped_tables();
+    // Tables born mode-scoped AFTER that migration — created with their own
+    // ModePolicy::apply(), not converted by it.
+    $expected = array_values(array_diff(mode_scoped_tables(), BORN_MODE_SCOPED));
 
     sort($frozen);
     sort($expected);

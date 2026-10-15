@@ -233,6 +233,25 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
         return $ids;
     }
 
+    public function heldLive(): array
+    {
+        /** @var list<string> $ids */
+        $ids = $this->events()
+            ->join('gateway_event_processing', 'gateway_event_processing.gateway_event_id', '=', 'gateway_events.id')
+            ->where('gateway_events.livemode', true)
+            ->where('gateway_event_processing.state', 'pending')
+            // HELD, not merely pending (A14 reviews): never tried, and older
+            // than any ordinary queue wait — one queued the normal way or
+            // waiting out a retry's backoff is not this command's to send again.
+            ->where('gateway_event_processing.attempts', 0)
+            ->where('gateway_events.created_at', '<', Date::now()->subHour())
+            ->orderBy('gateway_events.created_at')
+            ->pluck('gateway_events.id')
+            ->all();
+
+        return $ids;
+    }
+
     private function events(): Builder
     {
         return $this->database->connection()->table('gateway_events');

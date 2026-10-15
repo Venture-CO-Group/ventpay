@@ -34,12 +34,11 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
   az eredeti számla. Ma nincs kockázat: `INVOICING_LIVE=false`, fiskális számla még nincs; a `v1.11.0` előtt
   felmért, előre számlázott draftok (teszt mód) a kiállítás napját írják ki.
 
-**A14 — fizetés és dunning:**
-- **#67:** `processing` fizetés mellett a jogosultsági létra megáll; `requires_action` mellett megy.
-- **#105:** (a) elvesztett vita utáni `unpaid` előfizetés 30 nap után megszűnik; (b) visszaút owner/finance
-  admin-művelettel, indoklással; (c) régi bizonylat vitája csak a jelenlegi periódus bizonylatánál ront.
+**A14 — ✅ `v1.14.0`:** #136 (b) (éles események várakoztatása), #67 (úton lévő pénz mellett áll a létra), #105 (a)(b)(c).
+
+**A15 — fizetés, folytatás:**
+- **#105 (b) admin gomb:** a visszaállítás az admin felületen (UI v2 packet; ma konzolparancs).
 - **#93 (b):** a visszajött visszatérítés kifizetése jóváírással a következő számlán.
-- **#136 (b):** éles Stripe-esemény kikapcsolt kapcsolónál is igazol és tárolódik; feldolgozás csak bekapcsolva.
 - **#25/#90 (a):** saját, rövid élettartamú 3DS-átirányító végpont az `action_url` helyett.
 
 **Műveleti:**

@@ -116,6 +116,7 @@ return [
             'payment_attempts',
             'refunds',
             'disputes',
+            'dunning_dispute_holds',
             'reconciliation_runs',
             'reconciliation_items',
             'accounting_periods',
@@ -169,6 +170,7 @@ return [
             'payment_attempts',
             'refunds',
             'disputes',
+            'dunning_dispute_holds',
             'gateway_customers',
             'checkout_sessions',
             'reconciliation_runs',
@@ -1029,6 +1031,10 @@ return [
         'schedule_days' => [1, 3, 5, 7],
         'readonly_after_days' => 14,
         'cancel_after_days' => 30,
+        // How long past the cancellation day a `processing` payment may still
+        // hold the ladder (HUMAN-QUEUE #67, A14 review): money in flight waits,
+        // but a chain of slow payments must not keep access for ever.
+        'in_flight_grace_days' => 14,
         'business_hours_only' => true,
         // How long to wait after OUR side fails — a timeout, a database
         // hiccup. Not one of the customer's scheduled attempts: nothing was
