@@ -43,7 +43,7 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
 
         // Egy vevő-értesítés kapcsolója (U10): nem mozgat pénzt, és a kikapcsolás
         // kivezetett bérlőn is elérhető maradjon — unguarded.
-        'POST admin/notifications/{event}' => 'unguarded',
+        'POST admin/customer-notifications/{event}' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
 

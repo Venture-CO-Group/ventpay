@@ -10,7 +10,7 @@ export default {
         ledger: 'Ledger',
         tokens: 'Tokens',
         connectors: 'Connectors',
-        notifications: 'Notifications',
+        customerNotifications: 'Notifications',
         audit: 'Audit',
         integrations: 'Integrations',
         platform: 'Platform',
@@ -40,7 +40,7 @@ export default {
             tokens: 'Wallets and token movements',
             catalog: 'Plans, prices, coupons, packages',
             connectors: 'Gateways, invoicers, live switches',
-            notifications: 'Customer emails and their variables',
+            customerNotifications: 'Customer emails and their variables',
             integrations: 'Connect an app to ventPay',
             audit: 'Every write: who and what',
         },
@@ -592,7 +592,7 @@ export default {
             invoicer_activated: 'New documents now start on the selected invoicer account.',
         },
     },
-    notifications: {
+    customerNotifications: {
         intro: 'Which events tell a customer something, through which ventMail template, and with which variables. ventMail owns the template and the sending; ventPay only sends the variables below.',
         ventmailOff: 'ventMail is not switched on: nothing is sent yet — each notification is logged (TODO ventMail).',
         audience: { customer: 'Sent to the customer' },

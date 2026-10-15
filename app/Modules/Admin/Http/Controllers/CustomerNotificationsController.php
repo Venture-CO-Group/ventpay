@@ -21,7 +21,7 @@ use Inertia\Response;
  * ventPay renders nothing here and edits no template: the preview is the
  * variables ventPay WOULD send, and the template itself is ventMail's.
  */
-final class NotificationsController
+final class CustomerNotificationsController
 {
     public function __invoke(AdminScope $scope, NotificationCatalogue $catalogue, NotificationSettings $settings): Response
     {
@@ -30,7 +30,7 @@ final class NotificationsController
         /** @var array<string, bool> $stored */
         $stored = $tenantId === null ? [] : $scope->forTenant($tenantId, fn (): array => $settings->stored());
 
-        return Inertia::render('Notifications', [
+        return Inertia::render('CustomerNotifications', [
             'tenant' => $tenantId,
             'written' => session('notificationWritten'),
             // Display only: whether ventMail actually sends is a switch a person flips.

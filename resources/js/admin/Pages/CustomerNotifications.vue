@@ -42,7 +42,7 @@ const busy = ref<string | null>(null)
 const toggle = (n: Notification, enabled: boolean): void => {
   keys[n.event] ??= crypto.randomUUID()
   busy.value = n.event
-  router.post(`/admin/notifications/${n.event}`, { enabled }, {
+  router.post(`/admin/customer-notifications/${n.event}`, { enabled }, {
     headers: { 'Idempotency-Key': keys[n.event] as string },
     errorBag: `notification-${n.event}`,
     preserveScroll: true,
@@ -60,13 +60,13 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 
 <template>
   <AdminLayout>
-    <Head :title="t('nav.notifications')" />
+    <Head :title="t('nav.customerNotifications')" />
 
-    <h1 class="not__title">{{ t('nav.notifications') }}</h1>
-    <p class="not__meta">{{ t('notifications.intro') }}</p>
+    <h1 class="not__title">{{ t('nav.customerNotifications') }}</h1>
+    <p class="not__meta">{{ t('customerNotifications.intro') }}</p>
 
-    <p v-if="written" class="not__done" role="status">{{ t(`notifications.done.${written}`) }}</p>
-    <p v-if="!ventmailEnabled" class="not__meta" role="status">{{ t('notifications.ventmailOff') }}</p>
+    <p v-if="written" class="not__done" role="status">{{ t(`customerNotifications.done.${written}`) }}</p>
+    <p v-if="!ventmailEnabled" class="not__meta" role="status">{{ t('customerNotifications.ventmailOff') }}</p>
 
     <p v-if="!tenant" class="not__meta">{{ t('dashboard.pickTenant') }}</p>
 
@@ -81,54 +81,54 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
         <header class="not__head">
           <div class="not__cell">
             <h2 :id="`not-${n.event}`" class="not__heading not__code">{{ n.event }}</h2>
-            <span class="not__meta">{{ t('notifications.audience.customer') }}</span>
+            <span class="not__meta">{{ t('customerNotifications.audience.customer') }}</span>
           </div>
-          <VtBadge>{{ n.enabled ? t('notifications.enabled') : t('notifications.disabled') }}</VtBadge>
+          <VtBadge>{{ n.enabled ? t('customerNotifications.enabled') : t('customerNotifications.disabled') }}</VtBadge>
           <VtCheckbox
             :id="`not-toggle-${n.event}`"
             :model-value="n.enabled"
             :disabled="!isOwner || busy !== null"
             @update:model-value="(value: boolean) => toggle(n, value)"
           >
-            {{ t('notifications.send') }}
+            {{ t('customerNotifications.send') }}
           </VtCheckbox>
         </header>
-        <p v-if="!isOwner" class="not__meta">{{ t('notifications.ownerOnly') }}</p>
+        <p v-if="!isOwner" class="not__meta">{{ t('customerNotifications.ownerOnly') }}</p>
         <p v-if="errorFor(n.event).notification || errorFor(n.event).enabled" class="not__warn" role="alert">
-          {{ t('notifications.refused') }}
+          {{ t('customerNotifications.refused') }}
         </p>
 
         <dl class="not__facts">
           <div class="not__cell">
-            <dt class="not__meta">{{ t('notifications.templateKey') }}</dt>
+            <dt class="not__meta">{{ t('customerNotifications.templateKey') }}</dt>
             <dd class="not__code">{{ n.template }}</dd>
           </div>
           <div class="not__cell">
-            <dt class="not__meta">{{ t('notifications.subject') }}</dt>
+            <dt class="not__meta">{{ t('customerNotifications.subject') }}</dt>
             <dd>{{ n.subject }}</dd>
           </div>
           <div class="not__cell">
-            <dt class="not__meta">{{ t('notifications.template') }}</dt>
+            <dt class="not__meta">{{ t('customerNotifications.template') }}</dt>
             <dd>
               <!-- TODO ventMail: the editor's address comes from VENTMAIL_TEMPLATES_URL once ventMail publishes it. -->
               <a v-if="n.templateUrl" class="not__link" :href="n.templateUrl" target="_blank" rel="noopener noreferrer">
-                {{ t('notifications.editInVentmail') }}
+                {{ t('customerNotifications.editInVentmail') }}
               </a>
-              <VtButton v-else variant="subtle" disabled :title="t('notifications.noLinkHint')">
-                {{ t('notifications.editInVentmail') }}
+              <VtButton v-else variant="subtle" disabled :title="t('customerNotifications.noLinkHint')">
+                {{ t('customerNotifications.editInVentmail') }}
               </VtButton>
-              <span v-if="!n.templateUrl" class="not__meta"> {{ t('notifications.noLinkHint') }}</span>
+              <span v-if="!n.templateUrl" class="not__meta"> {{ t('customerNotifications.noLinkHint') }}</span>
             </dd>
           </div>
         </dl>
 
-        <h3 class="not__heading">{{ t('notifications.variables') }}</h3>
-        <table class="not__table" :aria-label="t('notifications.variablesCaption', { event: n.event })">
+        <h3 class="not__heading">{{ t('customerNotifications.variables') }}</h3>
+        <table class="not__table" :aria-label="t('customerNotifications.variablesCaption', { event: n.event })">
           <thead>
             <tr>
-              <th scope="col">{{ t('notifications.varName') }}</th>
-              <th scope="col">{{ t('notifications.varType') }}</th>
-              <th scope="col">{{ t('notifications.varExample') }}</th>
+              <th scope="col">{{ t('customerNotifications.varName') }}</th>
+              <th scope="col">{{ t('customerNotifications.varType') }}</th>
+              <th scope="col">{{ t('customerNotifications.varExample') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -140,12 +140,12 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
           </tbody>
         </table>
 
-        <h3 class="not__heading">{{ t('notifications.preview') }}</h3>
-        <p class="not__meta">{{ t('notifications.previewNote') }}</p>
-        <pre class="not__json" tabindex="0" :aria-label="t('notifications.preview')">{{ json(n.preview) }}</pre>
+        <h3 class="not__heading">{{ t('customerNotifications.preview') }}</h3>
+        <p class="not__meta">{{ t('customerNotifications.previewNote') }}</p>
+        <pre class="not__json" tabindex="0" :aria-label="t('customerNotifications.preview')">{{ json(n.preview) }}</pre>
       </VtGlassPanel>
 
-      <p v-if="!notifications.length" class="not__meta">{{ t('notifications.none') }}</p>
+      <p v-if="!notifications.length" class="not__meta">{{ t('customerNotifications.none') }}</p>
     </template>
   </AdminLayout>
 </template>

@@ -10,7 +10,7 @@ export default {
         ledger: 'Főkönyv',
         tokens: 'Tokenek',
         connectors: 'Connectorok',
-        notifications: 'Értesítések',
+        customerNotifications: 'Értesítések',
         audit: 'Audit',
         integrations: 'Integrációk',
         platform: 'Platform',
@@ -40,7 +40,7 @@ export default {
             tokens: 'Tárcák és tokenmozgások',
             catalog: 'Csomagok, árak, kuponok, tokencsomagok',
             connectors: 'Gatewayek, számlázók, éles kapcsolók',
-            notifications: 'Ügyfél-e-mailek és változóik',
+            customerNotifications: 'Ügyfél-e-mailek és változóik',
             integrations: 'Alkalmazás bekötése a ventPay-be',
             audit: 'Minden írás: ki és mit',
         },
@@ -569,7 +569,7 @@ export default {
             invoicer_activated: 'Az új bizonylatok mostantól a kiválasztott számlázófiókon indulnak.',
         },
     },
-    notifications: {
+    customerNotifications: {
         intro: 'Mely események értesítik az ügyfelet, melyik ventMail-sablonon keresztül és milyen változókkal. A sablon és a küldés a ventMailé; a ventPay csak az alábbi változókat adja át.',
         ventmailOff: 'A ventMail nincs bekapcsolva: egyelőre nem megy ki semmi — minden értesítés naplóba kerül (TODO ventMail).',
         audience: { customer: 'Az ügyfélnek megy' },

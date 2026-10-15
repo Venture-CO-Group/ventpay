@@ -37,14 +37,14 @@ beforeEach(function () {
     $this->post = fn (string $event, string $role, array $body = ['enabled' => false], ?string $key = null) => $this
         ->withSession(($this->sessionAs)($role))
         ->withHeader('Idempotency-Key', $key ?? (string) Str::uuid())
-        ->post("/admin/notifications/{$event}", $body);
+        ->post("/admin/customer-notifications/{$event}", $body);
 });
 
 it('a mátrix listázza az eseményt, a sablonkulcsot és hogy be van-e kapcsolva (alapból igen)', function () {
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
-            ->component('Notifications')
+            ->component('CustomerNotifications')
             ->has('notifications', 1)
             ->where('notifications.0.event', 'dunning.customer_action_required')
             ->where('notifications.0.audience', 'customer')
@@ -56,7 +56,7 @@ it('a mátrix listázza az eseményt, a sablonkulcsot és hogy be van-e kapcsolv
 });
 
 it('az előnézet a küldendő payload — nem renderelt levél', function () {
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
             ->where('notifications.0.preview.template', 'dunning.customer_action_required')
             ->where('notifications.0.preview.variables.failure_code', 'card_declined')
@@ -67,24 +67,24 @@ it('az előnézet a küldendő payload — nem renderelt levél', function () {
 
 it('a ventMail deep link a konfigurált alapból épül, üresen nincs link', function () {
     config()->set('ventpay.mail.ventmail.templates_url', '');
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page->where('notifications.0.templateUrl', null)->etc());
 
     config()->set('ventpay.mail.ventmail.templates_url', 'https://mail.example/app/');
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
             ->where('notifications.0.templateUrl', 'https://mail.example/app/templates/dunning.customer_action_required')
             ->etc());
 });
 
 it('a tulajdonos kikapcsol egy értesítést — auditálva, a kapcsolt állapot a mátrixban látszik', function () {
-    ($this->post)('dunning.customer_action_required', 'owner')->assertRedirect('/admin/notifications');
+    ($this->post)('dunning.customer_action_required', 'owner')->assertRedirect('/admin/customer-notifications');
 
     $row = DB::table('notification_settings')->first();
     expect($row->enabled)->toBeFalse()->and($row->livemode)->toBeFalse()
         ->and(DB::table('audit_logs')->where('action', 'notification_settings.changed')->count())->toBe(1);
 
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page->where('notifications.0.enabled', false)->etc());
 
     expect(app(NotificationSettings::class)->isEnabled('dunning.customer_action_required'))->toBeFalse();
@@ -113,13 +113,13 @@ it('csak a tulajdonos írhat — az admin sem', function (string $role) {
 })->with(['admin', 'finance', 'support', 'readonly']);
 
 it('olvasni az admin is tud, a finance nem', function () {
-    $this->withSession(($this->sessionAs)('admin'))->get('/admin/notifications')->assertOk();
-    $this->withSession(($this->sessionAs)('finance'))->get('/admin/notifications')->assertForbidden();
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')->assertOk();
+    $this->withSession(($this->sessionAs)('finance'))->get('/admin/customer-notifications')->assertForbidden();
 });
 
 it('Idempotency-Key nélkül nincs írás', function () {
     $this->withSession(($this->sessionAs)('owner'))
-        ->post('/admin/notifications/dunning.customer_action_required', ['enabled' => false])
+        ->post('/admin/customer-notifications/dunning.customer_action_required', ['enabled' => false])
         ->assertStatus(400);
 });
 

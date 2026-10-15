@@ -10,7 +10,7 @@ use Illuminate\Foundation\Http\FormRequest;
  * Switching one customer notification on or off: the choice, nothing else —
  * which notification is in the route.
  */
-final class NotificationWriteRequest extends FormRequest
+final class CustomerNotificationWriteRequest extends FormRequest
 {
     protected function prepareForValidation(): void
     {
