@@ -254,8 +254,9 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // a Stripe-határon kerekített HUF-díj (HUMAN-QUEUE #97 a): a ledger a MÁR
     // kerekített, egész forintos összeget kapja. A 31. a díj saját devizájú
     // könyvelése (HUMAN-QUEUE #97 b): EUR terhelés, HUF díj, két külön tétel,
-    // FX-konverzió nélkül.
-    expect(ledger_scenarios())->toHaveCount(31);
+    // FX-konverzió nélkül. A 32. a lezárt bizonylatra befutó pénz (HUMAN-QUEUE
+    // #85): visszajáró, majd visszatérítés.
+    expect(ledger_scenarios())->toHaveCount(32);
 });
 
 /**

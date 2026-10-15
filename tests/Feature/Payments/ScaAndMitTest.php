@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
+use App\Modules\Payments\Domain\Payment\ClosedDocumentMoney;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
@@ -1244,6 +1245,20 @@ it('az érvénytelenített bizonylatra beérkező pénz riaszt, és nem görgeti
         ->and(json_decode((string) $alarms[0]->payload, true)['document_status'])->toBe('void')
         ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('action', 'payment.money_after_close')->count())->toBe(1);
+
+    // HUMAN-QUEUE #85 (tulajdonosi döntés, 2026-10-15): a pénz könyvelve is,
+    // visszajáróként (1100 T / 2400 K) — egyszer, a visszajátszás után is.
+    $received = DB::table('outbox_events')->where('name', 'payment.received_on_closed_document')->get();
+    $total = (int) DB::table('billing_documents')->where('id', $this->documentId)->value('total_minor');
+
+    expect($received)->toHaveCount(1)
+        ->and(json_decode((string) $received[0]->payload, true))->toMatchArray([
+            'payment_id' => $payment->id, 'billing_document_id' => $this->documentId, 'amount_minor' => $total,
+        ])
+        // Determinisztikus azonosító (az outbox-takarítás utáni visszajátszás
+        // sem könyvel kétszer) és a rendezés saját árfolyam-napja.
+        ->and($received[0]->id)->toBe(ClosedDocumentMoney::idFor($this->context->id(), $payment->id))
+        ->and(json_decode((string) $received[0]->payload, true))->toHaveKey('ledger_fx_as_of');
 });
 
 it('a TELJESEN HELYESBÍTETT bizonylatra beérkező pénz ugyanúgy riaszt — nem fizetés (HUMAN-QUEUE #65)', function () {

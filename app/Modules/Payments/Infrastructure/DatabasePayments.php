@@ -25,6 +25,7 @@ use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
+use App\Modules\Payments\Domain\Payment\ClosedDocumentMoney;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -2953,6 +2954,41 @@ final class DatabasePayments implements Payments
                 ],
             );
         }
+
+        $this->bookMoneyAfterClose($payment, $status);
+    }
+
+    /**
+     * The money, booked — beside the alarm, not instead of it (HUMAN-QUEUE
+     * #85, owner decision 2026-10-15). A void or fully credited document owes
+     * nothing, so the money is owed back, and the runbook's refund clears
+     * exactly that liability. A person still decides what happens next.
+     *
+     * Written off is NOT booked here: money on a written-off claim (#91) is
+     * other income with the VAT restored, which needs what was already
+     * recovered held on the document and the VAT reversal to account for it
+     * (A13b). Until then it stays the alarm it was.
+     *
+     * Deterministic id and the settlement's own quotation, so a replay long
+     * after the outbox row is pruned books nothing twice and converts at the
+     * same rate.
+     */
+    private function bookMoneyAfterClose(PaymentRef $payment, DocumentStatus $status): void
+    {
+        if ($status !== DocumentStatus::Void && $status !== DocumentStatus::Credited) {
+            return;
+        }
+
+        $this->outbox->recordOnce(
+            new OutboxEvent(ClosedDocumentMoney::EVENT, [
+                'payment_id' => $payment->id,
+                'billing_document_id' => $payment->billingDocumentId,
+                'amount_minor' => $payment->amount->amountMinor,
+                'currency' => $payment->amount->currency->code,
+                'ledger_fx_as_of' => ($payment->settledAt ?? Date::now())->toIso8601String(),
+            ], id: ClosedDocumentMoney::idFor($this->tenants->id(), $payment->id)),
+            ClosedDocumentMoney::EVENT.':'.$payment->id,
+        );
     }
 
     private function stateFrom(PaymentIntentStatus $status): PaymentState

@@ -33,7 +33,7 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
     public function all(): array
     {
         $rows = $this->database->connection()->table('gateway_accounts')
-            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'new_charges_stopped_at', 'new_charges_stopped_reason', 'new_charges_stopped_reason_ref'])
+            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'new_charges_stopped_at', 'new_charges_stopped_reason_ref'])
             ->selectRaw('webhook_endpoint_id is not null as webhook_configured')
             ->orderBy('provider')
             ->get();

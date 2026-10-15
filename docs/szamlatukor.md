@@ -64,6 +64,7 @@ rögzítve és ott is ellenőrizve (`tests/Golden/LedgerScenarioTest.php`).
 | `payment.succeeded` | Fizetés befolyt (bruttó, díj nélkül) | 1100 D `amount` · 1200 K `amount` | `01`, `02` |
 | `payment.refunded` | Visszatérítés kiment | 2400 D `amount` · 1100 K `amount` | `05`, `06` |
 | `payment.refund_reversed` | A visszatérítés visszajött (HUMAN-QUEUE #37) | 1100 D `amount` · 2400 K `amount` | `26`, `27-refund-reversed-fx.json` |
+| `payment.received_on_closed_document` | Pénz void vagy teljesen helyesbített bizonylatra (#85) | 1100 D `amount` · 2400 K `amount` | `32-money-on-voided-document.json` |
 | `psp_fee.observed`‡ | PSP díja, amikor ismertté válik | 5100 D `fee` · 1100 K `fee` | `01`, `02`, `30`, `31` |
 | `dispute.lost` | Elveszített chargeback | 1200 D `amount` · 1100 K `amount` | `07-dispute-lost.json` |
 | `dispute.fee_charged`‡ | Chargeback díj | 5200 D `fee` · 1100 K `fee` | `07-dispute-lost.json` |

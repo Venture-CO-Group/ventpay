@@ -3,6 +3,21 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.12.0] — 2026-10-15 — money on closed documents booked; documents kept eight years (go-live A13)
+
+### Added
+- **Money on a voided or fully credited document is booked as owed back** (HUMAN-QUEUE #85, owner decision
+  2026-10-15): `payment.received_on_closed_document`, 1100 D / 2400 K, beside the `payment.money_after_close` alarm —
+  the runbook's refund then clears that same liability instead of leaving a dangling reversed line. Deterministic id (a replay after the outbox row is pruned books nothing twice) and the settlement's quotation. Golden `32`.
+- **The monthly export keeps the documents too** (#114 (c), B3 #8 — everything eight years): `ventpay:export-ledger`
+  writes `ventpay-documents-<month>.csv` + SHA-256 beside the ledger file — the documents finalised in the month, a row
+  per line, and the credit notes raised in it. venture-infra `ledger-export.sh` packs it into the same archive.
+
+### Fixed
+- **v1.11.0 was not yet the release #108 needs**: the connectors screen still selected the old stop-reason column by
+  name. It no longer does, and a contract test refuses any naming of the two columns; the drop follows in the next
+  release.
+
 ## [1.11.0] — 2026-10-15 — the owner's answers, first batch (go-live A12)
 
 ### Changed

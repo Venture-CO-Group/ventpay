@@ -1398,6 +1398,17 @@ return [
                         ['account' => '2400', 'side' => 'credit', 'amount' => 'amount'],
                     ],
                 ],
+                // Money on a document that owes nothing any more — voided, or
+                // credited in full (HUMAN-QUEUE #85, owner decision
+                // 2026-10-15). Not a payment of anything: it is owed back, and
+                // the refund the runbook asks for clears this same liability.
+                'received_on_closed_document' => [
+                    'description' => 'Money received on a closed document, owed back',
+                    'lines' => [
+                        ['account' => '1100', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
             ],
             // The provider's cut, once it is known. Separate from the payment
             // on purpose: booked together they would need a figure that does

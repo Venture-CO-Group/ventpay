@@ -11,7 +11,9 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
 /**
@@ -20,7 +22,7 @@ use Tests\Concerns\RebuildsSchemaWithoutTransaction;
  * egységben, a számlatükör kódjaival; a fájl mellé ellenőrzőösszeg. A
  * titkosítás és a feltöltés az infra dolga (export-ledger.sh).
  */
-uses(RebuildsSchemaWithoutTransaction::class);
+uses(RebuildsSchemaWithoutTransaction::class, CreatesBillingDocuments::class);
 
 beforeEach(function () {
     $this->dir = storage_path('framework/testing/ledger-export-'.Str::random(6));
@@ -119,4 +121,52 @@ it('alapból az éles világot exportálja: a teszt tételek nem kerülnek bele 
 
     expect(export_test_lines($this->dir.'/ventpay-ledger-2026-09.csv'))->toBe([])
         ->and(is_file($this->dir.'/ventpay-ledger-test-2026-09.csv'))->toBeFalse();
+});
+
+it('a hónap BIZONYLATAIT is exportálja, külön fájlban, ellenőrzőösszeggel (#114 c)', function () {
+    // Tulajdonosi döntés (2026-10-15, B3 #8): minden 8 évig megmarad — a
+    // főkönyv mellett a ventPay belső bizonylatai is. Egy sor bizonylat-
+    // tételenként (a fej ismétlődik), plusz a hónapban kiállított helyesbítők.
+    $documentId = app(TenantContext::class)->runFor($this->alpha->id, function () {
+        $id = $this->createBillingDocument($this->alpha->id, withTaxDetermination: true);
+        DB::table('billing_document_lines')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->alpha->id, 'billing_document_id' => $id,
+            'line_number' => 1, 'kind' => 'subscription', 'quantity' => 1, 'unit_amount_minor' => 10_000, 'amount_minor' => 10_000,
+            'currency' => 'EUR', 'tax_amount_minor' => 2_700, 'period_start' => now(), 'period_end' => now()->addMonth(),
+            'tax_point_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('billing_documents')->where('id', $id)->update([
+            'subtotal_minor' => 10_000, 'tax_minor' => 2_700, 'total_minor' => 12_700,
+            'status' => 'open', 'finalized_at' => '2026-09-15 12:00:00+02',
+        ]);
+        DB::table('billing_document_credits')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->alpha->id, 'billing_document_id' => $id,
+            'amount_minor' => 1_270, 'tax_minor' => 270, 'receivable_relief_minor' => 1_270, 'refund_due_minor' => 0,
+            'currency' => 'EUR', 'reason' => 'Elállás', 'idempotency_key' => 'k-export',
+            'created_at' => '2026-09-20 10:00:00+02', 'updated_at' => '2026-09-20 10:00:00+02',
+        ]);
+
+        return $id;
+    }, Mode::Test);
+
+    $this->artisan('ventpay:export-ledger', ['--mode' => 'test', '--month' => '2026-09', '--dir' => $this->dir])->assertSuccessful();
+
+    $file = $this->dir.'/ventpay-documents-test-2026-09.csv';
+    $rows = export_test_lines($file);
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows[1])->toMatchArray([
+            'record' => 'credit_note', 'document_id' => $documentId, 'line_number' => '',
+            'credit_amount_minor' => '1270', 'credit_tax_minor' => '270', 'credit_receivable_relief_minor' => '1270',
+            'credit_refund_due_minor' => '0', 'credited_at' => '2026-09-20T08:00:00Z',
+        ])
+        // The credit's free-text reason is not exported.
+        ->and(implode(',', $rows[1]))->not->toContain('Elállás')
+        ->and($rows[0])->toMatchArray([
+            'record' => 'document_line', 'tenant_slug' => 'alpha', 'document_id' => $documentId,
+            'status' => 'open', 'currency' => 'EUR', 'total_minor' => '12700', 'tax_minor' => '2700',
+            'line_number' => '1', 'line_amount_minor' => '10000', 'line_tax_minor' => '2700',
+        ])
+        ->and(trim((string) file_get_contents($file.'.sha256')))
+        ->toBe(hash_file('sha256', $file).'  ventpay-documents-test-2026-09.csv');
 });
