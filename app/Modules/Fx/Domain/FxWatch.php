@@ -59,14 +59,16 @@ final readonly class FxWatch
     }
 
     /**
-     * Whether the move is strictly larger than `$limitPercent`, in either
-     * direction. Compared at full precision, not on the rounded display.
+     * Whether the move is strictly larger than `$limitBasisPoints` (one basis
+     * point is a hundredth of a percent), in either direction. Compared at
+     * full precision, not on the rounded display, and in integers on the
+     * limit's side: a threshold of 1.5% is 150, never a float.
      */
-    public function movesBeyond(int $limitPercent): bool
+    public function movesBeyondBasisPoints(int $limitBasisPoints): bool
     {
         $change = $this->change();
 
-        return $change !== null && bccomp(ltrim($change, '-'), (string) $limitPercent, 12) > 0;
+        return $change !== null && bccomp(bcmul(ltrim($change, '-'), '100', 12), (string) $limitBasisPoints, 12) > 0;
     }
 
     private function change(): ?string

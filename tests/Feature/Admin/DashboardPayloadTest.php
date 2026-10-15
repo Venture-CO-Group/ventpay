@@ -153,15 +153,34 @@ it('a devizakártya a forint-egyenértéket és a jegyzés dátumát adja', func
 it('a napi mozgás a küszöb felett FX-riasztás, alatta nincs', function () {
     ($this->seedMovement)();
 
-    config()->set('ventpay.fx.max_step_percent', 10);
+    config()->set('ventpay.fx.alert_step_basis_points', 1_000);
     expect(($this->props)()['fx']['alerts'])->toBe([]);
 
-    config()->set('ventpay.fx.max_step_percent', 5);
+    config()->set('ventpay.fx.alert_step_basis_points', 500);
     $fx = ($this->props)()['fx'];
 
-    expect($fx['stepPercent'])->toBe(5)
+    expect($fx['stepPercent'])->toBe('5')
         ->and($fx['alerts'])->toHaveCount(1)
         ->and($fx['alerts'][0])->toMatchArray(['type' => 'move', 'currency' => 'EUR', 'movePercent' => '+5.3']);
+});
+
+it('a riasztási küszöb alapértéke 1,5% — tizedes, bázispontban, és nem a visszautasító korlát', function () {
+    ($this->seedMovement)();
+
+    // The shipped default, not a value the test sets.
+    expect(config('ventpay.fx.alert_step_basis_points'))->toBe(150)
+        ->and(config('ventpay.fx.max_step_percent'))->toBe(10);
+
+    $fx = ($this->props)()['fx'];
+
+    expect($fx['stepPercent'])->toBe('1.5')
+        ->and($fx['alerts'])->toHaveCount(1);
+
+    // 1,2% is under 1,5%: strict, integer comparison.
+    config()->set('ventpay.fx.alert_step_basis_points', 600);
+    expect(($this->props)()['fx']['alerts'])->toBe([]);
+    config()->set('ventpay.fx.alert_step_basis_points', 530);
+    expect(($this->props)()['fx']['stepPercent'])->toBe('5.3');
 });
 
 it('az ELAVULT jegyzés riasztás, a kártya jelzi, és a forint-egyenérték nincs', function () {

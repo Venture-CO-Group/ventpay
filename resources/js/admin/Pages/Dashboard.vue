@@ -79,7 +79,7 @@ const props = defineProps<{
   }
   fx?: {
     maxStaleDays: number
-    stepPercent: number
+    stepPercent: string
     alerts: {
       type: 'stale' | 'move'
       currency: string

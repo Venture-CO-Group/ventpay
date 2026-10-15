@@ -21,7 +21,7 @@ it('az egységre vetít: a 100-ra és az 1-re közölt jegyzés összehasonlíth
 it('az előző jegyzés nélkül nincs mozgás, és a küszöb sem sérül', function () {
     $watch = new FxWatch('EUR', '2026-10-13', '389.95', 1);
 
-    expect($watch->movePercent())->toBeNull()->and($watch->movesBeyond(1))->toBeFalse();
+    expect($watch->movePercent())->toBeNull()->and($watch->movesBeyondBasisPoints(100))->toBeFalse();
 });
 
 it('a küszöb szigorúan nagyobbra sérül, mindkét irányban, a kerekítetlen értéken', function () {
@@ -29,9 +29,9 @@ it('a küszöb szigorúan nagyobbra sérül, mindkét irányban, a kerekítetlen
     $over = new FxWatch('EUR', 'x', '110.01', 1, '100.00', 1);
     $under = new FxWatch('EUR', 'x', '89.00', 1, '100.00', 1);
 
-    expect($exactly->movesBeyond(10))->toBeFalse()
-        ->and($over->movesBeyond(10))->toBeTrue()
-        ->and($under->movesBeyond(10))->toBeTrue();
+    expect($exactly->movesBeyondBasisPoints(1_000))->toBeFalse()
+        ->and($over->movesBeyondBasisPoints(1_000))->toBeTrue()
+        ->and($under->movesBeyondBasisPoints(1_000))->toBeTrue();
 });
 
 it('a nulla közeli mozgás nem „+-0.0”', function () {
@@ -46,4 +46,13 @@ it('az elavultság a napok száma a küszöbhöz mérve', function () {
     expect($watch->ageDays('2026-10-14'))->toBe(3)
         ->and($watch->isStale('2026-10-14', 2))->toBeTrue()
         ->and($watch->isStale('2026-10-14', 3))->toBeFalse();
+});
+
+it('a küszöb bázispontban is szigorúan nagyobbra sérül, tizedes százalékon is', function () {
+    $watch = new FxWatch('EUR', 'x', '101.50', 1, '100.00', 1);
+    $over = new FxWatch('EUR', 'x', '101.51', 1, '100.00', 1);
+
+    expect($watch->movesBeyondBasisPoints(150))->toBeFalse()
+        ->and($over->movesBeyondBasisPoints(150))->toBeTrue()
+        ->and($over->movesBeyondBasisPoints(151))->toBeFalse();
 });

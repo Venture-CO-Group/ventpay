@@ -940,6 +940,11 @@ return [
         // (HUMAN-QUEUE #5: the MNB answers only over plain HTTP). Raised for a
         // day by a person when the market really moved that much.
         'max_step_percent' => (int) env('FX_MAX_STEP_PERCENT', 10),
+        // The move, in basis points (150 = 1.5%), above which the dashboard
+        // WARNS. A separate setting from the guard above on purpose: that one
+        // refuses a quotation, so tightening it to a warning's size would
+        // start refusing real MNB rates. Whole basis points, never a float.
+        'alert_step_basis_points' => (int) env('FX_ALERT_STEP_BASIS_POINTS', 150),
         'fallback_enabled_default' => false,
 
         'mnb' => [

@@ -116,16 +116,17 @@ final readonly class DashboardFigures
     /**
      * What is wrong with the quotations behind the forint figures: older
      * than `fx.max_stale_days`, or moved further in a day than
-     * `fx.max_step_percent`. Looked at for every foreign currency in the run
+     * `fx.alert_step_basis_points` (not the quotation guard
+     * `fx.max_step_percent`, which refuses a rate; this only warns). Looked at for every foreign currency in the run
      * rate — a currency nobody is billed in cannot hurt a figure.
      *
-     * @return array{maxStaleDays: int, stepPercent: int, alerts: list<array<string, mixed>>}
+     * @return array{maxStaleDays: int, stepPercent: string, alerts: list<array<string, mixed>>}
      */
     public function fxAlerts(RevenueSnapshot $run, Carbon $now): array
     {
         $on = $now->toDateString();
         $maxStale = $this->maxStaleDays();
-        $step = $this->stepPercent();
+        $step = $this->stepBasisPoints();
         $alerts = [];
 
         foreach (array_keys($run->monthly) as $code) {
@@ -148,12 +149,12 @@ final readonly class DashboardFigures
                 $alerts[] = ['type' => 'stale', 'currency' => $code, 'quoteDate' => $watch->quoteDate, 'ageDays' => $watch->ageDays($on), 'movePercent' => null];
             }
 
-            if ($watch->movesBeyond($step)) {
+            if ($watch->movesBeyondBasisPoints($step)) {
                 $alerts[] = ['type' => 'move', 'currency' => $code, 'quoteDate' => $watch->quoteDate, 'ageDays' => null, 'movePercent' => $watch->movePercent()];
             }
         }
 
-        return ['maxStaleDays' => $maxStale, 'stepPercent' => $step, 'alerts' => $alerts];
+        return ['maxStaleDays' => $maxStale, 'stepPercent' => $this->basisPointsAsPercent($step), 'alerts' => $alerts];
     }
 
     /**
@@ -185,8 +186,16 @@ final readonly class DashboardFigures
         return (int) Config::get('ventpay.fx.max_stale_days');
     }
 
-    private function stepPercent(): int
+    private function stepBasisPoints(): int
     {
-        return max(1, (int) Config::get('ventpay.fx.max_step_percent', 10));
+        return max(1, (int) Config::get('ventpay.fx.alert_step_basis_points', 150));
+    }
+
+    /** 150 -> "1.5", 1000 -> "10", 125 -> "1.25": integer arithmetic, no float. */
+    private function basisPointsAsPercent(int $basisPoints): string
+    {
+        $fraction = rtrim(sprintf('%02d', $basisPoints % 100), '0');
+
+        return intdiv($basisPoints, 100).($fraction === '' ? '' : '.'.$fraction);
     }
 }
