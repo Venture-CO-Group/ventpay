@@ -243,9 +243,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
+        'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
+        'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
+        'POST admin/connectors/invoicers/{account}/test',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,

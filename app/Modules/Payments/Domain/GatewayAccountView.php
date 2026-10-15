@@ -25,5 +25,11 @@ final readonly class GatewayAccountView
         /** Switched off for new charges by the owner, and since when (HUMAN-QUEUE #71 b). */
         public ?Carbon $newChargesStoppedAt = null,
         public ?string $newChargesStoppedReason = null,
+        /** The last connection test: when, and its `ConnectionOutcome` code (UI v2 U8). */
+        public ?Carbon $lastCheckedAt = null,
+        public ?string $lastCheckOutcome = null,
+        /** Every stop and resume on this account, oldest first. */
+        /** @var list<StopInterval> */
+        public array $stops = [],
     ) {}
 }

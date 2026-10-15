@@ -20,6 +20,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
@@ -49,6 +50,13 @@ final class NullGateway implements PaymentGateway
         // Enough to exercise the subscription path, and honestly missing the
         // things a fake cannot do.
         return new GatewayCapabilities(['recurring', 'mit', 'partial_refund', 'multi_currency']);
+    }
+
+    public function checkConnection(): ConnectionOutcome
+    {
+        // Nothing to authenticate against, and said so: "ok" here would read
+        // as a provider that answered.
+        return ConnectionOutcome::NotConfigured;
     }
 
     public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult

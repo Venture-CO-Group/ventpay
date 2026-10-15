@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
+import { VtBadge, VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -17,8 +17,24 @@ type Gateway = {
   // Switched off for new charges by the owner (HUMAN-QUEUE #71 b).
   newChargesStoppedAt: string | null
   newChargesStoppedReason: string | null
+  // The last connection test: when, and a code the screen translates.
+  lastCheckedAt: string | null
+  lastCheckOutcome: Outcome | null
+  stops: { stoppedAt: string; resumedAt: string | null }[]
 }
-type Invoicer = { id: string; provider: string; displayName: string; active: boolean }
+type Outcome = 'ok' | 'auth_failed' | 'unavailable' | 'not_configured' | 'stale'
+type Invoicer = {
+  id: string
+  provider: string
+  displayName: string
+  active: boolean
+  livemode: boolean
+  verifiedAt: string | null
+  lastCheckedAt: string | null
+  lastCheckOutcome: Outcome | null
+}
+type Fx = { source: string; latestQuoteDate: string | null; ageDays: number | null; maxStaleDays: number; outcome: Outcome }
+type Tested = { kind: 'gateway' | 'invoicer' | 'fx'; id: string; outcome: Outcome }
 type Switch = { env: string; on: boolean }
 
 const props = defineProps<{
@@ -34,6 +50,11 @@ const props = defineProps<{
   // HUMAN-QUEUE #80 review (PR #100), (4): disables RESUME and ACTIVATE —
   // STOP stays enabled, it is not a guarded write (it only ever stops).
   tenantOffboarded: boolean
+  // U8: the bound world, the FX source, the family hosts, the last test's answer.
+  world: 'test' | 'live'
+  fx: Fx
+  family: { ventmail: boolean; ventvault: boolean }
+  tested: Tested | null
 }>()
 
 const { t } = useI18n()
@@ -54,6 +75,25 @@ const newKey = (): string => crypto.randomUUID()
 const reasons = reactive<Record<string, string>>({})
 const keys = reactive<Record<string, string>>({})
 const busy = ref<string | null>(null)
+
+// The connection test: a harmless read, one Idempotency-Key per click. The
+// outcome comes back as a code; no credential is ever on this page.
+const testing = ref<string | null>(null)
+const runTest = (kind: 'gateway' | 'invoicer' | 'fx', id: string): void => {
+  testing.value = id
+  router.post(kind === 'fx' ? '/admin/connectors/fx/test' : `/admin/connectors/${kind}s/${id}/test`, {}, {
+    headers: { 'Idempotency-Key': newKey() },
+    errorBag: `test-${kind}-${id}`,
+    preserveScroll: true,
+    onFinish: () => {
+      testing.value = null
+    },
+  })
+}
+const sameWorld = (livemode: boolean): boolean => livemode === (props.world === 'live')
+const testRefused = (kind: 'gateway' | 'invoicer' | 'fx', id: string): boolean => !!bags.value[`test-${kind}-${id}`]?.connector
+const resultFor = (kind: Tested['kind'], id: string): Outcome | null => (props.tested?.kind === kind && props.tested.id === id ? props.tested.outcome : null)
+const outcomeTone = (o: Outcome): 'success' | 'warning' | 'danger' => (o === 'ok' ? 'success' : o === 'stale' || o === 'not_configured' ? 'warning' : 'danger')
 
 // Stopping a whole account's new charges is asked twice, as stopping a chase is.
 const confirmingStop = ref<string | null>(null)
@@ -152,6 +192,28 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </span>
               <span v-if="g.newChargesStoppedReason" class="con__meta">{{ g.newChargesStoppedReason }}</span>
             </div>
+            <div class="con__cell con__wide">
+              <div class="con__badges">
+                <VtBadge :tone="g.newChargesStoppedAt ? 'warning' : 'success'">{{ t('connectors.status.label') }}: {{ g.newChargesStoppedAt ? t('connectors.status.stopped') : t('connectors.status.ready') }}</VtBadge>
+                <VtBadge :tone="g.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ g.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+              </div>
+              <span class="con__meta">{{ t('connectors.stopHistory.title') }}</span>
+              <ul v-if="g.stops.length" class="con__history">
+                <li v-for="(st, n) in g.stops" :key="n" class="con__meta con__code">
+                  {{ st.resumedAt ? t('connectors.stopHistory.closed', { from: st.stoppedAt, to: st.resumedAt }) : t('connectors.stopHistory.open', { from: st.stoppedAt }) }}
+                </li>
+              </ul>
+              <span v-else class="con__meta">{{ t('connectors.stopHistory.none') }}</span>
+            </div>
+            <div class="con__cell con__wide">
+              <span class="con__meta">{{ g.lastCheckedAt ? t('connectors.test.lastChecked', { date: g.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="g.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${g.lastCheckOutcome}`) }}</template></span>
+              <VtButton variant="subtle" :loading="testing === g.id" :disabled="testing !== null || !sameWorld(g.livemode)" @click="runTest('gateway', g.id)">
+                {{ t('connectors.test.action') }}
+              </VtButton>
+              <span v-if="!sameWorld(g.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
+              <p v-if="resultFor('gateway', g.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('gateway', g.id)}`) }) }}</p>
+              <p v-if="testRefused('gateway', g.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
+            </div>
             <form class="con__form" @submit.prevent="submitGateway(g)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('gateway', g.id).reason" required>
                 <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" :disabled="resumeDisabled(g)" />
@@ -185,7 +247,21 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <span class="con__meta con__code">{{ i.provider }}</span>
             </div>
             <!-- The normal state, so no warning colour: the word says it. -->
-            <span class="con__state">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
+            <div class="con__badges">
+              <VtBadge :tone="i.active ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ i.active ? t('connectors.active') : t('connectors.inactive') }}</VtBadge>
+              <VtBadge :tone="i.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ i.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+            </div>
+            <div class="con__cell con__wide">
+              <span class="con__meta">{{ t('connectors.source.env') }}</span>
+              <span class="con__meta">{{ i.verifiedAt ? t('connectors.verifiedAt', { date: i.verifiedAt }) : t('connectors.unverified') }}</span>
+              <span class="con__meta">{{ i.lastCheckedAt ? t('connectors.test.lastChecked', { date: i.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="i.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${i.lastCheckOutcome}`) }}</template></span>
+              <VtButton variant="subtle" :loading="testing === i.id" :disabled="testing !== null || !sameWorld(i.livemode)" @click="runTest('invoicer', i.id)">
+                {{ t('connectors.test.action') }}
+              </VtButton>
+              <span v-if="!sameWorld(i.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
+              <p v-if="resultFor('invoicer', i.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('invoicer', i.id)}`) }) }}</p>
+              <p v-if="testRefused('invoicer', i.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
+            </div>
             <form v-if="!i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
                 <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)" />
@@ -200,7 +276,39 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
           </li>
         </ul>
       </VtGlassPanel>
+
+      <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.fx.title')">
+        <h2 class="con__heading">{{ t('connectors.fx.title') }}</h2>
+        <div class="con__badges">
+          <VtBadge :tone="outcomeTone(fx.outcome)">{{ t(`connectors.test.outcome.${fx.outcome}`) }}</VtBadge>
+          <VtBadge tone="neutral">{{ t('connectors.world.label') }}: {{ t('connectors.world.test') }} / {{ t('connectors.world.live') }}</VtBadge>
+        </div>
+        <p class="con__meta">{{ t('connectors.source.env') }}</p>
+        <p class="con__meta">{{ t('connectors.fx.source', { source: fx.source }) }}</p>
+        <p v-if="fx.source === 'null'" class="con__meta">{{ t('connectors.fx.none') }}</p>
+        <p v-else-if="!fx.latestQuoteDate" class="con__warn">{{ t('connectors.fx.noQuotation') }}</p>
+        <p v-else class="con__meta">{{ t('connectors.fx.latest', { date: fx.latestQuoteDate, age: fx.ageDays ?? 0, max: fx.maxStaleDays }) }}</p>
+        <div>
+          <VtButton variant="subtle" :loading="testing === 'fx'" :disabled="testing !== null" @click="runTest('fx', 'fx')">{{ t('connectors.test.action') }}</VtButton>
+        </div>
+        <p v-if="resultFor('fx', 'fx')" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('fx', 'fx')}`) }) }}</p>
+      </VtGlassPanel>
     </template>
+
+    <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.family.title')">
+      <h2 class="con__heading">{{ t('connectors.family.title') }}</h2>
+      <p class="con__meta">{{ t('connectors.family.note') }}</p>
+      <ul class="con__list">
+        <li v-for="host in (['ventmail', 'ventvault'] as const)" :key="host" class="con__item">
+          <span class="con__name">{{ t(`connectors.family.${host}`) }}</span>
+          <div class="con__badges">
+            <VtBadge :tone="family[host] ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ family[host] ? t('connectors.status.connected') : t('connectors.status.disabled') }}</VtBadge>
+            <VtBadge tone="neutral">{{ t('connectors.world.label') }}: {{ world === 'live' ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+          </div>
+          <span class="con__meta">{{ t('connectors.source.env') }}</span>
+        </li>
+      </ul>
+    </VtGlassPanel>
 
     <VtModal :open="confirmingStop !== null" :title="t('connectors.confirmStopTitle')" @close="confirmingStop = null">
       <p class="con__meta">{{ t('connectors.confirmStopBody') }}</p>
@@ -303,6 +411,26 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 .con__warn {
   color: var(--vt-color-warning);
   font-size: var(--vt-fs-body-sm);
+}
+
+.con__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+}
+
+.con__history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.con__wide {
+  grid-column: 1 / -1;
+  align-items: flex-start;
 }
 
 .con__meta {

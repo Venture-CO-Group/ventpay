@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
@@ -22,6 +23,7 @@ use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
 use App\Modules\Payments\Infrastructure\DatabaseActionLinks;
 use App\Modules\Payments\Infrastructure\DatabaseCheckouts;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
+use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
@@ -70,6 +72,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(PaymentBrowse::class, DatabasePaymentBrowse::class);
         $this->app->scoped(GatewayAccountBrowse::class, DatabaseGatewayAccountBrowse::class);
         $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);
+        $this->app->scoped(GatewayConnectionTest::class, DatabaseGatewayConnectionTest::class);
         $this->app->scoped(GatewayStopHistory::class, DatabaseGatewayStopHistory::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.

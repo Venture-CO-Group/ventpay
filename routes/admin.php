@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
@@ -140,6 +141,16 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // `admin` — customer data changes and connector changes are in it.
         Route::middleware('admin.session:admin')->group(function (): void {
             Route::get('/audit', AuditController::class)->name('audit');
+        });
+
+        // The connectors' "connection test" (UI v2 U8): a harmless authenticated
+        // read per connector. `finance` and up — the Domain services ask for
+        // the same role again — with an Idempotency-Key, and a tight rate
+        // limit because every call leaves the building.
+        Route::middleware(['admin.session:finance', 'admin.tenant', 'idempotency', 'throttle:ventpay-admin-connection-test'])->group(function (): void {
+            Route::post('/connectors/gateways/{account}/test', [ConnectorTestController::class, 'gateway'])->whereUuid('account')->name('connectors.gateway.test');
+            Route::post('/connectors/invoicers/{account}/test', [ConnectorTestController::class, 'invoicer'])->whereUuid('account')->name('connectors.invoicer.test');
+            Route::post('/connectors/fx/test', [ConnectorTestController::class, 'fx'])->name('connectors.fx.test');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.

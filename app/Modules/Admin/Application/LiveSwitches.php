@@ -50,4 +50,9 @@ final class LiveSwitches
 
         return $out;
     }
+
+    public function isOn(string $env): bool
+    {
+        return array_key_exists($env, self::SWITCHES) && $this->config->get(self::SWITCHES[$env]) === true;
+    }
 }
