@@ -11,6 +11,12 @@ recorded in `PHASE.md`.
   re-pointed at 127.0.0.1 between the check and the send (DNS rebinding) no longer reaches it. Delivery and the
   wizard's probe alike.
 
+### Added
+- **CI migrates the way production does** (HUMAN-QUEUE #80 (b)): a job with a NON-superuser schema owner, example rows,
+  and the recent migrations walked back and forward over that data — the shape of every production deploy, and the
+  one the superuser CI owner could never show (the v1.6.0 failure). Negative control: the v1.6.0 foreign-key
+  migration fails in this job with the same 23503 it failed with in production.
+
 ### Changed
 - **Free text on a retention** (#108 (a)(b)): a gateway account's stop reason and a usage record's void reason live
   in `reasons` — pruned on that table's retention, and a forget clears the customer's — and the rows keep only the
