@@ -1,6 +1,6 @@
 # ADR 0011 — Realizált árfolyam-különbözet és a leírt követelés megtérülése
 
-**Állapot:** Javasolt (2026-10-15) — a nyitott kérdések egy része könyvelői; megvalósítás: A13c
+**Állapot:** Elfogadva (2026-10-15) — a tulajdonos válaszaival (lent); megvalósítás: A13c
 **Kapcsolódó:** HUMAN-QUEUE #70 (b), #91, #94, #106; ADR 0001 (egy kerekítés); aranyminták 14, 18, 28, 29
 **Érinti:** Ledger, Billing, Payments
 
@@ -22,10 +22,12 @@ A tulajdonos 2026-10-15-i döntései:
 
 1. **Hol keletkezik különbözet.** Bizonylatonként, minden olyan tételnél, amely egy pénzügyi pozíciót csökkent.
    - Pozíció: az 1200 és a 2400 bizonylat- és devizánként, valamint a 2100 a visszaállított ÁFA-nál.
-   - Könyv szerinti érték, mozgó átlaggal, egy kerekítéssel:
-     `carrying = round(pozíció_HUF × csökkenés_deviza / pozíció_deviza)`.
-   - Ha a csökkenés a teljes pozíció, `carrying = pozíció_HUF`, így a bizonylat lezárásakor a maradvány bitre nulla.
-   - A fordulónapi átértékelés nem része ennek a döntésnek (BACKLOG).
+   - Könyv szerinti érték **FIFO** szerint (tulajdonosi döntés, 2026-10-15): minden pozíciót növelő tétel egy „lot”
+     a saját forintértékével; a csökkenés a legrégebbi lotokból fogy, egy lot részleges fogyása arányosan, egy
+     kerekítéssel. Ha a pozíció elfogy, a maradvány bitre nulla.
+   - **Fordulónapi átértékelés is kell** (tulajdonosi döntés, 2026-10-15): a nyitott devizás 1200/2400 pozíciók és az
+     EUR-ban álló 1100 a fordulónapi MNB-árfolyamon értékelődnek, a különbözet 4800/5400-ra (nem realizált); a
+     fordulónap és a visszafordítás módja a megvalósítás része.
 2. **Hogyan könyveljük.** A különbözet `d = sor_HUF − carrying`, külön HUF devizájú tételként, a kiváltó tétel
    tranzakciójában, determinisztikus azonosítóval:
    - 1200 jóváírásnál: `d > 0` esetén 1200 T / 4800 K; `d < 0` esetén 5400 T / 1200 K.
@@ -98,13 +100,16 @@ A tulajdonos 2026-10-15-i döntései:
   - visszajátszás az outbox-takarítás után;
   - két poszter ugyanarra a bizonylatra.
 
+## Tulajdonosi válaszok (2026-10-15)
+
+- A helyesbítő miatti különbözet **árfolyamnyereség/-veszteség** (4800/5400), nem árbevétel-korrekció.
+- Részfizetésnél **FIFO**.
+- **Kell fordulónapi átértékelés.**
+- A **4800, 5400, 4900 kódok jók**; az **5300-at nem kell átnevezni**.
+
 ## Nyitott kérdések (könyvelő)
 
-1. A helyesbítő miatt az 1200-on keletkező különbözet árfolyamnyereség/-veszteség-e, vagy árbevétel-korrekció?
-2. Részfizetésnél mozgó átlag vagy FIFO? Ezt a számviteli politikának kell rögzítenie.
-3. Kell-e fordulónapi átértékelés a nyitott devizás 1200/2400 tételekre és az EUR-ban álló 1100-ra?
-4. A visszaállított ÁFA melyik bevallási időszakba és milyen forintértéken kerül?
-5. Visszaállított ÁFA melletti visszatérítésnél közvetlenül 2100 T könyvelhető-e a 77. § (7) vizsgálata nélkül?
-6. A helyesbítő napi árfolyama összhangban van-e a Számlázz.hu helyesbítő forint-ÁFÁ-jával?
-7. Jók-e a 4800, 5400 és 4900 kódok és számlaosztályaik, és mi legyen az 5300 elnevezésével?
-8. A leírás továbbra is a véglegesítés jegyzésén váltson-e (#94 h)?
+1. A visszaállított ÁFA melyik bevallási időszakba és milyen forintértéken kerül?
+2. Visszaállított ÁFA melletti visszatérítésnél közvetlenül 2100 T könyvelhető-e a 77. § (7) vizsgálata nélkül?
+3. A helyesbítő napi árfolyama összhangban van-e a Számlázz.hu helyesbítő forint-ÁFÁ-jával?
+4. A leírás továbbra is a véglegesítés jegyzésén váltson-e (#94 h)?
