@@ -1,8 +1,40 @@
 {
-  "id": "seti_1Oq1aB2eZvKYlo2C0cdefghi",
-  "object": "setup_intent",
-  "status": "succeeded",
-  "client_secret": "example-client-secret-placeholder",
-  "payment_method": "pm_1Oq1aB2eZvKYlo2C0jklmnop",
-  "livemode": false
+    "id": "seti_1UQtePHeGp0bw5jAqE103qlj",
+    "object": "setup_intent",
+    "allowed_payment_method_types": null,
+    "application": null,
+    "automatic_payment_methods": null,
+    "cancellation_reason": null,
+    "client_secret": "example-client-secret-placeholder",
+    "created": 1792089913,
+    "customer": "cus_VRnEhaaxX7vHtV",
+    "customer_account": null,
+    "description": null,
+    "excluded_payment_method_types": null,
+    "flow_directions": null,
+    "last_setup_error": null,
+    "latest_attempt": "setatt_1UQteQHeGp0bw5jASR9xauu8",
+    "livemode": false,
+    "managed_payments": {
+        "enabled": false
+    },
+    "mandate": null,
+    "metadata": [],
+    "next_action": null,
+    "on_behalf_of": null,
+    "payment_method": "pm_1UQtePHeGp0bw5jAsNEo1ZTK",
+    "payment_method_configuration_details": null,
+    "payment_method_options": {
+        "card": {
+            "mandate_options": null,
+            "network": null,
+            "request_three_d_secure": "automatic"
+        }
+    },
+    "payment_method_types": [
+        "card"
+    ],
+    "single_use_mandate": null,
+    "status": "succeeded",
+    "usage": "off_session"
 }

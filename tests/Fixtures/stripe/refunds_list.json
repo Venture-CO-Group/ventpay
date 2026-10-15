@@ -1,0 +1,54 @@
+{
+    "object": "list",
+    "count": 1,
+    "data": [
+        {
+            "id": "re_3UQteRHeGp0bw5jA09uJm9S2",
+            "object": "refund",
+            "amount": 1000000,
+            "balance_transaction": {
+                "id": "txn_3UQteRHeGp0bw5jA0w1UvG1v",
+                "object": "balance_transaction",
+                "amount": -1000000,
+                "available_on": 1792627200,
+                "balance_type": "payments",
+                "created": 1792089921,
+                "currency": "huf",
+                "description": "REFUND FOR CHARGE",
+                "exchange_rate": null,
+                "fee": 0,
+                "fee_details": [],
+                "net": -1000000,
+                "reporting_category": "refund",
+                "source": "re_3UQteRHeGp0bw5jA09uJm9S2",
+                "status": "pending",
+                "type": "refund"
+            },
+            "charge": "ch_3UQteRHeGp0bw5jA0BuWlcsL",
+            "created": 1792089921,
+            "currency": "huf",
+            "customer": "cus_VRnEhaaxX7vHtV",
+            "customer_account": null,
+            "destination_details": {
+                "card": {
+                    "reference_status": "pending",
+                    "reference_type": "acquirer_reference_number",
+                    "type": "refund"
+                },
+                "type": "card"
+            },
+            "metadata": {
+                "ventpay_refund_id": "fx-c24771a79760"
+            },
+            "payment_intent": "pi_3UQteRHeGp0bw5jA0vj4PtJW",
+            "payment_method": "pm_1UQteQHeGp0bw5jAjVIO9FIb",
+            "reason": null,
+            "receipt_number": null,
+            "source_transfer_reversal": null,
+            "status": "succeeded",
+            "transfer_reversal": null
+        }
+    ],
+    "has_more": false,
+    "url": "/v1/refunds"
+}

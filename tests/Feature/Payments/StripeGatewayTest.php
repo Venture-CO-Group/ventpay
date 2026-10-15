@@ -218,7 +218,7 @@ it('az elutasított kártyát belső hibakódra képezi, nem a Stripe szövegér
     // állapot — a kettő két külön kérdés.
     expect($result->status)->toBe(PaymentIntentStatus::RequiresPaymentMethod)
         ->and($result->failureCode)->toBe(GatewayFailure::InsufficientFunds->value)
-        ->and($result->reference)->toBe('pi_3Oq1aB2eZvKYlo2C0opqrstu');
+        ->and($result->reference)->toBe(stripe_fixture('payment_intent_card_declined')['error']['payment_intent']['id']);
 });
 
 it('a szándék nélküli hiba viszont bukott fizetés, nem félig kész', function () {
@@ -895,7 +895,7 @@ it('az olvashatatlan lekérdezésből nem lesz bizonyíték', function () {
 it('a visszakérdezés GET-tel megy, és a kapott állapotot adja vissza', function () {
     Http::fake([
         'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-            ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_requires_action')
+            array_replace(stripe_fixture('payment_intent_requires_action'), ['id' => 'pi_kerdes'])
         ),
     ]);
 
@@ -954,7 +954,7 @@ it('a nem leképezhető státuszra sem talál ki semmit', function () {
 it('MÁS objektumról szóló válasz ellentmondás, nem eredmény', function () {
     Http::fake([
         'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-            ['id' => 'pi_egy_masik'] + stripe_fixture('payment_intent_succeeded')
+            array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_egy_masik'])
         ),
     ]);
 
@@ -1214,12 +1214,12 @@ it('a megjelenítési összeg hiánya viszont nem hiba — az a hétköznapi ese
 it('a VISSZAKÉRDEZÉS a pénzmozgás pillanatát viszi, nem az intent létrehozását', function () {
     // A kettő a 3DS-kihívás két oldalán van, és akár két különböző hónapban.
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1',
             'object' => 'charge',
             'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500],
-        ]]
+        ]])
     )]);
 
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
@@ -1232,7 +1232,7 @@ it('kibontott terhelés nélkül inkább semmit mond, mint az intent idejét', f
     // Egy magabiztosan kimondott rossz pillanat rosszabb, mint egy hiányzó,
     // amiről a hívó tudja, hogy visszaesett a saját órájára.
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded')
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes'])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->settledAt)
@@ -1241,7 +1241,7 @@ it('kibontott terhelés nélkül inkább semmit mond, mint az intent idejét', f
 
 it('a visszakérdezés a szolgáltató díját is hozza, ugyanabból a kibontott tételből (HUMAN-QUEUE #96 c)', function () {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1',
             'object' => 'charge',
             'created' => 1_772_500_000,
@@ -1251,7 +1251,7 @@ it('a visszakérdezés a szolgáltató díját is hozza, ugyanabból a kibontott
             'balance_transaction' => [
                 'id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 32_000, 'currency' => 'huf',
             ],
-        ]]
+        ]])
     )]);
 
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
@@ -1265,16 +1265,15 @@ it('eltérő díj-deviza esetén a díjat a SAJÁT devizájában jelenti, nem a 
     // devizájában megy tovább, a ledger pedig ezt önálló, saját devizájú
     // tételként könyveli (lásd a 31-es aranymintát).
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        // A kulcsok a BAL oldali tömbé maradnak — ezért az override a
-        // fixtúra ELŐTT áll, nem utána.
-        ['id' => 'pi_kerdes', 'amount' => 12_700, 'amount_received' => 12_700, 'currency' => 'eur']
-            + stripe_fixture('payment_intent_succeeded')
-            + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), [
+            'id' => 'pi_kerdes', 'amount' => 12_700, 'amount_received' => 12_700, 'currency' => 'eur',
+            'latest_charge' => [
                 'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
                 // 15 000 fillér = 150 Ft — a Stripe HUF-ot században adja,
                 // StripeAmountMapper (HUMAN-QUEUE #2/#21).
                 'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 15_000, 'currency' => 'huf'],
-            ]]
+            ],
+        ])
     )]);
 
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(127_00, $this->eur));
@@ -1285,7 +1284,7 @@ it('eltérő díj-deviza esetén a díjat a SAJÁT devizájában jelenti, nem a 
 
 it('kibontott terhelés nélkül nincs díj — nem tippel', function () {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded')
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes'])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
@@ -1294,10 +1293,10 @@ it('kibontott terhelés nélkül nincs díj — nem tippel', function () {
 
 it('nulla díjat nem jelent — az nem ugyanaz, mint az ismeretlen', function () {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 0, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
@@ -1306,12 +1305,12 @@ it('nulla díjat nem jelent — az nem ugyanaz, mint az ismeretlen', function ()
 
 it('a nem osztható HUF-díjat félnél felfelé egész forintra kerekíti, a Stripe-határon (HUMAN-QUEUE #97 a, tulajdonosi döntés 2026-10-01)', function () {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             // 19 050 fillér = 190,50 Ft, nem osztható 100-zal — az EGYETLEN
             // kerekítés itt, a Stripe-határon történik: 191 Ft.
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 19_050, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
@@ -1325,10 +1324,10 @@ it('a nem osztható HUF-díjat félnél felfelé egész forintra kerekíti, a St
 
 it('a nullára kerekülő HUF-díjat nem jelenti — 49 fillér nulla forint, az nem díj (PR #103 review 2)', function (int $fillerek) {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => $fillerek, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
@@ -1340,10 +1339,10 @@ it('a nullára kerekülő HUF-díjat nem jelenti — 49 fillér nulla forint, az
 
 it('az 50 fillér már egy forintra kerekül — ez a legkisebb díj, amit jelent (PR #103 review 2)', function () {
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 50, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee?->amountMinor)
@@ -1354,10 +1353,10 @@ it('negatív díjat nem jelent — váratlan előjel, hangosan (PR #103 review 3
     Log::spy();
 
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => -1, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
@@ -1374,10 +1373,10 @@ it('az ismeretlen díz-deviza sem bukik a teljes visszakérdezéssel', function 
     Log::spy();
 
     Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
-        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(stripe_fixture('payment_intent_succeeded'), ['id' => 'pi_kerdes', 'latest_charge' => [
             'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
             'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 100, 'currency' => 'zzz'],
-        ]]
+        ]])
     )]);
 
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
