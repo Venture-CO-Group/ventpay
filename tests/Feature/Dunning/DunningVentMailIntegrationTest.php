@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Application\Mail\SendVentMailMessage;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\NotificationSettings;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -151,8 +154,8 @@ it('e-mail nélküli ügyfélre nem ír mail_dispatches sort és nem hív ventMa
 
 it('a tenant által kikapcsolt értesítésnél a döntés megmarad, de nem készül mail_dispatches sor (U10)', function () {
     Queue::fake();
-    app(\App\Modules\Platform\Domain\Contracts\CurrentActor::class)->bind(\App\Modules\Platform\Domain\Audit\AuditActor::member('sso-owner'), ['owner']);
-    app(\App\Modules\Platform\Domain\Contracts\NotificationSettings::class)->set('dunning.customer_action_required', false);
+    app(CurrentActor::class)->bind(AuditActor::member('sso-owner'), ['owner']);
+    app(NotificationSettings::class)->set('dunning.customer_action_required', false);
 
     /** @var object{customer_id: string} $document */
     $document = DB::table('billing_documents')->where('id', $this->documentId)->first();

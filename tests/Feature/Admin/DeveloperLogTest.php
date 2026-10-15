@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Webhooks\Domain\Contracts\ApiRequestLog;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -349,7 +350,7 @@ it('a fejlesztői képernyő az admin szerepkörtől látszik, az alatta nem', f
 });
 
 it('a fejlesztői napló a kötött bérlő kéréseit mutatja', function () {
-    $log = app(App\Modules\Webhooks\Domain\Contracts\ApiRequestLog::class);
+    $log = app(ApiRequestLog::class);
     $log->record('req-mine', 'ventsign', 'GET', '/v1/tokens/balance', 200, 7, null, null, '{"balance":1}');
 
     $this->context->bind($this->other->id, Mode::Test);
