@@ -308,7 +308,6 @@ it('a VOID kiveszi a jelentést a számításból, de a sort meghagyja', functio
     expect($this->usage->unbilledFor($this->subscriptionId))->toBe([])
         ->and(DB::table('usage_records')->where('id', $record->id)->exists())->toBeTrue()
         // The reason by reference (#108 (b)): on its own retention, not on the row.
-        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))->toBeNull()
         ->and(app(Reasons::class)->find((string) DB::table('usage_records')->where('id', $record->id)->value('void_reason_ref')))
         ->toBe('a jelentő nanoszekundumot küldött');
 
@@ -354,7 +353,6 @@ it('a VOID egy tranzakcióban írja a sort, az indoklást és az auditot — egy
     // `reasons` INSERT go down with the same transaction the failed audit
     // write does.
     expect(DB::table('usage_records')->where('id', $record->id)->value('voided_at'))->toBeNull()
-        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))->toBeNull()
         ->and(DB::table('reasons')->count())->toBe($reasonsBefore);
 });
 
@@ -370,7 +368,7 @@ it('a VISSZAVONT jelentés nem jön vissza', function () {
 
     refuses_at_the_database(
         fn () => DB::table('usage_records')->where('id', $record->id)
-            ->update(['voided_at' => null, 'void_reason' => null]),
+            ->update(['voided_at' => null]),
         'does not come back',
     );
 });

@@ -58,7 +58,7 @@ it('a tábla EGYETLEN oszlopa sem tarthat titkot', function () {
 
     expect($columns)->toBe([
         'created_at', 'credential_source', 'display_name', 'external_account_id',
-        'id', 'livemode', 'new_charges_stopped_at', 'new_charges_stopped_reason',
+        'id', 'livemode', 'new_charges_stopped_at',
         // A `reasons` row's id (#108 (a)) — a reference, not a secret.
         'new_charges_stopped_reason_ref', 'provider', 'tenant_id', 'updated_at', 'verified_at',
         'webhook_endpoint_id',

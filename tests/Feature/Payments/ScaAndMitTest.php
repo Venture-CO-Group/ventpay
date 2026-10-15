@@ -1344,7 +1344,7 @@ it('a rendezés és a teljes helyesbítés VERSENYE sem nyeli el a pénzt — ri
 
 it('a LEÁLLÍTOTT gateway-fiók új terhelést és új kártyát nem fogad — a szolgáltatóhoz sem megy hívás (HUMAN-QUEUE #71 b)', function () {
     DB::table('gateway_accounts')->where('provider', 'stripe')->update([
-        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
     ]);
     Http::fake();
 
@@ -1362,7 +1362,7 @@ it('a leállított fiókon a MÁR FUTÓ ügy folytatódik: a rendezett fizetés 
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
 
     DB::table('gateway_accounts')->where('provider', 'stripe')->update([
-        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
     ]);
 
     Http::fake(['api.stripe.com/v1/refunds' => Http::response(stripe_body('refund_succeeded'))]);
@@ -1380,7 +1380,7 @@ it('a leállított fiókon az ÚJRAPRÓBÁLÁS is új terhelés — elutasítva,
     expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
 
     DB::table('gateway_accounts')->where('provider', 'stripe')->update([
-        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
     ]);
     Http::fake();
 
@@ -1400,7 +1400,7 @@ it('a leállított fiókon a FÉLBESZAKADT rendezés befejeződik — az nem új
         'settled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
     DB::table('gateway_accounts')->where('provider', 'stripe')->update([
-        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
     ]);
     Http::fake();
 
