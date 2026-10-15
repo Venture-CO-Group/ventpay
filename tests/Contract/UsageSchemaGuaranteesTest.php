@@ -138,9 +138,11 @@ it('a KISZÁMLÁZOTT sor létező bizonylatra mutat', function () {
         ->and($definition)->toContain('billing_documents');
 });
 
-it('a VISSZAVONÁS indokot követel', function () {
+it('a VISSZAVONÁS indokot követel — hivatkozással, mindkét irányban (#108)', function () {
+    // A `toContain('void_reason')` a `void_reason_ref` miatt bármire igaz lett
+    // volna: a feltétel szerkezetét mérjük, nem egy részszót.
     expect(usage_constraints('usage_records')['usage_records_void_has_a_reason'] ?? '')
-        ->toContain('void_reason');
+        ->toContain('(voided_at IS NULL) = (void_reason_ref IS NULL)');
 });
 
 it('az APPEND-ONLY trigger él, és a záradékait is állítjuk, nem csak az üzenetét', function () {
@@ -210,7 +212,7 @@ it('az alkalmazás-szerep a REFERENCIÁT nem írhatja, csak a számlázást és 
         ->all();
 
     // + the void reason's reference (#108 (b)).
-    expect($columns)->toBe(['billed_on_document_id', 'void_reason', 'void_reason_ref', 'voided_at']);
+    expect($columns)->toBe(['billed_on_document_id', 'void_reason_ref', 'voided_at']);
 });
 
 it('a MÉRŐ aggregációja zárt halmaz', function () {

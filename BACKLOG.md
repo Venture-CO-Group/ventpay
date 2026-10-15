@@ -12,16 +12,21 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
 **A13 — ✅ `v1.12.0`:** #85 (visszajáró, determinisztikus azonosítóval), #114 (c) (bizonylat-export),
 #108 „release A” javítása (a connector-képernyő még név szerint kérte a régi oszlopot).
 
-**A13b — főkönyvi döntések, folytatás (aranymintákkal, `venture-security` + második reviewer):**
+**A13b — ✅ `v1.13.0`:** #108 — a két régi szöveges oszlop törölve (deploy: előbb `v1.12.0`, utána `v1.13.0`).
+
+**A13c — árfolyam-különbözet és a rá épülő főkönyvi döntések (ADR előbb; aranyminták, `venture-security`):**
+- **Árfolyamnyereség és -veszteség (tulajdonosi döntés, 2026-10-15):** két új számla (javaslat: 4800 Árfolyamnyereség,
+  5400 Árfolyamveszteség). A főkönyv egy tételt egy devizában, egy árfolyamon könyvel (DB-trigger), ezért a
+  különbözet külön HUF-tétel, bizonylatonként követett forint-maradványból — ehhez kell az ADR.
+- **Az 5300 neve:** ma „Árfolyam-különbözet”, de a behajthatatlan leírás könyvel rá; a tulajdonos szerint maradhat az
+  5300 — a valódi árfolyam-különbözet az új számlákra megy, így a név félrevezető marad (átnevezés javasolt).
 - **#91 (az A13 review-k után kivéve):** leírt követelés megtérülése → 4900 Egyéb bevétel, ÁFA visszaállítva. Kell
   hozzá: a megtérült összeg nyilvántartása a bizonylaton (zár alatt, több befizetésre), az ÁFA-visszafordítás
   levonással vagy tiltással ugyanazon zár alatt, determinisztikus esemény-azonosító, devizánál az adórész a
-  véglegesítés árfolyamán + árfolyam-különbözeti számla (könyvelői kérdés), és a megtérült pénz visszatérítésének
+  véglegesítés árfolyamán + árfolyamnyereség/-veszteség (eldöntve, 2026-10-15), és a megtérült pénz visszatérítésének
   ellentételezése. Az előkészített kód (felosztás + property-teszt, aranyminták 33–34, 4900-migráció) félretéve.
 - **#70 (b):** a helyesbítő a HELYESBÍTÉS NAPJÁNAK árfolyamán (a ma épített „alapszámla árfolyama”
   helyett); az árfolyamkülönbözet sorai; a 28-as aranyminta módosítása külön review-val (14. tiltás).
-- **#108:** a két régi szöveges oszlop kiürítése és eldobása — a `v1.12.0` UTÁNI kiadásban (a `v1.12.0` az első,
-  ami egyiket sem nevezi meg; szerződéses teszt őrzi). A migráció kész, félretéve.
 - **Kettős terhelés (attempt-szintű `money_after_close`):** a már kifizetett bizonylatra egy másik intenten
   befutó pénz ma csak riaszt; ugyanaz a visszajáró-leképzés illene rá — döntés nélkül nem bővítettem.
 - **A teljesítési nap tárolása (A12 review-k):** a `fiscal_documents` rögzítse a kiírt `fulfilment_date`-et, és a

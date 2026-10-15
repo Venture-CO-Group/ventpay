@@ -46,8 +46,8 @@ it('a backfill() hangos RuntimeException-t dob, ha a szerepkör nem emelheti fel
     $this->owner->table('gateway_accounts')->insert([
         'id' => $accountId, 'tenant_id' => $tenantId, 'provider' => 'stripe',
         'external_account_id' => 'acct_backfill_probe', 'livemode' => false, 'credential_source' => 'env',
-        'display_name' => 'Backfill sandbox', 'new_charges_stopped_at' => now(),
-        'new_charges_stopped_reason' => 'teszt', 'created_at' => now(), 'updated_at' => now(),
+        'display_name' => 'Backfill sandbox', 'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
+        'created_at' => now(), 'updated_at' => now(),
     ]);
 
     $backfillMethod = new ReflectionMethod($migration, 'backfill');

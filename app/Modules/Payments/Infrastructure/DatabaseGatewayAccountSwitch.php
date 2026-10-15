@@ -70,17 +70,9 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
             // the text lives in `reasons`, pruned on its own retention.
             $reasonRef = $this->reasons->store('gateway_account', $accountId, $action, $reason);
 
-            // The old text column (#108 (a)) is being emptied and dropped, so
-            // this release must work with and without it: cleared only when a
-            // stop from before the reference still holds text — the row's
-            // CHECK wants the two empty together — and never named otherwise.
-            $legacyText = property_exists($row, 'new_charges_stopped_reason') && $row->new_charges_stopped_reason !== null
-                ? ['new_charges_stopped_reason' => null]
-                : [];
-
+            // The reference only — the old text column is gone (#108).
             $this->database->connection()->table('gateway_accounts')->where('id', $accountId)->update([
                 'new_charges_stopped_at' => $stop ? $now : null,
-                ...$legacyText,
                 'new_charges_stopped_reason_ref' => $stop ? $reasonRef : null,
                 'updated_at' => $now,
             ]);

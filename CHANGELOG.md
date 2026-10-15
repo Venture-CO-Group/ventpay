@@ -3,6 +3,15 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.13.0] — 2026-10-15 — the old free-text columns dropped (go-live A13b)
+
+### Removed
+- **`gateway_accounts.new_charges_stopped_reason` and `usage_records.void_reason`** (HUMAN-QUEUE #108, DESTRUCTIVE,
+  owner approval 2026-10-15): emptied and dropped. Their reasons live in `reasons` by reference since v1.10.0, and
+  v1.12.0 is the first release that names neither column — it must be the one serving when this migrates. Each
+  table's "has a reason" CHECK keeps the half that survives (a running account or a live record holds no reference);
+  a stop or void from before the reference keeps its state and loses its text. `down()` brings the columns back empty.
+
 ## [1.12.0] — 2026-10-15 — money on closed documents booked; documents kept eight years (go-live A13)
 
 ### Added

@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -71,7 +72,6 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
     // The row keeps a reference, never the text (#108 (a)); the text is in
     // `reasons`, on its own retention.
     expect($row->new_charges_stopped_at)->not->toBeNull()
-        ->and($row->new_charges_stopped_reason)->toBeNull()
         ->and(app(Reasons::class)->find((string) $row->new_charges_stopped_reason_ref))->toBe('A kártyás szolgáltató karbantartás miatt szünetel.')
         ->and(DB::table('audit_logs')->where('action', 'gateway_account.new_charges_stopped')->count())->toBe(1);
 
@@ -95,20 +95,16 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
         ->and(app(Reasons::class)->find($resumeChanges['reason_ref']))->toBe('Vége a karbantartásnak.');
 });
 
-it('a hivatkozás ELŐTTI, szöveges leállítás is visszaengedhető — a régi oszlopot csak kiüríti (#108)', function () {
-    // A régi szöveges oszlop törlésre megy (tulajdonosi jóváhagyás,
-    // 2026-10-15). Ez a kiadás nem olvassa, és csak akkor írja, ha egy régi
-    // leállítás még szöveget tart: a sor CHECK-je együtt üresnek akarja őket.
-    DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
-        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'régi, szöveges leállítás',
-    ]);
-
-    ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/resume", 'owner', ['reason' => 'Vége.'])->assertRedirect('/admin/connectors');
-
-    $row = DB::table('gateway_accounts')->where('id', $this->gatewayId)->first();
-
-    expect($row->new_charges_stopped_at)->toBeNull()
-        ->and($row->new_charges_stopped_reason)->toBeNull();
+it('a leállításnak hivatkozott oka van, a futó fióknak nincs — a CHECK a szöveg törlése után is köt (#108)', function () {
+    // A régi szöveges oszlop törölve (tulajdonosi jóváhagyás, 2026-10-15). A
+    // szabály NOT VALID: a szövegüket vesztett régi sorokat nem bántja, de
+    // minden új vagy módosított sorra köt, mindkét irányban.
+    expect(fn () => DB::transaction(fn () => DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
+        'new_charges_stopped_reason_ref' => (string) Str::uuid(),
+    ])))->toThrow(QueryException::class, 'gateway_accounts_stop_has_a_reason')
+        ->and(fn () => DB::transaction(fn () => DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
+            'new_charges_stopped_at' => now(),
+        ])))->toThrow(QueryException::class, 'gateway_accounts_stop_has_a_reason');
 });
 
 it('indok nélkül nem kapcsol, és az ismétlés nem auditál kétszer', function () {

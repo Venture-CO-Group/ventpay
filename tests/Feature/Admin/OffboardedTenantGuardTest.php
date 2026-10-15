@@ -112,7 +112,7 @@ it('kivezetett bérlőn minden pénzmozgató admin-írás RFC 7807 problémával
         // korábbi alak nullán indult és nullát is várt vissza, ami a
         // visszaengedés tagadása NÉLKÜL is igaz lett volna.
         DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
-            'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás.',
+            'new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid(),
         ]);
     }
 

@@ -9,11 +9,11 @@ declare(strict_types=1);
  * serves. v1.11.0 claimed to be that release and still selected the stop reason
  * by name on the connectors screen; this is the check that claim lacked.
  *
- * The one allowed mention is the switch's guarded clear, which works with the
- * column and without it.
+ * Kept after the drop (v1.13.0): a reintroduced name would fail at runtime
+ * anyway, but here it fails before it ships.
  */
 it('az alkalmazás kódja a két törlendő szöveges oszlopot név szerint nem kéri', function () {
-    $allowed = ['app/Modules/Payments/Infrastructure/DatabaseGatewayAccountSwitch.php'];
+    $allowed = [];
     $offenders = [];
 
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app')));
