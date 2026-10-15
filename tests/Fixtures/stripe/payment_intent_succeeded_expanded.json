@@ -1,5 +1,5 @@
 {
-    "id": "pi_3UQteRHeGp0bw5jA0vj4PtJW",
+    "id": "pi_3UQy1JHeGp0bw5jA0FxD6vBO",
     "object": "payment_intent",
     "allowed_payment_method_types": null,
     "amount": 3100000,
@@ -16,15 +16,15 @@
     "capture_method": "automatic_async",
     "client_secret": "example-client-secret-placeholder",
     "confirmation_method": "automatic",
-    "created": 1792089915,
+    "created": 1792106709,
     "currency": "huf",
-    "customer": "cus_VRnEhaaxX7vHtV",
+    "customer": "cus_VRrkAMsGMDD3DL",
     "customer_account": null,
     "description": null,
     "excluded_payment_method_types": null,
     "last_payment_error": null,
     "latest_charge": {
-        "id": "ch_3UQteRHeGp0bw5jA0BuWlcsL",
+        "id": "ch_3UQy1JHeGp0bw5jA0QH8qfXR",
         "object": "charge",
         "amount": 3100000,
         "amount_captured": 3100000,
@@ -49,9 +49,9 @@
         },
         "calculated_statement_descriptor": "Stripe",
         "captured": true,
-        "created": 1792089915,
+        "created": 1792106710,
         "currency": "huf",
-        "customer": "cus_VRnEhaaxX7vHtV",
+        "customer": "cus_VRrkAMsGMDD3DL",
         "description": null,
         "destination": null,
         "dispute": null,
@@ -62,7 +62,7 @@
         "fraud_details": [],
         "livemode": false,
         "metadata": {
-            "ventpay_fixture_recording": "c24771a79760"
+            "ventpay_fixture_recording": "4cd1bf13cbb7"
         },
         "on_behalf_of": null,
         "order": null,
@@ -73,17 +73,17 @@
             "network_status": "approved_by_network",
             "reason": null,
             "risk_level": "normal",
-            "risk_score": 31,
+            "risk_score": 27,
             "seller_message": "Payment complete.",
             "type": "authorized"
         },
         "paid": true,
-        "payment_intent": "pi_3UQteRHeGp0bw5jA0vj4PtJW",
-        "payment_method": "pm_1UQteQHeGp0bw5jAjVIO9FIb",
+        "payment_intent": "pi_3UQy1JHeGp0bw5jA0FxD6vBO",
+        "payment_method": "pm_1UQy1JHeGp0bw5jA3veWKu8E",
         "payment_method_details": {
             "card": {
                 "amount_authorized": 3100000,
-                "authorization_code": "307683",
+                "authorization_code": "479811",
                 "brand": "visa",
                 "checks": {
                     "address_line1_check": null,
@@ -127,7 +127,7 @@
         "radar_options": [],
         "receipt_email": null,
         "receipt_number": null,
-        "receipt_url": "https://pay.stripe.com/receipts/payment/CAcaFwoVYWNjdF8xVVBxODdIZUdwMGJ3NWpBKLu-xNYGMgbkLu1D0as6LBaXd1DlTZcoq3HDjLZQfJO8MnzVUtESpbMpuj7keowusIwmAoWgNIMnYeMA",
+        "receipt_url": "https://pay.stripe.com/receipts/redacted",
         "refunded": false,
         "review": null,
         "shipping": null,
@@ -144,11 +144,11 @@
         "enabled": false
     },
     "metadata": {
-        "ventpay_fixture_recording": "c24771a79760"
+        "ventpay_fixture_recording": "4cd1bf13cbb7"
     },
     "next_action": null,
     "on_behalf_of": null,
-    "payment_method": "pm_1UQteQHeGp0bw5jAjVIO9FIb",
+    "payment_method": "pm_1UQy1JHeGp0bw5jA3veWKu8E",
     "payment_method_configuration_details": null,
     "payment_method_options": {
         "card": {

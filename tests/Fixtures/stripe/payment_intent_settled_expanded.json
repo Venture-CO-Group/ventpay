@@ -152,7 +152,7 @@
         "radar_options": [],
         "receipt_email": null,
         "receipt_number": null,
-        "receipt_url": "https://pay.stripe.com/receipts/payment/CAcaFwoVYWNjdF8xVVBxODdIZUdwMGJ3NWpBKIjnxNYGMgZlsXb0UKE6LBZHckXXcmjAxJc9N-OTKEN8NGyf9YlaSOQ6PHNsPUYfM1PyZDnSbKAJFqHY",
+        "receipt_url": "https://pay.stripe.com/receipts/redacted",
         "refunded": false,
         "review": null,
         "shipping": null,
