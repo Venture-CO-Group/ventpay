@@ -11,6 +11,7 @@ use App\Modules\Metering\Domain\TokenTransactionKind;
 use App\Modules\Metering\Domain\TokenTransactionPage;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Metering\Domain\TokenWalletPage;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use App\Modules\Platform\Domain\Paging\SequenceCursor;
 use Illuminate\Database\DatabaseManager;
@@ -26,11 +27,29 @@ final readonly class DatabaseTokenBrowse implements TokenBrowse
 {
     public function __construct(private DatabaseManager $database) {}
 
-    public function page(?string $cursor = null, int $limit = 25): TokenWalletPage
+    public function page(?string $cursor = null, int $limit = 25, ListFilter $filter = new ListFilter): TokenWalletPage
     {
         $limit = max(1, min($limit, 100));
 
         $query = $this->table('token_wallets')->orderBy('created_at')->orderBy('id')->limit($limit + 1);
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
+        }
+
+        if ($filter->lowBalance) {
+            // The wallet's own `isLow()`, in SQL: a threshold is set and the balance is at or under it.
+            $query->whereNotNull('low_balance_threshold')->whereColumn('balance', '<=', 'low_balance_threshold');
+        }
+
+        if (($like = $filter->likePattern()) !== null) {
+            $query->whereRaw("product_key ilike ? escape '\\'", [$like]);
+        }
 
         $after = KeysetCursor::decode($cursor);
 

@@ -378,7 +378,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the connectors' three connection tests (UI v2 U8), + the customer-notification
     // matrix (U10): GET and the owner's POST, + the developer log and its replay (U12),
     // + the catalogue wizards (U7): four GET pages and nine POSTs.
-    expect($routes)->toHaveCount(63);
+    // + the lists' saved views (3) and exports (6 POSTs, 3 fetches) (U5).
+    expect($routes)->toHaveCount(75);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

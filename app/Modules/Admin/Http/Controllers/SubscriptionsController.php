@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -29,7 +30,7 @@ use Inertia\Response;
  */
 final class SubscriptionsController
 {
-    public function __invoke(Request $request, AdminScope $scope, SubscriptionBrowse $browse, DunningBrowse $dunning): Response
+    public function __invoke(ListQueryRequest $request, AdminScope $scope, SubscriptionBrowse $browse, DunningBrowse $dunning, ListPageExtras $extras): Response
     {
         $tenantId = $scope->sessionTenant();
 
@@ -38,18 +39,20 @@ final class SubscriptionsController
             // without a tenant every read returns nothing, and a list that
             // renders "no subscriptions" when it simply does not know whose
             // subscriptions to show is worse than an empty screen.
-            return Inertia::render('Subscriptions', ['tenant' => null, 'subscriptions' => []]);
+            return Inertia::render('Subscriptions', ['tenant' => null, 'subscriptions' => [], ...$extras->none()]);
         }
 
-        $state = $this->state($request->query('state'));
+        $criteria = $request->criteria();
+        $state = SubscriptionState::tryFrom((string) $criteria->state);
 
         [$page, $steps] = $scope->forTenant(
             $tenantId,
-            function () use ($browse, $dunning, $request, $state): array {
+            function () use ($browse, $dunning, $criteria, $state): array {
                 $page = $browse->page(
-                    cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                    limit: PageSize::from($request->query('limit')),
+                    cursor: $criteria->cursor,
+                    limit: $criteria->limit,
                     state: $state,
+                    filter: $criteria->filter,
                 );
 
                 // The rail's pulse step — M5.1b's open item, sourced at last:
@@ -97,19 +100,7 @@ final class SubscriptionsController
                 $page->subscriptions,
             ),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
-    }
-
-    /**
-     * A state to filter by, or none — and never an error.
-     *
-     * An unknown value in a query string is a stale bookmark or a typed URL,
-     * not an attack and not a bug. Falling back to "all of them" shows more
-     * than asked for, which is the harmless direction; refusing would turn a
-     * mistyped link into a screen somebody cannot open.
-     */
-    private function state(mixed $wanted): ?SubscriptionState
-    {
-        return is_string($wanted) ? SubscriptionState::tryFrom($wanted) : null;
     }
 }

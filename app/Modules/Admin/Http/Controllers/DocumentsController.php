@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,25 +31,27 @@ use Inertia\Response;
 final class DocumentsController
 {
     public function __invoke(
-        Request $request,
+        ListQueryRequest $request,
         AdminScope $scope,
         BillingDocumentBrowse $documents,
         CustomerBrowse $customers,
+        ListPageExtras $extras,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Documents', ['tenant' => null, 'documents' => []]);
+            return Inertia::render('Documents', ['tenant' => null, 'documents' => [], ...$extras->none()]);
         }
 
-        $wanted = $request->query('status');
-        $status = is_string($wanted) ? DocumentStatus::tryFrom($wanted) : null;
+        $criteria = $request->criteria();
+        $status = DocumentStatus::tryFrom((string) $criteria->state);
 
-        [$page, $names, $balances] = $scope->forTenant($tenantId, function () use ($documents, $customers, $request, $status): array {
+        [$page, $names, $balances] = $scope->forTenant($tenantId, function () use ($documents, $customers, $criteria, $status): array {
             $page = $documents->page(
-                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: PageSize::from($request->query('limit')),
+                cursor: $criteria->cursor,
+                limit: $criteria->limit,
                 status: $status,
+                filter: $criteria->filter,
             );
 
             return [
@@ -87,6 +90,7 @@ final class DocumentsController
                 'taxAwaitingReversal' => $balances[$document->id]->taxAwaitingReversal?->displayIn($locale),
             ], $page->documents),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
     }
 }

@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\CustomerPage;
 use App\Modules\Customers\Domain\CustomerProfile;
 use App\Modules\Customers\Domain\CustomerSummary;
 use App\Modules\Customers\Domain\TaxIdentityRef;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -32,7 +33,7 @@ final readonly class DatabaseCustomerBrowse implements CustomerBrowse
         private Customers $customers,
     ) {}
 
-    public function page(?string $cursor = null, int $limit = 25): CustomerPage
+    public function page(?string $cursor = null, int $limit = 25, ListFilter $filter = new ListFilter): CustomerPage
     {
         // Bounded here and not only in the controller: this is a contract,
         // and the next caller will not have read the controller.
@@ -43,6 +44,19 @@ final readonly class DatabaseCustomerBrowse implements CustomerBrowse
             ->orderBy('created_at')
             ->orderBy('id')
             ->limit($limit + 1);
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
+        }
+
+        if (($like = $filter->likePattern()) !== null) {
+            $query->where(fn ($q) => $q->whereRaw("name ilike ? escape '\\'", [$like])->orWhereRaw("email ilike ? escape '\\'", [$like]));
+        }
 
         $after = KeysetCursor::decode($cursor);
 

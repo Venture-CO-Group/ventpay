@@ -65,6 +65,8 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'admin_notifications',
+            'admin_saved_views',
+            'admin_exports',
             'workspace_members',
             'kyc_profiles',
             'payouts',
@@ -152,6 +154,8 @@ return [
         // A row belongs to one world: `livemode boolean NOT NULL`; U2b filters by it.
         'mode_scoped_tables' => [
             'admin_notifications',
+            'admin_saved_views',
+            'admin_exports',
             'customers',
             'addresses',
             'tax_identities',
@@ -1129,6 +1133,23 @@ return [
     'tokens' => [
         'allow_overdraft' => false,
         'low_balance_threshold' => 50,
+    ],
+
+    /*
+     * The admin lists' export and saved views (UI v2 U5).
+     */
+    'lists' => [
+        'export' => [
+            // Up to this many rows the file streams in the request; above it,
+            // a queued job writes it to the local disk (TODO ventVault).
+            'sync_max_rows' => (int) env('VENTPAY_EXPORT_SYNC_MAX_ROWS', 2000),
+            // How long a download link works, and how long the file is kept.
+            'link_minutes' => (int) env('VENTPAY_EXPORT_LINK_MINUTES', 15),
+            'file_hours' => (int) env('VENTPAY_EXPORT_FILE_HOURS', 24),
+            'queue' => 'default',
+        ],
+        // A view per administrator and list, so the menu stays a menu.
+        'saved_views_max' => 20,
     ],
 
     'retention' => [

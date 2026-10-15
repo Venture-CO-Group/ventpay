@@ -3,6 +3,11 @@ import { Head, Link } from '@inertiajs/vue3'
 import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
+import ListDrawer from '../Components/Lists/ListDrawer.vue'
+import ListOpenButton from '../Components/Lists/ListOpenButton.vue'
+import ListToolbar from '../Components/Lists/ListToolbar.vue'
+import type { ListExtras } from '../Composables/lists'
+import { listHref, useListNavigation } from '../Composables/useListNavigation'
 
 type Status = 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'credited'
 
@@ -26,20 +31,22 @@ type Row = {
   taxAwaitingReversal: string | null
 }
 
-const props = defineProps<{
-  tenant: string | null
-  status?: Status | null
-  documents: Row[]
-  nextCursor?: string | null
-}>()
+const props = defineProps<
+  {
+    tenant: string | null
+    status?: Status | null
+    documents: Row[]
+    nextCursor?: string | null
+  } & ListExtras
+>()
+
+const navigation = useListNavigation('/admin/documents', 'documents')
 
 const { t } = useI18n()
 
-const filters: Status[] = ['draft', 'open', 'paid', 'void', 'uncollectible', 'credited']
+const stateOptions: Status[] = ['draft', 'open', 'paid', 'void', 'uncollectible', 'credited']
 
-function moreHref(): string {
-  return `/admin/documents?cursor=${props.nextCursor}${props.status ? `&status=${props.status}` : ''}`
-}
+const moreHref = (): string => listHref('/admin/documents', props.filters, { cursor: props.nextCursor ?? null })
 </script>
 
 <template>
@@ -51,14 +58,23 @@ function moreHref(): string {
     <p v-if="!tenant" class="docs__empty">{{ t('dashboard.pickTenant') }}</p>
 
     <template v-else>
+      <ListToolbar
+        kind="documents"
+        path="/admin/documents"
+        :filters="filters"
+        :filter-fields="filterFields"
+        :views="views"
+        :active-view-id="activeViewId"
+      />
+
       <nav class="docs__filters" :aria-label="t('documents.filter')">
-        <Link href="/admin/documents" class="docs__filter" :aria-current="!status ? 'page' : undefined">
+        <Link :href="listHref('/admin/documents', filters, { status: null })" class="docs__filter" :aria-current="!status ? 'page' : undefined">
           {{ t('documents.all') }}
         </Link>
         <Link
-          v-for="option in filters"
+          v-for="option in stateOptions"
           :key="option"
-          :href="`/admin/documents?status=${option}`"
+          :href="listHref('/admin/documents', filters, { status: option })"
           class="docs__filter"
           :aria-current="status === option ? 'page' : undefined"
         >
@@ -76,6 +92,7 @@ function moreHref(): string {
                 {{ row.customerName ?? t('documents.unknownCustomer') }}
               </Link>
               <span class="docs__meta">{{ t('documents.period', { from: row.periodStart, to: row.periodEnd }) }}</span>
+              <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
             <!-- The status as a word and a class: colour never carries it alone. -->
             <span class="docs__status" :data-status="row.status">{{ t(`documentStatus.${row.status}`) }}</span>
@@ -101,6 +118,8 @@ function moreHref(): string {
       </ul>
 
       <Link v-if="nextCursor" :href="moreHref()" class="docs__more">{{ t('documents.more') }}</Link>
+
+      <ListDrawer kind="documents" :open="open" :drawer="drawer" @close="navigation.close()" />
     </template>
   </AdminLayout>
 </template>

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Domain\ListKind;
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
@@ -28,11 +29,13 @@ use App\Modules\Admin\Http\Controllers\IntegrationSetupsController;
 use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
+use App\Modules\Admin\Http\Controllers\ListExportController;
 use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
+use App\Modules\Admin\Http\Controllers\SavedViewsController;
 use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
@@ -95,7 +98,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // Looking at one tenant's figures: the mildest role there is.
         Route::middleware('admin.session:readonly')->group(function (): void {
             Route::get('/', DashboardController::class)->name('dashboard');
-            Route::get('/subscriptions', SubscriptionsController::class)->name('subscriptions');
+            Route::get('/subscriptions', SubscriptionsController::class)->defaults('list', 'subscriptions')->name('subscriptions');
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
             // The world in view (ADR 0004 §7): the session's, test or live.
             Route::post('/mode', SelectModeController::class)->name('mode.select');
@@ -111,6 +114,24 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // whoever is looking. The two writes are bound to the session's
             // tenant and world and carry an Idempotency-Key.
             Route::get('/notifications', [NotificationsController::class, 'index'])->name('notifications');
+            // Saved views and exports of the lists (U5). A view is the signed-in
+            // administrator's own; the role of the list is checked inside, per list.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/views', [SavedViewsController::class, 'store'])->name('views.store');
+                Route::patch('/views/{view}', [SavedViewsController::class, 'rename'])->whereUuid('view')->name('views.rename');
+                Route::delete('/views/{view}', [SavedViewsController::class, 'destroy'])->whereUuid('view')->name('views.destroy');
+                Route::post('/subscriptions/export', [ListExportController::class, 'store'])->defaults('list', 'subscriptions')->name('subscriptions.export');
+            });
+            // Fetching an export. The links are signed, short-lived and for the
+            // administrator who asked (checked inside, against the session).
+            Route::middleware(['admin.tenant'])->group(function (): void {
+                Route::get('/exports/stream/{list}', [ListExportController::class, 'stream'])
+                    ->whereIn('list', array_map(fn (ListKind $k): string => $k->value, ListKind::cases()))
+                    ->middleware('signed:relative')->name('exports.stream');
+                Route::get('/exports/{export}', [ListExportController::class, 'show'])->whereUuid('export')->name('exports.show');
+                Route::get('/exports/{export}/download', [ListExportController::class, 'download'])->whereUuid('export')
+                    ->middleware('signed:relative')->name('exports.download');
+            });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/notifications/read-all', [NotificationsController::class, 'readAll'])->name('notifications.read-all');
                 Route::post('/notifications/{notification}/read', [NotificationsController::class, 'read'])->whereUuid('notification')->name('notifications.read');
@@ -121,17 +142,19 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // Personal data, so `support` and above — `readonly` reads revenue
         // figures and has no need to know whose they are.
         Route::middleware('admin.session:support')->group(function (): void {
-            Route::get('/customers', CustomersController::class)->name('customers');
+            Route::get('/customers', CustomersController::class)->defaults('list', 'customers')->name('customers');
             Route::get('/customers/{customer}', CustomerController::class)->name('customer');
+            Route::post('/customers/export', [ListExportController::class, 'store'])
+                ->middleware(['admin.tenant', 'idempotency'])->defaults('list', 'customers')->name('customers.export');
         });
 
         // Money: amounts, tax, fiscal serial numbers. `finance` and above.
         Route::middleware('admin.session:finance')->group(function (): void {
-            Route::get('/documents', DocumentsController::class)->name('documents');
+            Route::get('/documents', DocumentsController::class)->defaults('list', 'documents')->name('documents');
             Route::get('/documents/{document}', DocumentController::class)->name('document');
-            Route::get('/payments', PaymentsController::class)->name('payments');
+            Route::get('/payments', PaymentsController::class)->defaults('list', 'payments')->name('payments');
             Route::get('/payments/{payment}', PaymentController::class)->name('payment');
-            Route::get('/dunning', DunningController::class)->name('dunning');
+            Route::get('/dunning', DunningController::class)->defaults('list', 'dunning')->name('dunning');
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
             // THE OVERRIDE — the admin's first write with money behind it.
             // The session's tenant is bound first, because the idempotency
@@ -151,9 +174,16 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
             });
+            // The export of each list (U5): a POST with an Idempotency-Key — it
+            // may queue a job and it audits who asked for what.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                foreach (['documents', 'payments', 'dunning', 'tokens'] as $list) {
+                    Route::post("/{$list}/export", [ListExportController::class, 'store'])->defaults('list', $list)->name("{$list}.export");
+                }
+            });
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
-            Route::get('/tokens', TokensController::class)->name('tokens');
+            Route::get('/tokens', TokensController::class)->defaults('list', 'tokens')->name('tokens');
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
             // Prices, and coupon codes — a live code is a redeemable discount.
             Route::get('/catalog', CatalogueController::class)->name('catalog');

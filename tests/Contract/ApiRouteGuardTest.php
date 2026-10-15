@@ -138,6 +138,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
 
     expect($uris)->toBe([
         // A kezdőlap: átirányítás az admin felületre.
+        // U5: mentett nézetek és lista-exportok (admin.session:readonly, + admin.tenant;
+        // az írások Idempotency-Key-esek, a letöltési linkek aláírtak és lejárnak).
+        'DELETE admin/views/{view}',
         'GET /',
         // Az admin felület (spec 20). MI VÉDI: az `admin.session` middleware,
         // ami ventSSO-identitást követel a munkamenetben, és annak hiányában
@@ -194,6 +197,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // 404 amíg ki van kapcsolva), `admin.session:admin` (owner ÉS admin
         // — a szerepkör-rangsor miatt), `throttle:ventpay-admin`, `web`
         // (CSRF). Az íróké lent, a `POST admin/dunning/…` szomszédságában.
+        'GET admin/exports/stream/{list}',
+        'GET admin/exports/{export}',
+        'GET admin/exports/{export}/download',
         'GET admin/integrations',
         'GET admin/integrations/{setup}',
         // A főkönyv és a napló: `admin.session:finance`, `throttle:ventpay-admin`,
@@ -265,6 +271,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/catalog/token-packages',
         'POST admin/catalog/token-packages/validate',
         'POST admin/catalog/token-packages/{package}/publish',
+        'PATCH admin/views/{view}',
         'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
@@ -274,7 +281,10 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
         'POST admin/customer-notifications/{event}',
         // U12: kimenő webhook újraküldése — `admin.session:owner`, `admin.tenant`, `admin.tenant.active`, `idempotency`.
+        'POST admin/customers/export',
         'POST admin/developer/deliveries/{delivery}/replay',
+        'POST admin/documents/export',
+        'POST admin/dunning/export',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -311,10 +321,14 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
         'POST admin/notifications/read-all',
         'POST admin/notifications/{notification}/read',
+        'POST admin/payments/export',
         'POST admin/search',
+        'POST admin/subscriptions/export',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.
+        'POST admin/tokens/export',
+        'POST admin/views',
         'POST auth/logout',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',

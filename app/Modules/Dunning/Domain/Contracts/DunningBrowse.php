@@ -9,6 +9,7 @@ use App\Modules\Dunning\Domain\DunningPage;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Dunning\Domain\PlannedAttempt;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 
 /**
  * Dunning for people who look at it — the admin list, the detail, and the
@@ -19,7 +20,7 @@ use App\Modules\Dunning\Domain\PlannedAttempt;
  */
 interface DunningBrowse
 {
-    public function page(?string $cursor = null, int $limit = 25, ?DunningState $state = null): DunningPage;
+    public function page(?string $cursor = null, int $limit = 25, ?DunningState $state = null, ListFilter $filter = new ListFilter): DunningPage;
 
     /** Null for anything that is not this tenant's process, a non-id included. */
     public function detail(string $processId): ?DunningProcess;

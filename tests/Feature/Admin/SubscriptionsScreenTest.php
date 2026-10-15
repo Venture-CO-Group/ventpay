@@ -162,16 +162,16 @@ it('az ÁLLAPOTRA szűrés tényleg szűr', function () {
         );
 });
 
-it('az ISMERETLEN szűrő nem hiba, hanem MINDET mutat', function () {
-    // Egy elavult könyvjelző vagy elgépelt URL nem támadás és nem bug. A
-    // visszaesés „mindet" irányba ártalmatlan; az elutasítás egy elgépelt
-    // linkből olyan képernyőt csinálna, amit valaki nem tud megnyitni.
+it('az ISMERETLEN szűrő (U5) a sima listára visz, hibával — nem találgat', function () {
+    // Az U5 óta az URL validált bemenet: az ismeretlen állapot nem „mindet
+    // mutat" (az elrejtette, hogy a link rossz), hanem a sima listára irányít,
+    // a hibával. Egy elavult könyvjelzőből így sem lesz megnyithatatlan képernyő.
     subscription_in($this->tenant->id, SubscriptionState::Active);
 
     $this->withSession($this->session)
         ->get('/admin/subscriptions?state=nincs-ilyen')
-        ->assertOk()
-        ->assertInertia(fn ($page) => $page->where('state', null)->has('subscriptions', 1));
+        ->assertRedirect('/admin/subscriptions')
+        ->assertSessionHasErrors('state');
 });
 
 it('a lapozás KURZOROS, és nem hagy ki sort, ha közben új érkezik', function () {

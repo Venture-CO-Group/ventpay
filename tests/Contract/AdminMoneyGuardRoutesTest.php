@@ -47,6 +47,16 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/catalog/token-packages' => 'guarded',
         'POST admin/catalog/token-packages/validate' => 'none',
         'POST admin/catalog/token-packages/{package}/publish' => 'guarded',
+        // U5: a mentett nézetek és a lista-exportok nem mozgatnak pénzt; kulcs kell
+        // (a nézet írás, az export sorba állíthat és auditál), a kivezetett
+        // bérlőn is megengedett: egy nézet törlése vagy egy export nem indít semmit.
+        'POST admin/views' => 'unguarded',
+        'POST admin/customers/export' => 'unguarded',
+        'POST admin/subscriptions/export' => 'unguarded',
+        'POST admin/documents/export' => 'unguarded',
+        'POST admin/payments/export' => 'unguarded',
+        'POST admin/dunning/export' => 'unguarded',
+        'POST admin/tokens/export' => 'unguarded',
 
         // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
         // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —

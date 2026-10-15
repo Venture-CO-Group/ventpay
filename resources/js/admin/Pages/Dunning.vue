@@ -3,6 +3,11 @@ import { Head, Link } from '@inertiajs/vue3'
 import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
+import ListDrawer from '../Components/Lists/ListDrawer.vue'
+import ListOpenButton from '../Components/Lists/ListOpenButton.vue'
+import ListToolbar from '../Components/Lists/ListToolbar.vue'
+import type { ListExtras } from '../Composables/lists'
+import { listHref, useListNavigation } from '../Composables/useListNavigation'
 
 type State = 'active' | 'awaiting_customer' | 'recovered' | 'exhausted' | 'stopped'
 
@@ -20,20 +25,22 @@ type Row = {
   endedAt: string | null
 }
 
-const props = defineProps<{
-  tenant: string | null
-  state?: State | null
-  processes: Row[]
-  nextCursor?: string | null
-}>()
+const props = defineProps<
+  {
+    tenant: string | null
+    state?: State | null
+    processes: Row[]
+    nextCursor?: string | null
+  } & ListExtras
+>()
+
+const navigation = useListNavigation('/admin/dunning', 'dunning')
 
 const { t } = useI18n()
 
-const filters: State[] = ['active', 'awaiting_customer', 'recovered', 'exhausted', 'stopped']
+const stateOptions: State[] = ['active', 'awaiting_customer', 'recovered', 'exhausted', 'stopped']
 
-function moreHref(): string {
-  return `/admin/dunning?cursor=${props.nextCursor}${props.state ? `&state=${props.state}` : ''}`
-}
+const moreHref = (): string => listHref('/admin/dunning', props.filters, { cursor: props.nextCursor ?? null })
 </script>
 
 <template>
@@ -45,12 +52,21 @@ function moreHref(): string {
     <p v-if="!tenant" class="dun__empty">{{ t('dashboard.pickTenant') }}</p>
 
     <template v-else>
+      <ListToolbar
+        kind="dunning"
+        path="/admin/dunning"
+        :filters="filters"
+        :filter-fields="filterFields"
+        :views="views"
+        :active-view-id="activeViewId"
+      />
+
       <nav class="dun__filters" :aria-label="t('dunning.filter')">
-        <Link href="/admin/dunning" class="dun__filter" :aria-current="!state ? 'page' : undefined">{{ t('dunning.all') }}</Link>
+        <Link :href="listHref('/admin/dunning', filters, { state: null })" class="dun__filter" :aria-current="!state ? 'page' : undefined">{{ t('dunning.all') }}</Link>
         <Link
-          v-for="option in filters"
+          v-for="option in stateOptions"
           :key="option"
-          :href="`/admin/dunning?state=${option}`"
+          :href="listHref('/admin/dunning', filters, { state: option })"
           class="dun__filter"
           :aria-current="state === option ? 'page' : undefined"
         >
@@ -66,6 +82,7 @@ function moreHref(): string {
             <div class="dun__who">
               <Link :href="`/admin/dunning/${row.id}`" class="dun__link">{{ row.customerName ?? t('dunning.unknownCustomer') }}</Link>
               <span class="dun__meta">{{ t('dunning.since', { date: row.startedAt }) }}</span>
+              <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
             <span class="dun__state" :data-state="row.state">{{ t(`dunningState.${row.state}`) }}</span>
             <div class="dun__progress">
@@ -78,6 +95,8 @@ function moreHref(): string {
       </ul>
 
       <Link v-if="nextCursor" :href="moreHref()" class="dun__more">{{ t('dunning.more') }}</Link>
+
+      <ListDrawer kind="dunning" :open="open" :drawer="drawer" @close="navigation.close()" />
     </template>
   </AdminLayout>
 </template>

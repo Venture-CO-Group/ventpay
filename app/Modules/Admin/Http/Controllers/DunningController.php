@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -24,22 +25,23 @@ use Inertia\Response;
  */
 final class DunningController
 {
-    public function __invoke(Request $request, AdminScope $scope, DunningBrowse $dunning, CustomerBrowse $customers, Tenants $tenants): Response
+    public function __invoke(ListQueryRequest $request, AdminScope $scope, DunningBrowse $dunning, CustomerBrowse $customers, Tenants $tenants, ListPageExtras $extras): Response
     {
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Dunning', ['tenant' => null, 'processes' => []]);
+            return Inertia::render('Dunning', ['tenant' => null, 'processes' => [], ...$extras->none()]);
         }
 
-        $wanted = $request->query('state');
-        $state = is_string($wanted) ? DunningState::tryFrom($wanted) : null;
+        $criteria = $request->criteria();
+        $state = DunningState::tryFrom((string) $criteria->state);
 
-        [$page, $names, $tz] = $scope->forTenant($tenantId, function () use ($dunning, $customers, $request, $state, $tenants): array {
+        [$page, $names, $tz] = $scope->forTenant($tenantId, function () use ($dunning, $customers, $criteria, $state, $tenants): array {
             $page = $dunning->page(
-                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: PageSize::from($request->query('limit')),
+                cursor: $criteria->cursor,
+                limit: $criteria->limit,
                 state: $state,
+                filter: $criteria->filter,
             );
 
             return [$page, $customers->namesOf(array_map(fn (DunningProcess $p): string => $p->customerId, $page->processes)), $tenants->timezone()];
@@ -62,6 +64,7 @@ final class DunningController
                 'endedAt' => $process->endedAt?->toDateString(),
             ], $page->processes),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
     }
 }
