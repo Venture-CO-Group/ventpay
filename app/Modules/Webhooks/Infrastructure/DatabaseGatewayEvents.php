@@ -421,6 +421,14 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
         $payload = PayloadRedaction::apply((string) $row->payload);
         $decoded = json_decode($payload, true);
 
+        // The stored body is redacted for what nobody may keep. What a person
+        // on a SCREEN may see is narrower still: a customer event is about a
+        // person, and the name and phone sit in plain fields no shape rule
+        // reads as personal.
+        if (is_array($decoded) && str_starts_with((string) $row->type, 'customer.')) {
+            $decoded = $this->withoutPersonalFields($decoded);
+        }
+
         return new GatewayEventLine(
             id: (string) $row->id,
             provider: (string) $row->provider,
@@ -436,6 +444,23 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                 ? (string) json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
                 : $payload,
         );
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    private function withoutPersonalFields(array $value): array
+    {
+        foreach ($value as $key => $item) {
+            if (is_string($key) && in_array(strtolower($key), ['name', 'phone', 'email', 'address'], true)) {
+                $value[$key] = PayloadRedaction::MARK;
+            } elseif (is_array($item)) {
+                $value[$key] = $this->withoutPersonalFields($item);
+            }
+        }
+
+        return $value;
     }
 
     private function events(): Builder

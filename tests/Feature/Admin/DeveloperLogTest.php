@@ -116,6 +116,30 @@ describe('gateway-események', function () {
             ->and($items[0]['payload'])->not->toContain('zzz')->not->toContain('4242')->not->toContain('203.0.113.9');
     });
 
+    it('a customer.* esemény neve, telefonja, e-mailje és címe sem látszik a nézetben', function () {
+        $customer = dev_event('cus_alpha_1', [
+            'type' => 'customer.updated', 'resolved_tenant_id' => $this->tenant->id,
+            'payload' => (string) json_encode(['data' => ['object' => [
+                'id' => 'cus_alpha_1', 'object' => 'customer', 'name' => 'Minta Péter', 'phone' => '+36301234567',
+                'description' => 'Minta Kft.', 'metadata' => ['name' => 'Minta Péter'],
+                'shipping' => ['name' => 'Minta Péter', 'phone' => '+36301234567'],
+                'balance' => 0,
+            ]]]),
+        ]);
+        // Más típusnál a `name` marad: egy termék neve nem személyes adat.
+        $product = dev_event('prod_alpha_1', [
+            'type' => 'product.updated', 'resolved_tenant_id' => $this->tenant->id,
+            'payload' => (string) json_encode(['data' => ['object' => ['id' => 'prod_alpha_1', 'name' => 'Pro csomag']]]),
+        ]);
+
+        $items = collect(($this->props)('tab=events')['items'])->keyBy('id');
+
+        expect($items[$customer]['payload'])
+            ->not->toContain('Minta Péter')->not->toContain('+36301234567')
+            ->toContain('"balance": 0')
+            ->and($items[$product]['payload'])->toContain('Pro csomag');
+    });
+
     it('a feldolgozási állapot és a „held live” jelzés látszik, a szűrő is működik', function () {
         dev_owner('pi_alpha_4', $this->tenant->id);
 
