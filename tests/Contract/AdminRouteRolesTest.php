@@ -19,6 +19,12 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/subscriptions' => 'readonly',
         'POST admin/mode' => 'readonly',
         'POST admin/tenant' => 'readonly',
+        // U3: a keresés a szerepkört BELÜL szűri (ADR 0010: a lista-
+        // képernyők szerint); az értesítések minden admin szerepnek szólnak.
+        'POST admin/search' => 'readonly',
+        'GET admin/notifications' => 'readonly',
+        'POST admin/notifications/read-all' => 'readonly',
+        'POST admin/notifications/{notification}/read' => 'readonly',
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',
         'GET admin/customers/{customer}' => 'support',
@@ -54,7 +60,12 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // Minden bérlő egyszerre, összesítve.
         'GET admin/platform' => 'owner',
         // A connectorok és az éles kapcsolók: a spec super_admin-ja.
-        'GET admin/connectors' => 'owner',
+        // Owner decision (UI v2 U8): finance sees the screen and runs the
+        // connection tests; the writes above stay owner-only.
+        'GET admin/connectors' => 'finance',
+        'POST admin/connectors/gateways/{account}/test' => 'finance',
+        'POST admin/connectors/invoicers/{account}/test' => 'finance',
+        'POST admin/connectors/fx/test' => 'finance',
         // A wizard (ADR 0003): owner ÉS admin — a szerepkör-rangsor miatt
         // `admin` is elég mindkettőnek. A `complete` csak owner-nek megy át,
         // de ezt a DOMÉN kényszeríti ki (`ServiceClients::attestCredential()`

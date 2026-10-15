@@ -29,6 +29,11 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // The world in view: the session only, no money (ADR 0004 §7).
         'POST admin/mode' => 'none',
         'POST admin/tenant' => 'none',
+        // U3: a keresés olvas (nincs kulcs); az értesítés olvasottnak jelölése
+        // nem pénzmozgató — kulcs kell, a kivezetett bérlőn is megengedett.
+        'POST admin/search' => 'none',
+        'POST admin/notifications/read-all' => 'unguarded',
+        'POST admin/notifications/{notification}/read' => 'unguarded',
 
         // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
         // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —
@@ -44,6 +49,10 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // Egy vevő-értesítés kapcsolója (U10): nem mozgat pénzt, és a kikapcsolás
         // kivezetett bérlőn is elérhető maradjon — unguarded.
         'POST admin/customer-notifications/{event}' => 'unguarded',
+        // UI v2 U8: a harmless authenticated read, no money or fiscal range moves.
+        'POST admin/connectors/gateways/{account}/test' => 'unguarded',
+        'POST admin/connectors/invoicers/{account}/test' => 'unguarded',
+        'POST admin/connectors/fx/test' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
 

@@ -40,9 +40,15 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
  * szolgáltató saját balance transaction-jéé, nem a mi óránké és nem az
  * esemény érkezéséé.
  */
-const DISPUTE = 'dp_1Oq1aB2eZvKYlo2Cdisputed';
+/**
+ * The ids are the RECORDED dispute's own (`dispute_needs_response.json`; the
+ * won recording is the same dispute a step later). The recordings of the
+ * other stages are other disputes with ids of their own — see
+ * `dispute_stripe_body()` for how a test makes them one dispute.
+ */
+const DISPUTE = 'du_1UQtgmHeGp0bw5jA5vR8GIeS';
 
-const DISPUTED_INTENT = 'pi_3Oq1aB2eZvKYlo2C0abcdefg';
+const DISPUTED_INTENT = 'pi_3UQtgkHeGp0bw5jA0mpTCgF7';
 
 beforeEach(function () {
     Queue::fake();
@@ -90,7 +96,11 @@ beforeEach(function () {
     $payments = app(Payments::class);
     $method = $payments->storePaymentMethod($customer, 'pm_teszt', 'visa', '4242');
 
-    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(dispute_stripe_body('payment_intent_succeeded'))]);
+    // The recorded succeeded intent is not the intent the recorded dispute is
+    // about; that the payment IS the disputed one is this test's own link.
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(
+        array_replace(dispute_stripe_body('payment_intent_succeeded'), ['id' => DISPUTED_INTENT])
+    )]);
     $this->payment = $payments->payDocument($documentId, $method->id);
 
     expect($this->payment->state)->toBe(PaymentState::Succeeded);
@@ -107,6 +117,15 @@ function dispute_stripe_body(string $name): array
 {
     /** @var array<string, mixed> $decoded */
     $decoded = json_decode((string) file_get_contents(base_path("tests/Fixtures/stripe/{$name}.json")), true, 512, JSON_THROW_ON_ERROR);
+
+    // The four dispute recordings are four sandbox disputes, each with its own
+    // `du_…` and its own intent. These tests walk ONE dispute through its
+    // stages, so the id and the intent are made the same here — the link is
+    // the test's own, everything else (amount, status, balance transactions,
+    // dates) stays exactly as recorded.
+    if (str_starts_with($name, 'dispute_')) {
+        $decoded = array_replace($decoded, ['id' => DISPUTE, 'payment_intent' => DISPUTED_INTENT]);
+    }
 
     return $decoded;
 }
@@ -163,8 +182,8 @@ it('a vita első eseménye a VITATOTT fizetésen át talál haza, és a szolgál
         ->and((int) $dispute->amount_minor)->toBe(31_000)
         ->and($dispute->reason)->toBe('fraudulent')
         // #35: a pénzmozgás napja a szolgáltató balance transaction-jéé.
-        ->and(Carbon::parse((string) $dispute->provider_opened_at)->getTimestamp())->toBe(1775037660)
-        ->and(Carbon::parse((string) $dispute->respond_by)->getTimestamp())->toBe(1775728800)
+        ->and(Carbon::parse((string) $dispute->provider_opened_at)->getTimestamp())->toBe(1792090060)
+        ->and(Carbon::parse((string) $dispute->respond_by)->getTimestamp())->toBe(1792799999)
         ->and(DB::table('gateway_event_processing')->where('gateway_event_id', $eventId)->value('state'))->toBe('processed')
         ->and(DB::table('gateway_object_owners')->where('object_reference', DISPUTE)->exists())->toBeTrue();
 });
@@ -181,7 +200,7 @@ it('a megnyert vita lezárul, és a visszaadás napja a szolgáltató pozitív t
     $dispute = DB::table('disputes')->where('gateway_reference', DISPUTE)->first();
 
     expect($dispute->state)->toBe('won')
-        ->and(Carbon::parse((string) $dispute->provider_resolved_at)->getTimestamp())->toBe(1777629660)
+        ->and(Carbon::parse((string) $dispute->provider_resolved_at)->getTimestamp())->toBe(1792090071)
         ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(1);
 });
 
@@ -200,12 +219,12 @@ it('a figyelmeztetés (inquiry) nem pénzmozgás — és ha vita lesz belőle, a
     $dispute = DB::table('disputes')->where('gateway_reference', DISPUTE)->first();
 
     expect($dispute->state)->toBe('needs_response')
-        ->and(Carbon::parse((string) $dispute->provider_opened_at)->getTimestamp())->toBe(1775037660)
+        ->and(Carbon::parse((string) $dispute->provider_opened_at)->getTimestamp())->toBe(1792090060)
         ->and(DB::table('audit_logs')->where('action', 'dispute.funds_withdrawn')->count())->toBe(1);
 });
 
 it('ha a szolgáltató szerint a vita MÁS fizetésre szól, semmi nem íródik — a tipp csak a bérlőt választja', function () {
-    $foreign = ['payment_intent' => 'pi_3Oq1aB2eZvKYlo2Cidegen'] + dispute_stripe_body('dispute_needs_response');
+    $foreign = array_replace(dispute_stripe_body('dispute_needs_response'), ['payment_intent' => 'pi_3Oq1aB2eZvKYlo2Cidegen']);
     Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response($foreign)]);
 
     $eventId = dispute_event('charge.dispute.created');
@@ -232,7 +251,7 @@ it('ismeretlen fizetésre mutató vita-esemény nem talál bérlőt — újrapr�
  */
 function dispute_answer(string $fixture, array $changes): array
 {
-    return $changes + dispute_stripe_body($fixture);
+    return array_replace(dispute_stripe_body($fixture), $changes);
 }
 
 it('a RÉGEBBI szolgáltatói válasz nem írja vissza az újabb állapotot — és nem talál ki megnyert vitát', function () {
@@ -301,7 +320,7 @@ it('a megnyert vita visszaadásának napja utólag is rákerül, ha a lezárás 
 
     $this->processor->process(dispute_event('charge.dispute.funds_reinstated'));
 
-    expect(Carbon::parse((string) DB::table('disputes')->where('gateway_reference', DISPUTE)->value('provider_resolved_at'))->getTimestamp())->toBe(1777629660)
+    expect(Carbon::parse((string) DB::table('disputes')->where('gateway_reference', DISPUTE)->value('provider_resolved_at'))->getTimestamp())->toBe(1792090071)
         ->and(DB::table('audit_logs')->where('action', 'dispute.funds_reinstated')->count())->toBe(1)
         ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(1);
 });
@@ -362,7 +381,7 @@ it('a vita díja megkérdezve, egyszer jelentve — dispute.fee_charged', functi
         // Század: 600 000 = 6000 Ft, az aranyminta 07-es forgatókönyvének
         // pontosan ez a díja.
         'balance_transactions' => [
-            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1775037660, 'fee' => 600_000, 'type' => 'adjustment'],
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1792090060, 'fee' => 600_000, 'type' => 'adjustment'],
         ],
     ]))]);
 
@@ -384,14 +403,14 @@ it('a vita díja megkérdezve, egyszer jelentve — dispute.fee_charged', functi
         // PR #91 review (S6 a): the earliest withdrawal's own moment, the
         // same one `provider_opened_at` is dated from — not the moment the
         // relay happened to publish the event.
-        'occurred_at' => Carbon::createFromTimestampUTC(1775037660)->toIso8601String(),
+        'occurred_at' => Carbon::createFromTimestampUTC(1792090060)->toIso8601String(),
     ]);
 });
 
 it('a vita minden újabb eseménye újra megkérdezi a díjat, de csak egyszer jelenti', function () {
     Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_needs_response', [
         'balance_transactions' => [
-            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1775037660, 'fee' => 600_000, 'type' => 'adjustment'],
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1792090060, 'fee' => 600_000, 'type' => 'adjustment'],
         ],
     ]))]);
 

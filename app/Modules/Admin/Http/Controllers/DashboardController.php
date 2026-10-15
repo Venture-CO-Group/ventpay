@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\DashboardFigures;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
+use App\Modules\Reporting\Domain\Contracts\MrrMovementReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
+use App\Modules\Reporting\Domain\Contracts\RevenueTrendReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Inertia\Inertia;
@@ -46,9 +51,13 @@ use Inertia\Response;
 final class DashboardController
 {
     public function __invoke(
+        Request $request,
         AdminScope $scope,
         RevenueReport $revenue,
         SubscriptionsReport $subscriptions,
+        MrrMovementReport $movement,
+        RevenueTrendReport $trend,
+        DashboardFigures $figures,
     ): Response {
         // Re-checked on read: see `AdminScope::sessionTenant()`.
         $tenantId = $scope->sessionTenant();
@@ -77,14 +86,26 @@ final class DashboardController
 
         return $scope->forTenant(
             $tenantId,
-            fn (): Response => $this->render($tenantId, $revenue, $subscriptions),
+            fn (): Response => $this->render(
+                $tenantId,
+                $request->attributes->get('admin_identity'),
+                $revenue,
+                $subscriptions,
+                $movement,
+                $trend,
+                $figures,
+            ),
         );
     }
 
     private function render(
         string $tenantId,
+        mixed $identity,
         RevenueReport $revenue,
         SubscriptionsReport $subscriptions,
+        MrrMovementReport $movement,
+        RevenueTrendReport $trend,
+        DashboardFigures $figures,
     ): Response {
         $now = Date::now();
 
@@ -93,7 +114,12 @@ final class DashboardController
         // reports its own. Not configurable yet: a dashboard whose period is
         // adjustable before anybody has used it once is a setting nobody
         // asked for.
-        $subs = $subscriptions->between($now->copy()->subDays(30), $now);
+        $windowStart = $now->copy()->subDays(30);
+        $subs = $subscriptions->between($windowStart, $now);
+        $moved = $movement->between($windowStart, $now);
+        $revenueTrend = $trend->daily($now, 30);
+        $netPercent = $moved->netPercent($run->monthlyHuf);
+        $net = $moved->net();
 
         return Inertia::render('Dashboard', [
             'tenant' => $tenantId,
@@ -112,6 +138,39 @@ final class DashboardController
                 'fxQuoteDate' => $run->fxQuoteDate,
                 'fxStale' => $run->fxStale,
             ],
+            // THE HERO (U4): run rate, its 30-day movement, and the booked
+            // revenue line. The delta is the movement report's own statement;
+            // a window with no run rate to move from has no percentage, and
+            // says so with a null rather than an invented zero.
+            'hero' => [
+                'mrr' => $this->money($run->monthlyHuf)['formatted'],
+                'annual' => $this->money($run->annualHuf)['formatted'],
+                'delta' => $netPercent === null ? null : [
+                    'direction' => $net->isPositive() ? 'up' : ($net->isNegative() ? 'down' : 'flat'),
+                    'display' => $netPercent.'%',
+                    'amount' => $this->money($net)['formatted'],
+                ],
+                'revenue' => [
+                    'total' => $this->money($revenueTrend->total)['formatted'],
+                    'days' => $revenueTrend->days,
+                    'points' => $revenueTrend->points,
+                ],
+            ],
+            'currencies' => $figures->currencyCards($run, $now),
+            // Only what the lifecycle data can honestly say: new and churn.
+            // Expansion and contraction need amount history nothing records.
+            'movement' => [
+                'windowStart' => $moved->windowStart,
+                'windowEnd' => $moved->windowEnd,
+                'new' => $this->money($moved->new),
+                'churn' => $this->money($moved->churn),
+                'net' => $this->money($net),
+                'unconvertible' => $moved->unconvertible,
+                'fxStale' => $moved->fxStale,
+            ],
+            'dunning' => $figures->dunning($windowStart, $now),
+            'fx' => $figures->fxAlerts($run, $now),
+            'quickActions' => $identity instanceof SsoIdentity ? $figures->quickActions($identity) : [],
             'subscriptions' => [
                 'byState' => $subs->countsByState,
                 'total' => array_sum($subs->countsByState),

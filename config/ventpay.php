@@ -64,6 +64,7 @@ return [
         // Every table with a tenant_id belongs here; a contract test fails if
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
+            'admin_notifications',
             'workspace_members',
             'kyc_profiles',
             'payouts',
@@ -149,6 +150,7 @@ return [
         'mode_variable' => 'ventpay.livemode',
         // A row belongs to one world: `livemode boolean NOT NULL`; U2b filters by it.
         'mode_scoped_tables' => [
+            'admin_notifications',
             'customers',
             'addresses',
             'tax_identities',
@@ -1672,7 +1674,17 @@ return [
          * reads, on the database specifikáció 22 says must not compete with
          * the payment path.
          */
+        // The connectors' connection test: every call reaches a provider (UI v2 U8).
+        'admin_connection_test_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_CONNECTION_TEST_RATE_LIMIT', 6),
         'admin_platform_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_PLATFORM_RATE_LIMIT', 10),
+
+        /*
+         * The command palette's search (ADR 0010), on top of the admin bucket.
+         * It fires on typing (debounced), so it needs room above a page click
+         * and a ceiling below "unbounded": every call is up to four indexed
+         * prefix reads under a 500 ms statement timeout.
+         */
+        'admin_search_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_SEARCH_RATE_LIMIT', 60),
 
         // The inbound webhook ceiling. Higher still, because the caller is a
         // payment provider replaying a backlog after an outage, and throttling

@@ -169,3 +169,22 @@ it('nem támogatott szolgáltatót nem rögzít', function () {
         ->expectsOutputToContain('not supported')
         ->assertFailed();
 });
+
+it('a rögzített GET /v1/account válaszból (account.json) rögzíti a fiókot — a megjelenített név hiányában tartalékkal', function () {
+    // A sandboxból rögzített fájl, nem kézzel írt tömb. Nincs benne
+    // `settings.dashboard.display_name`, tehát a tartalék név az, amit az
+    // adapter a valóságban ad.
+    $account = json_decode((string) file_get_contents(base_path('tests/Fixtures/stripe/account.json')), true, 512, JSON_THROW_ON_ERROR);
+
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => Http::response($account)]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+
+    $rows = gateway_rows($this->tenant->id);
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0]->external_account_id)->toBe($account['id'])
+        ->and((bool) $rows[0]->livemode)->toBeFalse()
+        ->and($rows[0]->display_name)->toBe('Stripe '.$account['id']);
+});

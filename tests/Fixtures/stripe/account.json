@@ -1,0 +1,9 @@
+{
+    "id": "acct_1UPq87HeGp0bw5jA",
+    "object": "account",
+    "charges_enabled": false,
+    "country": "HU",
+    "default_currency": "huf",
+    "payouts_enabled": false,
+    "type": "standard"
+}

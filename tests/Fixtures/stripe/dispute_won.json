@@ -1,36 +1,111 @@
 {
-  "id": "dp_1Oq1aB2eZvKYlo2Cdisputed",
-  "object": "dispute",
-  "amount": 3100000,
-  "currency": "huf",
-  "charge": "ch_3Oq1aB2eZvKYlo2C0charge",
-  "payment_intent": "pi_3Oq1aB2eZvKYlo2C0abcdefg",
-  "reason": "fraudulent",
-  "status": "won",
-  "created": 1775037600,
-  "evidence_details": {
-    "due_by": 1775728800,
-    "has_evidence": false,
-    "past_due": false,
-    "submission_count": 0
-  },
-  "balance_transactions": [
-    {
-      "id": "txn_1Oq1aB2eZvKYlo2Cwithdraw",
-      "object": "balance_transaction",
-      "amount": -3100000,
-      "currency": "huf",
-      "created": 1775037660,
-      "type": "adjustment"
+    "id": "du_1UQtgmHeGp0bw5jA5vR8GIeS",
+    "object": "dispute",
+    "amount": 3100000,
+    "balance_transaction": "txn_1UQtgnHeGp0bw5jAv5OZqjPH",
+    "balance_transactions": [
+        {
+            "id": "txn_1UQtgnHeGp0bw5jAv5OZqjPH",
+            "object": "balance_transaction",
+            "amount": -3100000,
+            "available_on": 1792090060,
+            "balance_type": "payments",
+            "created": 1792090060,
+            "currency": "huf",
+            "description": "Chargeback withdrawal for ch_3UQtgkHeGp0bw5jA04TmX8K1",
+            "exchange_rate": null,
+            "fee": 700000,
+            "fee_details": [
+                {
+                    "amount": 700000,
+                    "application": null,
+                    "currency": "huf",
+                    "description": "Dispute fee",
+                    "type": "stripe_fee"
+                }
+            ],
+            "net": -3800000,
+            "reporting_category": "dispute",
+            "source": "du_1UQtgmHeGp0bw5jA5vR8GIeS",
+            "status": "available",
+            "type": "adjustment"
+        },
+        {
+            "id": "txn_1UQtgxHeGp0bw5jAgYIjXGjd",
+            "object": "balance_transaction",
+            "amount": 3100000,
+            "available_on": 1792627200,
+            "balance_type": "payments",
+            "created": 1792090071,
+            "currency": "huf",
+            "description": "Chargeback reversal for ch_3UQtgkHeGp0bw5jA04TmX8K1",
+            "exchange_rate": null,
+            "fee": 0,
+            "fee_details": [],
+            "net": 3100000,
+            "reporting_category": "dispute_reversal",
+            "source": "du_1UQtgmHeGp0bw5jA5vR8GIeS",
+            "status": "pending",
+            "type": "adjustment"
+        }
+    ],
+    "charge": "ch_3UQtgkHeGp0bw5jA04TmX8K1",
+    "created": 1792090060,
+    "currency": "huf",
+    "enhanced_eligibility_types": [],
+    "evidence": {
+        "access_activity_log": null,
+        "appeal": null,
+        "billing_address": null,
+        "cancellation_policy": null,
+        "cancellation_policy_disclosure": null,
+        "cancellation_rebuttal": null,
+        "customer_communication": null,
+        "customer_email_address": null,
+        "customer_name": null,
+        "customer_purchase_ip": null,
+        "customer_signature": null,
+        "duplicate_charge_documentation": null,
+        "duplicate_charge_explanation": null,
+        "duplicate_charge_id": null,
+        "enhanced_evidence": [],
+        "product_description": null,
+        "receipt": null,
+        "refund_policy": null,
+        "refund_policy_disclosure": null,
+        "refund_refusal_explanation": null,
+        "service_date": null,
+        "service_documentation": null,
+        "shipping_address": null,
+        "shipping_carrier": null,
+        "shipping_date": null,
+        "shipping_documentation": null,
+        "shipping_tracking_number": null,
+        "uncategorized_file": null,
+        "uncategorized_text": "winning_evidence"
     },
-    {
-      "id": "txn_1Oq1aB2eZvKYlo2Creinstate",
-      "object": "balance_transaction",
-      "amount": 3100000,
-      "currency": "huf",
-      "created": 1777629660,
-      "type": "adjustment"
-    }
-  ],
-  "livemode": false
+    "evidence_details": {
+        "due_by": 1792799999,
+        "enhanced_eligibility": [],
+        "has_evidence": true,
+        "past_due": false,
+        "submission_count": 1,
+        "submission_method": "manual"
+    },
+    "intended_submission_method": "prefer_manual",
+    "is_charge_refundable": true,
+    "livemode": false,
+    "metadata": [],
+    "payment_intent": "pi_3UQtgkHeGp0bw5jA0mpTCgF7",
+    "payment_method_details": {
+        "card": {
+            "brand": "visa",
+            "case_type": "chargeback",
+            "network": "visa",
+            "network_reason_code": "10.4"
+        },
+        "type": "card"
+    },
+    "reason": "fraudulent",
+    "status": "won"
 }

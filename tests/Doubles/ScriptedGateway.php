@@ -131,6 +131,11 @@ final class ScriptedGateway implements PaymentGateway
         return $this->onFindDispute !== null ? ($this->onFindDispute)($reference) : $this->inner->findDispute($reference);
     }
 
+    public function checkConnection(): \App\Modules\Platform\Domain\ConnectionOutcome
+    {
+        return $this->inner->checkConnection();
+    }
+
     public function assertUsable(): void
     {
         $this->inner->assertUsable();

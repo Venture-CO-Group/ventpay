@@ -7,11 +7,13 @@ namespace App\Modules\Platform\Infrastructure\Outbox;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
+use App\Modules\Platform\Domain\Outbox\OutboxAlarmRaised;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -107,5 +109,11 @@ final class DatabaseOutbox implements Outbox
             'tenant_id' => $this->tenants->id(),
             'trace_id' => $this->trace->id(),
         ]);
+
+        // And to whoever listens (the admin bell). The log line is the
+        // contract that exists; this is an addition, so a listener that fails
+        // must not undo the state change the event describes — each one
+        // guards itself.
+        Event::dispatch(new OutboxAlarmRaised($event->name, $id));
     }
 }

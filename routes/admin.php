@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
@@ -24,10 +25,12 @@ use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
 use App\Modules\Admin\Http\Controllers\CustomerNotificationsController;
 use App\Modules\Admin\Http\Controllers\CustomerNotificationWritesController;
+use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
+use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
@@ -91,6 +94,22 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
             // The world in view (ADR 0004 §7): the session's, test or live.
             Route::post('/mode', SelectModeController::class)->name('mode.select');
+
+            // The command palette (ADR 0010). A POST so a name or an e-mail
+            // never reaches a URL; a read, so no Idempotency-Key. What it
+            // returns is narrowed by role inside, to what the lists show.
+            Route::post('/search', SearchController::class)
+                ->middleware('throttle:ventpay-admin-search')
+                ->name('search');
+
+            // The bell (U3). Any admin role: an alarm is a question for
+            // whoever is looking. The two writes are bound to the session's
+            // tenant and world and carry an Idempotency-Key.
+            Route::get('/notifications', [NotificationsController::class, 'index'])->name('notifications');
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/notifications/read-all', [NotificationsController::class, 'readAll'])->name('notifications.read-all');
+                Route::post('/notifications/{notification}/read', [NotificationsController::class, 'read'])->whereUuid('notification')->name('notifications.read');
+            });
         });
 
         // Who the customers ARE: names, e-mail addresses, tax identities.
@@ -144,7 +163,23 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/audit', AuditController::class)->name('audit');
             // Which notifications reach a customer, and the variables ventPay
             // sends ventMail for each. Read-only here; the switch is the owner's.
-            Route::get('/notifications', CustomerNotificationsController::class)->name('customer-notifications');
+            Route::get('/customer-notifications', CustomerNotificationsController::class)->name('customer-notifications');
+        });
+
+        // The connectors' "connection test" (UI v2 U8): a harmless authenticated
+        // read per connector. `finance` and up — the Domain services ask for
+        // the same role again — with an Idempotency-Key, and a tight rate
+        // limit because every call leaves the building.
+        // The screen itself is `finance` too (owner decision, UI v2 U8): the
+        // writes on it stay `owner`, and the page says so via `canManage`.
+        Route::middleware('admin.session:finance')->group(function (): void {
+            Route::get('/connectors', ConnectorsController::class)->name('connectors');
+        });
+
+        Route::middleware(['admin.session:finance', 'admin.tenant', 'idempotency', 'throttle:ventpay-admin-connection-test'])->group(function (): void {
+            Route::post('/connectors/gateways/{account}/test', [ConnectorTestController::class, 'gateway'])->whereUuid('account')->name('connectors.gateway.test');
+            Route::post('/connectors/invoicers/{account}/test', [ConnectorTestController::class, 'invoicer'])->whereUuid('account')->name('connectors.invoicer.test');
+            Route::post('/connectors/fx/test', [ConnectorTestController::class, 'fx'])->name('connectors.fx.test');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
@@ -168,7 +203,6 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // Provider accounts and the live switches — the spec's super_admin.
             // No secret is stored to show (HUMAN-QUEUE #22) and a LIVE switch
             // is never flipped from here or from code.
-            Route::get('/connectors', ConnectorsController::class)->name('connectors');
 
             // HUMAN-QUEUE #71 (b), (c): the owner's writes on the accounts —
             // a gateway's switch for new charges, and which invoicer account
@@ -190,7 +224,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // Idempotency-Key. Not `admin.tenant.active` — it moves no money
             // and switching a notice OFF must stay reachable.
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
-                Route::post('/notifications/{event}', CustomerNotificationWritesController::class)->where('event', '[a-z0-9_.]+')->name('customer-notifications.update');
+                Route::post('/customer-notifications/{event}', CustomerNotificationWritesController::class)->where('event', '[a-z0-9_.]+')->name('customer-notifications.update');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

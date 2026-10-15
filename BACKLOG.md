@@ -27,6 +27,17 @@ Nyitva maradt mellette:
 
 **A15 — ✅ `v1.15.0`:** #93 (b) (jóváírás a következő bizonylaton), #25/#90 (a) (saját 3DS-átirányító).
 
+**Nyitva az A4 újrarögzítés után (#21, 2026-10-15):**
+- **A kártya lejárata (UI v2 D1) még nincs olvasva:** a `findSetup()` a márkát, az utolsó négy számjegyet és az
+  országot adja; az `exp_month`/`exp_year` a rögzített `setup_intent_expanded.json`-ban ott van, de a
+  `ConfirmedSetup`, a `PaymentMethodRef` és a `payment_methods` tábla még nem viszi. Építendő, a D1 szerint.
+- **A díj nincs valódi charge-balance-transactionnel mérve:** a `payment_intent_succeeded_expanded.json`
+  `latest_charge.balance_transaction` mezője `null` (a felvétel közvetlenül a megerősítés után készült,
+  `capture_method: automatic_async`). A `fee`/`fee_details`/`exchange_rate` alakját a dokumentáció adja; újrarögzítés
+  néhány másodperces késleltetéssel.
+- **A vitadíj (`fee`) olvasott és eseményben jelentett (`dispute.fee_charged`)**, tehát nem marad figyelmen kívül —
+  a sandbox-vitán 7 000 Ft (a vitás 31 000 Ft-tól külön tétel).
+
 **Nyitva a v1.15.0 review-k után (pénzügyi, nem blokkoló):**
 - **Részleges jóváírás-felhasználás (#93 b):** ma a vevői jóváírás csak EGÉSZ bizonylatot egyenlít ki; a részleges
   kiegyenlítéshez a helyesbítőnek, a voidnak, a leírásnak és az ÁFA-visszafordításnak is tudnia kellene róla.

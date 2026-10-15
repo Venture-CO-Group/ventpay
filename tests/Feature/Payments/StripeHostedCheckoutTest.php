@@ -93,7 +93,8 @@ function hosted_setup(array $overrides = []): array
 it('az ügyfelet a mi azonosítónkkal címkézve hozza létre, és a szolgáltató cus_ hivatkozását adja vissza', function () {
     $reference = $this->gateway->createCustomer(new GatewayCustomerRequest('9f6d1c1e-0000-4000-8000-000000000001', 'vevo@example.test', 'customer:x:test'));
 
-    expect($reference)->toBe('cus_Pr0beCustomer01');
+    // The reference is whatever the recorded customer-creating answer carries (TestCase fakes it).
+    expect($reference)->toBe(json_decode((string) file_get_contents(base_path('tests/Fixtures/stripe/customer_created.json')), true)['id']);
 
     Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.stripe.com/v1/customers'
         && $request['metadata']['ventpay_customer'] === '9f6d1c1e-0000-4000-8000-000000000001'

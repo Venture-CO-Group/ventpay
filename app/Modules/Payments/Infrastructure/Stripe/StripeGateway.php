@@ -36,6 +36,7 @@ use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
@@ -552,10 +553,13 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
 
     public function findDispute(string $reference): ?DisputeResult
     {
-        if (preg_match('/^dp_[A-Za-z0-9_]+$/', $reference) !== 1) {
+        // `du_…` is what the sandbox actually issues for a dispute (recorded,
+        // HUMAN-QUEUE #21); `dp_…` is the older shape the documentation shows.
+        // Both are real, so both pass — and nothing else.
+        if (preg_match('/^(?:dp|du)_[A-Za-z0-9_]+$/', $reference) !== 1) {
             // The same guard as every other reference headed for a path.
             throw new InvalidArgumentException(
-                'A dispute reference has the shape dp_… and nothing else. This one does not, '
+                'A dispute reference has the shape dp_… or du_… and nothing else. This one does not, '
                 .'and it was about to be interpolated into a request path.'
             );
         }
@@ -1357,6 +1361,31 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         };
     }
 
+    public function checkConnection(): ConnectionOutcome
+    {
+        try {
+            // `GET /v1/account`: who the key belongs to. Read only, nothing
+            // created, and the same account gate as every other call.
+            $body = $this->client->get('account', []);
+        } catch (RuntimeException) {
+            // No account on record for this world, or no key of the right
+            // kind: there is nothing to test with. The message is not carried.
+            return ConnectionOutcome::NotConfigured;
+        }
+
+        $error = $body['error'] ?? null;
+
+        if (! is_array($error)) {
+            return is_string($body['id'] ?? null) ? ConnectionOutcome::Ok : ConnectionOutcome::Unavailable;
+        }
+
+        // The key was refused: Stripe's own words for it, read here and
+        // nowhere else.
+        return in_array($error['type'] ?? null, ['authentication_error', 'permission_error'], true)
+            ? ConnectionOutcome::AuthFailed
+            : ConnectionOutcome::Unavailable;
+    }
+
     public function detachPaymentMethod(string $token): void
     {
         // The token comes from the browser in the normal Stripe.js flow, and
@@ -1455,10 +1484,9 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
                 reference: is_string($intent['id'] ?? null) ? $intent['id'] : '',
                 // What the intent is now, from the provider — not "failed"
                 // assumed from the error. An authentication_required refusal
-                // leaves a *live* intent in requires_action, and calling it
-                // failed would throw away a payment the customer can still
-                // complete.
-                status: $this->statusAfterFailure($intent, $error),
+                // is a payment the customer can still complete — see
+                // statusAfterFailure().
+                status: $this->statusAfterFailure($intent, $error, $failure),
                 amount: $requested,
                 failureCode: $failure->value,
             );
@@ -1476,14 +1504,23 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
 
     /**
      * @param  array<string, mixed>  $intent
-     */
-    /**
-     * @param  array<string, mixed>  $intent
      * @param  array<string, mixed>  $error
      */
-    private function statusAfterFailure(array $intent, array $error): PaymentIntentStatus
+    private function statusAfterFailure(array $intent, array $error, ?GatewayFailure $failure = null): PaymentIntentStatus
     {
         $status = is_string($intent['status'] ?? null) ? $intent['status'] : null;
+
+        // Recorded from the sandbox (HUMAN-QUEUE #21): an OFF-session confirm
+        // refused with `authentication_required` leaves the intent in
+        // `requires_payment_method`, not `requires_action`. Taken at its word
+        // the payment became an ordinary decline, no `payment.requires_action`
+        // event was raised, and the customer was never asked to come back —
+        // the one thing specifikáció 12.3 requires here. The refusal's reason,
+        // not the intent's status, says the customer's presence is the cure.
+        if ($failure === GatewayFailure::AuthenticationRequired
+            && in_array($status, ['requires_payment_method', 'requires_action'], true)) {
+            return PaymentIntentStatus::RequiresAction;
+        }
 
         if ($status !== null) {
             return PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed;

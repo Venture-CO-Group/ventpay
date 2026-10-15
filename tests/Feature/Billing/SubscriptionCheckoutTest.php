@@ -34,6 +34,10 @@ use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
 
+// The provider customer our own customer is known as: the one the recorded
+// customer-creating answer carries (TestCase fakes it), not an invented id.
+define('CHECKOUT_CUSTOMER', json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/stripe/customer_created.json'), true, 512, JSON_THROW_ON_ERROR)['id']);
+
 /**
  * Előfizetés a szolgáltató hosztolt kártyaoldalán (HUMAN-QUEUE #119).
  *
@@ -141,7 +145,7 @@ function checkout_provider(string $sessionStatus = 'open', array $setup = []): v
     Http::fake([
         'api.stripe.com/v1/checkout/sessions/*' => fn (Request $request) => Http::response([
             'id' => substr($request->url(), strrpos($request->url(), '/') + 1), 'object' => 'checkout.session', 'mode' => 'setup',
-            'status' => test()->providerSession, 'url' => null, 'customer' => test()->providerSetup['customer'] ?? 'cus_Pr0beCustomer01',
+            'status' => test()->providerSession, 'url' => null, 'customer' => test()->providerSetup['customer'] ?? CHECKOUT_CUSTOMER,
             'setup_intent' => test()->providerSession === 'complete' ? 'seti_Pr0be01' : null, 'expires_at' => 1_792_000_000,
             'consent' => test()->providerSetup['consent'] ?? null,
         ]),
@@ -150,13 +154,13 @@ function checkout_provider(string $sessionStatus = 'open', array $setup = []): v
 
             return Http::response([
                 'id' => $id, 'object' => 'checkout.session', 'mode' => 'setup', 'status' => 'open',
-                'url' => 'https://checkout.stripe.com/c/pay/'.$id, 'customer' => 'cus_Pr0beCustomer01',
+                'url' => 'https://checkout.stripe.com/c/pay/'.$id, 'customer' => CHECKOUT_CUSTOMER,
                 'setup_intent' => null, 'expires_at' => 1_792_000_000,
             ]);
         },
         'api.stripe.com/v1/setup_intents/*' => fn () => Http::response(test()->providerSetup + [
             'id' => 'seti_Pr0be01', 'object' => 'setup_intent', 'status' => 'succeeded', 'usage' => 'off_session',
-            'customer' => 'cus_Pr0beCustomer01', 'mandate' => null,
+            'customer' => CHECKOUT_CUSTOMER, 'mandate' => null,
             'payment_method' => ['id' => 'pm_Pr0be01', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242']],
         ]),
         'api.stripe.com/v1/billing_portal/sessions' => Http::response(['id' => 'bps_1', 'url' => 'https://billing.stripe.com/p/session/test_1']),
@@ -196,7 +200,7 @@ it('a checkout incomplete előfizetést és egy oldalt ad — a szolgáltató ü
     $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(DB::table('gateway_customers')->count())->toBe(1)
-        ->and(DB::table('gateway_customers')->value('gateway_reference'))->toBe('cus_Pr0beCustomer01')
+        ->and(DB::table('gateway_customers')->value('gateway_reference'))->toBe(CHECKOUT_CUSTOMER)
         ->and(DB::table('checkout_sessions')->value('gateway_reference'))->toBe('cs_test_Pr0be01')
         ->and(app(Customers::class)->billingCountry((string) $response->json('data.customer_id')))->toBe('HU')
         // Whose page and whose customer this is, for the notifications that
@@ -216,7 +220,7 @@ it('a checkout incomplete előfizetést és egy oldalt ad — a szolgáltató ü
     checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
 
     Http::assertSentCount(3);
-    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions') && $request['customer'] === 'cus_Pr0beCustomer01');
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions') && $request['customer'] === CHECKOUT_CUSTOMER);
 });
 
 it('a kártya mentése után — a webhookot visszakérdezve — a kártya, a mandátum és az aktív előfizetés megvan', function () {
@@ -246,7 +250,7 @@ it('a kártya mentése után — a webhookot visszakérdezve — a kártya, a ma
 
     // The page's second notification — the saved card itself — changes
     // nothing: one card, one mandate.
-    checkout_webhook('setup_intent.succeeded', ['id' => 'seti_Pr0be01', 'object' => 'setup_intent', 'customer' => 'cus_Pr0beCustomer01']);
+    checkout_webhook('setup_intent.succeeded', ['id' => 'seti_Pr0be01', 'object' => 'setup_intent', 'customer' => CHECKOUT_CUSTOMER]);
 
     expect(DB::table('payment_methods')->count())->toBe(1)
         ->and(DB::table('mandates')->count())->toBe(1);
@@ -438,9 +442,9 @@ it('egy vevőnek módonként egy szolgáltatói ügyfele van — a teszt módú 
     $references = app(GatewayCustomerReferences::class);
     $gateway = app(GatewayFactory::class)->make();
 
-    expect($references->for($customer, $gateway))->toBe('cus_Pr0beCustomer01')
-        ->and($references->for($customer, $gateway))->toBe('cus_Pr0beCustomer01')
-        ->and($references->customerOf('cus_Pr0beCustomer01'))->toBe($customer);
+    expect($references->for($customer, $gateway))->toBe(CHECKOUT_CUSTOMER)
+        ->and($references->for($customer, $gateway))->toBe(CHECKOUT_CUSTOMER)
+        ->and($references->customerOf(CHECKOUT_CUSTOMER))->toBe($customer);
 
     Http::assertSentCount(1);
 
@@ -454,7 +458,7 @@ it('egy vevőnek módonként egy szolgáltatói ügyfele van — a teszt módú 
     ]);
     $this->context->bind($this->tenant->id, Mode::Live);
 
-    expect($references->customerOf('cus_Pr0beCustomer01'))->toBeNull();
+    expect($references->customerOf(CHECKOUT_CUSTOMER))->toBeNull();
 });
 
 it('egy másik szolgáltatói ügyfélre mentett kártyát nem tesz a vevőre', function () {
@@ -585,7 +589,7 @@ it('ha a szolgáltató nem válaszolt, ugyanazzal a kulccsal az ELSŐ oldal kés
             ? Http::response('<html>bad gateway</html>', 502)
             : Http::response([
                 'id' => 'cs_test_Pr0be01', 'object' => 'checkout.session', 'mode' => 'setup', 'status' => 'open',
-                'url' => 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01', 'customer' => 'cus_Pr0beCustomer01',
+                'url' => 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01', 'customer' => CHECKOUT_CUSTOMER,
                 'setup_intent' => null, 'expires_at' => 1_792_000_000,
             ]);
     }]);

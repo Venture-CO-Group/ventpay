@@ -84,6 +84,10 @@ it('a gateway-fiókokat mutatja, a szolgáltató azonosítói és titok nélkül
         'credentialSource' => 'env',
         'webhookConfigured' => true,
         'verifiedAt' => null,
+        // UI v2 U8: the last connection test, and the stop history.
+        'lastCheckedAt' => null,
+        'lastCheckOutcome' => null,
+        'stops' => [],
         // HUMAN-QUEUE #71 (b): the owner's switch for new charges.
         'newChargesStoppedAt' => null,
         'newChargesStoppedReason' => null,
@@ -102,7 +106,7 @@ it('az invoicer-fiókokat mutatja, és hogy melyik az aktív — bérlőnként l
     $invoicers = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props']['invoicers'];
 
     expect(array_column($invoicers, 'active', 'id'))->toBe([$active => true, $old => false])
-        ->and(array_keys($invoicers[0]))->toEqualCanonicalizing(['id', 'provider', 'displayName', 'active']);
+        ->and(array_keys($invoicers[0]))->toEqualCanonicalizing(['id', 'provider', 'displayName', 'active', 'livemode', 'verifiedAt', 'lastCheckedAt', 'lastCheckOutcome']);
 });
 
 it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a nyolcat', function () {
@@ -200,12 +204,24 @@ it('egy másik bérlő fiókjai nem látszanak', function () {
     expect($props['gateways'])->toBe([])->and($props['invoicers'])->toBe([]);
 });
 
-it('csak az owner látja', function () {
-    foreach (['readonly', 'support', 'finance', 'admin'] as $role) {
+it('a finance és fölötte látja; a readonly és a support nem', function () {
+    foreach (['readonly', 'support'] as $role) {
         $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertForbidden();
     }
 
-    $this->withSession($this->session)->get('/admin/connectors')->assertOk();
+    foreach (['finance', 'admin', 'owner'] as $role) {
+        $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertOk();
+    }
+});
+
+it('canManage csak az ownernek igaz — a finance csak olvas és tesztel', function () {
+    ($this->gateway)($this->tenant->id);
+
+    foreach (['finance' => false, 'admin' => false, 'owner' => true] as $role => $can) {
+        $props = $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertOk()->viewData('page')['props'];
+
+        expect($props['canManage'])->toBe($can);
+    }
 });
 
 it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcsolót egyik sem billent', function () {
@@ -222,10 +238,15 @@ it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcs
 
     sort($writes);
 
+    // UI v2 U8 added the three "connection tests" (`/test`): a harmless read
+    // each, `finance` and up — they write an outcome, never a switch.
     expect($writes)->toBe([
+        'admin/connectors/fx/test',
         'admin/connectors/gateways/{account}/resume',
         'admin/connectors/gateways/{account}/stop',
+        'admin/connectors/gateways/{account}/test',
         'admin/connectors/invoicers/{account}/activate',
+        'admin/connectors/invoicers/{account}/test',
     ]);
 });
 

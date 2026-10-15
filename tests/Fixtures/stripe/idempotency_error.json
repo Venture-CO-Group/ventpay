@@ -1,0 +1,7 @@
+{
+    "error": {
+        "message": "Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than 'fx-c24771a79760-cus' if you meant to execute a different request.",
+        "request_log_url": "https://dashboard.stripe.com/test/logs/redacted",
+        "type": "idempotency_error"
+    }
+}

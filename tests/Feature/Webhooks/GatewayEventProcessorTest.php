@@ -35,7 +35,9 @@ uses(RefreshesSchema::class);
  * hogy a rendszer a VISSZAKAPOTT állapot szerint dönt, nem a payload szerint —
  * és a kettőt ezért mondjuk szándékosan ellentmondónak.
  */
-const INTENT = 'pi_3Oq1aB2eZvKYlo2C0hijklmn';
+// The recorded intent the payment starts from (3DS stopped it): its own id,
+// not an invented one that the recording never carried.
+define('INTENT', json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/stripe/payment_intent_requires_action.json'), true, 512, JSON_THROW_ON_ERROR)['id']);
 
 beforeEach(function () {
     // A soron dolgozó job itt nem fut: a feldolgozást ezek a tesztek maguk
@@ -112,7 +114,7 @@ function webhook_stripe_body(string $name): array
  */
 function webhook_intent_response(string $fixture): array
 {
-    return ['id' => INTENT] + webhook_stripe_body($fixture);
+    return array_replace(webhook_stripe_body($fixture), ['id' => INTENT]);
 }
 
 /**
@@ -638,12 +640,14 @@ it('ugyanaz a bukás többször jelentve egy dunning-lépés marad', function ()
     // annyi levelet küld, ahány értesítés jött ugyanarról az elutasításról.
     // Az elutasított létrehozás saját intentet nevez meg a hibatestben — ezt
     // jegyzi be a rendszer, és erről fog szólni a webhook is.
-    $declined = 'pi_3Oq1aB2eZvKYlo2C0opqrstu';
+    $declined = webhook_stripe_body('payment_intent_card_declined')['error']['payment_intent']['id'];
 
     Http::fake([
         'api.stripe.com/v1/payment_intents' => Http::response(stripe_declined_create(), 402),
+        // The recorded GET of a declined intent is another intent than the
+        // recorded refusal's; that they are one payment is this test's link.
         'api.stripe.com/v1/payment_intents/'.$declined.'*' => Http::response(
-            webhook_stripe_body('payment_intent_card_declined_object')
+            array_replace(webhook_stripe_body('payment_intent_card_declined_object'), ['id' => $declined])
         ),
     ]);
 
@@ -916,11 +920,11 @@ it('a rendezett fizetés díja megkérdezve, egyszer jelentve — psp_fee.observ
     webhook_payment_awaiting_action();
 
     Http::fake(['api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
-        ['id' => INTENT] + webhook_stripe_body('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(webhook_stripe_body('payment_intent_succeeded'), ['id' => INTENT, 'latest_charge' => [
             'id' => 'ch_probe', 'object' => 'charge', 'created' => 1_772_409_600,
             // Század: 32 000 = 320 Ft.
             'balance_transaction' => ['id' => 'txn_probe', 'created' => 1_772_409_650, 'fee' => 32_000, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT));
@@ -1034,10 +1038,10 @@ it('a duplikáltan feldolgozott rendezés egyetlen psp_fee.observed eseményt ha
     webhook_payment_awaiting_action();
 
     Http::fake(['api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
-        ['id' => INTENT] + webhook_stripe_body('payment_intent_succeeded') + ['latest_charge' => [
+        array_replace(webhook_stripe_body('payment_intent_succeeded'), ['id' => INTENT, 'latest_charge' => [
             'id' => 'ch_probe', 'object' => 'charge', 'created' => 1_772_409_600,
             'balance_transaction' => ['id' => 'txn_probe', 'created' => 1_772_409_650, 'fee' => 32_000, 'currency' => 'huf'],
-        ]]
+        ]])
     )]);
 
     // Két KÜLÖN esemény ugyanarról az intentről — a provider ismétel, vagy

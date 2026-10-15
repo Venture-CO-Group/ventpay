@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
-import { VtCard, VtTable } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import {
+  VtBarChart,
+  VtCard,
+  VtCurrencyCard,
+  VtFunnel,
+  VtKpiHero,
+  VtQuickActions,
+  VtSparkline,
+} from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -43,6 +51,44 @@ const props = defineProps<{
   }
   switches?: Record<string, boolean>
   provisional?: boolean
+  hero?: {
+    mrr: string
+    annual: string
+    delta: { direction: 'up' | 'down' | 'flat'; display: string; amount: string } | null
+    revenue: { total: string; days: string[]; points: number[] }
+  }
+  currencies?: {
+    currency: string
+    amount: string
+    atRisk: string
+    ending: string
+    hufEquivalent: string | null
+    quoteDate: string | null
+    stale: boolean
+  }[]
+  movement?: {
+    new: Amount
+    churn: Amount
+    net: Amount
+    unconvertible: string[]
+    fxStale: boolean
+  }
+  dunning?: {
+    stages: { key: string; count: number }[]
+    recoveryPercent: number | null
+  }
+  fx?: {
+    maxStaleDays: number
+    stepPercent: number
+    alerts: {
+      type: 'stale' | 'move'
+      currency: string
+      quoteDate: string | null
+      ageDays: number | null
+      movePercent: string | null
+    }[]
+  }
+  quickActions?: { id: string; href: string }[]
 }>()
 
 const { t, te } = useI18n()
@@ -51,21 +97,44 @@ const { t, te } = useI18n()
 // in the page payload would be carried in `history.state` along with it.
 const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
 
-const currencyRows = computed(() =>
-  Object.entries(props.revenue?.byCurrency ?? {}).map(([currency, amount]) => ({
-    currency,
-    monthly: amount.formatted,
-    atRisk: props.revenue?.atRisk[currency]?.formatted ?? '—',
-    ending: props.revenue?.ending[currency]?.formatted ?? '—',
+const delta = computed(() =>
+  props.hero?.delta
+    ? {
+        direction: props.hero.delta.direction,
+        display: props.hero.delta.display,
+        srLabel: t(`dashboard.delta${props.hero.delta.direction === 'up' ? 'Up' : props.hero.delta.direction === 'down' ? 'Down' : 'Flat'}`),
+      }
+    : undefined,
+)
+
+const quickActions = computed(() =>
+  (props.quickActions ?? []).map((a) => ({ id: a.id, label: t(`dashboard.action.${a.id}`) })),
+)
+const goTo = (id: string) => {
+  const target = props.quickActions?.find((a) => a.id === id)
+  if (target) router.visit(target.href)
+}
+
+// `value` scales a bar; `displayValue` is what the backend formatted. Churn is
+// drawn below the axis by sign only — the sign is not arithmetic on money.
+const movementSeries = computed(() =>
+  props.movement
+    ? [
+        { label: t('dashboard.movementNew'), value: props.movement.new.minor, displayValue: props.movement.new.formatted },
+        { label: t('dashboard.movementChurn'), value: -props.movement.churn.minor, displayValue: props.movement.churn.formatted },
+      ]
+    : [],
+)
+
+const funnelStages = computed(() =>
+  (props.dunning?.stages ?? []).map((stage) => ({
+    label: t(`dashboard.stage.${stage.key}`),
+    count: stage.count,
+    displayCount: String(stage.count),
   })),
 )
 
-const currencyColumns = [
-  { key: 'currency', label: 'currency' },
-  { key: 'monthly', label: 'monthly' },
-  { key: 'atRisk', label: 'atRisk' },
-  { key: 'ending', label: 'ending' },
-] as const
+const canOpenDunning = computed(() => (props.quickActions ?? []).some((a) => a.id === 'dunning'))
 
 // A state the backend knows and the translations do not gets shown as itself
 // rather than as a blank. An unlabelled row is a row somebody stops trusting.
@@ -128,46 +197,146 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
       {{ t('notice.unconvertible', { currencies: (revenue?.unconvertible ?? []).join(', ') }) }}
     </p>
 
-    <div class="dash__grid">
-      <VtCard class="dash__tile">
-        <p class="dash__label">{{ t('dashboard.monthly') }}</p>
-        <p class="dash__figure">{{ revenue.monthly.formatted }}</p>
-        <p class="dash__meta">{{ t('dashboard.asOf', { moment: revenue.asOf }) }}</p>
+    <VtKpiHero
+      v-if="hero"
+      class="dash__hero"
+      :label="t('dashboard.mrr')"
+      :value="hero.mrr"
+      :delta="delta"
+    >
+      <template #sparkline>
+        <p class="dash__label">{{ t('dashboard.revenue30') }} · {{ hero.revenue.total }}</p>
+        <VtSparkline
+          :points="hero.revenue.points"
+          area
+          marker
+          :label="t('dashboard.revenueChart')"
+          :empty-label="t('dashboard.noData')"
+        />
+      </template>
+    </VtKpiHero>
+    <p v-if="hero" class="dash__meta dash__hero-meta">
+      {{ t('dashboard.annualLine', { amount: hero.annual }) }}
+      <template v-if="hero.delta">
+        · {{ t('dashboard.deltaOver', { amount: hero.delta.amount }) }}
+      </template>
+      · {{ t('dashboard.asOf', { moment: revenue.asOf }) }}
+    </p>
+
+    <VtQuickActions
+      v-if="quickActions.length"
+      class="dash__section"
+      :actions="quickActions"
+      layout="row"
+      :label="t('dashboard.quickActions')"
+      @action="goTo"
+    />
+
+    <section v-if="currencies?.length" class="dash__section" :aria-label="t('dashboard.byCurrency')">
+      <h2 class="dash__heading">{{ t('dashboard.byCurrency') }}</h2>
+      <div class="dash__currencies">
+        <div v-for="card in currencies" :key="card.currency" class="dash__currency">
+          <VtCurrencyCard
+            :currency="card.currency"
+            :amount="card.amount"
+            :huf-equivalent="card.hufEquivalent ?? undefined"
+            :stale-fx="card.stale"
+            :stale-label="t('dashboard.staleRate')"
+          />
+          <p class="dash__meta">
+            {{ t('dashboard.cardAtRisk', { amount: card.atRisk }) }} ·
+            {{ t('dashboard.cardEnding', { amount: card.ending }) }}
+          </p>
+          <p v-if="card.quoteDate" class="dash__meta">{{ t('dashboard.cardQuote', { date: card.quoteDate }) }}</p>
+          <p v-else-if="card.stale" class="dash__meta">{{ t('dashboard.cardNoEquivalent') }}</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="dash__charts">
+      <VtCard v-if="movement" class="dash__tile">
+        <h2 class="dash__heading">{{ t('dashboard.movement') }}</h2>
+        <VtBarChart
+          :series="movementSeries"
+          :label="t('dashboard.movementChart')"
+          :empty-label="t('dashboard.noData')"
+        />
+        <p class="dash__meta">{{ t('dashboard.movementNet', { amount: movement.net.formatted }) }}</p>
+        <p class="dash__meta">{{ t('dashboard.movementNote') }}</p>
       </VtCard>
 
-      <VtCard class="dash__tile">
-        <p class="dash__label">{{ t('dashboard.annual') }}</p>
-        <p class="dash__figure">{{ revenue.annual.formatted }}</p>
-      </VtCard>
-
-      <VtCard class="dash__tile">
-        <p class="dash__label">{{ t('dashboard.subscriptions') }}</p>
-        <p class="dash__figure">{{ subscriptions.total }}</p>
+      <VtCard v-if="dunning" class="dash__tile">
+        <h2 class="dash__heading">{{ t('dashboard.funnel') }}</h2>
+        <VtFunnel
+          :stages="funnelStages"
+          :label="t('dashboard.funnelLabel')"
+          :conversion-label="t('dashboard.funnelConversion')"
+        />
         <p class="dash__meta">
-          +{{ subscriptions.started }} {{ t('dashboard.started') }} ·
-          −{{ subscriptions.ended }} {{ t('dashboard.ended') }}
+          {{
+            dunning.recoveryPercent === null
+              ? t('dashboard.recoveryNone')
+              : t('dashboard.recovery', { percent: dunning.recoveryPercent })
+          }}
         </p>
+        <Link v-if="canOpenDunning" href="/admin/dunning" class="dash__link">{{ t('dashboard.funnelAll') }}</Link>
       </VtCard>
     </div>
 
+    <VtCard v-if="fx" class="dash__tile dash__section">
+      <h2 class="dash__heading">
+        {{ t('dashboard.fxAlerts') }}
+        <span v-if="fx.alerts.length" class="dash__flag dash__flag--warn">
+          {{ t('dashboard.fxCount', { count: fx.alerts.length }) }}
+        </span>
+      </h2>
+      <p v-if="!fx.alerts.length" class="dash__meta">{{ t('dashboard.fxNone') }}</p>
+      <ul v-else class="dash__alerts">
+        <li
+          v-for="alert in fx.alerts"
+          :key="`${alert.type}-${alert.currency}`"
+          class="dash__notice dash__notice--warn"
+          role="status"
+        >
+          <template v-if="alert.type === 'move'">
+            <strong>{{ t('dashboard.fxMoveTitle', { currency: alert.currency, percent: alert.movePercent }) }}</strong>
+            <span class="dash__meta">
+              {{ t('dashboard.fxMoveBody', { limit: fx.stepPercent, date: alert.quoteDate }) }}
+            </span>
+          </template>
+          <template v-else-if="alert.quoteDate === null">
+            <strong>{{ t('dashboard.fxNeverTitle', { currency: alert.currency }) }}</strong>
+            <span class="dash__meta">{{ t('dashboard.fxNeverBody') }}</span>
+          </template>
+          <template v-else>
+            <strong>{{ t('dashboard.fxStaleTitle', { currency: alert.currency }) }}</strong>
+            <span class="dash__meta">
+              {{
+                t('dashboard.fxStaleBody', {
+                  date: alert.quoteDate,
+                  days: alert.ageDays,
+                  limit: fx.maxStaleDays,
+                })
+              }}
+            </span>
+          </template>
+        </li>
+      </ul>
+    </VtCard>
+
     <section class="dash__section">
-      <h2 class="dash__heading">{{ t('dashboard.subscriptions') }}</h2>
+      <h2 class="dash__heading">{{ t('dashboard.stateBreakdown') }}</h2>
+      <p class="dash__meta">
+        {{ t('dashboard.subscriptions') }}: {{ subscriptions.total }} ·
+        +{{ subscriptions.started }} {{ t('dashboard.started') }} ·
+        −{{ subscriptions.ended }} {{ t('dashboard.ended') }}
+      </p>
       <dl class="dash__states">
         <div v-for="(count, state) in subscriptions.byState" :key="state" class="dash__state">
           <dt class="dash__label">{{ stateLabel(String(state)) }}</dt>
           <dd class="dash__state-count">{{ count }}</dd>
         </div>
       </dl>
-    </section>
-
-    <section v-if="currencyRows.length" class="dash__section">
-      <h2 class="dash__heading">{{ t('dashboard.byCurrency') }}</h2>
-      <VtTable
-        :columns="currencyColumns.map((c) => ({ ...c, label: t(`dashboard.${c.label}`) }))"
-        :rows="currencyRows"
-        :caption="t('dashboard.byCurrency')"
-        glass
-      />
     </section>
 
     <section class="dash__section">
@@ -211,12 +380,45 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
   color: var(--vt-text);
 }
 
-.dash__grid {
+.dash__hero {
+  margin-block-end: var(--vt-space-2);
+}
+
+.dash__hero-meta {
+  margin: 0 0 var(--vt-space-5);
+}
+
+.dash__currencies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--vt-space-32)), 1fr));
+  gap: var(--vt-space-4);
+}
+
+.dash__charts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--vt-space-32)), 1fr));
   gap: var(--vt-space-4);
   margin-block-end: var(--vt-space-6);
 }
+
+.dash__alerts {
+  display: grid;
+  gap: var(--vt-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash__link {
+  color: var(--vt-accent);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.dash__flag--warn {
+  background: var(--vt-surface);
+  color: var(--vt-color-warning);
+}
+
 
 .dash__tile {
   padding: var(--vt-space-5);
@@ -230,12 +432,6 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
   text-transform: uppercase;
 }
 
-.dash__figure {
-  margin: var(--vt-space-2) 0 0;
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h3);
-  font-variant-numeric: tabular-nums;
-}
 
 .dash__meta {
   margin: var(--vt-space-2) 0 0;

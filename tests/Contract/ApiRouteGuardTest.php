@@ -195,6 +195,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
+        // U3: az értesítések listája — admin.session:readonly, tenant- és módkötött.
+        'GET admin/notifications',
         'GET admin/payments',
         'GET admin/payments/{payment}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
@@ -246,9 +248,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
+        'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
+        'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
+        'POST admin/connectors/invoicers/{account}/test',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -283,6 +288,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/mode',
         // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
         'POST admin/customer-notifications/{event}',
+        // U3: a bell írásai (admin.session:readonly + admin.tenant + idempotency)
+        // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
+        'POST admin/notifications/read-all',
+        'POST admin/notifications/{notification}/read',
+        'POST admin/search',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.

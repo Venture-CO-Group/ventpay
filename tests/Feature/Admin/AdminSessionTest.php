@@ -375,8 +375,9 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
     // complete, abandon), + the world switch (U2c, ADR 0004 §7).
-    // + the customer-notification matrix (U10): GET and the owner's POST.
-    expect($routes)->toHaveCount(41);
+    // + the connectors' three connection tests (UI v2 U8), + the customer-notification
+    // matrix (U10): GET and the owner's POST.
+    expect($routes)->toHaveCount(44);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
@@ -384,11 +385,14 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
             ->values()
             ->all();
 
-        // The platform view carries its own tighter bucket on top.
+        // The platform view carries its own tighter bucket on top, and so
+        // does each connection test (every call reaches a provider).
         expect($throttles)->toBe(
-            $route->uri() === 'admin/platform'
-                ? ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform']
-                : ['throttle:ventpay-admin'],
+            match (true) {
+                $route->uri() === 'admin/platform' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform'],
+                str_ends_with($route->uri(), '/test') && str_starts_with($route->uri(), 'admin/connectors') => ['throttle:ventpay-admin', 'throttle:ventpay-admin-connection-test'],
+                default => ['throttle:ventpay-admin'],
+            },
             $route->methods()[0].' '.$route->uri().' nincs ütemkorlátozva.'
         );
     }

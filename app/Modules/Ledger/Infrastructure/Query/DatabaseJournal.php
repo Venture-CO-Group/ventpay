@@ -105,6 +105,34 @@ final readonly class DatabaseJournal implements Journal
             ->exists();
     }
 
+    public function revenueByDay(Carbon $from, Carbon $to, ?int $settledBelow = null): array
+    {
+        $settledBelow ??= $this->settledBelow();
+
+        $rows = $this->database->connection()
+            ->table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('ledger_accounts', 'ledger_accounts.code', '=', 'journal_lines.account_code')
+            ->where('ledger_accounts.type', 'revenue')
+            ->where('journal_entries.occurred_at', '>=', $from)
+            ->where('journal_entries.occurred_at', '<', $to)
+            ->where(fn (Builder $q) => $this->settled($q, $settledBelow, 'journal_entries'))
+            ->selectRaw("to_char(journal_entries.occurred_at at time zone 'UTC', 'YYYY-MM-DD') as day,
+                sum(case when journal_lines.credit_minor > 0 then journal_lines.huf_amount_minor
+                         else -journal_lines.huf_amount_minor end) as net")
+            ->groupBy('day')
+            ->orderBy('day')
+            ->get();
+
+        $days = [];
+
+        foreach ($rows as $row) {
+            $days[(string) $row->day] = Rounding::toIntExact((string) $row->net);
+        }
+
+        return $days;
+    }
+
     public function trialBalance(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): array
     {
         $settledBelow ??= $this->settledBelow();
