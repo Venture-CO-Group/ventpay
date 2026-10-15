@@ -204,12 +204,24 @@ it('egy másik bérlő fiókjai nem látszanak', function () {
     expect($props['gateways'])->toBe([])->and($props['invoicers'])->toBe([]);
 });
 
-it('csak az owner látja', function () {
-    foreach (['readonly', 'support', 'finance', 'admin'] as $role) {
+it('a finance és fölötte látja; a readonly és a support nem', function () {
+    foreach (['readonly', 'support'] as $role) {
         $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertForbidden();
     }
 
-    $this->withSession($this->session)->get('/admin/connectors')->assertOk();
+    foreach (['finance', 'admin', 'owner'] as $role) {
+        $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertOk();
+    }
+});
+
+it('canManage csak az ownernek igaz — a finance csak olvas és tesztel', function () {
+    ($this->gateway)($this->tenant->id);
+
+    foreach (['finance' => false, 'admin' => false, 'owner' => true] as $role => $can) {
+        $props = $this->withSession(($this->sessionAs)($role))->get('/admin/connectors')->assertOk()->viewData('page')['props'];
+
+        expect($props['canManage'])->toBe($can);
+    }
 });
 
 it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcsolót egyik sem billent', function () {

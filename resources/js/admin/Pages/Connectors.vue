@@ -39,6 +39,8 @@ type Switch = { env: string; on: boolean }
 
 const props = defineProps<{
   tenant: string | null
+  // Owner only: finance sees the screen and runs the tests, nothing more.
+  canManage: boolean
   gateways: Gateway[]
   invoicers: Invoicer[]
   // Display only: a switch is flipped by a person in the environment, never here.
@@ -214,7 +216,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="resultFor('gateway', g.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('gateway', g.id)}`) }) }}</p>
               <p v-if="testRefused('gateway', g.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
             </div>
-            <form class="con__form" @submit.prevent="submitGateway(g)">
+            <form v-if="canManage" class="con__form" @submit.prevent="submitGateway(g)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('gateway', g.id).reason" required>
                 <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" :disabled="resumeDisabled(g)" />
               </VtField>
@@ -262,7 +264,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="resultFor('invoicer', i.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('invoicer', i.id)}`) }) }}</p>
               <p v-if="testRefused('invoicer', i.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
             </div>
-            <form v-if="!i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
+            <form v-if="canManage && !i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
                 <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)" />
               </VtField>
@@ -310,7 +312,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
       </ul>
     </VtGlassPanel>
 
-    <VtModal :open="confirmingStop !== null" :title="t('connectors.confirmStopTitle')" @close="confirmingStop = null">
+    <VtModal v-if="canManage" :open="confirmingStop !== null" :title="t('connectors.confirmStopTitle')" @close="confirmingStop = null">
       <p class="con__meta">{{ t('connectors.confirmStopBody') }}</p>
       <div class="con__choices">
         <VtButton variant="ghost" @click="confirmingStop = null">{{ t('connectors.cancel') }}</VtButton>
