@@ -35,6 +35,19 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/notifications/read-all' => 'unguarded',
         'POST admin/notifications/{notification}/read' => 'unguarded',
 
+        // A katalógus-varázslók (UI v2, U7): az árak, kuponok és csomagok
+        // pénzmozgató adatok — minden írás guarded. A `validate` lépések
+        // semmit nem írnak, ezért kulcs sincs rajtuk: none.
+        'POST admin/catalog/plans' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'guarded',
+        'POST admin/catalog/coupons' => 'guarded',
+        'POST admin/catalog/coupons/validate' => 'none',
+        'POST admin/catalog/token-packages' => 'guarded',
+        'POST admin/catalog/token-packages/validate' => 'none',
+        'POST admin/catalog/token-packages/{package}/publish' => 'guarded',
+
         // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
         // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —
         // unguarded, vészkapcsoló.
