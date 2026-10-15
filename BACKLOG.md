@@ -9,13 +9,21 @@ Unión kívül (#107), teljesítési dátum = kiállítás napja előre számlá
 és utalvány-megjegyzése (#84, #82 c), a #108 régi oszlopainak „release A”-ja. A riport alapértelmezett
 világa (a hitelesítőé) megerősítve; #86 marad riasztás.
 
-**A13 — főkönyvi döntések (aranymintákkal, `venture-security` + második reviewer):**
+**A13 — ✅ `v1.12.0`:** #85 (visszajáró, determinisztikus azonosítóval), #114 (c) (bizonylat-export),
+#108 „release A” javítása (a connector-képernyő még név szerint kérte a régi oszlopot).
+
+**A13b — főkönyvi döntések, folytatás (aranymintákkal, `venture-security` + második reviewer):**
+- **#91 (az A13 review-k után kivéve):** leírt követelés megtérülése → 4900 Egyéb bevétel, ÁFA visszaállítva. Kell
+  hozzá: a megtérült összeg nyilvántartása a bizonylaton (zár alatt, több befizetésre), az ÁFA-visszafordítás
+  levonással vagy tiltással ugyanazon zár alatt, determinisztikus esemény-azonosító, devizánál az adórész a
+  véglegesítés árfolyamán + árfolyam-különbözeti számla (könyvelői kérdés), és a megtérült pénz visszatérítésének
+  ellentételezése. Az előkészített kód (felosztás + property-teszt, aranyminták 33–34, 4900-migráció) félretéve.
 - **#70 (b):** a helyesbítő a HELYESBÍTÉS NAPJÁNAK árfolyamán (a ma épített „alapszámla árfolyama”
   helyett); az árfolyamkülönbözet sorai; a 28-as aranyminta módosítása külön review-val (14. tiltás).
-- **#85:** void bizonylatra befutó pénz → 1100 D / 2400 K „visszajáró”, riasztással; runbook a visszatérítésre.
-- **#91:** leírt követelés megtérülése → egyéb bevétel (új bevételi számla), a visszafordított ÁFA visszaállítva.
-- **#114 (c):** a havi exportba a `billing_documents` is (minden 8 évig).
-- **#108:** a két régi szöveges oszlop kiürítése és eldobása (a `v1.11.0` már nem használja őket).
+- **#108:** a két régi szöveges oszlop kiürítése és eldobása — a `v1.12.0` UTÁNI kiadásban (a `v1.12.0` az első,
+  ami egyiket sem nevezi meg; szerződéses teszt őrzi). A migráció kész, félretéve.
+- **Kettős terhelés (attempt-szintű `money_after_close`):** a már kifizetett bizonylatra egy másik intenten
+  befutó pénz ma csak riaszt; ugyanaz a visszajáró-leképzés illene rá — döntés nélkül nem bővítettem.
 - **A teljesítési nap tárolása (A12 review-k):** a `fiscal_documents` rögzítse a kiírt `fulfilment_date`-et, és a
   helyesbítő azt olvassa, ne számolja újra — így egy szabályváltás (mint a #119 d) után sem írhat más napot, mint
   az eredeti számla. Ma nincs kockázat: `INVOICING_LIVE=false`, fiskális számla még nincs; a `v1.11.0` előtt
@@ -23,7 +31,8 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
 
 **A14 — fizetés és dunning:**
 - **#67:** `processing` fizetés mellett a jogosultsági létra megáll; `requires_action` mellett megy.
-- **#105 (a):** elvesztett vita utáni `unpaid` előfizetés 30 nap után megszűnik. (b)(c) eldöntetlen.
+- **#105:** (a) elvesztett vita utáni `unpaid` előfizetés 30 nap után megszűnik; (b) visszaút owner/finance
+  admin-művelettel, indoklással; (c) régi bizonylat vitája csak a jelenlegi periódus bizonylatánál ront.
 - **#93 (b):** a visszajött visszatérítés kifizetése jóváírással a következő számlán.
 - **#136 (b):** éles Stripe-esemény kikapcsolt kapcsolónál is igazol és tárolódik; feldolgozás csak bekapcsolva.
 - **#25/#90 (a):** saját, rövid élettartamú 3DS-átirányító végpont az `action_url` helyett.
@@ -36,7 +45,7 @@ világa (a hitelesítőé) megerősítve; #86 marad riasztás.
   a release image-ből kell telepíteni őket.
 
 **Még nyitott:**
-- **#105 (b)(c)**, **#82 (a)**, **#97 (c)**, **#107 (b)(c)**, **#108 (c)**, **#76 (b)**.
+- **#82 (a)**, **#97 (c)**, **#107 (b)(c)**, **#108 (c)**, **#76 (b)**.
 - **Régi VIES-cache név nélkül:** a `v1.9.0` előtti cache-sorokban nincs `trader_name` — átmeneti, a
   `VIES_CACHE_DAYS` után elfogy.
 - **#76 (a) olvasója:** a `billing_document.awaiting_payment_method` értesítése (TODO ventMail) és admin-lista.

@@ -1,0 +1,31 @@
+{
+  "name": "Érvénytelenített bizonylatra befutó pénz — visszajáró, majd visszatérítés",
+  "source": "HUMAN-QUEUE #85, tulajdonosi döntés (2026-10-15): ha egy érvénytelenített (vagy teljesen helyesbített) bizonylatra mégis befut a pénz, az nem egy követelés kiegyenlítése — a bizonylat már semmit nem követel —, hanem a vevőnek visszajáró összeg. A beérkezés 1100 T / 2400 K „visszajáró” tételként könyvelődik (a `payment.money_after_close` riasztás mellett), és a runbook szerinti visszatérítés (`payment.refunded`, 2400 T / 1100 K) ugyanezt a kötelezettséget vezeti ki — a korábbi lógó, fordított tétel helyett. A végállapot minden számlán nulla. ÚJ fixture, meglévő nem változott.",
+  "net_zero": true,
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-32", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.voided", "payload": {"billing_document_id": "bd-32", "total_minor": 12700, "ledger_outstanding_minor": 12700, "ledger_outstanding_tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.received_on_closed_document", "payload": {"payment_id": "p-32", "billing_document_id": "bd-32", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "payment.refunded", "payload": {"payment_id": "p-32", "amount_minor": 12700, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Billing document voided", "currency": "HUF", "lines": [
+      ["4100", "D", 10000, 10000],
+      ["2100", "D", 2700, 2700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Money received on a closed document, owed back", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["2400", "C", 12700, 12700]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 12700, 12700],
+      ["1100", "C", 12700, 12700]
+    ]}
+  ]
+}
