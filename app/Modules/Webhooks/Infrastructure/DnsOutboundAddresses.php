@@ -88,6 +88,14 @@ final readonly class DnsOutboundAddresses implements OutboundAddresses
 
         $host = trim($parts['host'], '[]');
 
+        if (preg_match('/[^\x21-\x7e]/', $host) === 1) {
+            // A name cURL would rewrite (IDN → punycode) is a name the pin
+            // below would not match — cURL would then resolve it itself, and
+            // the rebinding window is open again (#102 review). Registration
+            // refuses these already; this does not lean on that.
+            throw new InvalidArgumentException('A webhook endpoint host must be plain ASCII (use the punycode form).');
+        }
+
         if (str_ends_with(strtolower($host), '.internal') || strtolower($host) === 'localhost') {
             throw new InvalidArgumentException('A webhook endpoint must be reachable from outside.');
         }
@@ -116,12 +124,16 @@ final readonly class DnsOutboundAddresses implements OutboundAddresses
             return null;
         }
 
-        // Every address passed; the connection goes to the first of them and
-        // to nothing a later lookup might say (#102).
-        $address = $addresses[0];
+        // Every address passed; the connection goes to them and to nothing a
+        // later lookup might say (#102) — all of them, so cURL still falls
+        // back between v6 and v4 the way it would have.
+        //
+        // Not effective through a forward proxy (the proxy resolves): this
+        // deployment uses none, and adding one means pinning there instead.
         $port = (int) ($parts['port'] ?? 443);
+        $pinned = array_map(fn (string $address): string => str_contains($address, ':') ? '['.$address.']' : $address, array_values(array_unique($addresses)));
 
-        return $host.':'.$port.':'.(str_contains($address, ':') ? '['.$address.']' : $address);
+        return $host.':'.$port.':'.implode(',', $pinned);
     }
 
     /**

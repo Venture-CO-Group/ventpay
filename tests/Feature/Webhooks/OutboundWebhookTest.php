@@ -17,6 +17,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use App\Modules\Webhooks\Domain\WebhookSignature;
+use App\Modules\Webhooks\Infrastructure\HttpWebhookSender;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
@@ -1478,4 +1479,31 @@ it('KAT: a rögzített vektor, amit ventCookie a saját tesztjében tart', funct
     );
 
     expect($signature)->toBe('4a2e378d4ea6b5a890885561779faf70f5259ab9ca1abfbacf6d096431b516d7');
+});
+
+it('a kézbesítés az ellenőrzött címre van rögzítve — a beállítás a valódi küldésen ott van (#102)', function () {
+    app()->instance(OutboundAddresses::class, new class implements OutboundAddresses
+    {
+        public function assertDeliverable(string $url): void {}
+
+        public function pinFor(string $url): ?string
+        {
+            return 'ventsign.test:443:93.184.216.34';
+        }
+    });
+    app()->forgetInstance(WebhookSender::class);
+    $this->sender = app()->make(HttpWebhookSender::class);
+
+    $seen = 'not sent';
+    Http::fake(function ($request, array $options) use (&$seen) {
+        $seen = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+        return Http::response('', 200);
+    });
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], outbox_event_id('evt-pin'));
+    $this->sender->deliverDue();
+
+    expect($seen)->toBe(['ventsign.test:443:93.184.216.34']);
 });

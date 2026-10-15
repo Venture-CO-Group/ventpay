@@ -123,9 +123,10 @@ it('a nevet egyszer oldja fel, és az ellenőrzött címet rögzíti a kapcsolat
 });
 
 it('IPv6 címet szögletes zárójelben rögzít; literál címnél nincs mit rögzíteni', function () {
-    $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ipv6' => '2606:2800:220:1:248:1893:25c8:1946']]);
+    $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ipv6' => '2606:2800:220:1:248:1893:25c8:1946'], ['ip' => '93.184.216.34']]);
 
-    expect($addresses->pinFor('https://hooks.example.com/'))->toBe('hooks.example.com:443:[2606:2800:220:1:248:1893:25c8:1946]')
+    // Mindkét ellenőrzött cím, hogy a v6/v4 tartalék megmaradjon.
+    expect($addresses->pinFor('https://hooks.example.com/'))->toBe('hooks.example.com:443:[2606:2800:220:1:248:1893:25c8:1946],93.184.216.34')
         ->and($addresses->pinFor('https://93.184.216.34/'))->toBeNull();
 });
 
@@ -133,4 +134,10 @@ it('a rögzítés ugyanazt az őrt futtatja: belső címre nem ad rögzítést',
     $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ip' => '93.184.216.34'], ['ip' => '127.0.0.1']]);
 
     expect(fn () => $addresses->pinFor('https://hooks.example.com/'))->toThrow(InvalidArgumentException::class, '127.0.0.1');
+});
+
+it('nem ASCII hostnévre nem ad rögzítést — a cURL átírná, és a rögzítés nem illeszkedne (#102 review)', function () {
+    $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ip' => '93.184.216.34']]);
+
+    expect(fn () => $addresses->pinFor('https://bücher.de/hook'))->toThrow(InvalidArgumentException::class, 'plain ASCII');
 });
