@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <testsuite name="Contract">
+            <directory>tests/Contract</directory>
+        </testsuite>
+        <testsuite name="Golden">
+            <directory>tests/Golden</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <!-- A fixed, obviously fake key: the suite must be green with no .env
+             at all, and the web middleware group needs one to encrypt cookies.
+             It decodes to "ventpay-testing-key-not-a-secret". -->
+        <env name="APP_KEY" value="base64:dmVudHBheS10ZXN0aW5nLWtleS1ub3QtYS1zZWNyZXQ=" force="true"/>
+        <!-- The usage reference digest's key. Obviously fake, and present
+             because the suite must be green with no .env at all — without it
+             every usage report raises, which is the right production
+             behaviour and a useless test failure. -->
+        <env name="VENTPAY_USAGE_REFERENCE_KEY_ID" value="v1" force="true"/>
+        <env name="VENTPAY_USAGE_REFERENCE_SECRET" value="ventpay-testing-usage-digest-key-000" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="BROADCAST_CONNECTION" value="null" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <!-- Postgres, not sqlite: row level security is the tenancy boundary and
+             only the real engine can prove it. Host, port, user and password are
+             deliberately not forced — they come from .env or the CI job. -->
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_DATABASE" value="ventpay_test_ci" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="PAYMENTS_LIVE" value="false" force="true"/>
+        <env name="INVOICING_LIVE" value="false" force="true"/>
+        <env name="FX_LIVE" value="false" force="true"/>
+        <env name="LEDGER_AUTHORITATIVE" value="false" force="true"/>
+        <env name="FACILITATOR_LIVE" value="false" force="true"/>
+        <env name="WIZARD_ENABLED" value="false" force="true"/>
+        <env name="VENTVAULT_ENABLED" value="false" force="true"/>
+        <!-- The signature-free SSO verifiers are for tests and local work only. -->
+        <env name="VENTPAY_DEV_TOKENS" value="true" force="true"/>
+        <env name="VENTMAIL_ENABLED" value="false" force="true"/>
+        <env name="PULSE_ENABLED" value="false" force="true"/>
+        <env name="TELESCOPE_ENABLED" value="false" force="true"/>
+        <env name="NIGHTWATCH_ENABLED" value="false" force="true"/>
+    </php>
+</phpunit>

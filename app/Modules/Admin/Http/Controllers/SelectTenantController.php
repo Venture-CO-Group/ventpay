@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\Contracts\WorkspaceMembers;
+use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -22,7 +27,7 @@ use Illuminate\Http\Request;
  */
 final class SelectTenantController
 {
-    public function __invoke(Request $request, AdminScope $scope): RedirectResponse
+    public function __invoke(Request $request, AdminScope $scope, WorkspaceMembers $members, TenantContext $tenants): RedirectResponse
     {
         $wanted = (string) $request->input('tenant');
 
@@ -36,6 +41,19 @@ final class SelectTenantController
         }
 
         $request->session()->put(AdminScope::SESSION_KEY, $wanted);
+
+        // ADR 0006 (2): the person who now looks at this tenant is written to
+        // its membership MIRROR (display and audit context — authorization
+        // never reads it). Idempotent; an offboarded tenant takes nobody back.
+        $identity = $request->session()->get(RequireAdminSession::SESSION_KEY);
+
+        if ($identity instanceof SsoIdentity) {
+            try {
+                $tenants->runFor($wanted, fn () => $members->record($identity), $scope->sessionMode());
+            } catch (TenantOffboarded) {
+                // Not recorded; the selection itself stands.
+            }
+        }
 
         return redirect('/admin');
     }

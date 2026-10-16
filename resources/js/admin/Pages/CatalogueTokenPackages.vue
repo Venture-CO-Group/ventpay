@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtButton, VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -26,6 +26,19 @@ defineProps<{
 }>()
 
 const { t } = useI18n()
+
+// One Idempotency-Key per intention, kept across a retry of the same click.
+const keys: Record<string, string> = {}
+const publish = (id: string): void => {
+  keys[id] ??= crypto.randomUUID()
+  router.post(`/admin/catalog/token-packages/${id}/publish`, {}, {
+    headers: { 'Idempotency-Key': keys[id] },
+    preserveScroll: true,
+    onSuccess: () => {
+      delete keys[id]
+    },
+  })
+}
 </script>
 
 <template>
@@ -38,6 +51,8 @@ const { t } = useI18n()
       <Link href="/admin/catalog/coupons" class="cat__tab">{{ t('catalog.coupons') }}</Link>
       <Link href="/admin/catalog/token-packages" class="cat__tab" aria-current="page">{{ t('catalog.tokenPackages') }}</Link>
     </nav>
+    <Link href="/admin/catalog/token-packages/new" class="cat__more cat__new">{{ t('catalogWizard.newTokenPackage') }}</Link>
+
 
     <p v-if="!tenant" class="cat__meta">{{ t('dashboard.pickTenant') }}</p>
 
@@ -58,7 +73,10 @@ const { t } = useI18n()
             </div>
             <div class="cat__cell">
               <span class="cat__meta">{{ t(`catalog.rateKind.${row.taxRateKind}`) }}</span>
-              <span v-if="!row.published" class="cat__warn">{{ t('catalog.unpublishedPackage') }}</span>
+              <template v-if="!row.published">
+                <span class="cat__warn">{{ t('catalog.unpublishedPackage') }}</span>
+                <VtButton type="button" size="sm" variant="subtle" @click="publish(row.id)">{{ t('catalogWizard.putOnSale') }}</VtButton>
+              </template>
               <span v-else-if="!row.active" class="cat__warn">{{ t('catalog.inactive') }}</span>
               <span v-else class="cat__meta">{{ t('catalog.onSale') }}</span>
             </div>
@@ -151,5 +169,8 @@ const { t } = useI18n()
   .cat__row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.cat__new {
+  margin-block: 0 var(--vt-space-4);
 }
 </style>

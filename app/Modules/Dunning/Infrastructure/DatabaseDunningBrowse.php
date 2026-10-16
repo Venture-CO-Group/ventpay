@@ -14,6 +14,7 @@ use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Dunning\Domain\PlannedAttempt;
 use App\Modules\Dunning\Domain\ScheduleStepStatus;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -32,7 +33,7 @@ final readonly class DatabaseDunningBrowse implements DunningBrowse
         private DunningSchedule $schedule,
     ) {}
 
-    public function page(?string $cursor = null, int $limit = 25, ?DunningState $state = null): DunningPage
+    public function page(?string $cursor = null, int $limit = 25, ?DunningState $state = null, ListFilter $filter = new ListFilter): DunningPage
     {
         $limit = max(1, min($limit, 100));
 
@@ -40,6 +41,15 @@ final readonly class DatabaseDunningBrowse implements DunningBrowse
 
         if ($state !== null) {
             $query->where('state', $state->value);
+        }
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
         }
 
         $after = KeysetCursor::decode($cursor);

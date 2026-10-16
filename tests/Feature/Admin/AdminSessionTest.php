@@ -375,7 +375,12 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
     // complete, abandon), + the world switch (U2c, ADR 0004 §7).
-    expect($routes)->toHaveCount(39);
+    // + the connectors' three connection tests (UI v2 U8), + the customer-notification
+    // matrix (U10): GET and the owner's POST, + the developer log and its replay (U12),
+    // + the catalogue wizards (U7): four GET pages and nine POSTs.
+    // + the lists' saved views (3) and exports (6 POSTs, 3 fetches) (U5).
+    // + U9: the member mirror, the role limits (GET, POST), the refund, the credit note and the restore.
+    expect($routes)->toHaveCount(81);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
@@ -383,11 +388,16 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
             ->values()
             ->all();
 
-        // The platform view carries its own tighter bucket on top.
+        // The platform view carries its own tighter bucket on top, and so
+        // does each connection test (every call reaches a provider).
         expect($throttles)->toBe(
-            $route->uri() === 'admin/platform'
-                ? ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform']
-                : ['throttle:ventpay-admin'],
+            match (true) {
+                $route->uri() === 'admin/platform' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform'],
+                str_ends_with($route->uri(), '/test') && str_starts_with($route->uri(), 'admin/connectors') => ['throttle:ventpay-admin', 'throttle:ventpay-admin-connection-test'],
+                // The command palette's search (UI v2 U3, ADR 0010): its own bucket.
+                $route->uri() === 'admin/search' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-search'],
+                default => ['throttle:ventpay-admin'],
+            },
             $route->methods()[0].' '.$route->uri().' nincs ütemkorlátozva.'
         );
     }

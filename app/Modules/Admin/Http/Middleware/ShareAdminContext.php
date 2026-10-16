@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\PaletteMenu;
 use App\Modules\Admin\Domain\AdminRole;
 use Closure;
 use Illuminate\Http\Request;
@@ -105,7 +106,11 @@ final class ShareAdminContext extends Middleware
             // carry the tenant list (review, PR #119). Slugs, as the selector
             // already shows them; version and mode are what /health says.
             'shell' => $identity !== null && AdminRole::named('readonly')->satisfiedBy($identity)
-                ? fn (): array => $this->shell()
+                ? fn (): array => $this->shell() + [
+                    // ADR 0010: the palette's "Go to" and "Actions", cut by
+                    // role on the server.
+                    'palette' => PaletteMenu::for($identity, Config::get('ventpay.live.wizard') === true),
+                ]
                 : null,
         ]);
     }

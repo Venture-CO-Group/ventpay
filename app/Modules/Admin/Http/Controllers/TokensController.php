@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\ListPageExtras;
+use App\Modules\Admin\Http\Requests\ListQueryRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\TokenWallet;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,18 +19,21 @@ use Inertia\Response;
  */
 final class TokensController
 {
-    public function __invoke(Request $request, AdminScope $scope, TokenBrowse $tokens, CustomerBrowse $customers): Response
+    public function __invoke(ListQueryRequest $request, AdminScope $scope, TokenBrowse $tokens, CustomerBrowse $customers, ListPageExtras $extras): Response
     {
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Tokens', ['tenant' => null, 'wallets' => []]);
+            return Inertia::render('Tokens', ['tenant' => null, 'wallets' => [], ...$extras->none()]);
         }
 
-        [$page, $names] = $scope->forTenant($tenantId, function () use ($tokens, $customers, $request): array {
+        $criteria = $request->criteria();
+
+        [$page, $names] = $scope->forTenant($tenantId, function () use ($tokens, $customers, $criteria): array {
             $page = $tokens->page(
-                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: PageSize::from($request->query('limit')),
+                cursor: $criteria->cursor,
+                limit: $criteria->limit,
+                filter: $criteria->filter,
             );
 
             return [$page, $customers->namesOf(array_map(fn (TokenWallet $w): string => $w->customerId, $page->wallets))];
@@ -49,6 +53,7 @@ final class TokensController
                 'lowBalance' => $w->isLow(),
             ], $page->wallets),
             'nextCursor' => $page->nextCursor,
+            ...$extras->for($criteria, $tenantId, $request->subject()),
         ]);
     }
 }

@@ -23,6 +23,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
@@ -116,6 +117,13 @@ final class SimplePayGateway implements PaymentGateway
         $this->capabilities()->require('disputes');
 
         return null;
+    }
+
+    public function checkConnection(): ConnectionOutcome
+    {
+        // SimplePay has no read that is harmless and authenticated; a start
+        // request creates a payment. Refused honestly rather than guessed.
+        return ConnectionOutcome::NotConfigured;
     }
 
     public function assertUsable(): void

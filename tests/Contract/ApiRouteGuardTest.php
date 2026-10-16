@@ -138,6 +138,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
 
     expect($uris)->toBe([
         // A kezdőlap: átirányítás az admin felületre.
+        // U5: mentett nézetek és lista-exportok (admin.session:readonly, + admin.tenant;
+        // az írások Idempotency-Key-esek, a letöltési linkek aláírtak és lejárnak).
+        'DELETE admin/views/{view}',
         'GET /',
         // Az admin felület (spec 20). MI VÉDI: az `admin.session` middleware,
         // ami ventSSO-identitást követel a munkamenetben, és annak hiányában
@@ -157,11 +160,20 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Árak és kuponkódok; csak olvasás.
         'GET admin/catalog',
         'GET admin/catalog/coupons',
+        // A katalógus-varázslók (UI v2, U7): ugyanaz a `finance` őr és
+        // ütemkorlát; az írások kulcsosak és `admin.tenant.active`-osak.
+        'GET admin/catalog/coupons/new',
+        'GET admin/catalog/plans/new',
         'GET admin/catalog/plans/{plan}',
+        'GET admin/catalog/plans/{plan}/versions/{version}/setup',
         'GET admin/catalog/token-packages',
+        'GET admin/catalog/token-packages/new',
         // A connectorok: `admin.session:owner`, `throttle:ventpay-admin`, `web`.
         // Csak olvasás — titok nincs tárolva (#22), kapcsolót kód nem billent.
         'GET admin/connectors',
+        // A vevő-értesítések (U10): `admin.session:admin`; mely esemény melyik
+        // ventMail-sablonnal és milyen változókkal megy ki.
+        'GET admin/customer-notifications',
         // Az ügyfél-lista és -profil. SZEMÉLYES ADAT, ezért
         // `admin.session:support` — a `readonly` bevételt olvas, azt nem,
         // hogy kié. Plusz `throttle:ventpay-admin` és `web`. A profil
@@ -169,6 +181,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ad (spec 21.3), mielőtt bármi az adatbázisig érne.
         'GET admin/customers',
         'GET admin/customers/{customer}',
+        // A fejlesztői napló (U12): `admin.session:admin`, `throttle:ventpay-admin`, `web`. Redaktált naplók, csak olvasás.
+        'GET admin/developer',
         // A számlázási dokumentumok: összegek, adó, fiskális sorszám —
         // `admin.session:finance`, `throttle:ventpay-admin`, `web`. Minden
         // összeg formázva megy ki, a képernyő nem számol.
@@ -183,15 +197,22 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // 404 amíg ki van kapcsolva), `admin.session:admin` (owner ÉS admin
         // — a szerepkör-rangsor miatt), `throttle:ventpay-admin`, `web`
         // (CSRF). Az íróké lent, a `POST admin/dunning/…` szomszédságában.
+        'GET admin/exports/stream/{list}',
+        'GET admin/exports/{export}',
+        'GET admin/exports/{export}/download',
         'GET admin/integrations',
         'GET admin/integrations/{setup}',
         // A főkönyv és a napló: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
         'GET admin/ledger',
         'GET admin/ledger/journal',
+        // UI v2 U9: admin.session:admin, throttle:ventpay-admin, web — the member mirror.
+        'GET admin/members',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
+        // U3: az értesítések listája — admin.session:readonly, tenant- és módkötött.
+        'GET admin/notifications',
         'GET admin/payments',
         'GET admin/payments/{payment}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
@@ -203,6 +224,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A platform-nézet `owner`-t kér, és nem kerüli meg a row level
         // securityt: bérlőnként köt és utólag ad össze.
         'GET admin/platform',
+        // UI v2 U9: admin.session:owner, throttle:ventpay-admin, web — the per-role limits.
+        'GET admin/settings/role-limits',
         // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
         // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
         'GET admin/subscriptions',
@@ -243,9 +266,30 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
+        'PATCH admin/views/{view}',
+        'POST admin/catalog/coupons',
+        'POST admin/catalog/coupons/validate',
+        'POST admin/catalog/plans',
+        'POST admin/catalog/plans/{plan}/versions',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish',
+        'POST admin/catalog/token-packages',
+        'POST admin/catalog/token-packages/validate',
+        'POST admin/catalog/token-packages/{package}/publish',
+        'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
+        'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
+        'POST admin/connectors/invoicers/{account}/test',
+        // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
+        'POST admin/customer-notifications/{event}',
+        // U12: kimenő webhook újraküldése — `admin.session:owner`, `admin.tenant`, `admin.tenant.active`, `idempotency`.
+        'POST admin/customers/export',
+        'POST admin/developer/deliveries/{delivery}/replay',
+        'POST admin/documents/export',
+        'POST admin/documents/{document}/credit',
+        'POST admin/dunning/export',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
@@ -278,9 +322,23 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // adatbázis-munkamenetre.
         // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
         'POST admin/mode',
+        // U3: a bell írásai (admin.session:readonly + admin.tenant + idempotency)
+        // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).
+        'POST admin/notifications/read-all',
+        'POST admin/notifications/{notification}/read',
+        'POST admin/payments/export',
+        'POST admin/payments/{payment}/refund',
+        'POST admin/search',
+        // UI v2 U9: the human money actions (finance / owner), each behind the
+        // session role, CSRF, an Idempotency-Key and `throttle:ventpay-admin`.
+        'POST admin/settings/role-limits/{role}',
+        'POST admin/subscriptions/export',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.
+        'POST admin/tokens/export',
+        'POST admin/views',
         'POST auth/logout',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',

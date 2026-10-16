@@ -18,6 +18,7 @@ use App\Modules\Platform\Http\Middleware\StartTrace;
 use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
+use App\Modules\Webhooks\Http\Middleware\LogApiRequest;
 use App\Support\E2e\E2eRoutes;
 use App\Support\Logging\SafeReason;
 use Illuminate\Database\QueryException;
@@ -75,6 +76,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // What the caller is allowed to do. Without it a token that names
             // a tenant can do anything inside it.
             'scope' => RequireScope::class,
+            // U12: the redacted developer log of /v1 requests, inside the tenant scope.
+            'api.log' => LogApiRequest::class,
             // Laravel's throttle runs ahead of route middleware by priority,
             // so a per-tenant limit needs one that does not.
             'throttle.tenant' => ThrottleByTenant::class,

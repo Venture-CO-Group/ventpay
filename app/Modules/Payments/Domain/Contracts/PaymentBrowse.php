@@ -11,6 +11,7 @@ use App\Modules\Payments\Domain\Payment\PaymentPage;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 
 /**
  * Payments for people who look at them — the admin list and detail.
@@ -26,7 +27,7 @@ use App\Modules\Payments\Domain\Payment\RefundRef;
  */
 interface PaymentBrowse
 {
-    public function page(?string $cursor = null, int $limit = 25, ?PaymentState $state = null): PaymentPage;
+    public function page(?string $cursor = null, int $limit = 25, ?PaymentState $state = null, ListFilter $filter = new ListFilter): PaymentPage;
 
     /** Null for anything that is not this tenant's payment, a non-id included. */
     public function detail(string $paymentId): ?PaymentRef;

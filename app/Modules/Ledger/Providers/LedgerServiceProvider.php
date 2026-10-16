@@ -10,9 +10,11 @@ use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\Contracts\LedgerBalances;
 use App\Modules\Ledger\Domain\Contracts\LedgerBrowse;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Ledger\Domain\Contracts\SourcedEntries;
 use App\Modules\Ledger\Infrastructure\DatabaseLedgerBalances;
 use App\Modules\Ledger\Infrastructure\DatabaseLedgerBrowse;
 use App\Modules\Ledger\Infrastructure\DatabaseReconciliation;
+use App\Modules\Ledger\Infrastructure\DatabaseSourcedEntries;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Modules\Ledger\Infrastructure\ProviderLedger;
 use App\Modules\Ledger\Infrastructure\Query\DatabaseJournal;
@@ -74,6 +76,7 @@ final class LedgerServiceProvider extends ModuleServiceProvider
             Ledger::class => LedgerPoster::class,
             LedgerBalances::class => DatabaseLedgerBalances::class,
             Reconciliation::class => DatabaseReconciliation::class,
+            SourcedEntries::class => DatabaseSourcedEntries::class,
         ];
     }
 }

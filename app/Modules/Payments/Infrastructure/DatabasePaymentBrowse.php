@@ -12,6 +12,7 @@ use App\Modules\Payments\Domain\Payment\PaymentPage;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use Illuminate\Database\DatabaseManager;
@@ -31,7 +32,7 @@ final readonly class DatabasePaymentBrowse implements PaymentBrowse
         private PaymentRows $rows,
     ) {}
 
-    public function page(?string $cursor = null, int $limit = 25, ?PaymentState $state = null): PaymentPage
+    public function page(?string $cursor = null, int $limit = 25, ?PaymentState $state = null, ListFilter $filter = new ListFilter): PaymentPage
     {
         $limit = max(1, min($limit, 100));
 
@@ -39,6 +40,19 @@ final readonly class DatabasePaymentBrowse implements PaymentBrowse
 
         if ($state !== null) {
             $query->where('state', $state->value);
+        }
+
+        // UI v2 U5: the filter bar's narrowing, every part a bound parameter.
+        if (($from = $filter->fromBoundary()) !== null) {
+            $query->where('created_at', '>=', $from);
+        }
+
+        if (($to = $filter->toExclusiveBoundary()) !== null) {
+            $query->where('created_at', '<', $to);
+        }
+
+        if ($filter->currency !== null) {
+            $query->where('currency', $filter->currency);
         }
 
         $after = KeysetCursor::decode($cursor);

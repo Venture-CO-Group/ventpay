@@ -84,16 +84,16 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     ]);
 });
 
-it('állapotra szűrhető, és az értelmetlen szűrő mindet mutatja', function () {
+it('állapotra szűrhető, és az értelmetlen szűrő a sima listára visz', function () {
     ($this->payment)('succeeded');
     ($this->payment)('failed');
 
     $failed = $this->withSession($this->session)->get('/admin/payments?state=failed')->viewData('page')['props'];
-    $junk = $this->withSession($this->session)->get('/admin/payments?state=%FF')->viewData('page')['props'];
 
-    expect(array_column($failed['payments'], 'state'))->toBe(['failed'])
-        ->and($junk['payments'])->toHaveCount(2)
-        ->and($junk['state'])->toBeNull();
+    expect(array_column($failed['payments'], 'state'))->toBe(['failed']);
+
+    $this->withSession($this->session)->get('/admin/payments?state=%FF')
+        ->assertRedirect('/admin/payments')->assertSessionHasErrors('state');
 });
 
 it('a részletnézet a kísérleteket, a visszatérítéseket és a vitákat mutatja — szolgáltatói azonosító nélkül', function () {

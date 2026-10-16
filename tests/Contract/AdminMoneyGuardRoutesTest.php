@@ -29,6 +29,34 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // The world in view: the session only, no money (ADR 0004 §7).
         'POST admin/mode' => 'none',
         'POST admin/tenant' => 'none',
+        // U3: a keresés olvas (nincs kulcs); az értesítés olvasottnak jelölése
+        // nem pénzmozgató — kulcs kell, a kivezetett bérlőn is megengedett.
+        'POST admin/search' => 'none',
+        'POST admin/notifications/read-all' => 'unguarded',
+        'POST admin/notifications/{notification}/read' => 'unguarded',
+
+        // A katalógus-varázslók (UI v2, U7): az árak, kuponok és csomagok
+        // pénzmozgató adatok — minden írás guarded. A `validate` lépések
+        // semmit nem írnak, ezért kulcs sincs rajtuk: none.
+        'POST admin/catalog/plans' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'guarded',
+        'POST admin/catalog/coupons' => 'guarded',
+        'POST admin/catalog/coupons/validate' => 'none',
+        'POST admin/catalog/token-packages' => 'guarded',
+        'POST admin/catalog/token-packages/validate' => 'none',
+        'POST admin/catalog/token-packages/{package}/publish' => 'guarded',
+        // U5: a mentett nézetek és a lista-exportok nem mozgatnak pénzt; kulcs kell
+        // (a nézet írás, az export sorba állíthat és auditál), a kivezetett
+        // bérlőn is megengedett: egy nézet törlése vagy egy export nem indít semmit.
+        'POST admin/views' => 'unguarded',
+        'POST admin/customers/export' => 'unguarded',
+        'POST admin/subscriptions/export' => 'unguarded',
+        'POST admin/documents/export' => 'unguarded',
+        'POST admin/payments/export' => 'unguarded',
+        'POST admin/dunning/export' => 'unguarded',
+        'POST admin/tokens/export' => 'unguarded',
 
         // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
         // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —
@@ -40,8 +68,25 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // unguarded; a visszaengedés és a számlázófiók-aktiválás mindkettő
         // ÚJ pénzmozgást vagy ÚJ fiskális sorszámtartományt nyit — guarded.
         'POST admin/connectors/gateways/{account}/stop' => 'unguarded',
+
+        // Egy vevő-értesítés kapcsolója (U10): nem mozgat pénzt, és a kikapcsolás
+        // kivezetett bérlőn is elérhető maradjon — unguarded.
+        'POST admin/customer-notifications/{event}' => 'unguarded',
+        // UI v2 U8: a harmless authenticated read, no money or fiscal range moves.
+        'POST admin/connectors/gateways/{account}/test' => 'unguarded',
+        'POST admin/connectors/invoicers/{account}/test' => 'unguarded',
+        'POST admin/connectors/fx/test' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
+        'POST admin/developer/deliveries/{delivery}/replay' => 'guarded',
+
+        // UI v2 U9 (ADR 0005): the human money actions MOVE money — guarded, an
+        // offboarded tenant takes no refund, credit note or restore. The role
+        // limits only set a number: unguarded, like the notification switch.
+        'POST admin/payments/{payment}/refund' => 'guarded',
+        'POST admin/documents/{document}/credit' => 'guarded',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute' => 'guarded',
+        'POST admin/settings/role-limits/{role}' => 'unguarded',
 
         // A wizard (ADR 0003, HUMAN-QUEUE #80 review 1a): minden lépés ÚJ
         // service clientet, webhook-végpontot vagy aláírókulcsot hoz létre

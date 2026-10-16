@@ -64,6 +64,9 @@ return [
         // Every table with a tenant_id belongs here; a contract test fails if
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
+            'admin_notifications',
+            'admin_saved_views',
+            'admin_exports',
             'workspace_members',
             'kyc_profiles',
             'payouts',
@@ -73,6 +76,7 @@ return [
             'usage_reference_digests',
             'webhook_endpoints',
             'webhook_deliveries',
+            'api_request_logs',
             'service_clients',
             'idempotency_keys',
             'audit_logs',
@@ -117,6 +121,9 @@ return [
             'refunds',
             'disputes',
             'dunning_dispute_holds',
+            'notification_settings',
+            'role_limits',
+            'role_limit_usages',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -148,6 +155,9 @@ return [
         'mode_variable' => 'ventpay.livemode',
         // A row belongs to one world: `livemode boolean NOT NULL`; U2b filters by it.
         'mode_scoped_tables' => [
+            'admin_notifications',
+            'admin_saved_views',
+            'admin_exports',
             'customers',
             'addresses',
             'tax_identities',
@@ -174,9 +184,12 @@ return [
             'refunds',
             'disputes',
             'dunning_dispute_holds',
+            'notification_settings',
+            'role_limit_usages',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
+            'api_request_logs',
             'gateway_customers',
             'checkout_sessions',
             'reconciliation_runs',
@@ -229,6 +242,7 @@ return [
             'integration_probes',
             'reasons',
             'gateway_account_stops',
+            'role_limits',
         ],
     ],
 
@@ -250,6 +264,29 @@ return [
         'role_aliases' => [
             'superadmin' => 'owner',
             'viewer' => 'readonly',
+        ],
+
+        /*
+         * The step-up (ADR 0005): a fresh ventSSO second factor before an
+         * admin money action above the threshold. ventSSO does not offer it
+         * yet (`ventsso/docs/handoff/ventpay-step-up.md`, HUMAN-QUEUE #125):
+         * until then the verifier REFUSES, and an admin refund or credit
+         * above the threshold is impossible for everybody — no emergency path
+         * (owner decision D11). There is deliberately no switch here: a flag
+         * that opened the door without a verifier behind it would be a way to
+         * bypass the check, not a capability marker.
+         */
+        'step_up' => [
+            // Strictly above this many minor units of HUF (100 000 Ft; HUF has
+            // no minor part) a fresh step-up is required — the owner included.
+            'threshold_minor' => 100_000,
+            'reference_currency' => 'HUF',
+            // `auth_time` must be at most this old (seconds); one challenge, one request.
+            'max_age_seconds' => 300,
+            // RFC 8176 values that count as a second factor.
+            'mfa_amr' => ['mfa', 'otp', 'hwk'],
+            // When set, the token's `acr` must match.
+            'acr' => env('VENTSSO_STEP_UP_ACR') ?: null,
         ],
 
         /*
@@ -870,6 +907,10 @@ return [
             // SendVentMailMessage's own ceiling — the same relationship
             // invoicing.max_attempts has to IssueFiscalDocument.
             'max_attempts' => (int) env('VENTMAIL_MAX_ATTEMPTS', 5),
+            // Where ventMail's template editor lives, for the notifications
+            // screen's deep link. Empty = no link (disabled).
+            // TODO ventMail: confirm the path scheme once M7 publishes the keys.
+            'templates_url' => env('VENTMAIL_TEMPLATES_URL', ''),
         ],
     ],
 
@@ -899,6 +940,11 @@ return [
         // (HUMAN-QUEUE #5: the MNB answers only over plain HTTP). Raised for a
         // day by a person when the market really moved that much.
         'max_step_percent' => (int) env('FX_MAX_STEP_PERCENT', 10),
+        // The move, in basis points (150 = 1.5%), above which the dashboard
+        // WARNS. A separate setting from the guard above on purpose: that one
+        // refuses a quotation, so tightening it to a warning's size would
+        // start refusing real MNB rates. Whole basis points, never a float.
+        'alert_step_basis_points' => (int) env('FX_ALERT_STEP_BASIS_POINTS', 150),
         'fallback_enabled_default' => false,
 
         'mnb' => [
@@ -1121,6 +1167,23 @@ return [
         'low_balance_threshold' => 50,
     ],
 
+    /*
+     * The admin lists' export and saved views (UI v2 U5).
+     */
+    'lists' => [
+        'export' => [
+            // Up to this many rows the file streams in the request; above it,
+            // a queued job writes it to the local disk (TODO ventVault).
+            'sync_max_rows' => (int) env('VENTPAY_EXPORT_SYNC_MAX_ROWS', 2000),
+            // How long a download link works, and how long the file is kept.
+            'link_minutes' => (int) env('VENTPAY_EXPORT_LINK_MINUTES', 15),
+            'file_hours' => (int) env('VENTPAY_EXPORT_FILE_HOURS', 24),
+            'queue' => 'default',
+        ],
+        // A view per administrator and list, so the menu stays a menu.
+        'saved_views_max' => 20,
+    ],
+
     'retention' => [
         // The kernel's working data carries customer data, so it has an end.
         // Long enough that a client can still retry, short enough that a
@@ -1172,6 +1235,8 @@ return [
         // neither before the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
+        // The developer log's redacted /v1 request lines (UI v2, U12).
+        'api_request_log_days' => 30,
 
         // Billed usage, once the document it is behind is old enough to be
         // beyond argument. The rows carry a third party's own names for
@@ -1666,7 +1731,17 @@ return [
          * reads, on the database specifikáció 22 says must not compete with
          * the payment path.
          */
+        // The connectors' connection test: every call reaches a provider (UI v2 U8).
+        'admin_connection_test_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_CONNECTION_TEST_RATE_LIMIT', 6),
         'admin_platform_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_PLATFORM_RATE_LIMIT', 10),
+
+        /*
+         * The command palette's search (ADR 0010), on top of the admin bucket.
+         * It fires on typing (debounced), so it needs room above a page click
+         * and a ceiling below "unbounded": every call is up to four indexed
+         * prefix reads under a 500 ms statement timeout.
+         */
+        'admin_search_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_SEARCH_RATE_LIMIT', 60),
 
         // The inbound webhook ceiling. Higher still, because the caller is a
         // payment provider replaying a backlog after an outage, and throttling

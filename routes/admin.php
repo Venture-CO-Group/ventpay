@@ -2,16 +2,25 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Domain\ListKind;
+use App\Modules\Admin\Http\Controllers\AdminCreditController;
+use App\Modules\Admin\Http\Controllers\AdminRefundController;
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\CataloguePlanWizardController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
+use App\Modules\Admin\Http\Controllers\CouponWizardController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
+use App\Modules\Admin\Http\Controllers\CustomerNotificationsController;
+use App\Modules\Admin\Http\Controllers\CustomerNotificationWritesController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
+use App\Modules\Admin\Http\Controllers\DeveloperLogController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
@@ -22,16 +31,25 @@ use App\Modules\Admin\Http\Controllers\IntegrationSetupsController;
 use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
+use App\Modules\Admin\Http\Controllers\ListExportController;
+use App\Modules\Admin\Http\Controllers\MembersController;
+use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
+use App\Modules\Admin\Http\Controllers\RestoreAfterLostDisputeController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
+use App\Modules\Admin\Http\Controllers\RoleLimitsController;
+use App\Modules\Admin\Http\Controllers\SavedViewsController;
+use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
+use App\Modules\Admin\Http\Controllers\TokenPackageWizardController;
 use App\Modules\Admin\Http\Controllers\TokensController;
 use App\Modules\Admin\Http\Controllers\TokenWalletController;
+use App\Modules\Admin\Http\Controllers\WebhookReplayController;
 use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use Illuminate\Support\Facades\Route;
 
@@ -85,27 +103,63 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // Looking at one tenant's figures: the mildest role there is.
         Route::middleware('admin.session:readonly')->group(function (): void {
             Route::get('/', DashboardController::class)->name('dashboard');
-            Route::get('/subscriptions', SubscriptionsController::class)->name('subscriptions');
+            Route::get('/subscriptions', SubscriptionsController::class)->defaults('list', 'subscriptions')->name('subscriptions');
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
             // The world in view (ADR 0004 §7): the session's, test or live.
             Route::post('/mode', SelectModeController::class)->name('mode.select');
+
+            // The command palette (ADR 0010). A POST so a name or an e-mail
+            // never reaches a URL; a read, so no Idempotency-Key. What it
+            // returns is narrowed by role inside, to what the lists show.
+            Route::post('/search', SearchController::class)
+                ->middleware('throttle:ventpay-admin-search')
+                ->name('search');
+
+            // The bell (U3). Any admin role: an alarm is a question for
+            // whoever is looking. The two writes are bound to the session's
+            // tenant and world and carry an Idempotency-Key.
+            Route::get('/notifications', [NotificationsController::class, 'index'])->name('notifications');
+            // Saved views and exports of the lists (U5). A view is the signed-in
+            // administrator's own; the role of the list is checked inside, per list.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/views', [SavedViewsController::class, 'store'])->name('views.store');
+                Route::patch('/views/{view}', [SavedViewsController::class, 'rename'])->whereUuid('view')->name('views.rename');
+                Route::delete('/views/{view}', [SavedViewsController::class, 'destroy'])->whereUuid('view')->name('views.destroy');
+                Route::post('/subscriptions/export', [ListExportController::class, 'store'])->defaults('list', 'subscriptions')->name('subscriptions.export');
+            });
+            // Fetching an export. The links are signed, short-lived and for the
+            // administrator who asked (checked inside, against the session).
+            Route::middleware(['admin.tenant'])->group(function (): void {
+                Route::get('/exports/stream/{list}', [ListExportController::class, 'stream'])
+                    ->whereIn('list', array_map(fn (ListKind $k): string => $k->value, ListKind::cases()))
+                    ->middleware('signed:relative')->name('exports.stream');
+                Route::get('/exports/{export}', [ListExportController::class, 'show'])->whereUuid('export')->name('exports.show');
+                Route::get('/exports/{export}/download', [ListExportController::class, 'download'])->whereUuid('export')
+                    ->middleware('signed:relative')->name('exports.download');
+            });
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/notifications/read-all', [NotificationsController::class, 'readAll'])->name('notifications.read-all');
+                Route::post('/notifications/{notification}/read', [NotificationsController::class, 'read'])->whereUuid('notification')->name('notifications.read');
+            });
         });
 
         // Who the customers ARE: names, e-mail addresses, tax identities.
         // Personal data, so `support` and above — `readonly` reads revenue
         // figures and has no need to know whose they are.
         Route::middleware('admin.session:support')->group(function (): void {
-            Route::get('/customers', CustomersController::class)->name('customers');
+            Route::get('/customers', CustomersController::class)->defaults('list', 'customers')->name('customers');
             Route::get('/customers/{customer}', CustomerController::class)->name('customer');
+            Route::post('/customers/export', [ListExportController::class, 'store'])
+                ->middleware(['admin.tenant', 'idempotency'])->defaults('list', 'customers')->name('customers.export');
         });
 
         // Money: amounts, tax, fiscal serial numbers. `finance` and above.
         Route::middleware('admin.session:finance')->group(function (): void {
-            Route::get('/documents', DocumentsController::class)->name('documents');
+            Route::get('/documents', DocumentsController::class)->defaults('list', 'documents')->name('documents');
             Route::get('/documents/{document}', DocumentController::class)->name('document');
-            Route::get('/payments', PaymentsController::class)->name('payments');
+            Route::get('/payments', PaymentsController::class)->defaults('list', 'payments')->name('payments');
             Route::get('/payments/{payment}', PaymentController::class)->name('payment');
-            Route::get('/dunning', DunningController::class)->name('dunning');
+            Route::get('/dunning', DunningController::class)->defaults('list', 'dunning')->name('dunning');
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
             // THE OVERRIDE — the admin's first write with money behind it.
             // The session's tenant is bound first, because the idempotency
@@ -125,21 +179,90 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
             });
+            // The export of each list (U5): a POST with an Idempotency-Key — it
+            // may queue a job and it audits who asked for what.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                foreach (['documents', 'payments', 'dunning', 'tokens'] as $list) {
+                    Route::post("/{$list}/export", [ListExportController::class, 'store'])->defaults('list', $list)->name("{$list}.export");
+                }
+            });
+            // THE HUMAN MONEY ACTIONS (UI v2 U9, ADR 0005): a refund and a
+            // credit note, from the admin. `finance` is the floor; the person's
+            // role limit and the step-up are asked INSIDE
+            // (`AuthorizeSensitiveOperation`), because they depend on the
+            // amount. Never `/v1` (D14). Money moves, so `admin.tenant.active`:
+            // an offboarded tenant takes no refund.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/payments/{payment}/refund', AdminRefundController::class)->whereUuid('payment')->name('payments.refund');
+                Route::post('/documents/{document}/credit', AdminCreditController::class)->whereUuid('document')->name('documents.credit');
+            });
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
-            Route::get('/tokens', TokensController::class)->name('tokens');
+            Route::get('/tokens', TokensController::class)->defaults('list', 'tokens')->name('tokens');
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
             // Prices, and coupon codes — a live code is a redeemable discount.
             Route::get('/catalog', CatalogueController::class)->name('catalog');
+            // The wizards (UI v2, U7). The `new` pages come BEFORE the
+            // `{plan}` wildcard, which would otherwise read "new" as an id.
+            Route::get('/catalog/plans/new', [CataloguePlanWizardController::class, 'create'])->name('catalog.plan.new');
             Route::get('/catalog/plans/{plan}', CataloguePlanController::class)->name('catalog.plan');
+            Route::get('/catalog/plans/{plan}/versions/{version}/setup', [CataloguePlanWizardController::class, 'setup'])->whereUuid(['plan', 'version'])->name('catalog.plan.setup');
             Route::get('/catalog/coupons', CouponsController::class)->name('catalog.coupons');
+            Route::get('/catalog/coupons/new', [CouponWizardController::class, 'create'])->name('catalog.coupon.new');
             Route::get('/catalog/token-packages', CatalogueTokenPackagesController::class)->name('catalog.token-packages');
+            Route::get('/catalog/token-packages/new', [TokenPackageWizardController::class, 'create'])->name('catalog.token-package.new');
+
+            // The wizards' steps that only CHECK a step (nothing written, so
+            // no key) — the same rules the write uses, run on the server.
+            Route::middleware('admin.tenant')->group(function (): void {
+                Route::post('/catalog/coupons/validate', [CouponWizardController::class, 'validateStep'])->name('catalog.coupon.validate');
+                Route::post('/catalog/token-packages/validate', [TokenPackageWizardController::class, 'validateStep'])->name('catalog.token-package.validate');
+            });
+
+            // The wizards' WRITES: the catalogue contracts' own calls — each
+            // audited by the Catalog module — behind an Idempotency-Key, and
+            // refused on a kivezetett (offboarded) tenant like every other
+            // admin write with money behind it (prices are).
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/catalog/plans', [CataloguePlanWizardController::class, 'store'])->name('catalog.plan.store');
+                Route::post('/catalog/plans/{plan}/versions', [CataloguePlanWizardController::class, 'draft'])->whereUuid('plan')->name('catalog.plan.draft');
+                Route::post('/catalog/plans/{plan}/versions/{version}/prices', [CataloguePlanWizardController::class, 'addPrice'])->whereUuid(['plan', 'version'])->name('catalog.plan.price');
+                Route::post('/catalog/plans/{plan}/versions/{version}/publish', [CataloguePlanWizardController::class, 'publish'])->whereUuid(['plan', 'version'])->name('catalog.plan.publish');
+                Route::post('/catalog/coupons', [CouponWizardController::class, 'store'])->name('catalog.coupon.store');
+                Route::post('/catalog/token-packages', [TokenPackageWizardController::class, 'store'])->name('catalog.token-package.store');
+                Route::post('/catalog/token-packages/{package}/publish', [TokenPackageWizardController::class, 'publish'])->whereUuid('package')->name('catalog.token-package.publish');
+            });
         });
 
         // Every write, who and what changed: the widest view there is, so
         // `admin` — customer data changes and connector changes are in it.
         Route::middleware('admin.session:admin')->group(function (): void {
             Route::get('/audit', AuditController::class)->name('audit');
+            // Which notifications reach a customer, and the variables ventPay
+            // sends ventMail for each. Read-only here; the switch is the owner's.
+            Route::get('/customer-notifications', CustomerNotificationsController::class)->name('customer-notifications');
+            // U12: the redacted developer log. Reading is `admin`; the replay below is owner only.
+            Route::get('/developer', DeveloperLogController::class)->name('developer');
+            // The membership mirror, read-only (ADR 0006): names and e-mail
+            // addresses of colleagues, so `admin` — stricter than `support`,
+            // which may read customers. No write route exists (HUMAN-QUEUE #126).
+            Route::get('/members', MembersController::class)->name('members');
+        });
+
+        // The connectors' "connection test" (UI v2 U8): a harmless authenticated
+        // read per connector. `finance` and up — the Domain services ask for
+        // the same role again — with an Idempotency-Key, and a tight rate
+        // limit because every call leaves the building.
+        // The screen itself is `finance` too (owner decision, UI v2 U8): the
+        // writes on it stay `owner`, and the page says so via `canManage`.
+        Route::middleware('admin.session:finance')->group(function (): void {
+            Route::get('/connectors', ConnectorsController::class)->name('connectors');
+        });
+
+        Route::middleware(['admin.session:finance', 'admin.tenant', 'idempotency', 'throttle:ventpay-admin-connection-test'])->group(function (): void {
+            Route::post('/connectors/gateways/{account}/test', [ConnectorTestController::class, 'gateway'])->whereUuid('account')->name('connectors.gateway.test');
+            Route::post('/connectors/invoicers/{account}/test', [ConnectorTestController::class, 'invoicer'])->whereUuid('account')->name('connectors.invoicer.test');
+            Route::post('/connectors/fx/test', [ConnectorTestController::class, 'fx'])->name('connectors.fx.test');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
@@ -163,7 +286,6 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // Provider accounts and the live switches — the spec's super_admin.
             // No secret is stored to show (HUMAN-QUEUE #22) and a LIVE switch
             // is never flipped from here or from code.
-            Route::get('/connectors', ConnectorsController::class)->name('connectors');
 
             // HUMAN-QUEUE #71 (b), (c): the owner's writes on the accounts —
             // a gateway's switch for new charges, and which invoicer account
@@ -180,6 +302,28 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+            // The per-role money limits (UI v2 U9, ADR 0005): owner only,
+            // audited, Idempotency-Key. `owner` is no row in the table, and
+            // the route refuses it and any unknown role (404).
+            Route::get('/settings/role-limits', [RoleLimitsController::class, 'show'])->name('settings.role-limits');
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/settings/role-limits/{role}', [RoleLimitsController::class, 'update'])->whereIn('role', ['admin', 'finance', 'support', 'readonly'])->name('settings.role-limits.update');
+            });
+            // The restore after a lost dispute (HUMAN-QUEUE #105 b): the same
+            // Domain act as the console command, for the owner, with a reason.
+            // It puts a subscription back into service: `admin.tenant.active`.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/subscriptions/{subscription}/restore-after-dispute', RestoreAfterLostDisputeController::class)->whereUuid('subscription')->name('subscriptions.restore-after-dispute');
+            });
+            // The owner's switch for one customer notification (U10): audited,
+            // Idempotency-Key. Not `admin.tenant.active` — it moves no money
+            // and switching a notice OFF must stay reachable.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/customer-notifications/{event}', CustomerNotificationWritesController::class)->where('event', '[a-z0-9_.]+')->name('customer-notifications.update');
+            });
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                Route::post('/developer/deliveries/{delivery}/replay', WebhookReplayController::class)->whereUuid('delivery')->name('developer.replay');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

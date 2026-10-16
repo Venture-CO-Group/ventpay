@@ -13,7 +13,7 @@ use Symfony\Component\Finder\Finder;
  * `quantity`, nincs állapot, nincs semmi, amit a tulajdonos modul hozzátenne).
  */
 $ownership = [
-    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs', 'reasons'],
+    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs', 'reasons', 'role_limits', 'role_limit_usages'],
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],
@@ -42,7 +42,7 @@ $ownership = [
     // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs
     // bérlőre szűrve. Egy jövőbeli Reporting- vagy Admin-lekérdezés rajta
     // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
-    'Webhooks' => ['gateway_events', 'gateway_event_processing'],
+    'Webhooks' => ['gateway_events', 'gateway_event_processing', 'api_request_logs'],
     'Fx' => ['fx_rates'],
     'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
     'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts', 'fiscal_buyers', 'invoice_previews'],
@@ -55,6 +55,8 @@ $ownership = [
         'meters', 'usage_records', 'usage_reference_digests',
         'token_wallets', 'token_transactions', 'token_allocations', 'token_compacted_keys',
     ],
+    // U3: the operator's bell. Written by the Admin listener on an outbox alarm.
+    'Admin' => ['admin_notifications', 'admin_saved_views', 'admin_exports'],
     // ADR 0003: the wizard's own state machine and probe log.
     'Integrations' => ['integration_setups', 'integration_probes'],
 ];

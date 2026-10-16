@@ -110,20 +110,22 @@ final class DatabasePayments implements Payments
         ?string $brand = null,
         ?string $lastFour = null,
         ?string $cardCountry = null,
+        ?int $expMonth = null,
+        ?int $expYear = null,
     ): PaymentMethodRef {
         // One transaction, under the customer's share lock: a card stored for
         // somebody being forgotten would put a brand and last four back onto
         // the record the forget just emptied (M6.6a).
-        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour, $cardCountry): PaymentMethodRef {
+        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear): PaymentMethodRef {
             $this->customers->assertWritable($customerId);
             // No new card on an account the owner switched off (HUMAN-QUEUE #71 b).
             $this->assertTakesNewCharges();
 
-            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour, $cardCountry);
+            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear);
         });
     }
 
-    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour, ?string $cardCountry = null): PaymentMethodRef
+    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour, ?string $cardCountry = null, ?int $expMonth = null, ?int $expYear = null): PaymentMethodRef
     {
         // The same token stored twice is the same method. The caller is a
         // hosted element's callback, which retries.
@@ -147,6 +149,9 @@ final class DatabasePayments implements Payments
             'brand' => $brand,
             'last_four' => $lastFour,
             'card_country' => $cardCountry !== null && preg_match('/^[A-Z]{2}$/', $cardCountry) === 1 ? $cardCountry : null,
+            // Only a sane month and year; a nonsense pair is stored as unknown.
+            'exp_month' => $expMonth !== null && $expYear !== null && $expMonth >= 1 && $expMonth <= 12 && $expYear >= 1000 && $expYear <= 9999 ? $expMonth : null,
+            'exp_year' => $expMonth !== null && $expYear !== null && $expMonth >= 1 && $expMonth <= 12 && $expYear >= 1000 && $expYear <= 9999 ? $expYear : null,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -156,8 +161,9 @@ final class DatabasePayments implements Payments
             resourceType: 'payment_method',
             resourceId: $id,
             actor: $this->actors->actor(),
-            // Brand and last four only. The audit log is read by support, and
-            // what support needs is "which card", not the card.
+            // Brand and last four only — NOT the expiry (D1): it is stored on
+            // the row, and stays out of the audit. The audit log is read by
+            // support, and what support needs is "which card", not the card.
             changes: ['customer_id' => $customerId, 'brand' => $brand, 'last_four' => $lastFour],
         );
 
@@ -1351,8 +1357,8 @@ final class DatabasePayments implements Payments
 
         $cleared = $this->table('payment_methods')
             ->where('customer_id', $customerId)
-            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four')->orWhereNotNull('card_country'))
-            ->update(['brand' => null, 'last_four' => null, 'card_country' => null, 'updated_at' => Date::now()]);
+            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four')->orWhereNotNull('card_country')->orWhereNotNull('exp_month')->orWhereNotNull('exp_year'))
+            ->update(['brand' => null, 'last_four' => null, 'card_country' => null, 'exp_month' => null, 'exp_year' => null, 'updated_at' => Date::now()]);
 
         $this->audit->record(
             action: 'payment_methods.forgotten',
@@ -3078,6 +3084,8 @@ final class DatabasePayments implements Payments
             brand: $row->brand === null ? null : (string) $row->brand,
             lastFour: $row->last_four === null ? null : (string) $row->last_four,
             detachedAt: $row->detached_at === null ? null : Carbon::parse((string) $row->detached_at),
+            expMonth: $row->exp_month === null ? null : (int) $row->exp_month,
+            expYear: $row->exp_year === null ? null : (int) $row->exp_year,
         );
     }
 

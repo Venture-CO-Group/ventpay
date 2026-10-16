@@ -8,6 +8,7 @@ use App\Modules\Metering\Domain\TokenLot;
 use App\Modules\Metering\Domain\TokenTransactionPage;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Metering\Domain\TokenWalletPage;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 
 /**
  * Token wallets for the admin screen. Read only.
@@ -18,7 +19,7 @@ use App\Modules\Metering\Domain\TokenWalletPage;
  */
 interface TokenBrowse
 {
-    public function page(?string $cursor = null, int $limit = 25): TokenWalletPage;
+    public function page(?string $cursor = null, int $limit = 25, ListFilter $filter = new ListFilter): TokenWalletPage;
 
     /** Null for anything that is not this tenant's wallet, a non-id included. */
     public function detail(string $walletId): ?TokenWallet;

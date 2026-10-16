@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Domain\Contracts;
 
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Webhooks\Domain\GatewayEventPage;
 use App\Modules\Webhooks\Domain\StoredEvent;
 
 /**
@@ -85,4 +86,21 @@ interface GatewayEvents
      * @return list<string>
      */
     public function heldLive(): array;
+
+    /**
+     * The stored events that are about THIS tenant's objects, in the bound
+     * world, newest first — the one read the admin screens have of a table
+     * that carries no tenant column.
+     *
+     * An event is the tenant's when the processing row resolved it to them, or
+     * when the object it names (or, for an event that names an object nobody
+     * has claimed, the object it is related to) is claimed by them in the
+     * object-owner register. An event nobody owns is nobody's to see. The
+     * payload is the redacted one, redacted again on the way out.
+     *
+     * `$state`: pending, processed, ignored, failed — or `held`, a live event
+     * still waiting after the hour `heldLive()` allows; anything else is no
+     * filter.
+     */
+    public function pageForTenant(string $tenantId, bool $livemode, ?string $state = null, ?string $cursor = null, int $limit = 25): GatewayEventPage;
 }

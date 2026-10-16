@@ -19,6 +19,26 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/subscriptions' => 'readonly',
         'POST admin/mode' => 'readonly',
         'POST admin/tenant' => 'readonly',
+        // U3: a keresés a szerepkört BELÜL szűri (ADR 0010: a lista-
+        // képernyők szerint); az értesítések minden admin szerepnek szólnak.
+        'POST admin/search' => 'readonly',
+        'GET admin/notifications' => 'readonly',
+        'POST admin/notifications/read-all' => 'readonly',
+        'POST admin/notifications/{notification}/read' => 'readonly',
+        // U5: a mentett nézetek és az export-letöltések: minden admin szerepnek;
+        // a lista szerepkörét az export és a nézet-létrehozás BELÜL ellenőrzi.
+        'POST admin/views' => 'readonly',
+        'PATCH admin/views/{view}' => 'readonly',
+        'DELETE admin/views/{view}' => 'readonly',
+        'GET admin/exports/stream/{list}' => 'readonly',
+        'GET admin/exports/{export}' => 'readonly',
+        'GET admin/exports/{export}/download' => 'readonly',
+        'POST admin/subscriptions/export' => 'readonly',
+        'POST admin/customers/export' => 'support',
+        'POST admin/documents/export' => 'finance',
+        'POST admin/payments/export' => 'finance',
+        'POST admin/dunning/export' => 'finance',
+        'POST admin/tokens/export' => 'finance',
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',
         'GET admin/customers/{customer}' => 'support',
@@ -37,8 +57,12 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/connectors/gateways/{account}/resume' => 'owner',
         'POST admin/connectors/gateways/{account}/stop' => 'owner',
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
+        'POST admin/developer/deliveries/{delivery}/replay' => 'owner',
         'GET admin/ledger' => 'finance',
         'GET admin/ledger/journal' => 'finance',
+        // Vevő-értesítések (U10): olvasni `admin`, kapcsolni a tulajdonos.
+        'GET admin/customer-notifications' => 'admin',
+        'POST admin/customer-notifications/{event}' => 'owner',
         'GET admin/tokens' => 'finance',
         'GET admin/tokens/{wallet}' => 'finance',
         // Árak és kuponkódok: egy élő kód beváltható kedvezmény.
@@ -46,12 +70,43 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/catalog/plans/{plan}' => 'finance',
         'GET admin/catalog/coupons' => 'finance',
         'GET admin/catalog/token-packages' => 'finance',
+        // A katalógus-varázslók (UI v2, U7): árak és kuponkódok írása, ugyanaz
+        // a `finance` küszöb, mint az olvasásuk.
+        'GET admin/catalog/plans/new' => 'finance',
+        'GET admin/catalog/plans/{plan}/versions/{version}/setup' => 'finance',
+        'GET admin/catalog/coupons/new' => 'finance',
+        'GET admin/catalog/token-packages/new' => 'finance',
+        'POST admin/catalog/plans' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'finance',
+        'POST admin/catalog/coupons' => 'finance',
+        'POST admin/catalog/coupons/validate' => 'finance',
+        'POST admin/catalog/token-packages' => 'finance',
+        'POST admin/catalog/token-packages/validate' => 'finance',
+        'POST admin/catalog/token-packages/{package}/publish' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.
         'GET admin/platform' => 'owner',
+        // UI v2 U9 (ADR 0005, 0006): the member mirror shows colleagues' names
+        // and e-mail addresses — `admin`; the human money actions need
+        // `finance` at the door and the person's limit inside; limits and the
+        // restore after a lost dispute are the owner's.
+        'GET admin/members' => 'admin',
+        'GET admin/settings/role-limits' => 'owner',
+        'POST admin/settings/role-limits/{role}' => 'owner',
+        'POST admin/payments/{payment}/refund' => 'finance',
+        'POST admin/documents/{document}/credit' => 'finance',
+        'POST admin/subscriptions/{subscription}/restore-after-dispute' => 'owner',
         // A connectorok és az éles kapcsolók: a spec super_admin-ja.
-        'GET admin/connectors' => 'owner',
+        // Owner decision (UI v2 U8): finance sees the screen and runs the
+        // connection tests; the writes above stay owner-only.
+        'GET admin/connectors' => 'finance',
+        'POST admin/connectors/gateways/{account}/test' => 'finance',
+        'POST admin/connectors/invoicers/{account}/test' => 'finance',
+        'POST admin/connectors/fx/test' => 'finance',
+        'GET admin/developer' => 'admin',
         // A wizard (ADR 0003): owner ÉS admin — a szerepkör-rangsor miatt
         // `admin` is elég mindkettőnek. A `complete` csak owner-nek megy át,
         // de ezt a DOMÉN kényszeríti ki (`ServiceClients::attestCredential()`

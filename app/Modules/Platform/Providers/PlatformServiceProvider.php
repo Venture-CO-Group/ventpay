@@ -16,9 +16,13 @@ use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
+use App\Modules\Platform\Domain\Contracts\NotificationCatalogue;
+use App\Modules\Platform\Domain\Contracts\NotificationSettings;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
+use App\Modules\Platform\Domain\Contracts\OutboxMoments;
 use App\Modules\Platform\Domain\Contracts\Reasons;
+use App\Modules\Platform\Domain\Contracts\RoleLimits;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -28,13 +32,17 @@ use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
 use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
+use App\Modules\Platform\Infrastructure\Authorization\DatabaseRoleLimits;
 use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Mail\VentMailClient;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
+use App\Modules\Platform\Infrastructure\Notifications\DatabaseNotificationSettings;
+use App\Modules\Platform\Infrastructure\Notifications\TaggedNotificationCatalogue;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
+use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
@@ -76,10 +84,12 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
             OutboxLookup::class => DatabaseOutboxLookup::class,
+            OutboxMoments::class => DatabaseOutboxMoments::class,
             Reasons::class => DatabaseReasons::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
             Authorization::class => RoleAuthorization::class,
+            RoleLimits::class => DatabaseRoleLimits::class,
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
             // Application depends on this, not on the Infrastructure client
@@ -87,6 +97,8 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             // ← Infrastructure, and a job importing an adapter class is that
             // boundary crossed from the inside.
             MailTransport::class => VentMailClient::class,
+            NotificationCatalogue::class => TaggedNotificationCatalogue::class,
+            NotificationSettings::class => DatabaseNotificationSettings::class,
         ];
     }
 
@@ -253,6 +265,34 @@ final class PlatformServiceProvider extends ModuleServiceProvider
                 : self::addressKey($request);
 
             return Limit::perMinute((int) Config::get('ventpay.api.admin_platform_rate_limit_per_minute'))->by($key);
+        });
+
+        // The connectors' connection test: each call reaches a provider, so
+        // its own small bucket per administrator (UI v2 U8).
+        RateLimiter::for('ventpay-admin-connection-test', function (Request $request): Limit {
+            $identity = $request->hasSession()
+                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                : null;
+
+            $key = $identity instanceof SsoIdentity
+                ? 'admin-connection-test:'.$identity->subject
+                : self::addressKey($request);
+
+            return Limit::perMinute((int) Config::get('ventpay.api.admin_connection_test_rate_limit_per_minute'))->by($key);
+        });
+
+        // The command palette's search, tighter than the page bucket above and
+        // keyed the same way (the subject, not the tenant).
+        RateLimiter::for('ventpay-admin-search', function (Request $request): Limit {
+            $identity = $request->hasSession()
+                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                : null;
+
+            $key = $identity instanceof SsoIdentity
+                ? 'admin-search:'.$identity->subject
+                : self::addressKey($request);
+
+            return Limit::perMinute((int) Config::get('ventpay.api.admin_search_rate_limit_per_minute'))->by($key);
         });
 
         RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(

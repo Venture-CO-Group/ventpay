@@ -66,6 +66,14 @@ final readonly class TaxContext
         public bool $businessIdentityVerified = false,
         // The name the buyer bills under, for the VIES name check (#75).
         public ?string $buyerName = null,
+        /**
+         * A read that must not leave the building — the next-invoice preview
+         * (UI v2 U6). The engine then answers from a VIES check already on
+         * file (`RemembersViesChecks`) and never asks the service; without one,
+         * it states no treatment (`UndeterminableTax::viesNotChecked`). The
+         * decision tree is the same one: only the source of the answer moves.
+         */
+        public bool $withoutNetwork = false,
     ) {
         // Against the standard, not against a shape. A two-letter check passes
         // SP, UK and XI, none of which is a member state — so each one lands on

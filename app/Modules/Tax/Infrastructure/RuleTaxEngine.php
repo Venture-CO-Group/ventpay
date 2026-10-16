@@ -6,6 +6,7 @@ namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Rounding;
+use App\Modules\Tax\Domain\Contracts\RemembersViesChecks;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
@@ -504,6 +505,15 @@ final readonly class RuleTaxEngine implements TaxEngine
             // would be a network call whose result is discarded — and an outage
             // that blocks a domestic invoice for nothing.
             return null;
+        }
+
+        if ($context->withoutNetwork && $this->vies instanceof RemembersViesChecks) {
+            // A preview: what the service already said, or no treatment at all.
+            // Never the outage branch — that one may charge OSS, and a preview
+            // stating a figure the real run would not charge is the
+            // disagreement the shared calculator exists to prevent.
+            return $this->vies->lastValidCheck($context->vatNumber)
+                ?? throw UndeterminableTax::viesNotChecked();
         }
 
         try {

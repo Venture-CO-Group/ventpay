@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Providers;
 
+use App\Modules\Identity\Domain\Contracts\MembershipAdmin;
 use App\Modules\Identity\Domain\Contracts\OidcSignIn;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
+use App\Modules\Identity\Domain\Contracts\StepUpVerifier;
+use App\Modules\Identity\Domain\Contracts\WorkspaceMemberDirectory;
+use App\Modules\Identity\Domain\Contracts\WorkspaceMembers;
 use App\Modules\Identity\Domain\RoleMapper;
 use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
 use App\Modules\Identity\Infrastructure\DatabaseServiceClients;
+use App\Modules\Identity\Infrastructure\DatabaseWorkspaceMembers;
 use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
+use App\Modules\Identity\Infrastructure\Sso\UnavailableMembershipAdmin;
+use App\Modules\Identity\Infrastructure\Sso\UnavailableStepUpVerifier;
 use App\Modules\Identity\Infrastructure\Sso\VentSsoOidc;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
@@ -37,6 +44,13 @@ final class IdentityServiceProvider extends ModuleServiceProvider
             // tokens for family apps: a later packet).
             ServiceTokenVerifier::class => DevServiceTokenVerifier::class,
             ServiceClients::class => DatabaseServiceClients::class,
+            // TODO ventSSO (HUMAN-QUEUE #125): the step-up flow. Until it
+            // exists this refuses — fail-closed, no emergency path (D11).
+            StepUpVerifier::class => UnavailableStepUpVerifier::class,
+            // TODO ventSSO (HUMAN-QUEUE #126): the membership write API.
+            MembershipAdmin::class => UnavailableMembershipAdmin::class,
+            WorkspaceMembers::class => DatabaseWorkspaceMembers::class,
+            WorkspaceMemberDirectory::class => DatabaseWorkspaceMembers::class,
         ];
     }
 

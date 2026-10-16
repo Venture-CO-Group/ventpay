@@ -218,3 +218,20 @@ it('a teszt-őr a belső mezőt és a nem publikálható eseményt átengedi', f
 
     expect($recorded)->toBe(['billing_document.finalized', 'tokens.consumed']);
 });
+
+it('a kártya lejárata (D1) egyetlen rögzített listán sincs, és ha egy payload hordozná, kiszűrődik', function () {
+    // A lejárat a payment_methods táblában él, és a kimenő eseményekbe nem
+    // kerül (CLAUDE.md 2. tiltás, D1).
+    foreach (published_fields() as $event => $fields) {
+        expect(array_intersect($fields, ['exp_month', 'exp_year', 'card_exp_month', 'card_exp_year']))->toBe([], "{$event} publikálná a kártya lejáratát");
+    }
+
+    $published = (new PublishedPayload)->of('checkout.completed', [
+        'checkout_id' => 'c-1',
+        'payment_method_id' => 'pm-1',
+        'exp_month' => 12,
+        'exp_year' => 2034,
+    ]);
+
+    expect(json_encode($published))->not->toContain('exp_month')->not->toContain('2034');
+});

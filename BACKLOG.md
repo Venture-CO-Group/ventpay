@@ -27,6 +27,17 @@ Nyitva maradt mellette:
 
 **A15 — ✅ `v1.15.0`:** #93 (b) (jóváírás a következő bizonylaton), #25/#90 (a) (saját 3DS-átirányító).
 
+**Nyitva az A4 újrarögzítés után (#21, 2026-10-15):**
+- **A kártya lejárata (UI v2 D1) még nincs olvasva:** a `findSetup()` a márkát, az utolsó négy számjegyet és az
+  országot adja; az `exp_month`/`exp_year` a rögzített `setup_intent_expanded.json`-ban ott van, de a
+  `ConfirmedSetup`, a `PaymentMethodRef` és a `payment_methods` tábla még nem viszi. Építendő, a D1 szerint.
+- **A díj nincs valódi charge-balance-transactionnel mérve:** a `payment_intent_succeeded_expanded.json`
+  `latest_charge.balance_transaction` mezője `null` (a felvétel közvetlenül a megerősítés után készült,
+  `capture_method: automatic_async`). A `fee`/`fee_details`/`exchange_rate` alakját a dokumentáció adja; újrarögzítés
+  néhány másodperces késleltetéssel.
+- **A vitadíj (`fee`) olvasott és eseményben jelentett (`dispute.fee_charged`)**, tehát nem marad figyelmen kívül —
+  a sandbox-vitán 7 000 Ft (a vitás 31 000 Ft-tól külön tétel).
+
 **Nyitva a v1.15.0 review-k után (pénzügyi, nem blokkoló):**
 - **Részleges jóváírás-felhasználás (#93 b):** ma a vevői jóváírás csak EGÉSZ bizonylatot egyenlít ki; a részleges
   kiegyenlítéshez a helyesbítőnek, a voidnak, a leírásnak és az ÁFA-visszafordításnak is tudnia kellene róla.
@@ -148,19 +159,42 @@ Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| U0 | Spec-sync (spec, terv, BACKLOG, HUMAN-QUEUE, ADR 0004–0010, mockup) | `feat/ui2-spec-sync` | 🟡 folyamatban |
-| U1 | `venture-ui` 0.3.0 komponensek | `feat/ui2-components` | ⬜ |
-| U2 | Teszt/éles mód (`livemode`) | `feat/ui2-livemode` | ⬜ |
-| U3 | Shell, Cmd+K (Postgres), értesítési központ | `feat/ui2-shell` | ⬜ |
-| U4 | Dashboard | `feat/ui2-dashboard` | ⬜ |
-| U5 | Listák: szűrők, nézetek, export, drawer | `feat/ui2-lists` | ⬜ |
-| U6 | Előfizetés/fizetés/bizonylat képernyők | `feat/ui2-screens` | ⬜ |
-| U7 | Katalógus-varázslók | `feat/ui2-catalog-wizards` | ⬜ |
-| U8 | Connector-panelek (olvasható) | `feat/ui2-connectors` | ⬜ |
-| U9 | Step-up, szerepkör-limitek, tagok (olvasható) | `feat/ui2-roles-stepup` | ⬜ |
-| U10 | Értesítési mátrix, sablonkontraktus | `feat/ui2-notifications` | ⬜ |
+| U0 | Spec-sync (spec, terv, BACKLOG, HUMAN-QUEUE, ADR 0004–0010, mockup) | `feat/ui2-spec-sync` | ✅ |
+| U1 | `venture-ui` 0.4.0 komponensek | `feat/ui-v2-rest` | ✅ v1.15.0 |
+| U2 | Teszt/éles mód (`livemode`) | `feat/ui2-livemode-*` | ✅ v1.5.0–v1.7.0 |
+| U3 | Shell, Cmd+K (Postgres), értesítési központ | `feat/ui2-u3` | ✅ v1.16.0 |
+| U4 | Dashboard | `feat/ui2-u4` | ✅ v1.16.0 (platform-szűrő, MRR bővülés/szűkülés: M7) |
+| U5 | Listák: szűrők, nézetek, CSV export, drawer | `feat/ui2-u5` | ✅ v1.16.0 (XLSX: BACKLOG) |
+| U6 | Ügyfél- és fizetés-képernyők, D1 kártyalejárat | `feat/ui2-u6` | ✅ v1.16.0 |
+| U7 | Katalógus-varázslók | `feat/ui2-u7` | ✅ v1.16.0 |
+| U8 | Connector-panelek (olvasható) + kapcsolat-teszt | `feat/ui2-u8` | ✅ v1.16.0 |
+| U9 | Step-up (fail-closed), szerepkör-limitek, tagok (olvasható), admin visszatérítés/jóváírás | `feat/ui2-u9` | ✅ v1.16.0 |
+| U10 | Ügyfél-értesítési mátrix, sablonkontraktus | `feat/ui2-u10` | ✅ v1.16.0 |
 | U11 | — teljes egészében M7 (M7.5, M7.6, M7.7) | — | M7 |
-| U12 | Kompakt audit, fejlesztői napló | `feat/ui2-audit-devlog` | ⬜ |
+| U12 | Kompakt audit, fejlesztői napló | `feat/ui2-u12` | ✅ v1.16.0 |
+
+### Nyitva a v1.16.0 után (UI v2 review-k és jelentések, 2026-10-16)
+
+- **M7 (tulajdonosi döntés, 2026-10-16):** dashboard platform-szűrő (az előfizetésen nincs platform-attribútum — javaslat: a létrehozó service client rögzítése); MRR bővülés/szűkülés (csomag- és mennyiségváltás összegtörténete kell).
+- **XLSX export** (tulajdonos, 2026-10-16: most elég a CSV) — `openspout/openspout` függőség, jóváhagyással.
+- **Metaadat:** a listás erőforrások egyikének sincs metaadat-oszlopa; a drawer `VtMetadataEditor`-a csak olvas. Írási út és tárolás kell.
+- **Ügyfél-idővonal:** nincs ügyféltörténet-lekérdezés, a drawer csak a létrehozást mutatja.
+- **Számlázz.hu kapcsolat-teszt:** az adapter minden elutasítást `InvoicerUnavailable`-be fordít, `auth_failed` nem jön elő — a hitelesítési hiba megkülönböztetése (tulajdonos, 2026-10-16: oké).
+- **ventMail / ventVault kapcsolat-teszt:** a gazda oldalán kell egy lekérdezhető állapot-képesség (tulajdonos, 2026-10-16: BACKLOG).
+- **ventMail sablon-deep-link útvonala** (`VENTMAIL_TEMPLATES_URL` + `/templates/{key}` helykitöltő) — M7, a ventMail-lel egyeztetve.
+- **Ügyfél-értesítések:** ma egy valódi értesítés van (`dunning.customer_action_required`); a mockup többi kulcsa M7, mind új `NotificationSource`.
+- **Kérésnapló `country`:** üres, mert nincs IP→ország feloldó a repóban; ha lesz, a `LogApiRequest`-be kötendő.
+- **Admin értesítések `read_at`:** tenantonként közös, nem adminonkénti; megőrzési szabály nincs rá.
+- **Export:** a worker helyi lemezére ír (`TODO ventVault`); több konténernél a web 410-et adhat. A stream-link URL-je hordozza a szűrőt (Caddy access log).
+- **Keresés:** nincs `pg_trgm`, csak prefix-illesztés; a `billing_documents`-nek nincs `number` oszlopa (a `fiscal_documents.number` keres); egy elhasalt `CREATE INDEX CONCURRENTLY` érvénytelen indexét az `IF NOT EXISTS` csendben átugorja.
+- **Step-up:** a ventSSO-oldali step-up (`ventsso/docs/handoff/ventpay-step-up.md`) megépültéig 100 000 Ft felett nincs admin-visszatérítés (D11); a `step_up_challenges` és az OIDC-folyamat akkor épül.
+- **Tagok:** a `workspace_members`-nek csak tenant-kivezetéskor van törlési útja; kilépett tag adatára megőrzési szabály kell (GDPR). A tagkezelés írása M7.9.
+- **A restore gomb** csak a fizetés oldalán van, a dunning oldalon nincs.
+- **Modulhatár (NIT):** az admin `Concerns/AnswersMoneyActions` a `Platform\Http\Problem`-et használja (`Http` réteg) — a minta hat korábbi modulban is megvan; ADR vagy HUMAN-QUEUE tétel kell róla.
+- **`-co-group/ui` hiányzó komponensek (jelentve):** kulcs–érték panel, `VtSwitch`, link-gomb (`VtButton` `href`), kód-/JSON-blokk, `VtBarChart` oszloponkénti tónus, `VtQuickActions` `href`, `VtFilterField` `options`/típus, `VtDrawer` betöltés-állapot, `VtTabs`, kurzoros lapozó, `VtWizard` aszinkron kapu (`beforeNext`), mód-szimbólum a paletta fejlécéhez.
+- **Előnézet és fizetés FX:** a fizetés napi árfolyama nem érhető el (nincs determinisztikus esemény-azonosító a fizetés főkönyvi tételére); a money rail outbox-időpontjai az outbox lejárta után „ismeretlenek".
+- **Várható payout-dátum:** v2 (payout-motor).
+- **E2E:** a Playwright-specek megírva (`shell`, `lists`, `detail-pages`), a közös `ventpay_e2e` adatbázis és port miatt párhuzamosan nem futottak — a CI futtatja.
 
 ## M7 — UI v2 folytatás (még nem épül)
 

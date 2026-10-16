@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Tax\Domain\Contracts\RemembersViesChecks;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesOutcome;
@@ -39,7 +40,7 @@ use Throwable;
  * customer for the length of an outage, and each of those is a document
  * somebody has to correct afterwards.
  */
-final readonly class EuVies implements Vies
+final readonly class EuVies implements RemembersViesChecks, Vies
 {
     private const TIMEOUT_SECONDS = 10;
 
@@ -81,6 +82,12 @@ final readonly class EuVies implements Vies
         }
 
         return $this->record($number, $answer);
+    }
+
+    public function lastValidCheck(string $vatNumber): ?ViesOutcome
+    {
+        // The same canonical form `check()` writes under, or the lookup misses.
+        return $this->recentCheck(VatNumber::parse($vatNumber)->value);
     }
 
     /**

@@ -305,6 +305,11 @@ it('a NULLA árfolyamot a konverter is elutasítja, nem csak a CHECK', function 
         {
             return new StoredRate('sor-1', $currency, 1, '0.00', $onDate, 'mnb');
         }
+
+        public function find(string $rateId): ?StoredRate
+        {
+            return null;
+        }
     });
 
     expect(fn () => app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2026-03-16'))

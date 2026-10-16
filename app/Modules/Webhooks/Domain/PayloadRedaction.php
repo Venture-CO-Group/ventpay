@@ -130,6 +130,16 @@ final class PayloadRedaction
         // A client secret, however it is carried.
         '/[A-Za-z0-9_]*_secret_[A-Za-z0-9_-]+/',
         '/client_secret=[^&\s"]+/i',
+        // An IPv6 literal inside a message, the IPv4-mapped form included. It
+        // runs BEFORE the IPv4 rule, which would otherwise take the tail of
+        // `::ffff:203.0.113.9` and leave the rest. The token must carry a `::`
+        // or all eight groups, so a clock time (`12:30:00`) or a ratio (`3:2`)
+        // is not an address; the lookbehind keeps `Foo::bar` out as well. A
+        // `key:` prefix (`remote_addr:2001:db8::5`) used to shield the address,
+        // because ANY colon before the token stopped it: a single colon after
+        // a letter or underscore now starts one (security re-review). And the
+        // long IPv4-mapped form (`0:0:0:0:0:ffff:1.2.3.4`) counts as eight.
+        '/(?:(?<![0-9A-Za-z:.])|(?<=[A-Za-z_]:))(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7}|(?:[0-9A-Fa-f]{1,4}:){6}\d)(?=[:.]*[0-9A-Fa-f])[0-9A-Fa-f:.]{2,45}(?![0-9A-Za-z:])/',
         // An address literal inside a message.
         '/(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])/',
         // An e-mail address inside a message.
@@ -235,11 +245,18 @@ final class PayloadRedaction
         // whole string. Luhn-checked here rather than shape-only, because
         // unanchored a shape check alone would eat any 13-19 digit run —
         // an order id, a phone number — that happens to sit in free text.
-        $item = LuhnCardNumber::maskValid($item);
+        return self::scrubText($item);
+    }
 
-        // What is left is a value we keep, with the forbidden parts of it
-        // taken out — a redirect URL still says where the customer was sent,
-        // without carrying the secret that lets anyone finish the payment.
-        return (string) preg_replace(self::EMBEDDED_SHAPES, self::MARK, $item);
+    /**
+     * A string we keep, with the forbidden parts of it taken out — a redirect
+     * URL still says where the customer was sent, without carrying the secret
+     * that lets anyone finish the payment. Public because a value that is not
+     * a body field (the developer log's Idempotency-Key) needs the same
+     * embedded rules and no others.
+     */
+    public static function scrubText(string $item): string
+    {
+        return (string) preg_replace(self::EMBEDDED_SHAPES, self::MARK, LuhnCardNumber::maskValid($item));
     }
 }

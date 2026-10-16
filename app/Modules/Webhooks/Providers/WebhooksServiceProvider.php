@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Providers;
 
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Webhooks\Domain\Contracts\ApiRequestLog;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
+use App\Modules\Webhooks\Domain\Contracts\WebhookDeliveryLog;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
 use App\Modules\Webhooks\Domain\Contracts\WebhookProbe;
 use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
+use App\Modules\Webhooks\Infrastructure\DatabaseApiRequestLog;
 use App\Modules\Webhooks\Infrastructure\DatabaseGatewayEvents;
 use App\Modules\Webhooks\Infrastructure\DatabaseWebhookDeadLetter;
+use App\Modules\Webhooks\Infrastructure\DatabaseWebhookDeliveryLog;
 use App\Modules\Webhooks\Infrastructure\DatabaseWebhookEndpoints;
 use App\Modules\Webhooks\Infrastructure\DnsOutboundAddresses;
 use App\Modules\Webhooks\Infrastructure\HttpWebhookProbe;
@@ -40,6 +44,8 @@ final class WebhooksServiceProvider extends ModuleServiceProvider
             WebhookSender::class => HttpWebhookSender::class,
             WebhookProbe::class => HttpWebhookProbe::class,
             GatewayEvents::class => DatabaseGatewayEvents::class,
+            ApiRequestLog::class => DatabaseApiRequestLog::class,
+            WebhookDeliveryLog::class => DatabaseWebhookDeliveryLog::class,
             GatewayEventProcessor::class => RoutingEventProcessor::class,
         ];
     }

@@ -28,6 +28,20 @@ interface DisputeHolds
     public function restore(string $subscriptionId, string $reason): void;
 
     /**
+     * Whether a hold is open on this subscription — what the admin's restore
+     * button asks before it is offered, and before it is accepted.
+     */
+    public function isHeld(string $subscriptionId): bool;
+
+    /**
+     * The subscriptions an open hold keeps `unpaid` because of a dispute on a
+     * payment of this billing document (the payment screen's restore button).
+     *
+     * @return list<string>
+     */
+    public function heldSubscriptionsForDocument(string $billingDocumentId): array;
+
+    /**
      * Cancels every subscription held since before `cancel_after_days` and
      * still `unpaid` (a); a hold whose subscription moved on is closed.
      *

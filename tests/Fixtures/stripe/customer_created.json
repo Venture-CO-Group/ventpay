@@ -1,7 +1,31 @@
 {
-  "id": "cus_Pr0beCustomer01",
-  "object": "customer",
-  "email": null,
-  "metadata": {},
-  "livemode": false
+    "id": "cus_VRnEhaaxX7vHtV",
+    "object": "customer",
+    "address": null,
+    "balance": 0,
+    "created": 1792089913,
+    "currency": null,
+    "customer_account": null,
+    "default_source": null,
+    "delinquent": false,
+    "description": null,
+    "discount": null,
+    "email": null,
+    "invoice_prefix": "ZVDSE2FW",
+    "invoice_settings": {
+        "custom_fields": null,
+        "default_payment_method": null,
+        "footer": null,
+        "rendering_options": null
+    },
+    "livemode": false,
+    "metadata": {
+        "ventpay_customer": "fixture-c24771a79760"
+    },
+    "name": null,
+    "phone": null,
+    "preferred_locales": [],
+    "shipping": null,
+    "tax_exempt": "none",
+    "test_clock": null
 }

@@ -9,9 +9,12 @@ use App\Modules\Dunning\Application\ApplyDisputeLost;
 use App\Modules\Dunning\Application\MoveSubscriptionForLostDispute;
 use App\Modules\Dunning\Domain\Contracts\DisputeHolds;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
+use App\Modules\Dunning\Domain\Contracts\DunningFunnelQuery;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Domain\DunningCustomerNotice;
 use App\Modules\Dunning\Infrastructure\DatabaseDisputeHolds;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
+use App\Modules\Dunning\Infrastructure\DatabaseDunningFunnelQuery;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -25,6 +28,15 @@ use Throwable;
  */
 final class DunningServiceProvider extends ModuleServiceProvider
 {
+    public function register(): void
+    {
+        parent::register();
+
+        // Its customer notifications go into Platform's catalogue (U10).
+        $this->app->singleton(DunningCustomerNotice::class);
+        $this->app->tag([DunningCustomerNotice::class], 'ventpay.notifications');
+    }
+
     public function boot(): void
     {
         parent::boot();
@@ -179,6 +191,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
     {
         return [
             DunningBrowse::class => DatabaseDunningBrowse::class,
+            DunningFunnelQuery::class => DatabaseDunningFunnelQuery::class,
             DunningProcesses::class => DatabaseDunningProcesses::class,
             DisputeHolds::class => DatabaseDisputeHolds::class,
         ];

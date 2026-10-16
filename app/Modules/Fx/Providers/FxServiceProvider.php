@@ -7,7 +7,10 @@ namespace App\Modules\Fx\Providers;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\Contracts\FxRateWatch;
+use App\Modules\Fx\Domain\Contracts\FxSourceCheck;
 use App\Modules\Fx\Infrastructure\DatabaseFxRates;
+use App\Modules\Fx\Infrastructure\DatabaseFxSourceCheck;
 use App\Modules\Fx\Infrastructure\FxProviderFactory;
 use App\Modules\Fx\Infrastructure\RateTableFx;
 use App\Providers\ModuleServiceProvider;
@@ -25,6 +28,8 @@ final class FxServiceProvider extends ModuleServiceProvider
         return [
             Fx::class => RateTableFx::class,
             FxRates::class => DatabaseFxRates::class,
+            FxSourceCheck::class => DatabaseFxSourceCheck::class,
+            FxRateWatch::class => DatabaseFxRates::class,
         ];
     }
 

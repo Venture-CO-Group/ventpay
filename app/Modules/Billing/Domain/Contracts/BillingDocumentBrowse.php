@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentLine;
 use App\Modules\Billing\Domain\Documents\DocumentPage;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Platform\Domain\Listing\ListFilter;
 
 /**
  * Billing documents for people who look at them — the admin list and detail.
@@ -23,7 +24,7 @@ interface BillingDocumentBrowse
     /**
      * Newest issuance last — oldest first, keyset-paged, like every list.
      */
-    public function page(?string $cursor = null, int $limit = 25, ?DocumentStatus $status = null): DocumentPage;
+    public function page(?string $cursor = null, int $limit = 25, ?DocumentStatus $status = null, ListFilter $filter = new ListFilter): DocumentPage;
 
     /**
      * One document, or null for anything that is not this tenant's document

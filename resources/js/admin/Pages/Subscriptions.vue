@@ -4,6 +4,11 @@ import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type RailState } from '../Components/MoneyRail.vue'
+import ListDrawer from '../Components/Lists/ListDrawer.vue'
+import ListOpenButton from '../Components/Lists/ListOpenButton.vue'
+import ListToolbar from '../Components/Lists/ListToolbar.vue'
+import type { ListExtras } from '../Composables/lists'
+import { listHref, useListNavigation } from '../Composables/useListNavigation'
 
 type Row = {
   id: string
@@ -22,19 +27,23 @@ type Row = {
   endedAt: string | null
 }
 
-defineProps<{
-  tenant: string | null
-  state?: string | null
-  subscriptions: Row[]
-  nextCursor?: string | null
-}>()
+const props = defineProps<
+  {
+    tenant: string | null
+    state?: string | null
+    subscriptions: Row[]
+    nextCursor?: string | null
+  } & ListExtras
+>()
+
+const navigation = useListNavigation('/admin/subscriptions', 'subscriptions')
 
 const { t } = useI18n()
 
 // The states worth filtering by, in lifecycle order. Not every state the
 // enum has: `incomplete_expired` is a dead end nobody browses to, and a
 // filter list that mirrors an enum is a list nobody reads.
-const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled'] as const
+const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled'] as const
 </script>
 
 <template>
@@ -46,14 +55,23 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
     <p v-if="!tenant" class="subs__empty">{{ t('dashboard.pickTenant') }}</p>
 
     <template v-else>
+      <ListToolbar
+        kind="subscriptions"
+        path="/admin/subscriptions"
+        :filters="filters"
+        :filter-fields="filterFields"
+        :views="views"
+        :active-view-id="activeViewId"
+      />
+
       <nav class="subs__filters" :aria-label="t('subscriptions.filter')">
-        <Link href="/admin/subscriptions" class="subs__filter" :aria-current="!state ? 'page' : undefined">
+        <Link :href="listHref('/admin/subscriptions', filters, { state: null })" class="subs__filter" :aria-current="!state ? 'page' : undefined">
           {{ t('subscriptions.all') }}
         </Link>
         <Link
-          v-for="option in filters"
+          v-for="option in stateOptions"
           :key="option"
-          :href="`/admin/subscriptions?state=${option}`"
+          :href="listHref('/admin/subscriptions', filters, { state: option })"
           class="subs__filter"
           :aria-current="state === option ? 'page' : undefined"
         >
@@ -73,6 +91,7 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
                 subscription IS.
               -->
               <MoneyRail :state="row.state" :step="row.dunningStep ?? 0" />
+              <ListOpenButton @open="navigation.open(row.id)" />
             </div>
 
             <dl class="subs__facts">
@@ -98,13 +117,11 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
         </li>
       </ul>
 
-      <Link
-        v-if="nextCursor"
-        :href="`/admin/subscriptions?cursor=${nextCursor}${state ? `&state=${state}` : ''}`"
-        class="subs__more"
-      >
+      <Link v-if="nextCursor" :href="listHref('/admin/subscriptions', props.filters, { cursor: nextCursor })" class="subs__more">
         {{ t('subscriptions.more') }}
       </Link>
+
+      <ListDrawer kind="subscriptions" :open="open" :drawer="drawer" @close="navigation.close()" />
     </template>
   </AdminLayout>
 </template>

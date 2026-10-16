@@ -100,16 +100,16 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     ]);
 });
 
-it('állapotra szűrhető, és az ismeretlen állapot MINDET mutatja', function () {
+it('állapotra szűrhető, és az ismeretlen állapot a sima listára visz', function () {
     ($this->finalized)();
     $this->createBillingDocument($this->tenant->id, 'HUF');
 
     $open = $this->withSession($this->session)->get('/admin/documents?status=open')->viewData('page')['props'];
-    $junk = $this->withSession($this->session)->get('/admin/documents?status=nincs%0Ailyen')->viewData('page')['props'];
 
-    expect(array_column($open['documents'], 'status'))->toBe(['open'])
-        ->and($junk['documents'])->toHaveCount(2)
-        ->and($junk['status'])->toBeNull();
+    expect(array_column($open['documents'], 'status'))->toBe(['open']);
+
+    $this->withSession($this->session)->get('/admin/documents?status=nincs%0Ailyen')
+        ->assertRedirect('/admin/documents')->assertSessionHasErrors('status');
 });
 
 it('a részletnézet a sorokat, az adóbontást és a fiskális állapotot mutatja', function () {

@@ -27,11 +27,17 @@ interface AuditTrail
      *
      * @param  string|null  $cursor  a `SequenceCursor` token; anything malformed starts from the newest
      * @param  string|null  $resourceType  with `$resourceId`, one object's history
+     * @param  string|null  $actorId  only this actor's writes (the pseudonymous id, as recorded)
+     * @param  string|null  $action  only this exact action, `customer.updated` say
+     * @param  string|null  $resourceKind  only writes to this kind of resource, whatever record
      */
     public function page(
         ?string $cursor = null,
         int $limit = 25,
         ?string $resourceType = null,
         ?string $resourceId = null,
+        ?string $actorId = null,
+        ?string $action = null,
+        ?string $resourceKind = null,
     ): AuditPage;
 }
