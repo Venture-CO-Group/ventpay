@@ -59,7 +59,7 @@ final class AdminRefundController
         abort_if($ref === null, 404);
 
         $back = "/admin/payments/{$ref->id}";
-        $amount = Money::of($request->amountMinor(), $ref->amount->currency);
+        $amount = Money::of($request->amountIn($ref->amount->currency), $ref->amount->currency);
         $flow = $browse->outflows([$ref])[$ref->id];
         $refundable = $ref->amount->minus($flow->refunded)->minus($flow->refundsInFlight)->minus($flow->withheld);
 

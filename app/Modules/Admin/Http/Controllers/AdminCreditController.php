@@ -55,7 +55,7 @@ final class AdminCreditController
         abort_if($ref === null, 404);
 
         $back = "/admin/documents/{$ref->id}";
-        $amount = Money::of($request->amountMinor(), $ref->total->currency);
+        $amount = Money::of($request->amountIn($ref->total->currency), $ref->total->currency);
 
         if ($ref->sellsTokens() || ! in_array($ref->status, [DocumentStatus::Open, DocumentStatus::Paid], true)) {
             return $this->refusal($request, 'credit_not_allowed', 'Only an open or paid, non-token document can be credited.', 422, 'credit', $back);

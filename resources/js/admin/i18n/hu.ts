@@ -1303,8 +1303,8 @@ export default {
     },
     // UI v2 U9 (ADR 0005, 0006): admin pénzmozgatások, szerepkör-limitek, tagok.
     moneyAction: {
-        amount: 'Összeg ({currency}, minor egység)',
-        amountHint: 'Egész minor egység — HUF-nál forint, EUR-nál cent. Soha nem több, mint ami elérhető.',
+        amount: 'Összeg ({currency})',
+        amountHint: 'Az összeg, ahogy leírnád, például 12 vagy 12,50 — a fizetés pénznemében. Soha nem több, mint ami elérhető.',
         reasonCode: 'Ok (kód)',
         reason: 'Indoklás',
         reasonHint: 'Kötelező. Hivatkozással tároljuk, az audit-naplóba nem másoljuk — ne írj személyes adatot az ügyfélről.',

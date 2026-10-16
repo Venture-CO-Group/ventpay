@@ -11,7 +11,7 @@ import { computed, ref } from 'vue'
 // the dialog translates. No money is computed here: the figures come from the
 // backend, formatted.
 
-export type MoneyBag = Partial<Record<'action' | 'amount_minor' | 'reason_code' | 'reason' | 'tenant_offboarded', string>>
+export type MoneyBag = Partial<Record<'action' | 'amount' | 'reason_code' | 'reason' | 'tenant_offboarded', string>>
 
 export function useMoneyAction(endpoint: () => string, bag: string) {
   const page = usePage()

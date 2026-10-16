@@ -1338,8 +1338,8 @@ export default {
     },
     // UI v2 U9 (ADR 0005, 0006): admin money actions, role limits, members.
     moneyAction: {
-        amount: 'Amount ({currency}, minor units)',
-        amountHint: 'Whole minor units — forints for HUF, cents for EUR. Never more than what is available.',
+        amount: 'Amount ({currency})',
+        amountHint: 'The amount as written, for example 12 or 12.50 — in the payment\'s currency. Never more than what is available.',
         reasonCode: 'Reason (code)',
         reason: 'Reason',
         reasonHint: 'Required. It is filed by reference, never copied into the audit trail — write no personal data about the customer.',
