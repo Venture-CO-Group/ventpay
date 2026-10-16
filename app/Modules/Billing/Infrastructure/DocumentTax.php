@@ -58,7 +58,7 @@ final readonly class DocumentTax
      * @param  Carbon  $raisedAt  when the draft was raised: the day of supply
      *                            when that is earlier (billed in advance)
      */
-    public function assess(string $customerId, Money $subtotal, array $lines, Carbon $periodEnd, Carbon $raisedAt, string $rateKind = 'standard'): AssessedTax
+    public function assess(string $customerId, Money $subtotal, array $lines, Carbon $periodEnd, Carbon $raisedAt, string $rateKind = 'standard', bool $withoutNetwork = false): AssessedTax
     {
         $country = $this->customers->billingCountry($customerId);
 
@@ -168,6 +168,8 @@ final readonly class DocumentTax
                 // The name the buyer bills under, checked against the name
                 // the VIES service holds for the number (#75).
                 buyerName: $this->customers->find($customerId)->name,
+                // A preview may not ask the VIES service (UI v2 U6, review).
+                withoutNetwork: $withoutNetwork,
             ));
         } catch (UndeterminableTax $e) {
             return AssessedTax::review($e->reason, $subtotal);

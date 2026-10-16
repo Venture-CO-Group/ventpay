@@ -769,7 +769,7 @@ final class DatabaseBillingRun implements BillingRun
      * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>  $lines
      * @return array{0: Money, 1: AssessedTax, 2: Money}
      */
-    private function priced(SubscriptionRef $subscription, array $lines, Period $closing, mixed $currency, Carbon $raisedAt): array
+    private function priced(SubscriptionRef $subscription, array $lines, Period $closing, mixed $currency, Carbon $raisedAt, bool $preview = false): array
     {
         $subtotal = array_reduce(
             $lines,
@@ -795,6 +795,9 @@ final class DatabaseBillingRun implements BillingRun
             $closing->end,
             // The row's own `created_at`: in advance, the day of supply.
             $raisedAt,
+            // Same tree, same rates; a preview only answers from a VIES check
+            // already on file instead of asking the service from a page load.
+            withoutNetwork: $preview,
         );
         $total = $subtotal->plus($assessed->tax);
 
@@ -906,7 +909,7 @@ final class DatabaseBillingRun implements BillingRun
             return null;
         }
 
-        [$subtotal, $assessed, $total] = $this->priced($subscription, $lines, $period, $currency, $raisedAt);
+        [$subtotal, $assessed, $total] = $this->priced($subscription, $lines, $period, $currency, $raisedAt, preview: true);
 
         return new NextInvoicePreview(
             subscriptionId: $subscription->id,

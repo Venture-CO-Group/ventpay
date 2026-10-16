@@ -22,6 +22,9 @@ final class UndeterminableTax extends RuntimeException
 
     public const NO_RULE = 'no_rule';
 
+    /** A read without the network (a preview) met a VAT number with no valid check on file. */
+    public const VIES_NOT_CHECKED = 'vies_not_checked';
+
     /**
      * Which of the two it was, for a caller that has to say so somewhere other
      * than a log — the billing run parks the document for review with this as
@@ -48,6 +51,15 @@ final class UndeterminableTax extends RuntimeException
             "The decision tree reached its end without a rule matching a customer in {$country}. "
             .'A default here would be a tax treatment chosen because nothing else fitted.',
             self::NO_RULE,
+        );
+    }
+
+    public static function viesNotChecked(): self
+    {
+        return new self(
+            'The VAT number has no valid check on file, and this read may not ask the service. '
+            .'The treatment turns on the answer, so none is stated until the check is made.',
+            self::VIES_NOT_CHECKED,
         );
     }
 }
