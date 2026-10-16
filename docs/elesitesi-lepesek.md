@@ -38,7 +38,7 @@ méretezendő (HUMAN-QUEUE #115).
 
 **Kulcsok és ellenőrzés élő szolgáltató ellen**
 - Stripe fiók, éles kulcsok, a HUF-összegkezelés ellenőrzése: #2.
-- A Stripe-fixture-ök újrarögzítése sandboxból: #21.
+- ✅ A Stripe-fixture-ök újrarögzítése sandboxból: #21 — kész (`v1.16.0`, 2026-10-16; a vita időzítése, #34, és a bukott visszatérítés, #37, mérve).
 - A vita pénzmozgásának időzítése éles fiókon: #34.
 - A per-tenant gateway-kulcsok (`@venture/kms`), vagy kimondott elfogadás, hogy addig egy
   telepítési kulcs marad: #22. A saját fiókos bérlőhöz kapcsolódó tétel: #27.

@@ -3,6 +3,67 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+
+## [1.16.0] — 2026-10-16 — UI v2 in one package, and the Stripe fixtures recorded (A4)
+
+One release by the owner's request: the rest of UI v2 (U3–U10, U12) and A4 together. Every
+switch stays `false`.
+
+### Added
+- **Shell (U3, ADR 0010):** denser layout, profile menu (admin settings, sign-out, version), the
+  test-world `VtModeBanner`, a Cmd/Ctrl+K command palette on `POST /admin/search` (customers,
+  payments, documents, fiscal numbers through each module's Domain query; tenant- and mode-scoped,
+  role-filtered, 500 ms statement timeout, its own rate limit, the query never logged), and a
+  notification centre fed by the outbox alarms (`admin_notifications`).
+- **Dashboard (U4):** MRR hero with a 30-day revenue sparkline, quick actions by role, per-currency
+  cards with the HUF equivalent and a stale-rate badge, MRR movement (new and churn), the dunning
+  funnel, an exchange-rate alert on a daily move above 1.5% (`FX_ALERT_STEP_BASIS_POINTS`, owner
+  2026-10-16; the rate guard is unchanged). Every figure from the backend, formatted; query count bounded.
+- **Lists (U5):** URL-held filters, saved views per administrator (`admin_saved_views`), CSV export
+  of the filtered list — streamed when small, queued above 2 000 rows (`admin_exports`, local disk
+  until ventVault, expiring, requester-only), formula-escaped, amounts as text and minor units —
+  and a deep-linkable drawer (`?open=`) with the resource's timeline.
+- **Customer and payment detail (U6):** the next invoice from the billing run's own calculator
+  (`BillingRun::previewNext`, no second calculator), payments grouped by day, the money rail with
+  step times, card brand, last four and **expiry** (D1: only from the provider's queried-back
+  object; `payment_methods.exp_month/exp_year`; never in logs, audit or outgoing events), fee
+  breakdown, the fiscal PDF state, and the quotation the document was booked at. The preview never
+  calls VIES from a page load: it answers from a check on file, or says the tax awaits one.
+- **Catalogue wizards (U7):** plan (version, prices, publish), coupon, token package — on the
+  existing Catalog contracts, decimal text parsed by the backend (`DecimalAmount`, property-tested).
+- **Connector panels (U8):** read-only state per gateway, invoicer, FX source, ventMail and
+  ventVault, and a connection test per connector (`GET /v1/account` on Stripe, a creating-nothing
+  query on the invoicer, the latest quotation's age). Finance sees the page; the writes stay owner.
+- **Role limits, step-up, money actions (U9, ADR 0005/0006):** `role_limits` and a locked daily
+  reservation (`role_limit_usages`); the admin refund and credit note with a reason by reference;
+  the step-up verifier refuses until ventSSO provides one (D11, fail-closed — above 100 000 Ft no
+  admin refund); `/v1` is untouched (D14). Daily limit 500 000 Ft per non-owner role (#128, owner
+  2026-10-16); a tenant created later has no row until the owner sets one, so only the owner
+  refunds there. Amounts are typed as decimal text and read with the currency's exponent.
+  Read-only member list, last-owner guard, and the owner's restore after a lost dispute
+  (#105 (b)).
+- **Customer notifications (U10):** which events notify the customer through which ventMail
+  template, the variables ventPay sends (a contract test keeps the list equal to the payload), a
+  payload preview, a ventMail deep link, and the owner's switch per notification
+  (`notification_settings`).
+- **Audit and developer log (U12):** the audit on a table with filters and a timeline; a redacted
+  `/v1` request log kept 30 days (`api_request_logs`, no IP column), outbound webhook deliveries
+  with the owner's resend, and the inbound gateway events of the tenant's own accounts.
+
+### Changed
+- **Stripe fixtures recorded from the test sandbox (A4, HUMAN-QUEUE #21):** 23 real responses
+  (API `2025-08-27.basil`), redacted by the recorder (client secrets, every `pay.stripe.com` URL,
+  query strings, fingerprints, dashboard links); `rate_limited.json` stays synthetic.
+- **Two adapter fixes the recordings found:** a dispute id is `du_…` as well as `dp_…`; an
+  off-session `authentication_required` leaves the intent in `requires_payment_method` and is now
+  read as RequiresAction on both the confirm and the re-query.
+
+### Security
+- Review fixes before release: embedded IPv6 redacted (prohibition 12); expired export files swept
+  by `ventpay:prune-kernel`; the request-log redaction closes card-ish keys inside JSON strings,
+  camelCase capability URLs, PSP ids in text and the stored Idempotency-Key; the export download
+  re-checks the list's role; the step-up evidence is claimed before money moves.
+
 ## [1.15.0] — 2026-10-15 — the rest of the owner's answers, in one release (go-live A14, A15, A13c)
 
 One release by the owner's request: the A14, A15 and A13c packets together, with `@venture-co-group/ui` 0.4.0
