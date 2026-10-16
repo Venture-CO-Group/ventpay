@@ -14,7 +14,12 @@ Kézzel, a rögzítés után módosítva semmi nem lett; a felvétel *közben* k
 (redaktált) mezők:
 
 - `client_secret` — helykitöltő érték (lásd lent, miért);
-- URL-ek query stringje (az átirányító és a nyugta-címek capability-t hordozhatnak);
+- URL-ek query stringje (az átirányító címek capability-t hordozhatnak);
+- minden `https://pay.stripe.com/…` cím egészben — a nyugta (`receipt_url`) a tokent
+  az ÚTVONALBAN hordozza, nem a query stringben, így a csak query-t vágó redakció
+  átengedte (security review, 2026-10-16). A két érintett fájl
+  (`payment_intent_succeeded_expanded.json`, `payment_intent_settled_expanded.json`)
+  ezért újra lett rögzítve, nem kézzel javítva;
 - ujjlenyomatok (`fingerprint`) — helykitöltő;
 - `request_log_url` — a dashboard naplóhivatkozása.
 
@@ -47,16 +52,17 @@ a saját összekötéseként teszi (és a hívás mellett megjegyzi).
 - **`payment_intent_succeeded_expanded.json`:** a `latest_charge.balance_transaction`
   `null` — a felvétel közvetlenül a megerősítés után készült
   (`capture_method: automatic_async`), a tétel még nem létezett. Az adapter ilyenkor a
-  charge `created`-jét adja és díjat nem (ismeretlen, nem nulla). Ugyanennek az
-  intentnek kb. egy órával későbbi újraolvasása a `payment_intent_settled_expanded.json`:
+  charge `created`-jét adja és díjat nem (ismeretlen, nem nulla). Egy korábbi intent
+  kb. egy órával későbbi újraolvasása a `payment_intent_settled_expanded.json`:
   ott a balance transaction kitöltött (`fee` 106 150 század, `fee_details`,
   `exchange_rate: null`); az adapter a tétel `created`-jét és a díjat 1 062 Ft-ra
   (félnél felfelé kerekítve) olvassa.
 - **`setup_intent_expanded.json`:** a kibontott `payment_method.card` hordozza a
   márkát, az utolsó négy számjegyet, az `exp_month`/`exp_year` értéket és az országot.
-  Az adapter ma a márkát, az utolsó négyet és az országot olvassa; a lejárat
-  tárolása (UI v2 D1) még nincs megépítve (BACKLOG). Az ujjlenyomat és a többi
-  kártyamező nem kerül a tárolásba.
+  Az adapter a márkát, az utolsó négyet, az országot és — UI v2 D1 óta — a
+  lejáratot olvassa, KIZÁRÓLAG ebből a visszakérdezett objektumból (a webhook
+  payloadjából soha; `CardExpiryTest`). Az ujjlenyomat és a többi kártyamező nem
+  kerül a tárolásba.
 - **`account.json`:** a `GET /v1/account` válasza `settings.dashboard.display_name`
   nélkül — a regisztráció tartalék nevet ad.
 
