@@ -243,8 +243,8 @@ const columns = computed<VtColumn<Line>[]>(() => [
 <style scoped>
 .doc__done {
   margin: 0 0 var(--vt-space-3);
-  color: var(--vt-color-success);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-success);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .doc__actions {
@@ -254,8 +254,8 @@ const columns = computed<VtColumn<Line>[]>(() => [
 .doc__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .doc__title {
@@ -265,29 +265,29 @@ const columns = computed<VtColumn<Line>[]>(() => [
   align-items: baseline;
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .doc__status,
 .doc__record-state {
   font-family: var(--vt-font-body);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .doc__status[data-status='open'] { color: var(--vt-accent); }
-.doc__status[data-status='paid'] { color: var(--vt-color-success); }
-.doc__status[data-status='uncollectible'] { color: var(--vt-color-danger); }
+.doc__status[data-status='paid'] { color: var(--vt-status-success); }
+.doc__status[data-status='uncollectible'] { color: var(--vt-status-danger); }
 .doc__status[data-status='void'],
 .doc__status[data-status='credited'],
-.doc__status[data-status='draft'] { color: var(--vt-text-muted); }
+.doc__status[data-status='draft'] { color: var(--vt-text-secondary); }
 
-.doc__record-state[data-state='issued'] { color: var(--vt-color-success); }
-.doc__record-state[data-state='pending'] { color: var(--vt-color-warning); }
+.doc__record-state[data-state='issued'] { color: var(--vt-status-success); }
+.doc__record-state[data-state='pending'] { color: var(--vt-status-warning); }
 .doc__record-state[data-state='failed'],
-.doc__record-state[data-state='abandoned'] { color: var(--vt-color-danger); }
+.doc__record-state[data-state='abandoned'] { color: var(--vt-status-danger); }
 
 .doc__grid {
   display: grid;
@@ -306,7 +306,7 @@ const columns = computed<VtColumn<Line>[]>(() => [
 
 .doc__heading {
   margin: 0 0 var(--vt-space-4);
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -319,9 +319,9 @@ const columns = computed<VtColumn<Line>[]>(() => [
 
 .doc__label {
   margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -336,18 +336,18 @@ const columns = computed<VtColumn<Line>[]>(() => [
 }
 
 .doc__attention {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .doc__missing {
   margin: 0;
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .doc__meta {
   display: block;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .doc__link {

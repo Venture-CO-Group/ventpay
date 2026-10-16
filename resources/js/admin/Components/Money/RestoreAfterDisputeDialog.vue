@@ -27,7 +27,7 @@ const send = (): void => {
 
 <template>
   <div class="rad">
-    <VtButton variant="subtle" @click="open = true">{{ t('restoreDialog.open') }}</VtButton>
+    <VtButton variant="ghost" @click="open = true">{{ t('restoreDialog.open') }}</VtButton>
     <VtModal :open="open" :title="t('restoreDialog.title')" @close="open = false">
       <form class="rad__form" @submit.prevent="send">
         <p class="rad__meta">{{ t('restoreDialog.note') }}</p>
@@ -54,14 +54,14 @@ const send = (): void => {
 
 .rad__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .rad__refused {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .rad__actions {

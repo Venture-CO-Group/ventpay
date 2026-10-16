@@ -128,7 +128,7 @@ const moreHref = (): string => listHref('/admin/documents', props.filters, { cur
 .docs__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -142,14 +142,14 @@ const moreHref = (): string => listHref('/admin/documents', props.filters, { cur
 .docs__filter {
   padding: var(--vt-space-1) var(--vt-space-3);
   border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
   text-decoration: none;
 }
 
 .docs__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-primary);
 }
 
 .docs__list {
@@ -177,29 +177,29 @@ const moreHref = (): string => listHref('/admin/documents', props.filters, { cur
 }
 
 .docs__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
 
 .docs__meta,
 .docs__label {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .docs__status {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .docs__status[data-status='open'] { color: var(--vt-accent); }
-.docs__status[data-status='paid'] { color: var(--vt-color-success); }
-.docs__status[data-status='uncollectible'] { color: var(--vt-color-danger); }
+.docs__status[data-status='paid'] { color: var(--vt-status-success); }
+.docs__status[data-status='uncollectible'] { color: var(--vt-status-danger); }
 .docs__status[data-status='void'],
 .docs__status[data-status='credited'],
-.docs__status[data-status='draft'] { color: var(--vt-text-muted); }
+.docs__status[data-status='draft'] { color: var(--vt-text-secondary); }
 
 .docs__amount {
   display: flex;
@@ -212,17 +212,17 @@ const moreHref = (): string => listHref('/admin/documents', props.filters, { cur
 }
 
 .docs__note {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .docs__attention {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .docs__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .docs__more {

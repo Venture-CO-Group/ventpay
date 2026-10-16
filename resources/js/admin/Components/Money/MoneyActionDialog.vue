@@ -97,14 +97,14 @@ const send = (): void => {
 
 .mad__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .mad__refused {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .mad__actions {

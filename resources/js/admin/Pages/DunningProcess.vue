@@ -216,14 +216,14 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
           <VtTextarea v-model="stopReason" :rows="3" :invalid="!!stopErrors.reason" />
         </VtField>
         <p v-if="overrideError(stopErrors)" class="dp__refused" role="alert">{{ overrideError(stopErrors) }}</p>
-        <VtButton type="submit" variant="subtle" :loading="busy" :disabled="busy">{{ t('dunningOverride.stopSubmit') }}</VtButton>
+        <VtButton type="submit" variant="ghost" :loading="busy" :disabled="busy">{{ t('dunningOverride.stopSubmit') }}</VtButton>
       </form>
 
       <VtModal :open="confirmingStop" :title="t('dunningOverride.confirmTitle')" @close="confirmingStop = false">
         <p class="dp__meta">{{ t('dunningOverride.confirmBody') }}</p>
         <div class="dp__choices">
           <VtButton variant="ghost" @click="confirmingStop = false">{{ t('dunningOverride.cancel') }}</VtButton>
-          <VtButton variant="subtle" :loading="busy" :disabled="busy" @click="stop">{{ t('dunningOverride.stopConfirm') }}</VtButton>
+          <VtButton variant="ghost" :loading="busy" :disabled="busy" @click="stop">{{ t('dunningOverride.stopConfirm') }}</VtButton>
         </div>
       </VtModal>
     </VtGlassPanel>
@@ -233,14 +233,14 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 <style scoped>
 .dp__done {
   margin: 0;
-  color: var(--vt-color-success);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-success);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dp__refused {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dp__form {
@@ -252,7 +252,7 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 
 .dp__subheading {
   margin: 0;
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -264,8 +264,8 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 .dp__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dp__title {
@@ -275,22 +275,22 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
   align-items: baseline;
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .dp__state,
 .dp__step-mark {
   font-family: var(--vt-font-body);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.dp__state[data-state='exhausted'] { color: var(--vt-color-danger); }
-.dp__state[data-state='recovered'] { color: var(--vt-color-success); }
+.dp__state[data-state='exhausted'] { color: var(--vt-status-danger); }
+.dp__state[data-state='recovered'] { color: var(--vt-status-success); }
 .dp__state[data-state='active'],
-.dp__state[data-state='awaiting_customer'] { color: var(--vt-color-warning); }
+.dp__state[data-state='awaiting_customer'] { color: var(--vt-status-warning); }
 
 .dp__panel {
   display: flex;
@@ -302,7 +302,7 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 
 .dp__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -320,17 +320,17 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
   flex-wrap: wrap;
   gap: var(--vt-space-3);
   align-items: baseline;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .dp__step[data-status='done'],
 .dp__step[data-status='next'],
 .dp__step[data-status='not_needed'] {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
 }
 
 .dp__step[data-status='next'] .dp__step-mark {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .dp__step[data-status='cancelled'] {
@@ -339,7 +339,7 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 
 .dp__next {
   margin: 0;
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .dp__code {
@@ -349,8 +349,8 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 
 .dp__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dp__link {

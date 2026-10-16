@@ -144,14 +144,14 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
 .cw__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__title {
   margin: 0 0 var(--vt-space-4);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -163,17 +163,17 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-4);
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
 }
 
 .cw__hint {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__error {
   margin: 0 0 var(--vt-space-4);
-  color: var(--vt-color-danger);
+  color: var(--vt-status-danger);
 }
 </style>

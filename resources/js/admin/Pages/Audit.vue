@@ -235,7 +235,7 @@ const timeline = computed<VtTimelineEvent[]>(() =>
 .audit__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -244,7 +244,7 @@ const timeline = computed<VtTimelineEvent[]>(() =>
   flex-wrap: wrap;
   gap: var(--vt-space-3);
   margin-block-end: var(--vt-space-4);
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .audit__bar,
@@ -262,8 +262,8 @@ const timeline = computed<VtTimelineEvent[]>(() =>
 
 .audit__trace {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .audit__code {
@@ -293,6 +293,6 @@ const timeline = computed<VtTimelineEvent[]>(() =>
 }
 
 .audit__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 </style>

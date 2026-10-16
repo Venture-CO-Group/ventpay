@@ -114,7 +114,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
               <a v-if="n.templateUrl" class="not__link" :href="n.templateUrl" target="_blank" rel="noopener noreferrer">
                 {{ t('customerNotifications.editInVentmail') }}
               </a>
-              <VtButton v-else variant="subtle" disabled :title="t('customerNotifications.noLinkHint')">
+              <VtButton v-else variant="ghost" disabled :title="t('customerNotifications.noLinkHint')">
                 {{ t('customerNotifications.editInVentmail') }}
               </VtButton>
               <span v-if="!n.templateUrl" class="not__meta"> {{ t('customerNotifications.noLinkHint') }}</span>
@@ -154,7 +154,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 .not__title {
   margin: 0 0 var(--vt-space-2);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -176,7 +176,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 
 .not__facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--vt-space-32), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--vt-space-8) * 4), 1fr));
   gap: var(--vt-space-4);
   margin: 0;
 }
@@ -194,7 +194,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 
 .not__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -204,19 +204,19 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 
 .not__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .not__done {
   margin: 0 0 var(--vt-space-4);
-  color: var(--vt-color-success);
+  color: var(--vt-status-success);
 }
 
 .not__warn {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .not__link {
@@ -231,7 +231,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
 .not__table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .not__table th,
@@ -246,7 +246,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2)
   padding: var(--vt-space-3);
   overflow-x: auto;
   font-family: var(--vt-font-mono);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
   border: thin solid var(--vt-border);
   border-radius: var(--vt-radius-md);
 }

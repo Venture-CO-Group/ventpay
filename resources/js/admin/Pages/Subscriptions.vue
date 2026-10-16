@@ -130,7 +130,7 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
 .subs__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -144,14 +144,14 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
 .subs__filter {
   padding: var(--vt-space-1) var(--vt-space-3);
   border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
   text-decoration: none;
 }
 
 .subs__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-primary);
 }
 
 .subs__list {
@@ -184,9 +184,9 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
 
 .subs__label {
   margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -196,7 +196,7 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
 }
 
 .subs__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .subs__more {

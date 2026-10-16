@@ -71,7 +71,7 @@ const { t } = useI18n()
 .cat__title {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -82,11 +82,11 @@ const { t } = useI18n()
 }
 
 .cat__tab {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .cat__tab[aria-current='page'] {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -115,7 +115,7 @@ const { t } = useI18n()
 }
 
 .cat__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
@@ -126,14 +126,14 @@ const { t } = useI18n()
 }
 
 .cat__warn {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cat__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cat__more {

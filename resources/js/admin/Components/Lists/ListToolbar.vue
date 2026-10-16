@@ -97,7 +97,7 @@ function select(id: string): void {
       />
 
       <div class="ltb__export">
-        <VtButton variant="glass" size="sm" :loading="exporter.state.value === 'working'" @click="exporter.start(filters)">
+        <VtButton variant="secondary" size="sm" :loading="exporter.state.value === 'working'" @click="exporter.start(filters)">
           {{ t('lists.export.csv') }}
         </VtButton>
         <!-- XLSX is not offered: it needs a spreadsheet library the project does not have yet. -->
@@ -153,19 +153,19 @@ function select(id: string): void {
 .ltb__status,
 .ltb__error {
   margin: 0;
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .ltb__status {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .ltb__error {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .ltb__download {
   color: var(--vt-accent);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

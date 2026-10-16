@@ -57,7 +57,7 @@ const onSubmit = (): void => {
     <VtField :label="t('integrations.endpoint.events')" :hint="t('integrations.endpoint.eventsHint')" :error="errors.event_names">
       <div class="iendpoint__eventAdd">
         <VtInput v-model="newEvent" :placeholder="t('integrations.endpoint.eventPlaceholder')" @keydown.enter.prevent="addEvent" />
-        <VtButton type="button" variant="subtle" size="sm" @click="addEvent">{{ t('integrations.endpoint.addEvent') }}</VtButton>
+        <VtButton type="button" variant="ghost" size="sm" @click="addEvent">{{ t('integrations.endpoint.addEvent') }}</VtButton>
       </div>
     </VtField>
     <ul v-if="events.length" class="iendpoint__eventList">
@@ -73,7 +73,7 @@ const onSubmit = (): void => {
 
     <p v-if="versionConflict" class="iendpoint__conflict" role="alert">
       {{ t('integrations.versionConflict.message') }}
-      <VtButton type="button" variant="subtle" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+      <VtButton type="button" variant="ghost" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
     </p>
     <p v-else-if="code" class="iendpoint__error" role="alert">{{ t(`integrations.endpoint.errors.${code}`) }}</p>
 
@@ -92,15 +92,15 @@ const onSubmit = (): void => {
 
 .iendpoint__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .iendpoint__hint,
 .iendpoint__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iendpoint__eventAdd {
@@ -126,13 +126,13 @@ const onSubmit = (): void => {
 
 .iendpoint__code {
   font-family: var(--vt-font-mono);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iendpoint__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iendpoint__conflict {
@@ -141,7 +141,7 @@ const onSubmit = (): void => {
   align-items: center;
   gap: var(--vt-space-2);
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

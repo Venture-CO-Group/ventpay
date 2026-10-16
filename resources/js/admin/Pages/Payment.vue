@@ -306,8 +306,8 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 <style scoped>
 .pay__done {
   margin: 0 0 var(--vt-space-3);
-  color: var(--vt-color-success);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-success);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .pay__actions {
@@ -320,14 +320,14 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 .pay__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .pay__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -341,7 +341,7 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 
 .pay__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -370,9 +370,9 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 
 .pay__label {
   margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -392,12 +392,12 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 
 .pay__empty,
 .pay__meta {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .pay__attention {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 /* A breakpoint, not a size token: the width at which two panels stop fitting. */
@@ -428,15 +428,15 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 }
 
 .pay__dispute-state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.pay__dispute-state[data-state='lost'] { color: var(--vt-color-danger); }
-.pay__dispute-state[data-state='won'] { color: var(--vt-color-success); }
+.pay__dispute-state[data-state='lost'] { color: var(--vt-status-danger); }
+.pay__dispute-state[data-state='won'] { color: var(--vt-status-success); }
 .pay__dispute-state[data-state='needs_response'],
-.pay__dispute-state[data-state='warning_needs_response'] { color: var(--vt-color-warning); }
+.pay__dispute-state[data-state='warning_needs_response'] { color: var(--vt-status-warning); }
 
 @media (max-width: 48rem) {
   .pay__facts {

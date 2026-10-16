@@ -363,7 +363,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 .dash__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -371,13 +371,13 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
   margin: 0 0 var(--vt-space-3);
   padding: var(--vt-space-3) var(--vt-space-4);
   border-radius: var(--vt-radius-md);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dash__notice--warn {
-  background: var(--vt-surface);
-  border-inline-start: var(--vt-space-1) solid var(--vt-color-warning);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  border-inline-start: var(--vt-space-1) solid var(--vt-status-warning);
+  color: var(--vt-text-primary);
 }
 
 .dash__hero {
@@ -390,13 +390,13 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__currencies {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--vt-space-32)), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--vt-space-8) * 4)), 1fr));
   gap: var(--vt-space-4);
 }
 
 .dash__charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--vt-space-32)), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--vt-space-8) * 4)), 1fr));
   gap: var(--vt-space-4);
   margin-block-end: var(--vt-space-6);
 }
@@ -411,12 +411,12 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__link {
   color: var(--vt-accent);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dash__flag--warn {
-  background: var(--vt-surface);
-  color: var(--vt-color-warning);
+  background: var(--vt-surface-1);
+  color: var(--vt-status-warning);
 }
 
 
@@ -426,17 +426,17 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__label {
   margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 
 .dash__meta {
   margin: var(--vt-space-2) 0 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dash__section {
@@ -445,7 +445,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__heading {
   margin: 0 0 var(--vt-space-3);
-  font-size: var(--vt-fs-h5);
+  font-size: var(--vt-type-heading-h1-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -462,7 +462,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__state-count {
   margin: var(--vt-space-1) 0 0;
-  font-size: var(--vt-fs-h4);
+  font-size: var(--vt-type-display-m-size);
   font-variant-numeric: tabular-nums;
 }
 
@@ -484,20 +484,18 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 .dash__flag {
   padding: var(--vt-space-1) var(--vt-space-2);
   border-radius: var(--vt-radius-full);
-  font-size: var(--vt-fs-caption);
+  font-size: var(--vt-type-caption-size);
 }
 
 .dash__flag--on {
-  background: var(--vt-color-success);
-  /* TODO @venture-co-group/design: --vt-on-success — this surface has no
-     contrast-safe text token of its own (HUMAN-QUEUE #98). `--vt-color-neutral-0`
-     is a stand-in, not a decision: it happens to read on today's success
-     colour, and nothing ties the two together if either one moves. */
-  color: var(--vt-color-neutral-0);
+  background: var(--vt-status-success);
+  /* TODO @venture-co-group/design: --vt-on-success (HUMAN-QUEUE #98). Design 2.x
+     dropped the neutral scale; bg/base reads on the success colour (dark on green). */
+  color: var(--vt-bg-base);
 }
 
 .dash__flag--off {
-  background: var(--vt-surface);
-  color: var(--vt-text-muted);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-secondary);
 }
 </style>

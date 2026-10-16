@@ -105,7 +105,7 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
 .dun__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -119,14 +119,14 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
 .dun__filter {
   padding: var(--vt-space-1) var(--vt-space-3);
   border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
   text-decoration: none;
 }
 
 .dun__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-primary);
 }
 
 .dun__list {
@@ -155,14 +155,14 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
 }
 
 .dun__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
 
 .dun__meta {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .dun__code {
@@ -174,19 +174,19 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
 }
 
 .dun__state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .dun__state[data-state='active'],
-.dun__state[data-state='awaiting_customer'] { color: var(--vt-color-warning); }
-.dun__state[data-state='recovered'] { color: var(--vt-color-success); }
-.dun__state[data-state='exhausted'] { color: var(--vt-color-danger); }
-.dun__state[data-state='stopped'] { color: var(--vt-text-muted); }
+.dun__state[data-state='awaiting_customer'] { color: var(--vt-status-warning); }
+.dun__state[data-state='recovered'] { color: var(--vt-status-success); }
+.dun__state[data-state='exhausted'] { color: var(--vt-status-danger); }
+.dun__state[data-state='stopped'] { color: var(--vt-text-secondary); }
 
 .dun__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .dun__more {

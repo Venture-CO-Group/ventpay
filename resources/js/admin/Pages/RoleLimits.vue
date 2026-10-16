@@ -101,14 +101,14 @@ const save = (role: string): void => {
 .rl__title {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .rl__meta {
   margin: 0 0 var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .rl__panel {
@@ -121,14 +121,14 @@ const save = (role: string): void => {
 
 .rl__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .rl__unset {
   margin-inline-start: var(--vt-space-2);
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-caption);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-caption-size);
   font-weight: var(--vt-weight-regular);
 }
 
@@ -140,7 +140,7 @@ const save = (role: string): void => {
 
 .rl__refused {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

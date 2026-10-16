@@ -41,7 +41,7 @@ const columns = computed<VtColumn<Member>[]>(() => [
     <!-- TODO: ventSSO — invite, change role and remove are written in ventSSO
          (HUMAN-QUEUE #126); until its API is open these are disabled. -->
     <div class="mem__actions">
-      <VtButton disabled variant="subtle">{{ t('members.invite') }}</VtButton>
+      <VtButton disabled variant="ghost">{{ t('members.invite') }}</VtButton>
       <span class="mem__meta">{{ t('members.writeDisabled') }}</span>
     </div>
 
@@ -65,7 +65,7 @@ const columns = computed<VtColumn<Member>[]>(() => [
 .mem__title {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -74,8 +74,8 @@ const columns = computed<VtColumn<Member>[]>(() => [
   gap: var(--vt-space-3);
   align-items: center;
   margin: 0 0 var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .mem__actions {

@@ -188,7 +188,7 @@ const stateLabel = computed(() =>
 .rail__glow {
   display: block;
   inline-size: 100%;
-  animation-duration: var(--vt-duration-glow);
+  animation-duration: var(--vt-duration-pulse);
 }
 
 /*
@@ -196,7 +196,7 @@ const stateLabel = computed(() =>
  * enough to flicker is a hazard rather than a signal, and past the fourth
  * attempt the message does not change — this one is nearly out of road.
  */
-.rail__glow[data-step='1'] { animation-duration: var(--vt-duration-glow); }
+.rail__glow[data-step='1'] { animation-duration: var(--vt-duration-pulse); }
 .rail__glow[data-step='2'] { animation-duration: var(--vt-duration-slow); }
 .rail__glow[data-step='3'] { animation-duration: var(--vt-duration-base); }
 .rail__glow[data-step='4'] { animation-duration: var(--vt-duration-fast); }
@@ -226,15 +226,15 @@ const stateLabel = computed(() =>
 
 .rail__label {
   flex: 0 0 auto;
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .rail--accent { color: var(--vt-accent); }
-.rail--warning { color: var(--vt-color-warning); }
-.rail--danger { color: var(--vt-color-danger); }
-.rail--muted { color: var(--vt-text-muted); }
+.rail--warning { color: var(--vt-status-warning); }
+.rail--danger { color: var(--vt-status-danger); }
+.rail--muted { color: var(--vt-text-secondary); }
 
 /* Exhausted dunning: the line is interrupted, visibly, without colour. */
 .rail--broken .rail__line::after {
@@ -243,7 +243,7 @@ const stateLabel = computed(() =>
   inset-block: 0;
   inset-inline-start: 50%;
   inline-size: var(--vt-space-2);
-  background: var(--vt-bg);
+  background: var(--vt-bg-base);
 }
 
 /*

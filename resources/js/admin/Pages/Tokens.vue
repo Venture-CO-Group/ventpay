@@ -83,7 +83,7 @@ const { t } = useI18n()
 .tok__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -113,7 +113,7 @@ const { t } = useI18n()
 }
 
 .tok__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
@@ -125,18 +125,18 @@ const { t } = useI18n()
 }
 
 .tok__balance[data-negative='true'] {
-  color: var(--vt-color-danger);
+  color: var(--vt-status-danger);
 }
 
 .tok__low {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .tok__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .tok__more {

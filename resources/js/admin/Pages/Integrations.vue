@@ -112,7 +112,7 @@ const submit = (): void => {
 .iwiz__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -126,7 +126,7 @@ const submit = (): void => {
 
 .iwiz__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -136,7 +136,7 @@ const submit = (): void => {
   gap: var(--vt-space-3);
   /* One spacing step alone was far narrower than the text and button it holds. */
   inline-size: 100%;
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
 }
 
 .iwiz__list {
@@ -155,12 +155,12 @@ const submit = (): void => {
   align-items: center;
   padding: var(--vt-space-3);
   border-radius: var(--vt-radius-md);
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   text-decoration: none;
 }
 
 .iwiz__row:hover {
-  background: var(--vt-surface);
+  background: var(--vt-surface-1);
 }
 
 .iwiz__cell {
@@ -179,26 +179,26 @@ const submit = (): void => {
 }
 
 .iwiz__state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
-.iwiz__state[data-state='completed'] { color: var(--vt-color-success); }
-.iwiz__state[data-state='abandoned'] { color: var(--vt-text-muted); }
-.iwiz__state[data-state='awaiting_ventsso'] { color: var(--vt-color-warning); }
+.iwiz__state[data-state='completed'] { color: var(--vt-status-success); }
+.iwiz__state[data-state='abandoned'] { color: var(--vt-text-secondary); }
+.iwiz__state[data-state='awaiting_ventsso'] { color: var(--vt-status-warning); }
 
 .iwiz__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iwiz__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 @media (max-width: 48rem) {

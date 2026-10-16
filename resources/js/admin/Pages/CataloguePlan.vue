@@ -78,7 +78,7 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
       <span v-if="!plan.active" class="cp__warn">{{ t('catalog.inactive') }}</span>
     </p>
 
-    <VtButton v-if="plan.draftVersion === null" type="button" variant="glass" @click="newVersion(plan.id)">{{ t('catalogWizard.newVersion') }}</VtButton>
+    <VtButton v-if="plan.draftVersion === null" type="button" variant="secondary" @click="newVersion(plan.id)">{{ t('catalogWizard.newVersion') }}</VtButton>
 
     <VtGlassPanel v-for="v in versions" :key="v.id" as="section" class="cp__panel" :aria-label="t('cataloguePlan.version', { n: v.version })">
       <h2 class="cp__heading">
@@ -136,14 +136,14 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
 .cp__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cp__title {
   margin: 0 0 var(--vt-space-2);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -160,18 +160,18 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
   gap: var(--vt-space-3);
   align-items: baseline;
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .cp__status {
   color: var(--vt-accent);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cp__warn {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cp__code {
@@ -184,8 +184,8 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
 
 .cp__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cp__scroll {

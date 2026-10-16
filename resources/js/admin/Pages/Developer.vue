@@ -244,7 +244,7 @@ function replayState(id: string): 'idle' | 'pending' {
 .dev__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -260,7 +260,7 @@ function replayState(id: string): 'idle' | 'pending' {
 .dev__chip {
   padding: var(--vt-space-2) var(--vt-space-3);
   border-radius: var(--vt-radius-md);
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
   text-decoration: none;
 }
 
@@ -278,15 +278,15 @@ function replayState(id: string): 'idle' | 'pending' {
 
 .dev__hint,
 .dev__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .dev__notice {
-  color: var(--vt-color-success);
+  color: var(--vt-status-success);
 }
 
 .dev__error {
-  color: var(--vt-color-danger);
+  color: var(--vt-status-danger);
 }
 
 .dev__detail {
@@ -299,7 +299,7 @@ function replayState(id: string): 'idle' | 'pending' {
 
 .dev__sub {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -307,7 +307,7 @@ function replayState(id: string): 'idle' | 'pending' {
 .dev__code {
   margin: 0;
   font-family: var(--vt-font-mono);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
   overflow-wrap: anywhere;
 }
 </style>

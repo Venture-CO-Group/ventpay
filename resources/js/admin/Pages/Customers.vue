@@ -79,7 +79,7 @@ const { t } = useI18n()
 .cust__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -109,7 +109,7 @@ const { t } = useI18n()
 }
 
 .cust__name {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
@@ -117,12 +117,12 @@ const { t } = useI18n()
 .cust__meta {
   min-inline-size: 0;
   overflow-wrap: anywhere;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cust__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .cust__more {

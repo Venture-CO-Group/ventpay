@@ -207,7 +207,7 @@ const submitAbandon = (): void => {
       <code class="iset__secretValue">{{ revealedKey.key }}</code>
       <p class="iset__meta">{{ t('integrations.reveal.keyVersion', { version: revealedKey.keyVersion }) }}</p>
       <div class="iset__choices">
-        <VtButton type="button" variant="subtle" size="sm" @click="copyRevealedKey">
+        <VtButton type="button" variant="ghost" size="sm" @click="copyRevealedKey">
           {{ copied ? t('integrations.reveal.copied') : t('integrations.reveal.copy') }}
         </VtButton>
         <VtButton type="button" size="sm" @click="acknowledgeRevealedKey">
@@ -279,13 +279,13 @@ const submitAbandon = (): void => {
       </VtField>
       <p v-if="abandoning.versionConflict.value" class="iset__conflictInline" role="alert">
         {{ t('integrations.versionConflict.message') }}
-        <VtButton type="button" variant="subtle" size="sm" @click="abandoning.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+        <VtButton type="button" variant="ghost" size="sm" @click="abandoning.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
       </p>
       <p v-else-if="abandoning.code.value" class="iset__error" role="alert">{{ t(`integrations.abandon.errors.${abandoning.code.value}`) }}</p>
       <div class="iset__choices">
         <VtButton variant="ghost" @click="confirmingAbandon = false">{{ t('integrations.abandon.cancel') }}</VtButton>
         <VtButton
-          variant="subtle"
+          variant="ghost"
           :loading="abandoning.busy.value"
           :disabled="abandoning.busy.value"
           @click="submitAbandon"
@@ -301,8 +301,8 @@ const submitAbandon = (): void => {
 .iset__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__title {
@@ -312,30 +312,30 @@ const submitAbandon = (): void => {
   align-items: baseline;
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .iset__state {
   font-family: var(--vt-font-body);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
-.iset__state[data-state='completed'] { color: var(--vt-color-success); }
-.iset__state[data-state='abandoned'] { color: var(--vt-text-muted); }
-.iset__state[data-state='awaiting_ventsso'] { color: var(--vt-color-warning); }
+.iset__state[data-state='completed'] { color: var(--vt-status-success); }
+.iset__state[data-state='abandoned'] { color: var(--vt-text-secondary); }
+.iset__state[data-state='awaiting_ventsso'] { color: var(--vt-status-warning); }
 
 .iset__done {
   margin: 0 0 var(--vt-space-4);
-  color: var(--vt-color-success);
+  color: var(--vt-status-success);
 }
 
 .iset__abandoned {
   margin: 0 0 var(--vt-space-4);
-  color: var(--vt-text-muted);
+  color: var(--vt-text-secondary);
 }
 
 .iset__panel {
@@ -348,7 +348,7 @@ const submitAbandon = (): void => {
 
 .iset__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -367,13 +367,13 @@ const submitAbandon = (): void => {
 }
 
 .iset__fact dt {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__fact dd {
   margin: 0;
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
   text-align: right;
 }
 
@@ -394,53 +394,53 @@ const submitAbandon = (): void => {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-1);
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__step[data-status='done'],
 .iset__step[data-status='current'] {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
 }
 
 .iset__stepMark {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .iset__step[data-status='current'] .iset__stepMark {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .iset__secret {
-  box-shadow: var(--vt-shadow-md);
+  box-shadow: var(--vt-elevation-card);
 }
 
 .iset__warning {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__secretValue {
   display: block;
   overflow-wrap: anywhere;
   font-family: var(--vt-font-mono);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__conflictInline {
@@ -449,8 +449,8 @@ const submitAbandon = (): void => {
   align-items: center;
   gap: var(--vt-space-2);
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iset__choices {

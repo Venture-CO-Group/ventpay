@@ -102,7 +102,7 @@ const reload = (): void => router.reload()
 
     <p v-if="errorCode === 'version_conflict'" class="ireveal__conflict" role="alert">
       {{ t('integrations.versionConflict.message') }}
-      <VtButton type="button" variant="subtle" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+      <VtButton type="button" variant="ghost" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
     </p>
     <p v-else-if="errorCode" class="ireveal__error" role="alert">{{ t(`integrations.reveal.errors.${errorCode}`) }}</p>
 
@@ -121,26 +121,26 @@ const reload = (): void => router.reload()
 
 .ireveal__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .ireveal__hint {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .ireveal__warning {
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .ireveal__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .ireveal__conflict {
@@ -149,7 +149,7 @@ const reload = (): void => router.reload()
   align-items: center;
   gap: var(--vt-space-2);
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

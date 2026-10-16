@@ -164,8 +164,8 @@ const metadataLabels = computed(() => ({
 }
 
 .drw__field dt {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .drw__field dd {
@@ -186,15 +186,15 @@ const metadataLabels = computed(() => ({
 .drw__heading {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .drw__note,
 .drw__empty {
   margin: var(--vt-space-2) 0 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .drw__detail {

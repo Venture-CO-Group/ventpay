@@ -258,10 +258,10 @@ const tierError = (index: number, field: string): string | undefined =>
                     {{ t('catalogWizard.plan.removeTier') }}
                   </VtButton>
                 </div>
-                <VtButton type="button" variant="subtle" size="sm" @click="addTier">{{ t('catalogWizard.plan.addTier') }}</VtButton>
+                <VtButton type="button" variant="ghost" size="sm" @click="addTier">{{ t('catalogWizard.plan.addTier') }}</VtButton>
               </fieldset>
 
-              <VtButton type="button" variant="glass" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
+              <VtButton type="button" variant="secondary" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
             </div>
           </div>
         </template>
@@ -299,20 +299,20 @@ const tierError = (index: number, field: string): string | undefined =>
 .cw__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__title {
   margin: 0 0 var(--vt-space-2);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .cw__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -325,7 +325,7 @@ const tierError = (index: number, field: string): string | undefined =>
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-4);
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
 }
 
 .cw__fields--wide {
@@ -344,8 +344,8 @@ const tierError = (index: number, field: string): string | undefined =>
 
 .cw__legend {
   padding-inline: var(--vt-space-2);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__tier-row {
@@ -369,17 +369,17 @@ const tierError = (index: number, field: string): string | undefined =>
 
 .cw__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__warn {
   margin: 0;
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .cw__error {
   margin: 0;
-  color: var(--vt-color-danger);
+  color: var(--vt-status-danger);
 }
 </style>

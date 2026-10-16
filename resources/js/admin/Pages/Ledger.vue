@@ -115,13 +115,13 @@ const columns = computed<VtColumn<Balance>[]>(() => [
 .led__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .led__provisional {
   margin: 0 0 var(--vt-space-2);
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .led__panel {
@@ -141,7 +141,7 @@ const columns = computed<VtColumn<Balance>[]>(() => [
 
 .led__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -174,17 +174,17 @@ const columns = computed<VtColumn<Balance>[]>(() => [
 }
 
 .led__closed {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
 }
 
 .led__reopened {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .led__meta,
 .led__empty {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

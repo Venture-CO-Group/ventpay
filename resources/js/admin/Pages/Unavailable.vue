@@ -44,22 +44,22 @@ const { t } = useI18n()
   place-items: center;
   min-block-size: 100vh;
   padding: var(--vt-space-6);
-  background: var(--vt-bg);
-  color: var(--vt-text);
+  background: var(--vt-bg-base);
+  color: var(--vt-text-primary);
   font-family: var(--vt-font-body);
 }
 
 .unavailable__panel {
   /* One spacing step alone was far narrower than the text and button it holds. */
   inline-size: 100%;
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
   padding: var(--vt-space-6);
 }
 
 .unavailable__heading {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h4);
+  font-size: var(--vt-type-display-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -69,6 +69,6 @@ const { t } = useI18n()
 
 .unavailable__body {
   margin: 0;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 </style>

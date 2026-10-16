@@ -124,7 +124,7 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
 .pays__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -138,14 +138,14 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
 .pays__filter {
   padding: var(--vt-space-1) var(--vt-space-3);
   border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
   text-decoration: none;
 }
 
 .pays__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-primary);
 }
 
 .pays__list {
@@ -178,14 +178,14 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
 }
 
 .pays__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
 
 .pays__meta {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .pays__value {
@@ -193,12 +193,12 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
 }
 
 .pays__attention {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .pays__empty {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .pays__more {

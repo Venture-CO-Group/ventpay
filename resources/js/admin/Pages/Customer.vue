@@ -252,14 +252,14 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 .prof__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .prof__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -275,7 +275,7 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 
 .prof__heading {
   margin: 0 0 var(--vt-space-4);
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -288,9 +288,9 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 
 .prof__label {
   margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -304,13 +304,13 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 }
 
 .prof__value--missing {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .prof__note {
   display: block;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .prof__cards {
@@ -354,19 +354,19 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 }
 
 .prof__state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .prof__state[data-state='past_due'],
-.prof__state[data-state='unpaid'] { color: var(--vt-color-warning); }
+.prof__state[data-state='unpaid'] { color: var(--vt-status-warning); }
 .prof__state[data-state='canceled'],
-.prof__state[data-state='incomplete_expired'] { color: var(--vt-text-subtle); }
+.prof__state[data-state='incomplete_expired'] { color: var(--vt-text-tertiary); }
 
 .prof__subheading {
   margin: var(--vt-space-3) 0 var(--vt-space-1);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 

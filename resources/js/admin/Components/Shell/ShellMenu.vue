@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: var(--vt-radius-md);
   background: transparent;
-  color: var(--vt-text-muted);
+  color: var(--vt-text-secondary);
   font: inherit;
   text-wrap: nowrap;
   cursor: pointer;
@@ -171,8 +171,8 @@ onBeforeUnmount(() => {
 
 .menu__trigger:hover,
 .menu--open > .menu__trigger {
-  background: var(--vt-surface);
-  color: var(--vt-text);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-primary);
 }
 
 .menu__trigger:focus-visible {
@@ -185,12 +185,12 @@ onBeforeUnmount(() => {
   inset-block-start: calc(100% + var(--vt-space-2));
   inset-inline-start: 0;
   z-index: var(--vt-z-dropdown);
-  min-inline-size: calc(var(--vt-space-32) * 2.25);
+  min-inline-size: calc(calc(var(--vt-space-8) * 4) * 2.25);
   padding: var(--vt-space-2);
   border: thin solid var(--vt-border-strong);
   border-radius: var(--vt-radius-lg);
-  background: var(--vt-bg-elevated);
-  box-shadow: var(--vt-shadow-lg);
+  background: var(--vt-bg-raised);
+  box-shadow: var(--vt-elevation-popover);
 }
 
 .menu__panel--end {

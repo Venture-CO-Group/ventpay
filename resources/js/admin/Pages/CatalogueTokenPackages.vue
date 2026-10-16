@@ -75,7 +75,7 @@ const publish = (id: string): void => {
               <span class="cat__meta">{{ t(`catalog.rateKind.${row.taxRateKind}`) }}</span>
               <template v-if="!row.published">
                 <span class="cat__warn">{{ t('catalog.unpublishedPackage') }}</span>
-                <VtButton type="button" size="sm" variant="subtle" @click="publish(row.id)">{{ t('catalogWizard.putOnSale') }}</VtButton>
+                <VtButton type="button" size="sm" variant="ghost" @click="publish(row.id)">{{ t('catalogWizard.putOnSale') }}</VtButton>
               </template>
               <span v-else-if="!row.active" class="cat__warn">{{ t('catalog.inactive') }}</span>
               <span v-else class="cat__meta">{{ t('catalog.onSale') }}</span>
@@ -93,7 +93,7 @@ const publish = (id: string): void => {
 .cat__title {
   margin: 0 0 var(--vt-space-3);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -104,11 +104,11 @@ const publish = (id: string): void => {
 }
 
 .cat__tab {
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .cat__tab[aria-current='page'] {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -138,7 +138,7 @@ const publish = (id: string): void => {
 
 .cat__name,
 .cat__link {
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   font-weight: var(--vt-weight-semibold);
   text-decoration: none;
 }
@@ -149,14 +149,14 @@ const publish = (id: string): void => {
 }
 
 .cat__warn {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cat__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cat__more {

@@ -209,7 +209,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
             </div>
             <div class="con__cell con__wide">
               <span class="con__meta">{{ g.lastCheckedAt ? t('connectors.test.lastChecked', { date: g.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="g.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${g.lastCheckOutcome}`) }}</template></span>
-              <VtButton variant="subtle" :loading="testing === g.id" :disabled="testing !== null || !sameWorld(g.livemode)" @click="runTest('gateway', g.id)">
+              <VtButton variant="ghost" :loading="testing === g.id" :disabled="testing !== null || !sameWorld(g.livemode)" @click="runTest('gateway', g.id)">
                 {{ t('connectors.test.action') }}
               </VtButton>
               <span v-if="!sameWorld(g.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
@@ -222,7 +222,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </VtField>
               <p v-if="errorFor('gateway', g.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <p v-if="errorFor('gateway', g.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
+              <VtButton type="submit" variant="ghost" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
                 {{ g.newChargesStoppedAt ? t('connectors.resumeNewCharges') : t('connectors.stopNewCharges') }}
               </VtButton>
             </form>
@@ -257,7 +257,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <span class="con__meta">{{ t('connectors.source.env') }}</span>
               <span class="con__meta">{{ i.verifiedAt ? t('connectors.verifiedAt', { date: i.verifiedAt }) : t('connectors.unverified') }}</span>
               <span class="con__meta">{{ i.lastCheckedAt ? t('connectors.test.lastChecked', { date: i.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="i.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${i.lastCheckOutcome}`) }}</template></span>
-              <VtButton variant="subtle" :loading="testing === i.id" :disabled="testing !== null || !sameWorld(i.livemode)" @click="runTest('invoicer', i.id)">
+              <VtButton variant="ghost" :loading="testing === i.id" :disabled="testing !== null || !sameWorld(i.livemode)" @click="runTest('invoicer', i.id)">
                 {{ t('connectors.test.action') }}
               </VtButton>
               <span v-if="!sameWorld(i.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
@@ -271,7 +271,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="errorFor('invoicer', i.id).connector === 'invoicer_switch_forbidden'" class="con__warn">{{ t('connectors.invoicerSwitchForbidden') }}</p>
               <p v-else-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <p v-if="errorFor('invoicer', i.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)">
+              <VtButton type="submit" variant="ghost" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)">
                 {{ t('connectors.activateInvoicer') }}
               </VtButton>
             </form>
@@ -291,7 +291,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
         <p v-else-if="!fx.latestQuoteDate" class="con__warn">{{ t('connectors.fx.noQuotation') }}</p>
         <p v-else class="con__meta">{{ t('connectors.fx.latest', { date: fx.latestQuoteDate, age: fx.ageDays ?? 0, max: fx.maxStaleDays }) }}</p>
         <div>
-          <VtButton variant="subtle" :loading="testing === 'fx'" :disabled="testing !== null" @click="runTest('fx', 'fx')">{{ t('connectors.test.action') }}</VtButton>
+          <VtButton variant="ghost" :loading="testing === 'fx'" :disabled="testing !== null" @click="runTest('fx', 'fx')">{{ t('connectors.test.action') }}</VtButton>
         </div>
         <p v-if="resultFor('fx', 'fx')" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('fx', 'fx')}`) }) }}</p>
       </VtGlassPanel>
@@ -317,7 +317,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
       <div class="con__choices">
         <VtButton variant="ghost" @click="confirmingStop = null">{{ t('connectors.cancel') }}</VtButton>
         <VtButton
-          variant="subtle"
+          variant="ghost"
           :loading="busy !== null"
           :disabled="busy !== null"
           @click="confirmingStop && write('gateway', confirmingStop, `/admin/connectors/gateways/${confirmingStop}/stop`)"
@@ -332,7 +332,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 <style scoped>
 .con__done {
   margin: 0 0 var(--vt-space-4);
-  color: var(--vt-color-success);
+  color: var(--vt-status-success);
 }
 
 .con__choices {
@@ -345,13 +345,13 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-2);
-  min-width: var(--vt-space-32);
+  min-width: calc(var(--vt-space-8) * 4);
 }
 
 .con__title {
   margin: 0 0 var(--vt-space-5);
   font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
+  font-size: var(--vt-type-display-l-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -365,7 +365,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 
 .con__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
@@ -401,18 +401,18 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 }
 
 .con__state {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .con__state[data-on='true'] {
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .con__warn {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .con__badges {
@@ -437,8 +437,8 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 
 .con__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 @media (max-width: 48rem) {
