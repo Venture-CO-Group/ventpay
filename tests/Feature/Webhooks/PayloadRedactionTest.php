@@ -426,6 +426,11 @@ it('egy szövegbe ágyazott IPv6-cím nem marad a tárolt törzsben (12. tiltás
     'full form' => ['from 2001:0db8:85a3:0000:0000:8a2e:0370:7334 twice', '8a2e:0370:7334'],
     'loopback' => ['peer ::1 refused', '::1'],
     'before a period' => ['blocked 2001:db8::7.', '2001:db8::7'],
+    // Security re-review (2026-10-16): a key prefix with a colon used to shield the address.
+    'key prefix' => ['remote_addr:2001:db8::5', '2001:db8::5'],
+    'short key prefix' => ['addr:2001:db8::6', '2001:db8::6'],
+    'hex-letter key' => ['id:2001:db8::9 seen', '2001:db8::9'],
+    'ipv4-mapped, long form' => ['from 0:0:0:0:0:ffff:203.0.113.9', '0:0:0:0:0:ffff'],
 ]);
 
 it('az IPv6-minta nem eszi meg az időt és a hétköznapi kettőspontos szöveget', function (string $message) {
@@ -438,4 +443,6 @@ it('az IPv6-minta nem eszi meg az időt és a hétköznapi kettőspontos szöveg
     'ratio' => ['ratio 3:2 held'],
     'label' => ['Note: card declined'],
     'class reference' => ['thrown in Foo::bar'],
+    'chained static call' => ['thrown in Foo::bar::baz'],
+    'label then time' => ['at:12:30:00'],
 ]);

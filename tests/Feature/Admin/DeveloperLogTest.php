@@ -137,9 +137,31 @@ describe('gateway-események', function () {
         $items = collect(($this->props)('tab=events')['items'])->keyBy('id');
 
         expect($items[$customer]['payload'])
-            ->not->toContain('Minta Péter')->not->toContain('+36301234567')
+            ->not->toContain('Minta Péter')->not->toContain('+36301234567')->not->toContain('Minta Kft.')
             ->toContain('"balance": 0')
             ->and($items[$product]['payload'])->toContain('Pro csomag');
+    });
+
+    it('a fizetési esemény számlázási adatai, szállítási címe és nyugta-e-mailje sem látszik (security re-review)', function () {
+        dev_owner('pi_alpha_9', $this->tenant->id);
+        $event = dev_event('pi_alpha_9', [
+            'type' => 'charge.succeeded',
+            'payload' => (string) json_encode(['data' => ['object' => [
+                'id' => 'ch_alpha_9', 'object' => 'charge', 'payment_intent' => 'pi_alpha_9', 'amount' => 3_100_000,
+                'billing_details' => ['name' => 'Minta Péter', 'phone' => '+36301234567', 'address' => ['line1' => 'Fő utca 1.']],
+                'shipping' => ['name' => 'Minta Péter', 'address' => ['city' => 'Budapest']],
+                'receipt_email' => 'peter.minta@example.com',
+                'metadata' => ['ventpay_operation' => 'op-1'],
+            ]]]),
+        ]);
+
+        $payload = collect(($this->props)('tab=events')['items'])->keyBy('id')[$event]['payload'];
+
+        expect($payload)
+            ->not->toContain('Minta Péter')->not->toContain('+36301234567')->not->toContain('Fő utca')
+            ->not->toContain('Budapest')->not->toContain('peter.minta')
+            // Amit a fejlesztő a nyomkövetéshez olvas, megmarad.
+            ->toContain('op-1')->toContain('3100000');
     });
 
     it('a feldolgozási állapot és a „held live” jelzés látszik, a szűrő is működik', function () {

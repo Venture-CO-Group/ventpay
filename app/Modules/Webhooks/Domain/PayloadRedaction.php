@@ -134,8 +134,12 @@ final class PayloadRedaction
         // runs BEFORE the IPv4 rule, which would otherwise take the tail of
         // `::ffff:203.0.113.9` and leave the rest. The token must carry a `::`
         // or all eight groups, so a clock time (`12:30:00`) or a ratio (`3:2`)
-        // is not an address; the lookbehind keeps `Foo::bar` out as well.
-        '/(?<![0-9A-Za-z:.])(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7})(?=[:.]*[0-9A-Fa-f])[0-9A-Fa-f:.]{2,45}(?![0-9A-Za-z:])/',
+        // is not an address; the lookbehind keeps `Foo::bar` out as well. A
+        // `key:` prefix (`remote_addr:2001:db8::5`) used to shield the address,
+        // because ANY colon before the token stopped it: a single colon after
+        // a letter or underscore now starts one (security re-review). And the
+        // long IPv4-mapped form (`0:0:0:0:0:ffff:1.2.3.4`) counts as eight.
+        '/(?:(?<![0-9A-Za-z:.])|(?<=[A-Za-z_]:))(?=[0-9A-Fa-f:.]*::|(?:[0-9A-Fa-f]{1,4}:){7}|(?:[0-9A-Fa-f]{1,4}:){6}\d)(?=[:.]*[0-9A-Fa-f])[0-9A-Fa-f:.]{2,45}(?![0-9A-Za-z:])/',
         // An address literal inside a message.
         '/(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])/',
         // An e-mail address inside a message.

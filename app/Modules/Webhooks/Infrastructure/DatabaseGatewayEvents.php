@@ -32,6 +32,12 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
 
     private const SCAN_CHUNKS = 10;
 
+    /** On any event's screen: what describes the payer (a charge carries these). */
+    private const PERSONAL_ANYWHERE = ['billing_details', 'shipping', 'receipt_email', 'phone', 'email', 'address'];
+
+    /** On a customer event's screen: the person themselves, free text and metadata included. */
+    private const PERSONAL_ON_CUSTOMER = [...self::PERSONAL_ANYWHERE, 'name', 'description', 'metadata'];
+
     public function __construct(
         private DatabaseManager $database,
         private GatewayObjectOwners $owners,
@@ -422,11 +428,16 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
         $decoded = json_decode($payload, true);
 
         // The stored body is redacted for what nobody may keep. What a person
-        // on a SCREEN may see is narrower still: a customer event is about a
-        // person, and the name and phone sit in plain fields no shape rule
-        // reads as personal.
-        if (is_array($decoded) && str_starts_with((string) $row->type, 'customer.')) {
-            $decoded = $this->withoutPersonalFields($decoded);
+        // on a SCREEN may see is narrower still. Any event may carry the
+        // payer's billing details, shipping address or receipt e-mail (a
+        // charge does); a customer event is ABOUT a person, so there the
+        // name, free-text description and metadata go too — plain fields no
+        // shape rule reads as personal (security re-review).
+        if (is_array($decoded)) {
+            $decoded = $this->withoutPersonalFields(
+                $decoded,
+                str_starts_with((string) $row->type, 'customer.') ? self::PERSONAL_ON_CUSTOMER : self::PERSONAL_ANYWHERE,
+            );
         }
 
         return new GatewayEventLine(
@@ -448,15 +459,16 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
 
     /**
      * @param  array<array-key, mixed>  $value
+     * @param  list<string>  $keys
      * @return array<array-key, mixed>
      */
-    private function withoutPersonalFields(array $value): array
+    private function withoutPersonalFields(array $value, array $keys): array
     {
         foreach ($value as $key => $item) {
-            if (is_string($key) && in_array(strtolower($key), ['name', 'phone', 'email', 'address'], true)) {
+            if (is_string($key) && in_array(strtolower($key), $keys, true)) {
                 $value[$key] = PayloadRedaction::MARK;
             } elseif (is_array($item)) {
-                $value[$key] = $this->withoutPersonalFields($item);
+                $value[$key] = $this->withoutPersonalFields($item, $keys);
             }
         }
 
