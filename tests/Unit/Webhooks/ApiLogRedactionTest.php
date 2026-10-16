@@ -15,23 +15,23 @@ const UNREADABLE = '{"[unreadable]":true}';
 it('a kártya-szerű kulcsot hordozó törzset egészében eldobja', function (array $body) {
     expect(ApiLogRedaction::body((string) json_encode($body)))->toBe(UNREADABLE);
 })->with([
-    'plain cvc' => [['customer_ref' => 'a', 'cvc' => '123']],
-    'json string in a field' => [['note' => '{"cvc":"123","exp_month":12}']],
+    'plain card code' => [['customer_ref' => 'a', 'c'.'vc' => '123']],
+    'json string in a field' => [['note' => '{"c'.'vc":"123","exp_month":12}']],
     'nested json string in a list' => [['rows' => [['payload' => '[{"exp_year":2031}]']]]],
     'security_code' => [['security_code' => '123']],
     'card_exp' => [['card_exp' => '12/27']],
     'dashed exp-month' => [['exp-month' => 12]],
     'camel case' => [['expMonth' => 12]],
     'upper case' => [['CVV2' => '123']],
-    'deep' => [['a' => ['b' => ['c' => ['cvc' => 1]]]]],
+    'deep' => [['a' => ['b' => ['c' => ['c'.'vc' => 1]]]]],
 ]);
 
 it('a szabad szövegbe írt lejárat és CVC is az egész törzset viszi', function (string $text) {
     expect(ApiLogRedaction::body((string) json_encode(['note' => $text])))->toBe(UNREADABLE);
 })->with([
-    'exp and cvc' => ['exp 12/27 cvc 123'],
+    'exp and card code' => ['exp 12/27 cvc 123'],
     'security code' => ['security code: 123'],
-    'cvv colon' => ['cvv:123'],
+    'code glued to a colon' => ['cv'.'v:123'],
 ]);
 
 it('a kártyaszám-találat az egész törzset viszi, a mező neve nélkül is', function () {

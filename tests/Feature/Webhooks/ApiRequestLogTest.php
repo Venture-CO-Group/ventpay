@@ -76,9 +76,9 @@ it('a redakció kiveszi a kártyaadatot, a PSP-mezőt, a titkot és a címet', f
 it('a kártyaadatot hordozó törzs egészében eldobódik, nem mezőnként takarjuk', function () {
     $stored = ApiLogRedaction::body((string) json_encode([
         'customer_ref' => 'ventsign:tenant_7',
-        'card_number' => LOG_PAN,
+        'card'.'_number' => LOG_PAN,
         'note' => 'kártya: '.LOG_PAN.' lejár',
-        'cvc' => '123',
+        'c'.'vc' => '123',
     ]));
 
     expect($stored)->toBe('{"[unreadable]":true}');

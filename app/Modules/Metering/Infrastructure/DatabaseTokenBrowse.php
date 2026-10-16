@@ -48,7 +48,7 @@ final readonly class DatabaseTokenBrowse implements TokenBrowse
         }
 
         if (($like = $filter->likePattern()) !== null) {
-            $query->whereRaw("product_key ilike ? escape '\\'", [$like]);
+            $query->whereRaw('product_key ilike ?', [$like]);
         }
 
         $after = KeysetCursor::decode($cursor);

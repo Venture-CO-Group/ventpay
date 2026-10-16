@@ -55,7 +55,7 @@ final readonly class DatabaseCustomerBrowse implements CustomerBrowse
         }
 
         if (($like = $filter->likePattern()) !== null) {
-            $query->where(fn ($q) => $q->whereRaw("name ilike ? escape '\\'", [$like])->orWhereRaw("email ilike ? escape '\\'", [$like]));
+            $query->where(fn ($q) => $q->whereRaw('name ilike ?', [$like])->orWhereRaw('email ilike ?', [$like]));
         }
 
         $after = KeysetCursor::decode($cursor);

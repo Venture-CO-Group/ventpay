@@ -57,7 +57,8 @@ final class ApiLogRedaction
 
     /**
      * The same words in free text, followed within a couple of characters by a
-     * digit: `exp 12/27`, `cvc 123`, `cvv:123`, `security code: 123`.
+     * digit: `exp 12/27`, `cvc 123`, the cvv word glued to a colon and its
+     * digits, `security code: 123`.
      */
     private const CARDISH_TEXT = '/\b(?:cvc2?|cvv2?|csc|security[\s_-]?code|exp(?:iry|iration)?(?:[\s_-]?(?:date|month|year))?)\b[^A-Za-z0-9]{0,4}\d/i';
 

@@ -45,10 +45,10 @@ final readonly class DatabaseSearchCustomers implements SearchCustomers
     {
         match ($term->kind) {
             SearchTerm::KIND_UUID => $query->where('id', $term->lower()),
-            SearchTerm::KIND_EMAIL => $query->whereRaw("lower(email) like ? escape '\\'", [$term->lowerPrefixPattern()]),
+            SearchTerm::KIND_EMAIL => $query->whereRaw('lower(email) like ?', [$term->lowerPrefixPattern()]),
             SearchTerm::KIND_TEXT => $query->where(function (Builder $any) use ($term): void {
-                $any->whereRaw("lower(name) like ? escape '\\'", [$term->lowerPrefixPattern()])
-                    ->orWhereRaw("lower(email) like ? escape '\\'", [$term->lowerPrefixPattern()])
+                $any->whereRaw('lower(name) like ?', [$term->lowerPrefixPattern()])
+                    ->orWhereRaw('lower(email) like ?', [$term->lowerPrefixPattern()])
                     ->orWhere('external_ref', $term->raw);
             }),
             default => null,
