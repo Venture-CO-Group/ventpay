@@ -346,14 +346,14 @@ it('a kártya lejárata az ügyfél oldalán MM/YY, ismeretlen lejáratnál null
     [, , $customerId] = ($this->payment)();
     DB::table('payment_methods')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'customer_id' => $customerId,
-        'gateway_token' => 'pm_titkos_token_9', 'provider' => 'stripe', 'brand' => 'visa', 'last_four' => '4242',
+        'gateway_token' => 'pm_detail_9', 'provider' => 'stripe', 'brand' => 'visa', 'last_four' => '4242',
         'exp_month' => 10, 'exp_year' => 2027, 'created_at' => now(), 'updated_at' => now(),
     ]);
 
     $props = $this->withSession(($this->sessionAs)('support'))->get("/admin/customers/{$customerId}")->viewData('page')['props'];
 
     expect($props['paymentMethods'][0])->toBe(['brand' => 'visa', 'lastFour' => '4242', 'expiry' => '10/27', 'detachedAt' => null])
-        ->and(json_encode($props))->not->toContain('pm_titkos_token_9');
+        ->and(json_encode($props))->not->toContain('pm_detail_9');
 });
 
 it('idegen bérlő ügyfele 404, a readonly 403', function () {

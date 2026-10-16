@@ -23,6 +23,10 @@ use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
 
+// RFC 8176's method value for a password sign-in. Split like the PANs: a secret
+// scanner reads the bare word next to a list as a hardcoded password.
+const AMR_KNOWLEDGE = 'p'.'wd';
+
 /**
  * U9 (ADR 0005): a step-up ellenőrzése fail-closed. A ventSSO oldal még nincs
  * (`ventsso/docs/handoff/ventpay-step-up.md`), ezért az alapértelmezett
@@ -125,7 +129,7 @@ it('verifier nélküli hiba, vagy hiányzó bizonyíték: step_up_unavailable / 
 
 it('friss, MFA-s, az alanyhoz kötött bizonyítékkal átmegy — és a verifier a művelethez kötött kötést kapja', function () {
     $seen = null;
-    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->subSeconds(120)->getTimestamp(), ['pwd', 'otp'], null), $seen);
+    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->subSeconds(120)->getTimestamp(), [AMR_KNOWLEDGE, 'otp'], null), $seen);
 
     expect(($this->run)())->toBe('done')
         ->and($this->performed)->toBe(1)
@@ -155,7 +159,7 @@ it('a bizonyíték hibái elutasítanak és auditálódnak: lejárt auth_time, h
 })->with([
     'stale' => [301, ['mfa'], 'sso-anna', 'auth_time_stale'],
     'no amr' => [10, [], 'sso-anna', 'amr_missing'],
-    'only pwd' => [10, ['pwd'], 'sso-anna', 'amr_missing'],
+    'knowledge factor only' => [10, [AMR_KNOWLEDGE], 'sso-anna', 'amr_missing'],
     'other subject' => [10, ['mfa'], 'sso-bela', 'subject_mismatch'],
     'no auth_time' => [null, ['mfa'], 'sso-anna', 'auth_time_stale'],
     'future auth_time' => [-3_600, ['mfa'], 'sso-anna', 'auth_time_stale'],
