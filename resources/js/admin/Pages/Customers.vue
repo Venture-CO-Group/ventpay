@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtAvatar, VtCard, VtDataTable, VtEmptyState, VtPageHeader, type VtDataColumn } from '@venture-co-group/ui'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import ListDrawer from '../Components/Lists/ListDrawer.vue'
@@ -29,15 +30,22 @@ const props = defineProps<
 const navigation = useListNavigation('/admin/customers', 'customers')
 
 const { t } = useI18n()
+
+// Unified UI v2 (Figma "Pay · Customers"): the customers as a DataTable. Only the
+// columns the controller sends — no lifetime value or balance is invented here.
+const columns = computed<VtDataColumn<Row>[]>(() => [
+  { key: 'name', label: t('customers.colCustomer') },
+  { key: 'createdAt', label: t('customers.colCreated') },
+])
 </script>
 
 <template>
   <AdminLayout>
     <Head :title="t('nav.customers')" />
 
-    <h1 class="cust__title">{{ t('nav.customers') }}</h1>
+    <VtPageHeader :title="t('nav.customers')" :description="t('customers.lede')" />
 
-    <p v-if="!tenant" class="cust__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :title="t('dashboard.pickTenant')" icon="users" :heading-level="2" />
 
     <template v-else>
       <ListToolbar
@@ -49,22 +57,25 @@ const { t } = useI18n()
         :active-view-id="activeViewId"
       />
 
-      <p v-if="!customers.length" class="cust__empty">{{ t('customers.none') }}</p>
+      <VtEmptyState v-if="!customers.length" :title="t('customers.none')" icon="users" :heading-level="2" />
 
-      <ul v-else class="cust__list">
-        <li v-for="row in customers" :key="row.id">
-          <VtGlassPanel class="cust__row">
-            <div class="cust__who">
-              <Link :href="`/admin/customers/${row.id}`" class="cust__name">{{ row.name }}</Link>
+      <VtCard v-else flush>
+        <VtDataTable :columns="columns" :rows="customers" row-key="id" role="region" :aria-label="t('nav.customers')">
+          <template #cell="{ row, column, value }">
+            <div v-if="column.key === 'name'" class="cust__who">
+              <VtAvatar :name="row.name" size="sm" />
+              <span class="cust__names">
+                <Link :href="`/admin/customers/${row.id}`" class="cust__name">{{ row.name }}</Link>
+                <!-- Absent, not blank: a customer with no address on file is a
+                     fact support needs to see, not an empty cell. -->
+                <span class="cust__meta">{{ row.email ?? t('customers.noEmail') }}</span>
+              </span>
               <ListOpenButton :name="row.name" @open="navigation.open(row.id)" />
             </div>
-            <!-- Absent, not blank: a customer with no address on file is a
-                 fact support needs to see, not an empty cell. -->
-            <span class="cust__meta">{{ row.email ?? t('customers.noEmail') }}</span>
-            <span class="cust__meta">{{ t('customers.since', { date: row.createdAt }) }}</span>
-          </VtGlassPanel>
-        </li>
-      </ul>
+            <span v-else class="cust__meta">{{ value }}</span>
+          </template>
+        </VtDataTable>
+      </VtCard>
 
       <Link v-if="nextCursor" :href="listHref('/admin/customers', props.filters, { cursor: nextCursor })" class="cust__more">
         {{ t('customers.more') }}
@@ -76,64 +87,39 @@ const { t } = useI18n()
 </template>
 
 <style scoped>
-.cust__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.cust__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cust__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr);
-  gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
-}
-
 .cust__who {
   display: flex;
+  align-items: center;
+  gap: var(--vt-space-3);
+  min-inline-size: 0;
+}
+
+.cust__names {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: var(--vt-space-1);
-  align-items: flex-start;
   min-inline-size: 0;
 }
 
 .cust__name {
   color: var(--vt-text-primary);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-body-s-medium);
   text-decoration: none;
 }
 
-.cust__meta {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+.cust__name:hover {
+  color: var(--vt-accent-hover);
 }
 
-.cust__empty {
-  color: var(--vt-text-tertiary);
+.cust__meta {
+  overflow-wrap: anywhere;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
 .cust__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
+  align-self: flex-start;
   color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .cust__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  font: var(--vt-type-body-s-medium);
 }
 </style>

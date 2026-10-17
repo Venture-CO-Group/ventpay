@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3'
-import { VtButton, VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
+import { VtBadge, VtButton, VtCard, VtPageHeader, VtTable, type VtColumn } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -71,16 +71,20 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
   <AdminLayout>
     <Head :title="plan.name" />
 
-    <Link href="/admin/catalog" class="cp__back">{{ t('cataloguePlan.back') }}</Link>
-    <h1 class="cp__title">{{ plan.name }}</h1>
-    <p class="cp__meta">
-      <span class="cp__code">{{ plan.productKey }} / {{ plan.planKey }}</span> · {{ plan.productName }}
-      <span v-if="!plan.active" class="cp__warn">{{ t('catalog.inactive') }}</span>
-    </p>
+    <VtPageHeader :title="plan.name">
+      <template #overline><Link href="/admin/catalog" class="cp__back">{{ t('cataloguePlan.back') }}</Link></template>
+      <template #description>
+        <span class="cp__meta">
+          <span class="cp__code">{{ plan.productKey }} / {{ plan.planKey }}</span> · {{ plan.productName }}
+          <VtBadge v-if="!plan.active" tone="neutral">{{ t('catalog.inactive') }}</VtBadge>
+        </span>
+      </template>
+      <template #actions>
+        <VtButton v-if="plan.draftVersion === null" type="button" variant="secondary" icon="plus" @click="newVersion(plan.id)">{{ t('catalogWizard.newVersion') }}</VtButton>
+      </template>
+    </VtPageHeader>
 
-    <VtButton v-if="plan.draftVersion === null" type="button" variant="secondary" @click="newVersion(plan.id)">{{ t('catalogWizard.newVersion') }}</VtButton>
-
-    <VtGlassPanel v-for="v in versions" :key="v.id" as="section" class="cp__panel" :aria-label="t('cataloguePlan.version', { n: v.version })">
+    <VtCard v-for="v in versions" :key="v.id" class="cp__panel" :aria-label="t('cataloguePlan.version', { n: v.version })">
       <h2 class="cp__heading">
         {{ t('cataloguePlan.version', { n: v.version }) }}
         <span v-if="v.current" class="cp__status">{{ t('cataloguePlan.current') }}</span>
@@ -128,7 +132,7 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
           </template>
         </VtTable>
       </div>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
@@ -140,19 +144,15 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
   font-size: var(--vt-type-body-m-size);
 }
 
-.cp__title {
-  margin: 0 0 var(--vt-space-2);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .cp__panel {
+  margin-block: var(--vt-space-4);
+}
+
+.cp__panel :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
 .cp__heading {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtCard, VtChip, VtDataTable, VtEmptyState, VtPageHeader, type VtDataColumn } from '@venture-co-group/ui'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
@@ -48,17 +49,25 @@ const stateOptions: PaymentRailState[] = [
   'unknown',
 ]
 
-// The state pills and "load more" keep every other filter the URL holds.
+// The state chips and "load more" keep every other filter the URL holds.
 const moreHref = (): string => listHref('/admin/payments', props.filters, { cursor: props.nextCursor ?? null })
+const chooseState = (option: PaymentRailState | null): void => router.visit(listHref('/admin/payments', props.filters, { state: option }))
+
+// Unified UI v2 (Figma "Pay · Payments"): one DataTable; the rail stays the state.
+const columns = computed<VtDataColumn<Row>[]>(() => [
+  { key: 'customerName', label: t('payments.colCustomer') },
+  { key: 'state', label: t('payments.colState') },
+  { key: 'amount', label: t('payments.amount'), align: 'right' },
+])
 </script>
 
 <template>
   <AdminLayout>
     <Head :title="t('nav.payments')" />
 
-    <h1 class="pays__title">{{ t('nav.payments') }}</h1>
+    <VtPageHeader :title="t('nav.payments')" :description="t('payments.lede')" />
 
-    <p v-if="!tenant" class="pays__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :title="t('dashboard.pickTenant')" icon="card" :heading-level="2" />
 
     <template v-else>
       <ListToolbar
@@ -70,27 +79,19 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
         :active-view-id="activeViewId"
       />
 
-      <nav class="pays__filters" :aria-label="t('payments.filter')">
-        <Link :href="listHref('/admin/payments', filters, { state: null })" class="pays__filter" :aria-current="!state ? 'page' : undefined">
-          {{ t('payments.all') }}
-        </Link>
-        <Link
-          v-for="option in stateOptions"
-          :key="option"
-          :href="listHref('/admin/payments', filters, { state: option })"
-          class="pays__filter"
-          :aria-current="state === option ? 'page' : undefined"
-        >
+      <div class="pays__filters" role="group" :aria-label="t('payments.filter')">
+        <VtChip :selected="!state" @update:selected="chooseState(null)">{{ t('payments.all') }}</VtChip>
+        <VtChip v-for="option in stateOptions" :key="option" :selected="state === option" @update:selected="chooseState(option)">
           {{ t(`paymentState.${option}`) }}
-        </Link>
-      </nav>
+        </VtChip>
+      </div>
 
-      <p v-if="!payments.length" class="pays__empty">{{ t('payments.none') }}</p>
+      <VtEmptyState v-if="!payments.length" :title="t('payments.none')" icon="card" :heading-level="2" />
 
-      <ul v-else class="pays__list">
-        <li v-for="row in payments" :key="row.id">
-          <VtGlassPanel class="pays__row">
-            <div class="pays__who">
+      <VtCard v-else flush>
+        <VtDataTable :columns="columns" :rows="payments" row-key="id" role="region" :aria-label="t('nav.payments')">
+          <template #cell="{ row, column }">
+            <div v-if="column.key === 'customerName'" class="pays__who">
               <Link :href="`/admin/payments/${row.id}`" class="pays__link">
                 {{ row.customerName ?? t('payments.unknownCustomer') }}
               </Link>
@@ -98,10 +99,10 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
               <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
             <!-- The payment's state straight through: the rail maps, it never decides. -->
-            <div class="pays__rail">
+            <div v-else-if="column.key === 'state'" class="pays__rail">
               <MoneyRail :state="row.state" lifecycle="payment" />
             </div>
-            <div class="pays__amount">
+            <div v-else class="pays__amount">
               <span class="pays__value">{{ row.amount }}</span>
               <span v-if="row.settledAt" class="pays__meta">{{ t('payments.settled', { date: row.settledAt }) }}</span>
               <span v-if="row.failureCode" class="pays__meta">{{ t('payments.failure', { code: row.failureCode }) }}</span>
@@ -109,9 +110,9 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
                    not all where that state implies. -->
               <span v-if="row.attention" class="pays__attention">{{ t('payments.attention') }}</span>
             </div>
-          </VtGlassPanel>
-        </li>
-      </ul>
+          </template>
+        </VtDataTable>
+      </VtCard>
 
       <Link v-if="nextCursor" :href="moreHref()" class="pays__more">{{ t('payments.more') }}</Link>
 
@@ -121,48 +122,10 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
 </template>
 
 <style scoped>
-.pays__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
 .pays__filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--vt-space-2);
-  margin-block-end: var(--vt-space-5);
-}
-
-.pays__filter {
-  padding: var(--vt-space-1) var(--vt-space-3);
-  border-radius: var(--vt-radius-full);
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
-  text-decoration: none;
-}
-
-.pays__filter[aria-current='page'] {
-  background: var(--vt-surface-1);
-  color: var(--vt-text-primary);
-}
-
-.pays__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pays__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1fr);
-  gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
 }
 
 .pays__who,
@@ -173,43 +136,47 @@ const moreHref = (): string => listHref('/admin/payments', props.filters, { curs
   min-inline-size: 0;
 }
 
+.pays__who {
+  align-items: flex-start;
+}
+
+.pays__amount {
+  align-items: flex-end;
+  text-align: end;
+}
+
 .pays__rail {
-  min-inline-size: 0;
+  min-inline-size: calc(var(--vt-space-12) * 5);
 }
 
 .pays__link {
   color: var(--vt-text-primary);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-body-s-medium);
   text-decoration: none;
 }
 
+.pays__link:hover {
+  color: var(--vt-accent-hover);
+}
+
 .pays__meta {
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
 .pays__value {
+  font: var(--vt-type-body-s-medium);
   font-variant-numeric: tabular-nums;
 }
 
 .pays__attention {
   color: var(--vt-status-warning);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.pays__empty {
-  color: var(--vt-text-tertiary);
+  font: var(--vt-type-caption);
 }
 
 .pays__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
+  align-self: flex-start;
   color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .pays__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  font: var(--vt-type-body-s-medium);
 }
 </style>

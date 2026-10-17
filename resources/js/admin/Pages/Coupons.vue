@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtBadge, VtButton, VtCard, VtEmptyState, VtPageHeader } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -34,131 +34,152 @@ const { t } = useI18n()
   <AdminLayout>
     <Head :title="t('catalog.coupons')" />
 
-    <h1 class="cat__title">{{ t('nav.catalog') }}</h1>
+    <VtPageHeader :title="t('nav.catalog')" :description="t('catalog.lede')">
+      <template #actions>
+        <VtButton :as="Link" href="/admin/catalog/coupons/new" icon="plus" class="cat__new">{{ t('catalogWizard.newCoupon') }}</VtButton>
+      </template>
+    </VtPageHeader>
     <nav class="cat__tabs" :aria-label="t('nav.catalog')">
       <Link href="/admin/catalog" class="cat__tab">{{ t('catalog.plans') }}</Link>
       <Link href="/admin/catalog/coupons" class="cat__tab" aria-current="page">{{ t('catalog.coupons') }}</Link>
       <Link href="/admin/catalog/token-packages" class="cat__tab">{{ t('catalog.tokenPackages') }}</Link>
     </nav>
-    <Link href="/admin/catalog/coupons/new" class="cat__more cat__new">{{ t('catalogWizard.newCoupon') }}</Link>
 
-
-    <p v-if="!tenant" class="cat__meta">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" icon="building" :title="t('dashboard.pickTenant')" />
 
     <template v-else>
-      <p v-if="!coupons.length" class="cat__meta">{{ t('catalog.noCoupons') }}</p>
+      <VtEmptyState v-if="!coupons.length" :heading-level="2" icon="tag" :title="t('catalog.noCoupons')" />
 
-      <ul v-else class="cat__list">
+      <ul v-else class="cat__grid">
         <li v-for="row in coupons" :key="row.id">
-          <VtGlassPanel class="cat__row">
-            <div class="cat__cell">
-              <span class="cat__link cat__code">{{ row.code }}</span>
-              <span class="cat__meta"><template v-if="row.planKey">{{ row.productKey }} / {{ row.planKey }}</template><template v-else>{{ t('catalog.everyPlan') }}</template></span>
+          <VtCard class="cat__card">
+            <div class="cat__top">
+              <div class="cat__who">
+                <span class="cat__product"><template v-if="row.planKey">{{ row.productKey }} / {{ row.planKey }}</template><template v-else>{{ t('catalog.everyPlan') }}</template></span>
+                <span class="cat__name cat__code">{{ row.code }}</span>
+              </div>
+              <VtBadge :tone="row.active ? 'success' : 'neutral'">{{ row.active ? t('catalog.active') : t('catalog.inactive') }}</VtBadge>
             </div>
-            <div class="cat__cell">
-              <span class="cat__code">{{ row.discount }}</span>
-              <span class="cat__meta">
-                {{ t(`couponDuration.${row.duration}`) }}<template v-if="row.periods !== null"> · {{ t('catalog.periods', row.periods) }}</template>
-              </span>
-            </div>
-            <div class="cat__cell">
-              <span class="cat__meta">
-                {{ row.maxRedemptions === null ? t('catalog.redeemed', row.redeemed) : t('catalog.redeemedOf', { n: row.redeemed, max: row.maxRedemptions }) }}
-              </span>
+            <!-- Formatted by the backend: "20%" or "5.00 EUR". -->
+            <span class="cat__value">{{ row.discount }}</span>
+            <span class="cat__meta">
+              {{ t(`couponDuration.${row.duration}`) }}<template v-if="row.periods !== null"> · {{ t('catalog.periods', row.periods) }}</template>
+            </span>
+            <div class="cat__foot">
+              <VtBadge tone="neutral" :dot="false">{{ row.maxRedemptions === null ? t('catalog.redeemed', row.redeemed) : t('catalog.redeemedOf', { n: row.redeemed, max: row.maxRedemptions }) }}</VtBadge>
+              <VtBadge v-if="row.stackable" tone="accent" :dot="false">{{ t('catalog.stackable') }}</VtBadge>
               <span v-if="row.redeemBy" class="cat__meta">{{ t('catalog.redeemBy', { date: row.redeemBy }) }}</span>
-              <span v-if="row.stackable" class="cat__meta">{{ t('catalog.stackable') }}</span>
-              <span v-if="!row.active" class="cat__warn">{{ t('catalog.inactive') }}</span>
             </div>
-          </VtGlassPanel>
+          </VtCard>
         </li>
       </ul>
 
-      <Link v-if="nextCursor" :href="`/admin/catalog/coupons?cursor=${encodeURIComponent(nextCursor)}`" class="cat__more">{{ t('catalog.more') }}</Link>
+      <VtButton v-if="nextCursor" :as="Link" :href="`/admin/catalog/coupons?cursor=${encodeURIComponent(nextCursor)}`" variant="secondary" class="cat__more">{{ t('catalog.more') }}</VtButton>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
-.cat__title {
-  margin: 0 0 var(--vt-space-3);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
+/* Plans · Coupons · Token packages: one catalogue, three route tabs. */
 .cat__tabs {
   display: flex;
-  gap: var(--vt-space-4);
-  margin-block-end: var(--vt-space-5);
+  gap: var(--vt-space-5);
+  border-block-end: thin solid var(--vt-border-subtle);
 }
 
 .cat__tab {
-  color: var(--vt-text-tertiary);
+  margin-block-end: calc(-1 * var(--vt-space-1) / 4);
+  padding-block: var(--vt-space-2);
+  border-block-end: calc(var(--vt-space-1) / 2) solid transparent;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s-medium);
+  text-decoration: none;
+}
+
+.cat__tab:hover {
+  color: var(--vt-text-primary);
 }
 
 .cat__tab[aria-current='page'] {
+  border-block-end-color: var(--vt-accent);
   color: var(--vt-text-primary);
-  font-weight: var(--vt-weight-semibold);
 }
 
-.cat__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
+/* Figma: the catalogue as a grid of cards. */
+.cat__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--vt-space-12) * 5), 1fr));
+  gap: var(--vt-space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.cat__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
+.cat__card {
+  block-size: 100%;
 }
 
-.cat__cell {
+.cat__card :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-1);
+  gap: var(--vt-space-3);
+  block-size: 100%;
+}
+
+.cat__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--vt-space-2);
+}
+
+.cat__who {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
 }
 
+.cat__product {
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
+}
+
+.cat__name,
 .cat__link {
+  overflow-wrap: anywhere;
   color: var(--vt-text-primary);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-heading-h3);
   text-decoration: none;
 }
 
-.cat__code {
-  font-family: var(--vt-font-mono);
+.cat__link:hover {
+  color: var(--vt-accent-hover);
+}
+
+.cat__value {
+  font: var(--vt-type-heading-h2);
   font-variant-numeric: tabular-nums;
 }
 
-.cat__warn {
-  color: var(--vt-status-warning);
-  font-size: var(--vt-type-body-m-size);
+.cat__code {
+  font: var(--vt-type-mono-s);
 }
 
 .cat__meta {
   margin: 0;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
+}
+
+.cat__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
+  margin-block-start: auto;
 }
 
 .cat__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
-  color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .cat__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.cat__new {
-  margin-block: 0 var(--vt-space-4);
+  align-self: flex-start;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VtButton, VtField, VtInput, VtModal, VtSelect, VtTextarea } from '@venture-co-group/ui'
+import { VtBanner, VtButton, VtField, VtInput, VtModal, VtSelect, VtTextarea } from '@venture-co-group/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMoneyAction } from '../../Composables/useMoneyAction'
@@ -77,8 +77,8 @@ const send = (): void => {
         <VtTextarea v-model="reason" :rows="3" :invalid="!!errors.reason" />
       </VtField>
 
-      <p v-if="offboarded" class="mad__refused" role="alert">{{ offboarded }}</p>
-      <p v-if="refusal" class="mad__refused" role="alert">{{ refusal }}</p>
+      <VtBanner v-if="offboarded" tone="danger" role="alert">{{ offboarded }}</VtBanner>
+      <VtBanner v-if="refusal" tone="danger" role="alert">{{ refusal }}</VtBanner>
 
       <div class="mad__actions">
         <VtButton variant="ghost" type="button" @click="emit('close')">{{ t('moneyAction.cancel') }}</VtButton>
@@ -97,15 +97,10 @@ const send = (): void => {
 
 .mad__meta {
   margin: 0;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
-.mad__refused {
-  margin: 0;
-  color: var(--vt-status-warning);
-  font-size: var(--vt-type-body-m-size);
-}
 
 .mad__actions {
   display: flex;

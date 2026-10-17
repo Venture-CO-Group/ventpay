@@ -139,8 +139,9 @@ test('the dunning override reschedules, and the screen says to when', async ({ p
   const pad = (n: number): string => String(n).padStart(2, '0')
   const local = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T10:00`
 
-  // The design system hides the native radio behind its own control.
-  await page.locator('input[type="radio"][value="at"]').check({ force: true })
+  // The design system hides the native radio behind its own control: click its label, as a person does.
+  await page.locator('label', { has: page.locator('input[type="radio"][value="at"]') }).click()
+  await expect(page.locator('input[type="radio"][value="at"]')).toBeChecked()
   await page.locator('input[type="datetime-local"]').fill(local)
   await page.locator('form').filter({ has: page.locator('input[type="radio"][value="at"]') })
     .locator('button[type="submit"]').click()

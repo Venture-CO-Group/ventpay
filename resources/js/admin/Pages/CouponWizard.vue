@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtCheckbox, VtField, VtGlassPanel, VtInput, VtSelect, VtWizard, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
+import { VtCard, VtCheckbox, VtField, VtInput, VtPageHeader, VtSelect, VtWizard, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCatalogueWizard } from '../Composables/useCatalogueWizard'
@@ -96,10 +96,11 @@ const onFinish = (): void => wizard.submit('/admin/catalog/coupons', payload())
   <AdminLayout>
     <Head :title="t('catalogWizard.coupon.title')" />
 
-    <Link href="/admin/catalog/coupons" class="cw__back">{{ t('catalog.coupons') }}</Link>
-    <h1 class="cw__title">{{ t('catalogWizard.coupon.title') }}</h1>
+    <VtPageHeader :title="t('catalogWizard.coupon.title')">
+      <template #overline><Link href="/admin/catalog/coupons" class="cw__back">{{ t('catalog.coupons') }}</Link></template>
+    </VtPageHeader>
 
-    <VtGlassPanel class="cw__panel">
+    <VtCard class="cw__panel">
       <p v-if="wizard.errors.value.wizard || wizard.errors.value.tenant_offboarded" class="cw__error" role="alert">
         {{ errorText(wizard.errors.value.wizard ?? 'tenant_offboarded') }}
       </p>
@@ -164,7 +165,7 @@ const onFinish = (): void => wizard.submit('/admin/catalog/coupons', payload())
           </div>
         </template>
       </VtWizard>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
@@ -176,16 +177,7 @@ const onFinish = (): void => wizard.submit('/admin/catalog/coupons', payload())
   font-size: var(--vt-type-body-m-size);
 }
 
-.cw__title {
-  margin: 0 0 var(--vt-space-4);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
-.cw__panel {
-  padding: var(--vt-space-5);
-}
 
 .cw__fields {
   display: flex;

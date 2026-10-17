@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
+import { VtBadge, VtButton, VtCard, VtField, VtModal, VtPageHeader, VtTextarea } from '@venture-co-group/ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -31,6 +31,10 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+
+// The setup's state as a badge: done is success, waiting on ventSSO is a warning, the rest neutral.
+const stateTone = (state: string): 'success' | 'warning' | 'neutral' | 'accent' =>
+  state === 'completed' ? 'success' : state === 'awaiting_ventsso' ? 'warning' : state === 'abandoned' ? 'neutral' : 'accent'
 const page = usePage()
 const isOwner = computed(() => (page.props.identity as { isOwner?: boolean } | null)?.isOwner ?? false)
 
@@ -127,12 +131,12 @@ const submitAbandon = (): void => {
   <AdminLayout>
     <Head :title="currentSetup.appName ?? t('nav.integrations')" />
 
-    <Link href="/admin/integrations" class="iset__back">{{ t('integrations.back') }}</Link>
-
-    <h1 class="iset__title">
-      {{ currentSetup.appName ?? t('integrations.list.unnamed') }}
-      <span class="iset__state" :data-state="currentSetup.state">{{ t(`integrations.state.${currentSetup.state}`) }}</span>
-    </h1>
+    <VtPageHeader :title="currentSetup.appName ?? t('integrations.list.unnamed')">
+      <template #overline><Link href="/admin/integrations" class="iset__back">{{ t('integrations.back') }}</Link></template>
+      <template #description>
+        <VtBadge :tone="stateTone(currentSetup.state)" class="iset__state" :data-state="currentSetup.state">{{ t(`integrations.state.${currentSetup.state}`) }}</VtBadge>
+      </template>
+    </VtPageHeader>
 
     <p v-if="currentSetup.state === 'completed'" class="iset__done" role="status">
       {{ t('integrations.terminal.completed') }}
@@ -143,8 +147,7 @@ const submitAbandon = (): void => {
       <time v-if="currentSetup.abandonedAt" :datetime="currentSetup.abandonedAt">{{ currentSetup.abandonedAt }}</time>
     </p>
 
-    <VtGlassPanel as="section" class="iset__panel" :aria-label="t('integrations.overview.title')">
-      <h2 class="iset__heading">{{ t('integrations.overview.title') }}</h2>
+    <VtCard :title="t('integrations.overview.title')" :heading-level="2" class="iset__panel" :aria-label="t('integrations.overview.title')">
       <dl class="iset__facts">
         <div class="iset__fact">
           <dt>{{ t('integrations.overview.prefix') }}</dt>
@@ -174,7 +177,7 @@ const submitAbandon = (): void => {
           <dd>{{ t(`integrations.probe.outcome.${currentSetup.probeOutcome}`) }}</dd>
         </div>
       </dl>
-    </VtGlassPanel>
+    </VtCard>
 
     <!-- TODO @venture-co-group/ui: stepper/wizard-progress component — this
          ol/li, tokens only, stands in for one the package does not have yet
@@ -201,8 +204,7 @@ const submitAbandon = (): void => {
          second request to show the fact that it was read.
          TODO @venture-co-group/ui: a one-time secret + copy component — this
          stands in for one the package does not have yet. -->
-    <VtGlassPanel v-if="revealedKey" as="section" class="iset__panel iset__secret" :aria-label="t('integrations.reveal.revealedTitle')">
-      <h2 class="iset__heading">{{ t('integrations.reveal.revealedTitle') }}</h2>
+    <VtCard :title="t('integrations.reveal.revealedTitle')" :heading-level="2" v-if="revealedKey" class="iset__panel iset__secret" :aria-label="t('integrations.reveal.revealedTitle')">
       <p class="iset__warning">{{ t('integrations.reveal.revealedWarning') }}</p>
       <code class="iset__secretValue">{{ revealedKey.key }}</code>
       <p class="iset__meta">{{ t('integrations.reveal.keyVersion', { version: revealedKey.keyVersion }) }}</p>
@@ -214,7 +216,7 @@ const submitAbandon = (): void => {
           {{ t('integrations.reveal.acknowledge') }}
         </VtButton>
       </div>
-    </VtGlassPanel>
+    </VtCard>
 
     <!-- EVERYTHING below that could start another request is gated on the
          secret being gone (security re-review, 2026-10-02, item 1):
@@ -235,10 +237,10 @@ const submitAbandon = (): void => {
         write controls" for every step without threading the flag through
         six separate components. `abandon`, below, stays enabled.
       -->
-      <VtGlassPanel v-if="active && (tenantOffboarded || anyTenantOffboardedError)" as="section" class="iset__panel">
+      <VtCard v-if="active && (tenantOffboarded || anyTenantOffboardedError)" class="iset__panel">
         <p class="iset__warning" role="status">{{ t('integrations.tenantOffboarded') }}</p>
-      </VtGlassPanel>
-      <VtGlassPanel v-else-if="active" as="section" class="iset__panel">
+      </VtCard>
+      <VtCard v-else-if="active" class="iset__panel">
         <ScopesStep
           v-if="active === 'scoped'"
           :setup="currentSetup"
@@ -251,7 +253,7 @@ const submitAbandon = (): void => {
         <RevealStep v-else-if="active === 'key_revealed'" :setup="currentSetup" @revealed="onRevealed" />
         <ProbeStep v-else-if="active === 'tested'" :setup="currentSetup" />
         <AwaitingStep v-else-if="active === 'awaiting_ventsso' || active === 'completed'" :setup="currentSetup" :is-owner="isOwner" />
-      </VtGlassPanel>
+      </VtCard>
 
       <!-- Also shown once the service client exists, for as long as it
            remains pending — not only while its own step is active. Never on
@@ -259,13 +261,12 @@ const submitAbandon = (): void => {
            client was revoked, and a completed one's credential is already
            active — "pending ventSSO" and its to-do list would misdescribe
            both. -->
-      <VtGlassPanel
+      <VtCard
         v-if="currentSetup.serviceClientId && active !== 'client_registered' && !isTerminal(currentSetup.state)"
-        as="section"
         class="iset__panel"
       >
         <ClientStep :setup="currentSetup" />
-      </VtGlassPanel>
+      </VtCard>
 
       <VtButton v-if="!isTerminal(currentSetup.state)" type="button" variant="ghost" @click="confirmingAbandon = true">
         {{ t('integrations.abandon.action') }}
@@ -305,28 +306,7 @@ const submitAbandon = (): void => {
   font-size: var(--vt-type-body-m-size);
 }
 
-.iset__title {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  align-items: baseline;
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
-.iset__state {
-  font-family: var(--vt-font-body);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
-  color: var(--vt-text-tertiary);
-}
-
-.iset__state[data-state='completed'] { color: var(--vt-status-success); }
-.iset__state[data-state='abandoned'] { color: var(--vt-text-secondary); }
-.iset__state[data-state='awaiting_ventsso'] { color: var(--vt-status-warning); }
 
 .iset__done {
   margin: 0 0 var(--vt-space-4);
@@ -339,18 +319,15 @@ const submitAbandon = (): void => {
 }
 
 .iset__panel {
+  margin-block-end: var(--vt-space-4);
+}
+
+.iset__panel :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
-.iset__heading {
-  margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .iset__facts {
   display: flex;

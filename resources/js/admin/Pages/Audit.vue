@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Head, Link, router } from '@inertiajs/vue3'
-import { VtDataTable, VtFilterBar, VtGlassPanel, VtTimeline } from '@venture-co-group/ui'
+import { VtBanner, VtCard, VtDataTable, VtEmptyState, VtFilterBar, VtKeyValue, VtPageHeader, VtTimeline } from '@venture-co-group/ui'
 import type { VtDataColumn, VtFilter, VtFilterField, VtTimelineEvent } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -150,15 +150,15 @@ const timeline = computed<VtTimelineEvent[]>(() =>
   <AdminLayout>
     <Head :title="t('nav.audit')" />
 
-    <h1 class="audit__title">{{ t('nav.audit') }}</h1>
+    <VtPageHeader :title="t('nav.audit')" :description="t('audit.lede')" />
 
-    <p v-if="!tenant" class="audit__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" :title="t('dashboard.pickTenant')" icon="building" />
 
     <template v-else>
-      <p v-if="filter" class="audit__filter">
+      <VtBanner v-if="filter" tone="info" class="audit__filter">
         {{ t('audit.historyOf', { type: filter.resourceType, id: filter.resourceId }) }}
-        <Link href="/admin/audit" class="audit__link">{{ t('audit.clear') }}</Link>
-      </p>
+        <template #action><Link href="/admin/audit" class="audit__link">{{ t('audit.clear') }}</Link></template>
+      </VtBanner>
 
       <VtFilterBar
         class="audit__bar"
@@ -176,123 +176,87 @@ const timeline = computed<VtTimelineEvent[]>(() =>
         @update:model-value="applyFilters"
       />
 
-      <VtTimeline v-if="filter && entries.length" class="audit__timeline" :events="timeline" :label="t('audit.timeline')" />
+      <VtCard v-if="filter && entries.length" :title="t('audit.timeline')" :heading-level="2">
+        <VtTimeline class="audit__timeline" :events="timeline" :label="t('audit.timeline')" />
+      </VtCard>
 
-      <VtDataTable
-        :columns="columns"
-        :rows="rows"
-        row-key="id"
-        :caption="t('nav.audit')"
-        clickable
-        glass
-        :has-next="Boolean(nextCursor)"
-        :has-prev="hasCursor"
-        :labels="{
-          selectAll: t('table.selectAll'),
-          selectRow: t('table.selectRow'),
-          previous: t('audit.newer'),
-          next: t('audit.older'),
-          loading: t('table.loading'),
-          empty: t('audit.none'),
-          pagination: t('table.pagination'),
-        }"
-        @row-click="open"
-        @next="older"
-        @prev="newer"
-      >
-        <template #empty>
-          <p class="audit__empty">{{ t('audit.none') }}</p>
+      <VtCard flush>
+        <VtDataTable
+          :columns="columns"
+          :rows="rows"
+          row-key="id"
+          role="region"
+          :aria-label="t('nav.audit')"
+          clickable
+          :has-next="Boolean(nextCursor)"
+          :has-prev="hasCursor"
+          :labels="{
+            selectAll: t('table.selectAll'),
+            selectRow: t('table.selectRow'),
+            previous: t('audit.newer'),
+            next: t('audit.older'),
+            loading: t('table.loading'),
+            empty: t('audit.none'),
+            pagination: t('table.pagination'),
+          }"
+          @row-click="open"
+          @next="older"
+          @prev="newer"
+        >
+          <template #empty>
+            <VtEmptyState :heading-level="2" :title="t('audit.none')" icon="history" />
+          </template>
+          <template #cell="{ column, value }">
+            <code v-if="column.key === 'action'" class="audit__action">{{ value }}</code>
+            <template v-else>{{ value }}</template>
+          </template>
+        </VtDataTable>
+      </VtCard>
+
+      <VtCard v-if="detail" :title="detail.action" :heading-level="2" class="audit__detail">
+        <template v-if="detail.resourceId || detail.actorCountry" #actions>
+          <span class="audit__trace">
+            <Link v-if="detail.resourceId" :href="historyOf(detail)" class="audit__link">{{ t('audit.historyLink') }}</Link>
+            <span v-if="detail.actorCountry"> · {{ detail.actorCountry }}</span>
+          </span>
         </template>
-      </VtDataTable>
 
-      <VtGlassPanel v-if="detail" class="audit__detail">
-        <p class="audit__trace audit__code">
-          <Link v-if="detail.resourceId" :href="historyOf(detail)" class="audit__link">{{ t('audit.historyLink') }}</Link>
-          <span v-if="detail.actorCountry"> · {{ detail.actorCountry }}</span>
-        </p>
+        <VtKeyValue v-for="(value, field) in detail.changes ?? {}" :key="field" :label="String(field)">
+          <code class="audit__code audit__value">{{ show(value) }}</code>
+        </VtKeyValue>
 
-        <dl v-if="detail.changes" class="audit__changes">
-          <div v-for="(value, field) in detail.changes" :key="field" class="audit__change">
-            <dt class="audit__code">{{ field }}</dt>
-            <dd class="audit__code audit__value">{{ show(value) }}</dd>
-          </div>
-        </dl>
-
-        <dl v-if="Object.keys(detail.refs).length" class="audit__changes">
-          <div v-for="(text, key) in detail.refs" :key="key" class="audit__change">
-            <dt class="audit__code">{{ refLabel(key) }}</dt>
-            <dd class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</dd>
-          </div>
-        </dl>
+        <VtKeyValue v-for="(text, key) in detail.refs" :key="key" :label="refLabel(String(key))">
+          <span class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</span>
+        </VtKeyValue>
 
         <p v-if="detail.traceId" class="audit__trace audit__code">{{ t('audit.trace', { id: detail.traceId }) }}</p>
-      </VtGlassPanel>
+      </VtCard>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
-.audit__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.audit__filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  color: var(--vt-text-tertiary);
-}
-
-.audit__bar,
-.audit__timeline {
-  margin-block-end: var(--vt-space-4);
-}
-
-.audit__detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  margin-block-start: var(--vt-space-4);
-  padding: var(--vt-space-4);
+.audit__action {
+  color: var(--vt-accent);
+  font: var(--vt-type-mono-s);
 }
 
 .audit__trace {
   margin: 0;
   color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  font: var(--vt-type-caption);
 }
 
 .audit__code {
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-mono-s);
   overflow-wrap: anywhere;
 }
 
-.audit__changes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-1);
-  margin: 0;
-}
-
-.audit__change {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
-  gap: var(--vt-space-3);
-}
-
 .audit__value {
-  margin: 0;
+  text-align: end;
 }
 
 .audit__link {
   color: var(--vt-accent);
-}
-
-.audit__empty {
-  color: var(--vt-text-tertiary);
 }
 </style>

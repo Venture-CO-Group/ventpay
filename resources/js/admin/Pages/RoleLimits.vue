@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput } from '@venture-co-group/ui'
+import { VtButton, VtCard, VtField, VtInput, VtPageHeader } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -74,11 +74,10 @@ const save = (role: string): void => {
   <AdminLayout>
     <Head :title="t('roleLimits.title')" />
 
-    <h1 class="rl__title">{{ t('roleLimits.title') }}</h1>
-    <p class="rl__meta">{{ t('roleLimits.intro', { currency }) }}</p>
+    <VtPageHeader :title="t('roleLimits.title')" :description="t('roleLimits.intro', { currency })" />
     <p class="rl__meta">{{ t('roleLimits.ownerNote', { threshold: thresholdMinor }) }}</p>
 
-    <VtGlassPanel v-for="limit in limits" :key="limit.role" as="section" class="rl__panel" :aria-label="t(`roleLimits.roles.${limit.role}`)">
+    <VtCard v-for="limit in limits" :key="limit.role" class="rl__panel" :aria-label="t(`roleLimits.roles.${limit.role}`)">
       <h2 class="rl__heading">
         {{ t(`roleLimits.roles.${limit.role}`) }}
         <span v-if="!limit.configured" class="rl__unset">{{ t('roleLimits.notConfigured') }}</span>
@@ -93,17 +92,11 @@ const save = (role: string): void => {
         <p v-if="invalid === limit.role" class="rl__refused" role="alert">{{ t('roleLimits.invalid') }}</p>
         <VtButton type="submit" :loading="busy === limit.role" :disabled="busy !== null">{{ t('roleLimits.save') }}</VtButton>
       </form>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
 <style scoped>
-.rl__title {
-  margin: 0 0 var(--vt-space-3);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .rl__meta {
   margin: 0 0 var(--vt-space-3);
@@ -112,11 +105,13 @@ const save = (role: string): void => {
 }
 
 .rl__panel {
+  margin-block-end: var(--vt-space-4);
+}
+
+.rl__panel :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
 .rl__heading {

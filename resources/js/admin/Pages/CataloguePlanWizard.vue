@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
+import { VtButton, VtCard, VtField, VtInput, VtPageHeader, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCatalogueWizard } from '../Composables/useCatalogueWizard'
@@ -142,13 +142,14 @@ const tierError = (index: number, field: string): string | undefined =>
   <AdminLayout>
     <Head :title="t('catalogWizard.plan.title')" />
 
-    <Link href="/admin/catalog" class="cw__back">{{ t('cataloguePlan.back') }}</Link>
-    <h1 class="cw__title">{{ t('catalogWizard.plan.title') }}</h1>
-    <p v-if="plan && version" class="cw__meta">
-      <span class="cw__code">{{ props.plan?.productKey }} / {{ props.plan?.planKey }}</span> · {{ props.plan?.name }}
-    </p>
+    <VtPageHeader :title="t('catalogWizard.plan.title')">
+      <template #overline><Link href="/admin/catalog" class="cw__back">{{ t('cataloguePlan.back') }}</Link></template>
+      <template v-if="plan && version" #description>
+        <span class="cw__meta"><span class="cw__code">{{ props.plan?.productKey }} / {{ props.plan?.planKey }}</span> · {{ props.plan?.name }}</span>
+      </template>
+    </VtPageHeader>
 
-    <VtGlassPanel class="cw__panel">
+    <VtCard class="cw__panel">
       <p
         v-for="bag in [planStep, publishStep]"
         :key="bag === planStep ? 'plan' : 'publish'"
@@ -291,7 +292,7 @@ const tierError = (index: number, field: string): string | undefined =>
           </div>
         </template>
       </VtWizard>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
@@ -303,12 +304,6 @@ const tierError = (index: number, field: string): string | undefined =>
   font-size: var(--vt-type-body-m-size);
 }
 
-.cw__title {
-  margin: 0 0 var(--vt-space-2);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .cw__heading {
   margin: 0;
@@ -318,7 +313,6 @@ const tierError = (index: number, field: string): string | undefined =>
 
 .cw__panel {
   margin-block-start: var(--vt-space-4);
-  padding: var(--vt-space-5);
 }
 
 .cw__fields {

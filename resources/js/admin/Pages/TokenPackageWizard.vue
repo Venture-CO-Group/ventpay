@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtCheckbox, VtField, VtGlassPanel, VtInput, VtSelect, VtWizard, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
+import { VtCard, VtCheckbox, VtField, VtInput, VtPageHeader, VtSelect, VtWizard, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCatalogueWizard } from '../Composables/useCatalogueWizard'
@@ -78,10 +78,11 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
   <AdminLayout>
     <Head :title="t('catalogWizard.tokenPackage.title')" />
 
-    <Link href="/admin/catalog/token-packages" class="cw__back">{{ t('catalog.tokenPackages') }}</Link>
-    <h1 class="cw__title">{{ t('catalogWizard.tokenPackage.title') }}</h1>
+    <VtPageHeader :title="t('catalogWizard.tokenPackage.title')">
+      <template #overline><Link href="/admin/catalog/token-packages" class="cw__back">{{ t('catalog.tokenPackages') }}</Link></template>
+    </VtPageHeader>
 
-    <VtGlassPanel class="cw__panel">
+    <VtCard class="cw__panel">
       <p v-if="wizard.errors.value.wizard || wizard.errors.value.tenant_offboarded" class="cw__error" role="alert">
         {{ errorText(wizard.errors.value.wizard ?? 'tenant_offboarded') }}
       </p>
@@ -136,7 +137,7 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
           </div>
         </template>
       </VtWizard>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
@@ -148,16 +149,7 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
   font-size: var(--vt-type-body-m-size);
 }
 
-.cw__title {
-  margin: 0 0 var(--vt-space-4);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
-.cw__panel {
-  padding: var(--vt-space-5);
-}
 
 .cw__fields {
   display: flex;

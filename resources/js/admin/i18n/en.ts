@@ -184,6 +184,8 @@ export default {
         fxMoveTitle: '{currency}/HUF daily move {percent}%',
         fxMoveBody: 'Limit: {limit}% · quotation {date}',
         stateBreakdown: 'Subscriptions by state',
+        lede: 'Recurring revenue, subscription states and the live switches of the tenant in view.',
+        movementNetLabel: 'Net',
     },
     // ONE ENTRY PER `SubscriptionState` CASE, and a contract test measures
     // that. `unpaid` and `incomplete_expired` were missing from the first
@@ -233,12 +235,17 @@ export default {
         ending: 'Ending',
         atPeriodEnd: 'At period end',
         more: 'Load more',
+        lede: 'Every subscription, and where its money stands.',
+        colState: 'State',
     },
     customers: {
         none: 'No customers yet.',
         noEmail: 'No e-mail on file',
         since: 'Since {date}',
         more: 'Load more',
+        lede: 'Workspaces billed by this tenant.',
+        colCustomer: 'Customer',
+        colCreated: 'Created',
     },
     customer: {
         back: 'All customers',
@@ -425,6 +432,7 @@ export default {
             service_client: 'Service client {id}',
             system: 'ventPay itself',
         },
+        lede: 'Every write: who changed what. Filter by actor, action or resource.',
     },
     table: {
         selectAll: 'Select all rows',
@@ -478,6 +486,9 @@ export default {
         taxAwaitingReversal: '{amount} tax awaiting reversal',
         more: 'Load more',
         unknownCustomer: 'Unknown customer',
+        lede: 'Invoices and credit notes, issued through the connected invoicer.',
+        status: 'Status',
+        actions: 'Actions',
     },
     document: {
         back: 'All billing documents',
@@ -564,6 +575,9 @@ export default {
         attention: 'Refund in flight or dispute holding money',
         more: 'Load more',
         unknownCustomer: 'Unknown customer',
+        lede: 'Every charge, refund and failure across gateways.',
+        colCustomer: 'Customer',
+        colState: 'State',
     },
     payment: {
         back: 'All payments',
@@ -679,6 +693,7 @@ export default {
         next: 'Next attempt {at}',
         more: 'Load more',
         unknownCustomer: 'Unknown customer',
+        lede: 'Retries for failed renewals: where each process stands and what comes next.',
     },
     dunningProcess: {
         back: 'All dunning',
@@ -752,6 +767,8 @@ export default {
         side: { debit: 'D', credit: 'C' },
         closedBy: 'closed by {who}',
         reason: 'Reason: {reason}',
+        lede: 'The double-entry view built from the billing events.',
+        sideColumn: 'Side',
     },
     // One per `LedgerAccountType` case, tied to the CHECK constraint.
     accountType: {
@@ -768,6 +785,10 @@ export default {
         low: 'Below the low-balance threshold',
         more: 'Load more',
         unknownCustomer: 'Unknown customer',
+        lede: 'Token wallets and their balances.',
+        colWallet: 'Wallet',
+        colBalance: 'Balance',
+        colLimits: 'Limits',
     },
     tokenWallet: {
         back: 'All wallets',
@@ -824,6 +845,8 @@ export default {
             zero: 'Zero VAT rate',
             exempt: 'VAT exempt',
         },
+        active: 'Active',
+        lede: 'Products and versioned plans. A published version is immutable; edits create a draft.',
     },
     cataloguePlan: {
         back: 'All plans',
@@ -969,6 +992,8 @@ export default {
         forever: 'Forever',
     },
     connectors: {
+        webhookOk: 'Configured',
+        webhookNone: 'Missing',
         switches: 'Live switches',
         switchesNote: 'Set in the environment by a person, never from this screen or from code.',
         // HUMAN-QUEUE #80 review (PR #100), (4): shown from the page's own
@@ -1048,6 +1073,10 @@ export default {
             gateway_resumed: 'New charges resumed.',
             invoicer_activated: 'New documents now start on the selected invoicer account.',
         },
+        lede: 'Payment gateways, invoicers, the FX source and the live switches for this tenant.',
+        credentials: 'Credentials',
+        webhook: 'Webhook',
+        verified: 'Verified',
     },
     customerNotifications: {
         intro: 'Which events tell a customer something, through which ventMail template, and with which variables. ventMail owns the template and the sending; ventPay only sends the variables below.',
@@ -1116,6 +1145,7 @@ export default {
     platform: {
         title: 'Platform',
         scope: 'Across {count} tenants — no tenant is named beside its figure.',
+        tenants: 'Tenants',
     },
     error: {
         title: 'Unavailable',

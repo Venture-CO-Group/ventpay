@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput, VtModal, VtRadio, VtTable, VtTextarea, type VtColumn } from '@venture-co-group/ui'
+import { VtBadge, VtBanner, VtButton, VtCard, VtDataTable, VtField, VtInput, VtModal, VtPageHeader, VtRadio, VtTextarea, type VtBadgeTone, type VtDataColumn } from '@venture-co-group/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -107,7 +107,13 @@ const stop = (): void => {
   })
 }
 
-const columns = computed<VtColumn<Attempt>[]>(() => [
+// The state and each step's status as a word and a tone: colour never carries them alone.
+const STATE_TONE: Record<string, VtBadgeTone> = { active: 'warning', awaiting_customer: 'info', recovered: 'success', exhausted: 'danger', stopped: 'neutral' }
+const STEP_TONE: Record<Planned['status'], VtBadgeTone> = { done: 'success', next: 'accent', planned: 'neutral', awaiting_customer: 'info', cancelled: 'neutral', not_needed: 'neutral' }
+
+type AttemptRow = Attempt & { key: string }
+const attemptRows = computed<AttemptRow[]>(() => props.attempts.map((attempt) => ({ ...attempt, key: String(attempt.attempt) })))
+const columns = computed<VtDataColumn<AttemptRow>[]>(() => [
   // The ROW number: skipped and deferred rows count here, not in the schedule.
   { key: 'attempt', label: t('dunningProcess.row') },
   { key: 'outcome', label: t('dunningProcess.outcome') },
@@ -121,59 +127,49 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
   <AdminLayout>
     <Head :title="t('nav.dunning')" />
 
-    <Link href="/admin/dunning" class="dp__back">{{ t('dunningProcess.back') }}</Link>
+    <Link href="/admin/dunning" class="dp__back">← {{ t('dunningProcess.back') }}</Link>
 
-    <h1 class="dp__title">
-      {{ process.customerName ?? t('dunning.unknownCustomer') }}
-      <span class="dp__state" :data-state="process.state">{{ t(`dunningState.${process.state}`) }}</span>
-    </h1>
+    <VtPageHeader :title="process.customerName ?? t('dunning.unknownCustomer')">
+      <template #description>
+        <span class="dp__meta-line">
+          <VtBadge :tone="STATE_TONE[process.state] ?? 'neutral'" class="dp__state" :data-state="process.state">{{ t(`dunningState.${process.state}`) }}</VtBadge>
+          <Link :href="`/admin/documents/${process.billingDocumentId}`" class="dp__link">{{ t('dunningProcess.document') }}</Link>
+        </span>
+      </template>
+    </VtPageHeader>
 
     <!-- Outside the override panel: after a stop the panel is gone, and the
          confirmation must not go with it. -->
-    <p v-if="overridden" class="dp__done" role="status">
+    <VtBanner v-if="overridden" tone="success" role="status" class="dp__done">
       <template v-if="overridden.action === 'stop'">{{ t('dunningOverride.done.stop') }}</template>
       <template v-else-if="overridden.moved">{{ t('dunningOverride.done.rescheduleMoved', { at: overridden.at }) }}</template>
       <template v-else>{{ t('dunningOverride.done.reschedule', { at: overridden.at }) }}</template>
-    </p>
+    </VtBanner>
 
-    <VtGlassPanel as="section" class="dp__panel" :aria-label="t('dunningProcess.schedule')">
-      <h2 class="dp__heading">{{ t('dunningProcess.schedule') }}</h2>
+    <VtCard :title="t('dunningProcess.schedule')" :heading-level="2" :aria-label="t('dunningProcess.schedule')">
       <!-- When the system will ACTUALLY try next — a deferral moves it off the
            nominal day, and the first version never showed it. -->
-      <p v-if="process.nextAttemptAt" class="dp__next">
-        {{ t('dunningProcess.nextAt', { at: process.nextAttemptAt }) }}
-      </p>
+      <p v-if="process.nextAttemptAt" class="dp__next">{{ t('dunningProcess.nextAt', { at: process.nextAttemptAt }) }}</p>
       <ol class="dp__schedule">
         <li v-for="item in schedule" :key="item.step" class="dp__step" :data-status="item.status">
-          <span class="dp__step-mark">{{ t(`scheduleStatus.${item.status}`) }}</span>
           <span class="dp__code">{{ t('dunningProcess.step', { n: item.step }) }}</span>
-          <time v-if="item.at" class="dp__code" :datetime="item.at">{{ item.at }}</time>
+          <VtBadge :tone="STEP_TONE[item.status]" class="dp__step-mark">{{ t(`scheduleStatus.${item.status}`) }}</VtBadge>
+          <time v-if="item.at" class="dp__code dp__time" :datetime="item.at">{{ item.at }}</time>
         </li>
       </ol>
-      <p class="dp__meta">
-        <Link :href="`/admin/documents/${process.billingDocumentId}`" class="dp__link">{{ t('dunningProcess.document') }}</Link>
-      </p>
-    </VtGlassPanel>
+    </VtCard>
 
-    <VtGlassPanel as="section" class="dp__panel" :aria-label="t('dunningProcess.attempts')">
-      <h2 class="dp__heading">{{ t('dunningProcess.attempts') }}</h2>
+    <VtCard :title="t('dunningProcess.attempts')" :heading-level="2" :flush="attempts.length > 0" :aria-label="t('dunningProcess.attempts')">
       <p v-if="!attempts.length" class="dp__meta">{{ t('dunningProcess.noAttempts') }}</p>
-      <div v-else class="dp__scroll">
-        <VtTable :columns="columns" :rows="attempts" :caption="t('dunningProcess.attempts')">
-          <template #cell="{ row, column, value }">
-            <template v-if="column.key === 'outcome'">{{ t(`dunningOutcome.${row.outcome}`) }}</template>
-            <template v-else>{{ value ?? t('dunningProcess.none') }}</template>
-          </template>
-        </VtTable>
-      </div>
-    </VtGlassPanel>
-    <VtGlassPanel
-      v-if="overrides.reschedule || overrides.stop"
-      as="section"
-      class="dp__panel"
-      :aria-label="t('dunningOverride.title')"
-    >
-      <h2 class="dp__heading">{{ t('dunningOverride.title') }}</h2>
+      <VtDataTable v-else :columns="columns" :rows="attemptRows" row-key="key" role="region" :aria-label="t('dunningProcess.attempts')">
+        <template #cell="{ row, column, value }">
+          <template v-if="column.key === 'outcome'">{{ t(`dunningOutcome.${row.outcome}`) }}</template>
+          <template v-else>{{ value ?? t('dunningProcess.none') }}</template>
+        </template>
+      </VtDataTable>
+    </VtCard>
+
+    <VtCard v-if="overrides.reschedule || overrides.stop" :title="t('dunningOverride.title')" :heading-level="2" :aria-label="t('dunningOverride.title')">
       <p class="dp__meta">{{ t('dunningOverride.note') }}</p>
 
       <!--
@@ -183,133 +179,90 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
         text also answers a `tenant_offboarded` error in the reschedule
         bag, the fallback for a stale page.
       -->
-      <p v-if="overrides.reschedule && (tenantOffboarded || rescheduleErrors.tenant_offboarded)" class="dp__refused" role="status">
+      <VtBanner v-if="overrides.reschedule && (tenantOffboarded || rescheduleErrors.tenant_offboarded)" tone="warning" role="status" class="dp__refused">
         {{ t('dunningOverride.tenantOffboarded') }}
-      </p>
+      </VtBanner>
 
-      <form v-if="overrides.reschedule" class="dp__form" @submit.prevent="reschedule">
-        <h3 class="dp__subheading">{{ t('dunningOverride.reschedule') }}</h3>
-        <div class="dp__choices">
-          <VtRadio v-model="when" value="now" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.now') }}</VtRadio>
-          <VtRadio v-model="when" value="at" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.at') }}</VtRadio>
-        </div>
-        <VtField
-          v-if="when === 'at'"
-          :label="t('dunningOverride.moment')"
-          :hint="t('dunningOverride.momentHint', { days: overrides.maxDaysAhead })"
-          :error="rescheduleErrors.at"
-          required
-        >
-          <VtInput v-model="at" type="datetime-local" :invalid="!!rescheduleErrors.at" :disabled="tenantOffboarded" />
-        </VtField>
-        <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="rescheduleErrors.reason" required>
-          <VtTextarea v-model="rescheduleReason" :rows="3" :invalid="!!rescheduleErrors.reason" :disabled="tenantOffboarded" />
-        </VtField>
-        <p v-if="overrideError(rescheduleErrors)" class="dp__refused" role="alert">{{ overrideError(rescheduleErrors) }}</p>
-        <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('dunningOverride.rescheduleSubmit') }}</VtButton>
-      </form>
+      <div class="dp__forms">
+        <form v-if="overrides.reschedule" class="dp__form" @submit.prevent="reschedule">
+          <h3 class="dp__subheading">{{ t('dunningOverride.reschedule') }}</h3>
+          <div class="dp__choices">
+            <VtRadio v-model="when" value="now" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.now') }}</VtRadio>
+            <VtRadio v-model="when" value="at" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.at') }}</VtRadio>
+          </div>
+          <VtField
+            v-if="when === 'at'"
+            :label="t('dunningOverride.moment')"
+            :hint="t('dunningOverride.momentHint', { days: overrides.maxDaysAhead })"
+            :error="rescheduleErrors.at"
+            required
+          >
+            <VtInput v-model="at" type="datetime-local" :invalid="!!rescheduleErrors.at" :disabled="tenantOffboarded" />
+          </VtField>
+          <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="rescheduleErrors.reason" required>
+            <VtTextarea v-model="rescheduleReason" :rows="3" :invalid="!!rescheduleErrors.reason" :disabled="tenantOffboarded" />
+          </VtField>
+          <VtBanner v-if="overrideError(rescheduleErrors)" tone="danger" role="alert" class="dp__refused">{{ overrideError(rescheduleErrors) }}</VtBanner>
+          <div class="dp__actions">
+            <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('dunningOverride.rescheduleSubmit') }}</VtButton>
+          </div>
+        </form>
 
-      <form v-if="overrides.stop" class="dp__form" @submit.prevent="confirmingStop = true">
-        <h3 class="dp__subheading">{{ t('dunningOverride.stop') }}</h3>
-        <p class="dp__meta">{{ t('dunningOverride.stopNote') }}</p>
-        <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="stopErrors.reason" required>
-          <VtTextarea v-model="stopReason" :rows="3" :invalid="!!stopErrors.reason" />
-        </VtField>
-        <p v-if="overrideError(stopErrors)" class="dp__refused" role="alert">{{ overrideError(stopErrors) }}</p>
-        <VtButton type="submit" variant="ghost" :loading="busy" :disabled="busy">{{ t('dunningOverride.stopSubmit') }}</VtButton>
-      </form>
+        <form v-if="overrides.stop" class="dp__form" @submit.prevent="confirmingStop = true">
+          <h3 class="dp__subheading">{{ t('dunningOverride.stop') }}</h3>
+          <p class="dp__meta">{{ t('dunningOverride.stopNote') }}</p>
+          <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="stopErrors.reason" required>
+            <VtTextarea v-model="stopReason" :rows="3" :invalid="!!stopErrors.reason" />
+          </VtField>
+          <VtBanner v-if="overrideError(stopErrors)" tone="danger" role="alert" class="dp__refused">{{ overrideError(stopErrors) }}</VtBanner>
+          <div class="dp__actions">
+            <VtButton type="submit" variant="secondary" :loading="busy" :disabled="busy">{{ t('dunningOverride.stopSubmit') }}</VtButton>
+          </div>
+        </form>
+      </div>
 
       <VtModal :open="confirmingStop" :title="t('dunningOverride.confirmTitle')" @close="confirmingStop = false">
         <p class="dp__meta">{{ t('dunningOverride.confirmBody') }}</p>
         <div class="dp__choices">
           <VtButton variant="ghost" @click="confirmingStop = false">{{ t('dunningOverride.cancel') }}</VtButton>
-          <VtButton variant="ghost" :loading="busy" :disabled="busy" @click="stop">{{ t('dunningOverride.stopConfirm') }}</VtButton>
+          <VtButton variant="danger" :loading="busy" :disabled="busy" @click="stop">{{ t('dunningOverride.stopConfirm') }}</VtButton>
         </div>
       </VtModal>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
 <style scoped>
-.dp__done {
-  margin: 0;
-  color: var(--vt-status-success);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.dp__refused {
-  margin: 0;
-  color: var(--vt-status-warning);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.dp__form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  padding-block-start: var(--vt-space-3);
-}
-
-.dp__subheading {
-  margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.dp__choices {
-  display: flex;
-  gap: var(--vt-space-4);
-}
-
 .dp__back {
-  display: inline-block;
-  margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  align-self: flex-start;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
+  text-decoration: none;
 }
 
-.dp__title {
-  display: flex;
+.dp__back:hover {
+  color: var(--vt-text-primary);
+}
+
+.dp__meta-line {
+  display: inline-flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--vt-space-3);
-  align-items: baseline;
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
 }
 
-.dp__state,
-.dp__step-mark {
-  font-family: var(--vt-font-body);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
+.dp__link {
+  color: var(--vt-accent);
 }
 
-.dp__state[data-state='exhausted'] { color: var(--vt-status-danger); }
-.dp__state[data-state='recovered'] { color: var(--vt-status-success); }
-.dp__state[data-state='active'],
-.dp__state[data-state='awaiting_customer'] { color: var(--vt-status-warning); }
-
-.dp__panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
-}
-
-.dp__heading {
-  margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
+.dp__next {
+  margin: 0 0 var(--vt-space-3);
+  font: var(--vt-type-body-s-medium);
 }
 
 .dp__schedule {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -318,46 +271,56 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 .dp__step {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--vt-space-3);
-  align-items: baseline;
-  color: var(--vt-text-tertiary);
+  padding-block: var(--vt-space-2);
+  border-block-end: thin solid var(--vt-border-subtle);
 }
 
-.dp__step[data-status='done'],
-.dp__step[data-status='next'],
-.dp__step[data-status='not_needed'] {
-  color: var(--vt-text-primary);
-}
-
-.dp__step[data-status='next'] .dp__step-mark {
-  color: var(--vt-status-warning);
-}
-
-.dp__step[data-status='cancelled'] {
-  text-decoration: line-through;
-}
-
-.dp__next {
-  margin: 0;
-  color: var(--vt-status-warning);
+.dp__step:last-child {
+  border-block-end: 0;
 }
 
 .dp__code {
-  font-family: var(--vt-font-mono);
-  font-variant-numeric: tabular-nums;
+  font: var(--vt-type-mono-s);
+}
+
+.dp__time {
+  margin-inline-start: auto;
+  color: var(--vt-text-secondary);
 }
 
 .dp__meta {
   margin: 0;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
 }
 
-.dp__link {
-  color: var(--vt-accent);
+.dp__forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--vt-space-12) * 6), 1fr));
+  gap: var(--vt-space-6);
 }
 
-.dp__scroll {
-  overflow-x: auto;
+.dp__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.dp__subheading {
+  margin: 0;
+  font: var(--vt-type-heading-h3);
+}
+
+.dp__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+}
+
+.dp__actions {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

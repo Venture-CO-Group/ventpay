@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtBadge, VtCard, VtDataTable, VtEmptyState, VtPageHeader, type VtDataColumn } from '@venture-co-group/ui'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import ListDrawer from '../Components/Lists/ListDrawer.vue'
@@ -33,15 +34,22 @@ const props = defineProps<
 const navigation = useListNavigation('/admin/tokens', 'tokens')
 
 const { t } = useI18n()
+
+// Unified UI v2 (Figma "Pay · Token wallets"): the wallets as a DataTable.
+const columns = computed<VtDataColumn<Row>[]>(() => [
+  { key: 'customerName', label: t('tokens.colWallet') },
+  { key: 'balance', label: t('tokens.colBalance'), align: 'right' },
+  { key: 'overdraftLimit', label: t('tokens.colLimits') },
+])
 </script>
 
 <template>
   <AdminLayout>
     <Head :title="t('nav.tokens')" />
 
-    <h1 class="tok__title">{{ t('nav.tokens') }}</h1>
+    <VtPageHeader :title="t('nav.tokens')" :description="t('tokens.lede')" />
 
-    <p v-if="!tenant" class="tok__meta">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :title="t('dashboard.pickTenant')" icon="coins" :heading-level="2" />
 
     <template v-else>
       <ListToolbar
@@ -53,24 +61,25 @@ const { t } = useI18n()
         :active-view-id="activeViewId"
       />
 
-      <p v-if="!wallets.length" class="tok__meta">{{ t('tokens.none') }}</p>
+      <VtEmptyState v-if="!wallets.length" :title="t('tokens.none')" icon="coins" :heading-level="2" />
 
-      <ul v-else class="tok__list">
-        <li v-for="row in wallets" :key="row.id">
-          <VtGlassPanel class="tok__row">
-            <div class="tok__who">
+      <VtCard v-else flush>
+        <VtDataTable :columns="columns" :rows="wallets" row-key="id" role="region" :aria-label="t('nav.tokens')">
+          <template #cell="{ row, column }">
+            <div v-if="column.key === 'customerName'" class="tok__who">
               <Link :href="`/admin/tokens/${row.id}`" class="tok__link">{{ row.customerName ?? t('tokens.unknownCustomer') }}</Link>
-              <span class="tok__meta tok__code">{{ row.productKey }}</span>
+              <code class="tok__code">{{ row.productKey }}</code>
               <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
-            <span class="tok__balance" :data-negative="row.balance < 0">{{ t('tokens.balance', { n: row.balance }) }}</span>
-            <div class="tok__limits">
+            <span v-else-if="column.key === 'balance'" class="tok__balance" :data-negative="row.balance < 0">{{ t('tokens.balance', { n: row.balance }) }}</span>
+            <div v-else class="tok__limits">
               <span v-if="row.overdraftLimit > 0" class="tok__meta">{{ t('tokens.overdraft', { n: row.overdraftLimit }) }}</span>
-              <span v-if="row.lowBalance" class="tok__low">{{ t('tokens.low') }}</span>
+              <VtBadge v-if="row.lowBalance" tone="warning">{{ t('tokens.low') }}</VtBadge>
+              <span v-if="row.overdraftLimit <= 0 && !row.lowBalance" class="tok__meta">—</span>
             </div>
-          </VtGlassPanel>
-        </li>
-      </ul>
+          </template>
+        </VtDataTable>
+      </VtCard>
 
       <Link v-if="nextCursor" :href="listHref('/admin/tokens', props.filters, { cursor: nextCursor })" class="tok__more">{{ t('tokens.more') }}</Link>
 
@@ -80,47 +89,31 @@ const { t } = useI18n()
 </template>
 
 <style scoped>
-.tok__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.tok__list {
+.tok__who {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tok__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
-}
-
-.tok__who,
-.tok__limits {
-  display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: var(--vt-space-1);
   min-inline-size: 0;
 }
 
 .tok__link {
   color: var(--vt-text-primary);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-body-s-medium);
   text-decoration: none;
 }
 
-.tok__code,
+.tok__link:hover {
+  color: var(--vt-accent-hover);
+}
+
+.tok__code {
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-mono-s);
+}
+
 .tok__balance {
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-body-s-medium);
   font-variant-numeric: tabular-nums;
 }
 
@@ -128,26 +121,21 @@ const { t } = useI18n()
   color: var(--vt-status-danger);
 }
 
-.tok__low {
-  color: var(--vt-status-warning);
-  font-size: var(--vt-type-body-m-size);
+.tok__limits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
 }
 
 .tok__meta {
-  margin: 0;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
 .tok__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
+  align-self: flex-start;
   color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .tok__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  font: var(--vt-type-body-s-medium);
 }
 </style>

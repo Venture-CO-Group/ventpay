@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3'
 import {
+  VtBadge,
+  VtBanner,
+  VtCard,
   VtCardBrand,
-  VtGlassPanel,
+  VtDataTable,
+  VtEmptyState,
+  VtKeyValue,
   VtMoneyRail,
+  VtPageHeader,
   VtStatusButton,
-  VtTable,
+  type VtBadgeTone,
   type VtCardBrandName,
-  type VtColumn,
+  type VtDataColumn,
   type VtMoneyRailStep,
   type VtStatusButtonState,
 } from '@venture-co-group/ui'
@@ -113,7 +119,7 @@ function openDocument(): void {
   router.visit(`/admin/documents/${props.payment.billingDocumentId}`)
 }
 
-const attemptColumns = computed<VtColumn<Attempt>[]>(() => [
+const attemptColumns = computed<VtDataColumn<Attempt>[]>(() => [
   { key: 'ordinal', label: '#' },
   { key: 'state', label: t('payment.attempts') },
   { key: 'offSession', label: t('payment.offSession') },
@@ -121,7 +127,20 @@ const attemptColumns = computed<VtColumn<Attempt>[]>(() => [
   { key: 'attemptedAt', label: t('payment.opened'), mono: true },
 ])
 
-const refundColumns = computed<VtColumn<Refund>[]>(() => [
+// The DataTable keys its rows; a refund has no id on this page, so the position is it.
+type RefundRow = Refund & { key: number }
+const refundRows = computed<RefundRow[]>(() => props.refunds.map((row, key) => ({ ...row, key })))
+
+// A dispute's state as a badge: the word always, the tone only underlines it.
+function disputeTone(state: string): VtBadgeTone {
+  if (state === 'lost') return 'danger'
+  if (state === 'won') return 'success'
+  if (state === 'needs_response' || state === 'warning_needs_response') return 'warning'
+
+  return 'neutral'
+}
+
+const refundColumns = computed<VtDataColumn<RefundRow>[]>(() => [
   { key: 'amount', label: t('payment.amount'), align: 'right', mono: true },
   { key: 'state', label: t('payment.refunds') },
   { key: 'reasonCode', label: t('payment.reasonCode'), mono: true },
@@ -136,279 +155,188 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 
     <Link href="/admin/payments" class="pay__back">{{ t('payment.back') }}</Link>
 
-    <h1 class="pay__title">{{ payment.customerName ?? t('payments.unknownCustomer') }}</h1>
+    <VtPageHeader :title="payment.customerName ?? t('payments.unknownCustomer')">
+      <template #description>
+        <span class="pay__lede">
+          <strong class="pay__number">{{ payment.amount }}</strong>
+          <VtBadge :tone="payment.state === 'succeeded' ? 'success' : payment.state === 'failed' ? 'danger' : 'neutral'">{{ t(`paymentState.${payment.state}`) }}</VtBadge>
+          <span v-if="payment.failureCode">{{ payment.failureCode }}</span>
+        </span>
+      </template>
+      <template v-if="refund || restore" #actions>
+        <!-- UI v2 U9: the refund and the restore, as separate components. -->
+        <RefundDialog v-if="refund" :payment-id="payment.id" :refund="refund" />
+        <RestoreAfterDisputeDialog v-if="restore" :subscription-id="restore.subscriptionId" />
+      </template>
+    </VtPageHeader>
 
-    <!-- UI v2 U9: the refund and the restore, as separate components. -->
-    <p v-if="refundDone" class="pay__done" role="status">{{ t('refundDialog.done', { amount: refundDone.amount }) }}</p>
-    <p v-if="restoreDone" class="pay__done" role="status">{{ t('restoreDialog.done') }}</p>
-    <div v-if="refund || restore" class="pay__actions">
-      <RefundDialog v-if="refund" :payment-id="payment.id" :refund="refund" />
-      <RestoreAfterDisputeDialog v-if="restore" :subscription-id="restore.subscriptionId" />
-    </div>
+    <VtBanner v-if="refundDone" tone="success" role="status">{{ t('refundDialog.done', { amount: refundDone.amount }) }}</VtBanner>
+    <VtBanner v-if="restoreDone" tone="success" role="status">{{ t('restoreDialog.done') }}</VtBanner>
 
-    <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.amount')">
-      <VtMoneyRail :steps="railSteps" :label="t('payment.railLabel')" :state-labels="railStateLabels" />
-      <dl class="pay__facts">
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.amount') }}</dt>
-          <dd class="pay__value pay__number">{{ payment.amount }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.refunded') }}</dt>
-          <dd class="pay__value pay__number">{{ payment.refunded }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.refundsInFlight') }}</dt>
-          <dd class="pay__value pay__number">{{ payment.refundsInFlight }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.withheld') }}</dt>
-          <dd class="pay__value pay__number">{{ payment.withheld }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.opened') }}</dt>
-          <dd class="pay__value">{{ payment.createdAt ?? t('payment.none') }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.settled') }}</dt>
-          <dd class="pay__value">{{ payment.settledAt ?? t('payment.none') }}</dd>
-        </div>
-        <div v-if="payment.failureCode" class="pay__fact">
-          <dt class="pay__label">{{ t('payment.failure') }}</dt>
-          <dd class="pay__value pay__number">{{ payment.failureCode }}</dd>
-        </div>
-        <div class="pay__fact">
-          <dt class="pay__label">{{ t('payment.document') }}</dt>
-          <dd class="pay__value">
-            <Link :href="`/admin/documents/${payment.billingDocumentId}`" class="pay__link">{{ t('payment.document') }}</Link>
-          </dd>
-        </div>
-      </dl>
-    </VtGlassPanel>
-
-    <div class="pay__grid">
-      <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.card')">
-        <h2 class="pay__heading">{{ t('payment.card') }}</h2>
-        <template v-if="card">
-          <VtCardBrand
-            :brand="cardBrand"
-            :last4="card.lastFour ?? '0000'"
-            :expiry="card.expiry ?? undefined"
-            :unknown-label="t('payment.cardUnknown')"
-            :expiry-label="t('payment.cardExpiry')"
-          />
-          <p v-if="card.detached" class="pay__meta pay__attention">{{ t('payment.cardDetached') }}</p>
-        </template>
-        <p v-else class="pay__empty">{{ t('payment.noCard') }}</p>
-      </VtGlassPanel>
-
-      <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.fees')">
-        <h2 class="pay__heading">{{ t('payment.fees') }}</h2>
-        <dl v-if="fees" class="pay__facts pay__facts--stack">
-          <div v-if="fees.psp" class="pay__fact">
-            <dt class="pay__label">{{ t('payment.feeAmount') }}</dt>
-            <dd class="pay__value pay__number">{{ fees.psp }}</dd>
+    <div class="pay__layout">
+      <div class="pay__main">
+        <VtCard :aria-label="t('payment.amount')">
+          <VtMoneyRail :steps="railSteps" :label="t('payment.railLabel')" :state-labels="railStateLabels" />
+          <div class="pay__facts">
+            <VtKeyValue :label="t('payment.amount')"><span class="pay__number">{{ payment.amount }}</span></VtKeyValue>
+            <VtKeyValue :label="t('payment.refunded')"><span class="pay__number">{{ payment.refunded }}</span></VtKeyValue>
+            <VtKeyValue :label="t('payment.refundsInFlight')"><span class="pay__number">{{ payment.refundsInFlight }}</span></VtKeyValue>
+            <VtKeyValue :label="t('payment.withheld')"><span class="pay__number">{{ payment.withheld }}</span></VtKeyValue>
+            <VtKeyValue :label="t('payment.opened')" :value="payment.createdAt ?? t('payment.none')" />
+            <VtKeyValue :label="t('payment.settled')" :value="payment.settledAt ?? t('payment.none')" />
+            <VtKeyValue v-if="payment.failureCode" :label="t('payment.failure')"><code class="pay__code">{{ payment.failureCode }}</code></VtKeyValue>
+            <VtKeyValue :label="t('payment.document')">
+              <Link :href="`/admin/documents/${payment.billingDocumentId}`" class="pay__link">{{ t('payment.document') }}</Link>
+            </VtKeyValue>
           </div>
-          <div v-if="fees.net" class="pay__fact">
-            <dt class="pay__label">{{ t('payment.feeNet') }}</dt>
-            <dd class="pay__value pay__number">{{ fees.net }}</dd>
-          </div>
-          <div v-if="fees.dispute" class="pay__fact">
-            <dt class="pay__label">{{ t('payment.feeDispute') }}</dt>
-            <dd class="pay__value pay__number">{{ fees.dispute }}</dd>
-          </div>
-        </dl>
-        <p v-else class="pay__empty">{{ t('payment.feesPending') }}</p>
-      </VtGlassPanel>
+        </VtCard>
 
-      <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.fx')">
-        <h2 class="pay__heading">{{ t('payment.fx') }}</h2>
-        <dl v-if="fx" class="pay__facts pay__facts--stack">
-          <div class="pay__fact">
-            <dt class="pay__label">{{ t('payment.fxRate') }}</dt>
-            <dd class="pay__value pay__number">
-              {{ t('payment.fxRateValue', { unit: fx.unit, currency: fx.currency, rate: fx.rate }) }}
-            </dd>
-          </div>
-          <div class="pay__fact">
-            <dt class="pay__label">{{ t('payment.fxSource') }}</dt>
-            <dd class="pay__value pay__number">{{ fx.source }}</dd>
-          </div>
-          <div class="pay__fact">
-            <dt class="pay__label">{{ t('payment.fxDate') }}</dt>
-            <dd class="pay__value pay__number">{{ fx.quoteDate }}</dd>
-          </div>
-          <p class="pay__meta">{{ t('payment.fxNote') }}</p>
-        </dl>
-        <p v-else class="pay__empty">{{ t('payment.fxNone') }}</p>
-      </VtGlassPanel>
-
-      <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.pdf')">
-        <h2 class="pay__heading">{{ t('payment.pdf') }}</h2>
-        <VtStatusButton :status="pdf.status" :labels="pdfLabels" @click="openDocument" />
-        <p v-if="pdf.number" class="pay__meta pay__number">{{ t('payment.pdfNumber', { number: pdf.number }) }}</p>
-      </VtGlassPanel>
-    </div>
-
-    <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.attempts')">
-      <h2 class="pay__heading">{{ t('payment.attempts') }}</h2>
-      <p v-if="!attempts.length" class="pay__empty">{{ t('payment.noAttempts') }}</p>
-      <div v-else class="pay__scroll">
-        <VtTable :columns="attemptColumns" :rows="attempts" :caption="t('payment.attempts')">
-          <template #cell="{ row, column, value }">
-            <template v-if="column.key === 'state'">{{ t(`paymentState.${row.state}`) }}</template>
-            <template v-else-if="column.key === 'offSession'">
-              {{ row.offSession ? t('payment.offSession') : t('payment.onSession') }}
+        <VtCard :title="t('payment.attempts')" :heading-level="2" :flush="attempts.length > 0" :aria-label="t('payment.attempts')">
+          <VtEmptyState v-if="!attempts.length" :title="t('payment.noAttempts')" icon="refresh" />
+          <VtDataTable v-else :columns="attemptColumns" :rows="attempts" row-key="ordinal" role="region" :aria-label="t('payment.attempts')">
+            <template #cell="{ row, column, value }">
+              <template v-if="column.key === 'state'">{{ t(`paymentState.${row.state}`) }}</template>
+              <template v-else-if="column.key === 'offSession'">
+                {{ row.offSession ? t('payment.offSession') : t('payment.onSession') }}
+              </template>
+              <template v-else>{{ value ?? t('payment.none') }}</template>
             </template>
-            <template v-else>{{ value ?? t('payment.none') }}</template>
-          </template>
-        </VtTable>
-      </div>
-    </VtGlassPanel>
+          </VtDataTable>
+        </VtCard>
 
-    <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.refunds')">
-      <h2 class="pay__heading">{{ t('payment.refunds') }}</h2>
-      <p v-if="!refunds.length" class="pay__empty">{{ t('payment.noRefunds') }}</p>
-      <div v-else class="pay__scroll">
-        <VtTable :columns="refundColumns" :rows="refunds" :caption="t('payment.refunds')">
-          <template #cell="{ row, column, value }">
-            <template v-if="column.key === 'state'">{{ t(`paymentState.${row.state}`) }}</template>
-            <template v-else>{{ value ?? t('payment.none') }}</template>
-          </template>
-        </VtTable>
-      </div>
-    </VtGlassPanel>
+        <VtCard :title="t('payment.refunds')" :heading-level="2" :flush="refunds.length > 0" :aria-label="t('payment.refunds')">
+          <VtEmptyState v-if="!refunds.length" :title="t('payment.noRefunds')" icon="arrow-up-right" />
+          <VtDataTable v-else :columns="refundColumns" :rows="refundRows" row-key="key" role="region" :aria-label="t('payment.refunds')">
+            <template #cell="{ row, column, value }">
+              <template v-if="column.key === 'state'">{{ t(`paymentState.${row.state}`) }}</template>
+              <template v-else>{{ value ?? t('payment.none') }}</template>
+            </template>
+          </VtDataTable>
+        </VtCard>
 
-    <VtGlassPanel as="section" class="pay__panel" :aria-label="t('payment.disputes')">
-      <h2 class="pay__heading">{{ t('payment.disputes') }}</h2>
-      <p v-if="!disputes.length" class="pay__empty">{{ t('payment.noDisputes') }}</p>
-      <ul v-else class="pay__disputes">
-        <li v-for="(dispute, index) in disputes" :key="index" class="pay__dispute">
-          <span class="pay__dispute-state" :data-state="dispute.state">{{ t(`disputeState.${dispute.state}`) }}</span>
-          <span class="pay__number">{{ dispute.amount }}</span>
-          <!-- Said by the server: held now, or not. The same amount reads
-               differently on an early inquiry, a lost dispute and a won one. -->
-          <span class="pay__meta" :class="{ pay__attention: dispute.withheld }">
-            {{ dispute.withheld ? t('payment.disputeWithheld') : t('payment.disputeNotWithheld') }}
-          </span>
-          <span v-if="dispute.reason" class="pay__meta">{{ t(`disputeReason.${dispute.reason}`) }}</span>
-          <span class="pay__meta">{{ t('payment.opened') }}: {{ dispute.openedAt }}</span>
-          <span v-if="dispute.respondBy && !dispute.resolvedAt" class="pay__meta pay__attention">
-            {{ t('payment.respondBy') }}: {{ dispute.respondBy }}
-          </span>
-          <span v-if="dispute.resolvedAt" class="pay__meta">{{ t('payment.resolved') }}: {{ dispute.resolvedAt }}</span>
-        </li>
-      </ul>
-    </VtGlassPanel>
+        <VtCard :title="t('payment.disputes')" :heading-level="2" :aria-label="t('payment.disputes')">
+          <VtEmptyState v-if="!disputes.length" :title="t('payment.noDisputes')" icon="alert" />
+          <ul v-else class="pay__disputes">
+            <li v-for="(dispute, index) in disputes" :key="index" class="pay__dispute">
+              <VtBadge :tone="disputeTone(dispute.state)" :data-state="dispute.state">{{ t(`disputeState.${dispute.state}`) }}</VtBadge>
+              <span class="pay__number">{{ dispute.amount }}</span>
+              <!-- Said by the server: held now, or not. The same amount reads
+                   differently on an early inquiry, a lost dispute and a won one. -->
+              <span class="pay__meta" :class="{ pay__attention: dispute.withheld }">
+                {{ dispute.withheld ? t('payment.disputeWithheld') : t('payment.disputeNotWithheld') }}
+              </span>
+              <span v-if="dispute.reason" class="pay__meta">{{ t(`disputeReason.${dispute.reason}`) }}</span>
+              <span class="pay__meta">{{ t('payment.opened') }}: {{ dispute.openedAt }}</span>
+              <span v-if="dispute.respondBy && !dispute.resolvedAt" class="pay__meta pay__attention">
+                {{ t('payment.respondBy') }}: {{ dispute.respondBy }}
+              </span>
+              <span v-if="dispute.resolvedAt" class="pay__meta">{{ t('payment.resolved') }}: {{ dispute.resolvedAt }}</span>
+            </li>
+          </ul>
+        </VtCard>
+      </div>
+
+      <div class="pay__side">
+        <VtCard :title="t('payment.card')" :heading-level="2" :aria-label="t('payment.card')">
+          <template v-if="card">
+            <VtCardBrand
+              :brand="cardBrand"
+              :last4="card.lastFour ?? '0000'"
+              :expiry="card.expiry ?? undefined"
+              :unknown-label="t('payment.cardUnknown')"
+              :expiry-label="t('payment.cardExpiry')"
+            />
+            <p v-if="card.detached" class="pay__meta pay__attention">{{ t('payment.cardDetached') }}</p>
+          </template>
+          <p v-else class="pay__meta">{{ t('payment.noCard') }}</p>
+        </VtCard>
+
+        <VtCard :title="t('payment.fees')" :heading-level="2" :aria-label="t('payment.fees')">
+          <template v-if="fees">
+            <VtKeyValue v-if="fees.psp" :label="t('payment.feeAmount')"><span class="pay__number">{{ fees.psp }}</span></VtKeyValue>
+            <VtKeyValue v-if="fees.net" :label="t('payment.feeNet')"><span class="pay__number">{{ fees.net }}</span></VtKeyValue>
+            <VtKeyValue v-if="fees.dispute" :label="t('payment.feeDispute')"><span class="pay__number">{{ fees.dispute }}</span></VtKeyValue>
+          </template>
+          <p v-else class="pay__meta">{{ t('payment.feesPending') }}</p>
+        </VtCard>
+
+        <VtCard :title="t('payment.fx')" :heading-level="2" :aria-label="t('payment.fx')">
+          <template v-if="fx">
+            <VtKeyValue :label="t('payment.fxRate')">
+              <span class="pay__number">{{ t('payment.fxRateValue', { unit: fx.unit, currency: fx.currency, rate: fx.rate }) }}</span>
+            </VtKeyValue>
+            <VtKeyValue :label="t('payment.fxSource')" :value="fx.source" />
+            <VtKeyValue :label="t('payment.fxDate')" :value="fx.quoteDate" />
+            <p class="pay__meta">{{ t('payment.fxNote') }}</p>
+          </template>
+          <p v-else class="pay__meta">{{ t('payment.fxNone') }}</p>
+        </VtCard>
+
+        <VtCard :title="t('payment.pdf')" :heading-level="2" :aria-label="t('payment.pdf')">
+          <VtStatusButton :status="pdf.status" :labels="pdfLabels" @click="openDocument" />
+          <p v-if="pdf.number" class="pay__meta pay__number">{{ t('payment.pdfNumber', { number: pdf.number }) }}</p>
+        </VtCard>
+      </div>
+    </div>
   </AdminLayout>
 </template>
 
 <style scoped>
-.pay__done {
-  margin: 0 0 var(--vt-space-3);
-  color: var(--vt-status-success);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.pay__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-}
-
 .pay__back {
-  display: inline-block;
-  margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  align-self: flex-start;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
 }
 
-.pay__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
+.pay__lede {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
 }
 
-.pay__panel {
+/* The payment's money and history on the left, its instrument and paperwork on the right. */
+.pay__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--vt-space-5);
+}
+
+.pay__main,
+.pay__side {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-4);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
-}
-
-.pay__heading {
-  margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
+  gap: var(--vt-space-5);
+  min-inline-size: 0;
 }
 
 .pay__facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--vt-space-3);
-  margin: 0;
-}
-
-.pay__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--vt-space-4);
-  margin-block-end: var(--vt-space-4);
-  align-items: start;
-}
-
-.pay__grid .pay__panel {
-  margin-block-end: 0;
-}
-
-.pay__facts--stack {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pay__label {
-  margin: 0;
-  color: var(--vt-text-secondary);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
-}
-
-.pay__value {
-  margin: var(--vt-space-1) 0 0;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  margin-block-start: var(--vt-space-4);
 }
 
 .pay__number {
-  font-family: var(--vt-font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.pay__code {
+  font: var(--vt-type-mono-s);
 }
 
 .pay__link {
   color: var(--vt-accent);
 }
 
-.pay__empty,
 .pay__meta {
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  margin: 0;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
 .pay__attention {
   color: var(--vt-status-warning);
-}
-
-/* A breakpoint, not a size token: the width at which two panels stop fitting. */
-@media (max-width: 48rem) {
-  .pay__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.pay__scroll {
-  overflow-x: auto;
 }
 
 .pay__disputes {
@@ -423,23 +351,17 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 .pay__dispute {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  align-items: baseline;
+  align-items: center;
+  gap: var(--vt-space-2);
 }
 
-.pay__dispute-state {
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
+.pay__dispute + .pay__dispute {
+  padding-block-start: var(--vt-space-3);
+  border-block-start: thin solid var(--vt-border-subtle);
 }
 
-.pay__dispute-state[data-state='lost'] { color: var(--vt-status-danger); }
-.pay__dispute-state[data-state='won'] { color: var(--vt-status-success); }
-.pay__dispute-state[data-state='needs_response'],
-.pay__dispute-state[data-state='warning_needs_response'] { color: var(--vt-status-warning); }
-
-@media (max-width: 48rem) {
-  .pay__facts {
+@media (max-width: 64rem) {
+  .pay__layout {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { VtButton, VtGlassPanel } from '@venture-co-group/ui'
+import { VtAppIcon, VtButton, VtCard, VtGlowLine } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 
 /**
@@ -25,16 +25,21 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <div class="unavailable">
+  <div class="unavailable" data-app="pay">
     <Head :title="t('error.title')" />
 
-    <VtGlassPanel class="unavailable__panel">
-      <h1 class="unavailable__heading">{{ t('error.title') }}</h1>
+    <!-- Unified UI v2: the solid card under the app/pay glow line (as ventSSO's sign-in card). -->
+    <VtCard class="unavailable__card">
+      <VtGlowLine app="pay" aria-hidden="true" />
+      <div class="unavailable__brand">
+        <VtAppIcon app="pay" :size="40" />
+        <h1 class="unavailable__heading">{{ t('error.title') }}</h1>
+      </div>
       <p class="unavailable__body">{{ t(`error.${reason}`) }}</p>
       <VtButton v-if="signInUrl" type="button" class="unavailable__action" @click="signIn">
         {{ t('error.signIn') }}
       </VtButton>
-    </VtGlassPanel>
+    </VtCard>
   </div>
 </template>
 
@@ -44,31 +49,39 @@ const { t } = useI18n()
   place-items: center;
   min-block-size: 100vh;
   padding: var(--vt-space-6);
-  background: var(--vt-bg-base);
+  background: radial-gradient(60% 60% at 50% 50%, var(--vt-surface-2), var(--vt-bg-base) 80%);
   color: var(--vt-text-primary);
-  font-family: var(--vt-font-body);
 }
 
-.unavailable__panel {
-  /* One spacing step alone was far narrower than the text and button it holds. */
+.unavailable__card {
   inline-size: 100%;
-  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
-  padding: var(--vt-space-6);
+  max-inline-size: calc(var(--vt-space-12) * 9);
+}
+
+.unavailable__card :deep(.vt-card__body) {
+  gap: var(--vt-space-4);
+  padding: var(--vt-space-8);
+}
+
+.unavailable__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--vt-space-3);
 }
 
 .unavailable__heading {
-  margin: 0 0 var(--vt-space-3);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-m-size);
-  font-weight: var(--vt-weight-semibold);
+  margin: 0;
+  font: var(--vt-type-heading-h2);
+  letter-spacing: var(--vt-type-heading-h2-tracking);
 }
 
 .unavailable__action {
-  margin-block-start: var(--vt-space-4);
+  align-self: flex-start;
 }
 
 .unavailable__body {
   margin: 0;
-  color: var(--vt-text-tertiary);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
 }
 </style>

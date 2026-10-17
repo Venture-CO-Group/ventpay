@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtBadge, VtBanner, VtButton, VtCard, VtEmptyState, VtPageHeader } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -29,29 +29,30 @@ const { t } = useI18n()
   <AdminLayout>
     <Head :title="t('ledger.journal')" />
 
-    <Link href="/admin/ledger" class="jr__back">{{ t('ledger.back') }}</Link>
-    <h1 class="jr__title">{{ t('ledger.journal') }}</h1>
+    <Link href="/admin/ledger" class="jr__back">← {{ t('ledger.back') }}</Link>
+    <VtPageHeader :title="t('ledger.journal')" :description="t('ledger.order')" />
 
-    <p v-if="!tenant" class="jr__meta">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" :title="t('dashboard.pickTenant')" icon="building" />
 
     <template v-else>
       <!-- Without this a reader cannot tell "that is everything" from "that
            is everything that has settled". -->
-      <p v-if="withheld" class="jr__withheld">{{ t('ledger.withheld') }}</p>
-      <p v-if="cursorDiscarded" class="jr__withheld">{{ t('ledger.cursorDiscarded') }}</p>
-      <p class="jr__meta">{{ t('ledger.order') }}</p>
+      <VtBanner v-if="withheld" tone="warning" class="jr__withheld">{{ t('ledger.withheld') }}</VtBanner>
+      <VtBanner v-if="cursorDiscarded" tone="warning" class="jr__withheld">{{ t('ledger.cursorDiscarded') }}</VtBanner>
 
-      <p v-if="!entries.length" class="jr__meta">{{ t('ledger.noEntries') }}</p>
+      <VtEmptyState v-if="!entries.length" :heading-level="2" :title="t('ledger.noEntries')" icon="book" />
 
       <ol v-else class="jr__list">
         <li v-for="entry in entries" :key="entry.id">
-          <VtGlassPanel class="jr__entry">
-            <div class="jr__head">
-              <span class="jr__desc">{{ entry.description }}</span>
-              <span v-if="entry.manual" class="jr__tag">{{ t('ledger.manual') }}</span>
-              <span v-if="entry.reversal" class="jr__tag">{{ t('ledger.reversal') }}</span>
-              <time class="jr__meta" :datetime="entry.occurredAt">{{ entry.occurredAt }}</time>
-            </div>
+          <VtCard class="jr__entry">
+            <template #header>
+              <div class="jr__head">
+                <span class="jr__desc">{{ entry.description }}</span>
+                <VtBadge v-if="entry.manual" tone="info" :dot="false" class="jr__tag">{{ t('ledger.manual') }}</VtBadge>
+                <VtBadge v-if="entry.reversal" tone="warning" :dot="false" class="jr__tag">{{ t('ledger.reversal') }}</VtBadge>
+                <time class="jr__meta jr__time" :datetime="entry.occurredAt">{{ entry.occurredAt }}</time>
+              </div>
+            </template>
             <dl class="jr__lines">
               <div v-for="(line, index) in entry.lines" :key="index" class="jr__line">
                 <dt class="jr__code">{{ line.account }}</dt>
@@ -60,34 +61,27 @@ const { t } = useI18n()
                 <dd class="jr__amount jr__meta">{{ t('ledger.hufLine', { amount: line.huf, side: t(`ledger.side.${line.side}`) }) }}</dd>
               </div>
             </dl>
-          </VtGlassPanel>
+          </VtCard>
         </li>
       </ol>
 
-      <Link v-if="nextCursor" :href="`/admin/ledger/journal?cursor=${encodeURIComponent(nextCursor)}`" class="jr__more">
+      <VtButton v-if="nextCursor" :as="Link" :href="`/admin/ledger/journal?cursor=${encodeURIComponent(nextCursor)}`" variant="secondary" class="jr__more">
         {{ t('ledger.more') }}
-      </Link>
+      </VtButton>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
 .jr__back {
-  display: inline-block;
-  margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  align-self: flex-start;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
+  text-decoration: none;
 }
 
-.jr__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.jr__withheld {
-  color: var(--vt-status-warning);
+.jr__back:hover {
+  color: var(--vt-text-primary);
 }
 
 .jr__list {
@@ -99,60 +93,68 @@ const { t } = useI18n()
   list-style: none;
 }
 
-.jr__entry {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  padding: var(--vt-space-4);
-}
-
 .jr__head {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  align-items: baseline;
+  align-items: center;
+  gap: var(--vt-space-2);
+  width: 100%;
 }
 
 .jr__desc {
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-heading-h3);
 }
 
-.jr__tag {
-  color: var(--vt-status-warning);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
+.jr__time {
+  margin-inline-start: auto;
+}
+
+.jr__meta {
+  color: var(--vt-text-tertiary);
+  font: var(--vt-type-caption);
 }
 
 .jr__lines {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-1);
   margin: 0;
 }
 
 .jr__line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 2fr));
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 1fr));
+  align-items: baseline;
   gap: var(--vt-space-3);
+  padding-block: var(--vt-space-2);
+  border-block-end: thin solid var(--vt-border-subtle);
 }
 
-.jr__code,
+.jr__line:last-child {
+  border-block-end: 0;
+}
+
+.jr__code {
+  font: var(--vt-type-mono-s);
+}
+
 .jr__amount {
   margin: 0;
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-mono-s);
   font-variant-numeric: tabular-nums;
-}
-
-.jr__meta {
-  margin: 0;
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  text-align: end;
 }
 
 .jr__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
-  color: var(--vt-accent);
+  align-self: flex-start;
+}
+
+@media (max-width: 48rem) {
+  .jr__line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .jr__amount {
+    text-align: start;
+  }
 }
 </style>

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Head, Link, router, usePage } from '@inertiajs/vue3'
-import { VtBadge, VtDataTable, VtGlassPanel, VtStatusButton } from '@venture-co-group/ui'
-import type { VtDataColumn } from '@venture-co-group/ui'
+import { Head, router, usePage } from '@inertiajs/vue3'
+import { VtBadge, VtBanner, VtCard, VtChip, VtDataTable, VtEmptyState, VtPageHeader, VtPillNav, VtStatusButton } from '@venture-co-group/ui'
+import type { VtDataColumn, VtPillNavItem } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -79,6 +79,18 @@ function filterHref(value: string | null): string {
   return value ? `/admin/developer?tab=${props.tab}&filter=${encodeURIComponent(value)}` : tabHref(props.tab)
 }
 
+// The tabs and the filters are server visits: the log is paged on the server.
+const tabItems = computed<VtPillNavItem[]>(() => TABS.map((name) => ({ id: name, label: t(`developer.tab.${name}`), href: tabHref(name) })))
+
+function selectTab(id: string, event: MouseEvent): void {
+  event.preventDefault()
+  router.visit(tabHref(id as Tab))
+}
+
+function filterBy(value: string | null): void {
+  router.visit(filterHref(value))
+}
+
 const hasCursor = computed(() => new URLSearchParams(window.location.search).has('cursor'))
 
 function older(): void {
@@ -132,47 +144,36 @@ function replayState(id: string): 'idle' | 'pending' {
   <AdminLayout>
     <Head :title="t('nav.developer')" />
 
-    <h1 class="dev__title">{{ t('nav.developer') }}</h1>
+    <VtPageHeader :title="t('nav.developer')" :description="tenant ? t(`developer.hint.${tab}`) : undefined" />
 
-    <p v-if="!tenant" class="dev__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" :title="t('dashboard.pickTenant')" icon="building" />
 
     <template v-else>
-      <nav class="dev__tabs" :aria-label="t('developer.tabs')">
-        <Link
-          v-for="name in TABS"
-          :key="name"
-          :href="tabHref(name)"
-          class="dev__tab"
-          :aria-current="name === tab ? 'page' : undefined"
-        >
-          {{ t(`developer.tab.${name}`) }}
-        </Link>
-      </nav>
+      <VtPillNav :items="tabItems" :current="tab" :label="t('developer.tabs')" class="dev__tabs" @select="selectTab" />
 
-      <p class="dev__hint">{{ t(`developer.hint.${tab}`) }}</p>
-
-      <nav class="dev__filters" :aria-label="t('developer.filters')">
-        <Link :href="filterHref(null)" class="dev__chip" :aria-current="!filter ? 'true' : undefined">{{ t('developer.all') }}</Link>
-        <Link
+      <div class="dev__filters" role="group" :aria-label="t('developer.filters')">
+        <VtChip :selected="!filter" :aria-current="!filter ? 'true' : undefined" @update:selected="filterBy(null)">{{ t('developer.all') }}</VtChip>
+        <VtChip
           v-for="value in FILTERS[tab]"
           :key="value"
-          :href="filterHref(value)"
-          class="dev__chip"
+          :selected="filter === value"
           :aria-current="filter === value ? 'true' : undefined"
+          @update:selected="filterBy(value)"
         >
           {{ t(`developer.filter.${value}`) }}
-        </Link>
-      </nav>
+        </VtChip>
+      </div>
 
-      <p v-if="replayed" class="dev__notice" role="status">{{ t('developer.replayed') }}</p>
-      <p v-if="replayError" class="dev__error" role="alert">{{ t('developer.replayRefused') }}</p>
+      <VtBanner v-if="replayed" tone="success" role="status" class="dev__notice">{{ t('developer.replayed') }}</VtBanner>
+      <VtBanner v-if="replayError" tone="danger" role="alert" class="dev__error">{{ t('developer.replayRefused') }}</VtBanner>
 
+      <VtCard flush>
       <VtDataTable
         :columns="columns"
         :rows="rows"
         row-key="id"
-        :caption="t(`developer.tab.${tab}`)"
-        glass
+        role="region"
+        :aria-label="t(`developer.tab.${tab}`)"
         clickable
         :has-next="Boolean(nextCursor)"
         :has-prev="hasCursor"
@@ -190,7 +191,7 @@ function replayState(id: string): 'idle' | 'pending' {
         @prev="back"
       >
         <template #empty>
-          <p class="dev__empty">{{ t('developer.none') }}</p>
+          <VtEmptyState :heading-level="2" :title="t('developer.none')" icon="code" />
         </template>
 
         <template #cell="{ row, column, value }">
@@ -220,8 +221,9 @@ function replayState(id: string): 'idle' | 'pending' {
           <template v-else>{{ value ?? '—' }}</template>
         </template>
       </VtDataTable>
+      </VtCard>
 
-      <VtGlassPanel v-if="detail" class="dev__detail">
+      <VtCard v-if="detail" class="dev__detail">
         <template v-if="tab === 'requests'">
           <h2 class="dev__sub">{{ t('developer.request') }}</h2>
           <pre class="dev__body">{{ text(detail.requestBody) || t('developer.noBody') }}</pre>
@@ -235,79 +237,41 @@ function replayState(id: string): 'idle' | 'pending' {
         <template v-else>
           <p class="dev__code">{{ t('developer.eventId', { id: text(detail.eventId) }) }}</p>
         </template>
-      </VtGlassPanel>
+      </VtCard>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
-.dev__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.dev__tabs,
 .dev__filters {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
+  gap: var(--vt-space-2);
 }
 
-.dev__tab,
-.dev__chip {
-  padding: var(--vt-space-2) var(--vt-space-3);
-  border-radius: var(--vt-radius-md);
-  color: var(--vt-text-tertiary);
-  text-decoration: none;
-}
-
-.dev__tab:focus-visible,
-.dev__chip:focus-visible {
-  outline: var(--vt-space-1) solid var(--vt-accent);
-  outline-offset: var(--vt-space-1);
-}
-
-.dev__tab[aria-current],
-.dev__chip[aria-current] {
-  color: var(--vt-accent);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.dev__hint,
-.dev__empty {
-  color: var(--vt-text-tertiary);
-}
-
-.dev__notice {
-  color: var(--vt-status-success);
-}
-
-.dev__error {
-  color: var(--vt-status-danger);
-}
-
-.dev__detail {
+.dev__detail :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-2);
-  margin-block-start: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
 .dev__sub {
   margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-heading-h3);
 }
 
 .dev__body,
 .dev__code {
   margin: 0;
-  font-family: var(--vt-font-mono);
-  font-size: var(--vt-type-body-m-size);
+  padding: var(--vt-space-3);
+  border-radius: var(--vt-radius-md);
+  background: var(--vt-surface-2);
+  font: var(--vt-type-mono-s);
   overflow-wrap: anywhere;
+}
+
+/* A body is shown as written: it scrolls sideways instead of being re-wrapped. */
+.dev__body {
+  overflow-x: auto;
 }
 </style>

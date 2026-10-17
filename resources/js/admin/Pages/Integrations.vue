@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput } from '@venture-co-group/ui'
+import { VtButton, VtCard, VtEmptyState, VtField, VtInput, VtPageHeader } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -49,13 +49,12 @@ const submit = (): void => {
   <AdminLayout>
     <Head :title="t('nav.integrations')" />
 
-    <h1 class="iwiz__title">{{ t('nav.integrations') }}</h1>
+    <VtPageHeader :title="t('nav.integrations')" :description="t('shell.desc.integrations')" />
 
-    <p v-if="!tenant" class="iwiz__meta">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" icon="building" :title="t('dashboard.pickTenant')" />
 
     <template v-else>
-      <VtGlassPanel as="section" class="iwiz__panel" :aria-label="t('integrations.start.title')">
-        <h2 class="iwiz__heading">{{ t('integrations.start.title') }}</h2>
+      <VtCard :title="t('integrations.start.title')" :heading-level="2" class="iwiz__panel" :aria-label="t('integrations.start.title')">
         <p class="iwiz__meta">{{ t('integrations.start.hint') }}</p>
 
         <!--
@@ -83,10 +82,9 @@ const submit = (): void => {
           <p v-if="errors.start" class="iwiz__error" role="alert">{{ t(`integrations.start.errors.${errors.start}`) }}</p>
           <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('integrations.start.submit') }}</VtButton>
         </form>
-      </VtGlassPanel>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="iwiz__panel" :aria-label="t('integrations.list.title')">
-        <h2 class="iwiz__heading">{{ t('integrations.list.title') }}</h2>
+      <VtCard :title="t('integrations.list.title')" :heading-level="2" class="iwiz__panel" :aria-label="t('integrations.list.title')">
         <p v-if="!setups.length" class="iwiz__meta">{{ t('integrations.list.empty') }}</p>
         <ul v-else class="iwiz__list">
           <li v-for="setup in setups" :key="setup.id">
@@ -103,32 +101,23 @@ const submit = (): void => {
             </Link>
           </li>
         </ul>
-      </VtGlassPanel>
+      </VtCard>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
-.iwiz__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .iwiz__panel {
+  margin-block-end: var(--vt-space-4);
+}
+
+.iwiz__panel :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
-.iwiz__heading {
-  margin: 0;
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .iwiz__form {
   display: flex;

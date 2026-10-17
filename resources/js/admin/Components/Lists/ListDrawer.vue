@@ -5,7 +5,7 @@
 // computes an amount. Metadata is shown read-only: none of these resources
 // has a metadata store yet (the server says `metadataEditable: false`).
 import { Link } from '@inertiajs/vue3'
-import { VtDrawer, VtMetadataEditor, VtTimeline, type VtTimelineEvent, type VtTimelineTone } from '@venture-co-group/ui'
+import { VtButton, VtDrawer, VtEmptyState, VtKeyValue, VtMetadataEditor, VtTimeline, type VtTimelineEvent, type VtTimelineTone } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DrawerData, DrawerEvent, DrawerField, ListKind } from '../../Composables/lists'
@@ -121,15 +121,14 @@ const metadataLabels = computed(() => ({
     @update:open="(value: boolean) => !value && emit('close')"
     @close="emit('close')"
   >
-    <p v-if="drawer === null" class="drw__empty" role="status">{{ t('drawer.notFound') }}</p>
+    <VtEmptyState v-if="drawer === null" :title="t('drawer.notFound')" icon="search" role="status" />
 
     <template v-else>
-      <dl class="drw__fields">
-        <div v-for="field in drawer.fields" :key="field.key" class="drw__field">
-          <dt>{{ t(`drawer.field.${field.key}`) }}</dt>
-          <dd :class="{ 'drw__mono': field.as === 'money' || field.as === 'number' }">{{ fieldValue(field) }}</dd>
-        </div>
-      </dl>
+      <div class="drw__fields">
+        <VtKeyValue v-for="field in drawer.fields" :key="field.key" :label="t(`drawer.field.${field.key}`)">
+          <span :class="{ 'drw__mono': field.as === 'money' || field.as === 'number' }">{{ fieldValue(field) }}</span>
+        </VtKeyValue>
+      </div>
 
       <section class="drw__section" :aria-label="t('drawer.timeline')">
         <h3 class="drw__heading">{{ t('drawer.timeline') }}</h3>
@@ -144,7 +143,7 @@ const metadataLabels = computed(() => ({
     </template>
 
     <template #footer>
-      <Link v-if="detailHref" :href="detailHref" class="drw__detail">{{ t('drawer.detail') }}</Link>
+      <VtButton v-if="detailHref" :as="Link" :href="detailHref" variant="secondary" icon="arrow-up-right">{{ t('drawer.detail') }}</VtButton>
     </template>
   </VtDrawer>
 </template>
@@ -153,30 +152,12 @@ const metadataLabels = computed(() => ({
 .drw__fields {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-}
-
-.drw__field {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--vt-space-4);
-}
-
-.drw__field dt {
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.drw__field dd {
-  margin: 0;
-  text-align: end;
-  overflow-wrap: anywhere;
 }
 
 .drw__mono {
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-mono-s);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .drw__section {
@@ -185,19 +166,12 @@ const metadataLabels = computed(() => ({
 
 .drw__heading {
   margin: 0 0 var(--vt-space-3);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-heading-h3);
 }
 
-.drw__note,
-.drw__empty {
+.drw__note {
   margin: var(--vt-space-2) 0 0;
   color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.drw__detail {
-  color: var(--vt-accent);
+  font: var(--vt-type-caption);
 }
 </style>

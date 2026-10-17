@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
+import { VtBadge, VtBanner, VtCard, VtDataTable, VtKeyValue, VtPageHeader, type VtBadgeTone, type VtDataColumn } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -29,7 +29,7 @@ type Fiscal = {
 }
 
 // Formatted strings, all of them — the page shows money, it never makes it.
-defineProps<{
+const props = defineProps<{
   document: {
     id: string
     customerId: string
@@ -73,16 +73,33 @@ defineProps<{
 
 const { t } = useI18n()
 
-// VtTable, not a hand-built <table>: the component exists in the design
-// system, and a local one would be exactly the parallel copy the frontend
-// rules forbid.
-const columns = computed<VtColumn<Line>[]>(() => [
+// The status and the fiscal state as a word and a tone: colour never carries them alone.
+const STATUS_TONE: Record<string, VtBadgeTone> = { draft: 'neutral', open: 'warning', paid: 'success', void: 'neutral', uncollectible: 'danger', credited: 'neutral' }
+const FISCAL_TONE: Record<string, VtBadgeTone> = { issued: 'success', pending: 'warning', failed: 'danger', abandoned: 'danger' }
+
+// The shared DataTable: the design system's table, not a hand-built <table>.
+type LineRow = Line & { kindLabel: string }
+const lineRows = computed<LineRow[]>(() => props.lines.map((line) => ({ ...line, kindLabel: t(`lineKind.${line.kind}`) })))
+const columns = computed<VtDataColumn<LineRow>[]>(() => [
   { key: 'lineNumber', label: '#' },
-  { key: 'kind', label: t('document.lines') },
+  { key: 'kindLabel', label: t('document.lines') },
   { key: 'quantity', label: t('document.quantity'), align: 'right', mono: true },
   { key: 'unitAmount', label: t('document.unitAmount'), align: 'right', mono: true },
   { key: 'amount', label: t('document.amount'), align: 'right', mono: true },
   { key: 'taxAmount', label: t('document.taxAmount'), align: 'right', mono: true },
+])
+
+type FiscalRow = Fiscal & { key: string; issued: string; lastError: string }
+const fiscalRows = computed<FiscalRow[]>(() =>
+  props.fiscal.map((record, index) => ({ ...record, key: String(index), issued: record.issuedAt ?? t('document.none'), lastError: record.lastErrorCode ?? t('document.none') })),
+)
+const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
+  { key: 'kind', label: t('document.fiscal') },
+  { key: 'state', label: t('documents.status') },
+  { key: 'number', label: t('document.number'), mono: true },
+  { key: 'issued', label: t('document.issued') },
+  { key: 'attempts', label: t('document.attempts'), align: 'right', mono: true },
+  { key: 'lastError', label: t('document.lastError'), mono: true },
 ])
 </script>
 
@@ -90,248 +107,137 @@ const columns = computed<VtColumn<Line>[]>(() => [
   <AdminLayout>
     <Head :title="t('nav.documents')" />
 
-    <Link href="/admin/documents" class="doc__back">{{ t('document.back') }}</Link>
+    <Link href="/admin/documents" class="doc__back">← {{ t('document.back') }}</Link>
 
-    <h1 class="doc__title">
-      {{ document.customerName ?? t('documents.unknownCustomer') }}
-      <span class="doc__status" :data-status="document.status">{{ t(`documentStatus.${document.status}`) }}</span>
-    </h1>
+    <VtPageHeader :title="document.customerName ?? t('documents.unknownCustomer')">
+      <template #description>
+        <span class="doc__meta-line">
+          <VtBadge :tone="STATUS_TONE[document.status] ?? 'neutral'" class="doc__status" :data-status="document.status">{{ t(`documentStatus.${document.status}`) }}</VtBadge>
+          {{ t('documents.period', { from: document.periodStart, to: document.periodEnd }) }}
+        </span>
+      </template>
+      <!-- UI v2 U9: the credit note, as its own component. -->
+      <template v-if="credit" #actions><CreditDialog :document-id="document.id" :credit="credit" /></template>
+    </VtPageHeader>
 
-    <!-- UI v2 U9: the credit note, as its own component. -->
-    <p v-if="creditDone" class="doc__done" role="status">{{ t('creditDialog.done', { amount: creditDone.amount }) }}</p>
-    <div v-if="credit" class="doc__actions">
-      <CreditDialog :document-id="document.id" :credit="credit" />
-    </div>
+    <VtBanner v-if="creditDone" tone="success" role="status" class="doc__done">{{ t('creditDialog.done', { amount: creditDone.amount }) }}</VtBanner>
 
     <div class="doc__grid">
-      <VtGlassPanel as="section" class="doc__panel" :aria-label="t('document.amounts')">
-        <h2 class="doc__heading">{{ t('document.amounts') }}</h2>
-        <dl class="doc__facts">
-          <div v-for="field in ['subtotal', 'discount', 'tax', 'total', 'credited'] as const" :key="field" class="doc__fact">
-            <dt class="doc__label">{{ t(`document.${field}`) }}</dt>
-            <dd class="doc__value doc__number">{{ document[field] }}</dd>
-          </div>
-          <div class="doc__fact">
-            <dt class="doc__label">{{ t('document.owed') }}</dt>
-            <dd class="doc__value doc__number">
-              {{ document.owed ?? t(`documents.owedLabel.${document.owedLabel}`) }}
-            </dd>
-          </div>
-          <div v-if="document.creditedAfterPayment" class="doc__fact">
-            <dt class="doc__label">{{ t('document.creditedAfterPayment') }}</dt>
-            <!-- A fact, in the normal colour: whether it went back out, the
-                 payments screen shows. A warning here would ask for a payment
-                 that may already have been made. -->
-            <dd class="doc__value doc__number">{{ document.creditedAfterPayment }}</dd>
-            <dd class="doc__meta">{{ t('document.refundsOnPayments') }}</dd>
-          </div>
-          <div v-if="document.writtenOff" class="doc__fact">
-            <dt class="doc__label">{{ t('document.writtenOffAmount') }}</dt>
-            <dd class="doc__value doc__number">{{ document.writtenOff }}</dd>
-          </div>
-          <div v-if="document.taxAwaitingReversal" class="doc__fact">
-            <dt class="doc__label">{{ t('document.taxAwaitingReversal') }}</dt>
-            <dd class="doc__value doc__number doc__attention">{{ document.taxAwaitingReversal }}</dd>
-          </div>
-        </dl>
-      </VtGlassPanel>
+      <VtCard :title="t('document.amounts')" :heading-level="2" as="section" :aria-label="t('document.amounts')">
+        <VtKeyValue v-for="field in ['subtotal', 'discount', 'tax', 'total', 'credited'] as const" :key="field" :label="t(`document.${field}`)">
+          <span class="doc__number">{{ document[field] }}</span>
+        </VtKeyValue>
+        <VtKeyValue :label="t('document.owed')">
+          <span class="doc__number">{{ document.owed ?? t(`documents.owedLabel.${document.owedLabel}`) }}</span>
+        </VtKeyValue>
+        <template v-if="document.creditedAfterPayment">
+          <!-- A fact, in the normal colour: whether it went back out, the
+               payments screen shows. A warning here would ask for a payment
+               that may already have been made. -->
+          <VtKeyValue :label="t('document.creditedAfterPayment')"><span class="doc__number">{{ document.creditedAfterPayment }}</span></VtKeyValue>
+          <p class="doc__hint">{{ t('document.refundsOnPayments') }}</p>
+        </template>
+        <VtKeyValue v-if="document.writtenOff" :label="t('document.writtenOffAmount')"><span class="doc__number">{{ document.writtenOff }}</span></VtKeyValue>
+        <VtKeyValue v-if="document.taxAwaitingReversal" :label="t('document.taxAwaitingReversal')">
+          <span class="doc__number doc__attention">{{ document.taxAwaitingReversal }}</span>
+        </VtKeyValue>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="doc__panel" :aria-label="t('document.period')">
-        <h2 class="doc__heading">{{ t('document.period') }}</h2>
-        <dl class="doc__facts">
-          <div class="doc__fact">
-            <dt class="doc__label">{{ t('document.period') }}</dt>
-            <dd class="doc__value">{{ t('documents.period', { from: document.periodStart, to: document.periodEnd }) }}</dd>
-          </div>
-          <div class="doc__fact">
-            <dt class="doc__label">{{ t('document.finalized') }}</dt>
-            <dd class="doc__value">{{ document.finalizedAt ?? t('document.none') }}</dd>
-          </div>
-          <div v-if="document.voidedAt" class="doc__fact">
-            <dt class="doc__label">{{ t('document.voided') }}</dt>
-            <dd class="doc__value">{{ document.voidedAt }}</dd>
-          </div>
-          <div v-if="document.writtenOffAt" class="doc__fact">
-            <dt class="doc__label">{{ t('document.writtenOff') }}</dt>
-            <dd class="doc__value">{{ document.writtenOffAt }}</dd>
-          </div>
-          <div class="doc__fact">
-            <dt class="doc__label">{{ t('document.customer') }}</dt>
-            <dd class="doc__value">
-              <Link :href="`/admin/customers/${document.customerId}`" class="doc__link">
-                {{ document.customerName ?? t('documents.unknownCustomer') }}
-              </Link>
-            </dd>
-          </div>
-        </dl>
-      </VtGlassPanel>
+      <VtCard :title="t('document.period')" :heading-level="2" :aria-label="t('document.period')">
+        <VtKeyValue :label="t('document.period')">{{ t('documents.period', { from: document.periodStart, to: document.periodEnd }) }}</VtKeyValue>
+        <VtKeyValue :label="t('document.finalized')">{{ document.finalizedAt ?? t('document.none') }}</VtKeyValue>
+        <VtKeyValue v-if="document.voidedAt" :label="t('document.voided')">{{ document.voidedAt }}</VtKeyValue>
+        <VtKeyValue v-if="document.writtenOffAt" :label="t('document.writtenOff')">{{ document.writtenOffAt }}</VtKeyValue>
+        <VtKeyValue :label="t('document.customer')">
+          <Link :href="`/admin/customers/${document.customerId}`" class="doc__link">{{ document.customerName ?? t('documents.unknownCustomer') }}</Link>
+        </VtKeyValue>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="doc__panel" :aria-label="t('document.taxBreakdown')">
-        <h2 class="doc__heading">{{ t('document.taxBreakdown') }}</h2>
+      <VtCard :title="t('document.taxBreakdown')" :heading-level="2" :aria-label="t('document.taxBreakdown')">
         <!-- "Not decided" said in words: a draft without a determination has
              no tax YET, which is not the same as a zero-rated supply. -->
-        <p v-if="!tax" class="doc__missing">{{ t('document.noDetermination') }}</p>
-        <dl v-else class="doc__facts">
-          <div class="doc__fact">
-            <dt class="doc__label">{{ t('document.treatment') }}</dt>
-            <dd class="doc__value">{{ t(`taxTreatment.${tax.treatment}`) }}</dd>
-          </div>
-          <div v-if="tax.rate" class="doc__fact">
-            <dt class="doc__label">{{ t('document.rate') }}</dt>
-            <dd class="doc__value doc__number">{{ tax.rate }}</dd>
-          </div>
+        <VtBanner v-if="!tax" tone="warning">{{ t('document.noDetermination') }}</VtBanner>
+        <template v-else>
+          <VtKeyValue :label="t('document.treatment')">{{ t(`taxTreatment.${tax.treatment}`) }}</VtKeyValue>
+          <VtKeyValue v-if="tax.rate" :label="t('document.rate')"><span class="doc__number">{{ tax.rate }}</span></VtKeyValue>
           <!-- Under manual review there is no rate: the row's 0 would be a
                claim that the supply is taxed at nothing. -->
-          <p v-if="!tax.rate" class="doc__missing">{{ t('document.awaitingReview') }}</p>
-          <div v-if="tax.reference" class="doc__fact">
-            <dt class="doc__label">{{ t('document.reference') }}</dt>
-            <dd class="doc__value">{{ tax.reference }}</dd>
-          </div>
-        </dl>
-      </VtGlassPanel>
+          <VtBanner v-if="!tax.rate" tone="warning">{{ t('document.awaitingReview') }}</VtBanner>
+          <VtKeyValue v-if="tax.reference" :label="t('document.reference')">{{ tax.reference }}</VtKeyValue>
+        </template>
+      </VtCard>
     </div>
 
-    <VtGlassPanel as="section" class="doc__panel doc__wide" :aria-label="t('document.lines')">
-      <h2 class="doc__heading">{{ t('document.lines') }}</h2>
-      <div class="doc__scroll">
-        <VtTable :columns="columns" :rows="lines" :caption="t('document.lines')">
-          <template #cell="{ row, column, value }">
-            <template v-if="column.key === 'kind'">
-              {{ t(`lineKind.${row.kind}`) }}
-              <span class="doc__meta">{{ t('documents.period', { from: row.periodStart, to: row.periodEnd }) }}</span>
-            </template>
-            <template v-else>{{ value }}</template>
+    <VtCard :title="t('document.lines')" :heading-level="2" flush>
+      <VtDataTable :columns="columns" :rows="lineRows" row-key="lineNumber" role="region" :aria-label="t('document.lines')">
+        <template #cell="{ row, column, value }">
+          <template v-if="column.key === 'kindLabel'">
+            {{ row.kindLabel }}
+            <span class="doc__hint">{{ t('documents.period', { from: row.periodStart, to: row.periodEnd }) }}</span>
           </template>
-        </VtTable>
-      </div>
-    </VtGlassPanel>
+          <template v-else>{{ value }}</template>
+        </template>
+      </VtDataTable>
+    </VtCard>
 
     <!-- What was collected, and what actually went back: the answer to the
          "credited after payment" figure's question. -->
-    <VtGlassPanel as="section" class="doc__panel doc__wide" :aria-label="t('documentPayments.title')">
-      <h2 class="doc__heading">{{ t('documentPayments.title') }}</h2>
-      <p v-if="!payments.length" class="doc__meta">{{ t('documentPayments.none') }}</p>
-      <ul v-else class="doc__fiscal">
+    <VtCard :title="t('documentPayments.title')" :heading-level="2" :aria-label="t('documentPayments.title')">
+      <p v-if="!payments.length" class="doc__hint">{{ t('documentPayments.none') }}</p>
+      <ul v-else class="doc__records">
         <li v-for="p in payments" :key="p.id" class="doc__record">
           <Link :href="`/admin/payments/${p.id}`" class="doc__link doc__number">{{ p.amount }}</Link>
           <MoneyRail :state="p.state" lifecycle="payment" />
-          <span class="doc__meta">{{ t('documentPayments.refunded', { amount: p.refunded }) }}</span>
-          <span v-if="p.attention" class="doc__meta doc__attention">
+          <span class="doc__hint">{{ t('documentPayments.refunded', { amount: p.refunded }) }}</span>
+          <span v-if="p.attention" class="doc__hint doc__attention">
             {{ t('documentPayments.inMotion', { inFlight: p.refundsInFlight, withheld: p.withheld }) }}
           </span>
         </li>
       </ul>
-    </VtGlassPanel>
+    </VtCard>
 
-    <VtGlassPanel as="section" class="doc__panel doc__wide" :aria-label="t('document.fiscal')">
-      <h2 class="doc__heading">{{ t('document.fiscal') }}</h2>
-      <p v-if="!fiscal.length" class="doc__missing">{{ t('document.noFiscal') }}</p>
-      <ul v-else class="doc__fiscal">
-        <li v-for="(record, index) in fiscal" :key="index" class="doc__record">
-          <span class="doc__record-kind">{{ t(`fiscalKind.${record.kind}`) }}</span>
-          <span :data-state="record.state" class="doc__record-state">{{ t(`fiscalState.${record.state}`) }}</span>
-          <span class="doc__number">{{ record.number ?? t('document.none') }}</span>
-          <span class="doc__meta">{{ t('document.issued') }}: {{ record.issuedAt ?? t('document.none') }}</span>
-          <span class="doc__meta">{{ t('document.attempts') }}: {{ record.attempts }}</span>
-          <span v-if="record.lastErrorCode" class="doc__meta doc__number">{{ t('document.lastError') }}: {{ record.lastErrorCode }}</span>
-        </li>
-      </ul>
-    </VtGlassPanel>
+    <VtCard :title="t('document.fiscal')" :heading-level="2" :flush="fiscal.length > 0">
+      <VtBanner v-if="!fiscal.length" tone="warning">{{ t('document.noFiscal') }}</VtBanner>
+      <VtDataTable v-else :columns="fiscalColumns" :rows="fiscalRows" row-key="key" role="region" :aria-label="t('document.fiscal')">
+        <template #cell="{ row, column, value }">
+          <span v-if="column.key === 'kind'" class="doc__strong">{{ t(`fiscalKind.${row.kind}`) }}</span>
+          <VtBadge v-else-if="column.key === 'state'" :tone="FISCAL_TONE[row.state] ?? 'neutral'" :data-state="row.state">{{ t(`fiscalState.${row.state}`) }}</VtBadge>
+          <template v-else-if="column.key === 'number'">{{ row.number ?? t('document.none') }}</template>
+          <template v-else>{{ value }}</template>
+        </template>
+      </VtDataTable>
+    </VtCard>
   </AdminLayout>
 </template>
 
 <style scoped>
-.doc__done {
-  margin: 0 0 var(--vt-space-3);
-  color: var(--vt-status-success);
-  font-size: var(--vt-type-body-m-size);
-}
-
-.doc__actions {
-  margin-block-end: var(--vt-space-4);
-}
-
 .doc__back {
-  display: inline-block;
-  margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  align-self: flex-start;
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-s);
+  text-decoration: none;
 }
 
-.doc__title {
-  display: flex;
+.doc__back:hover {
+  color: var(--vt-text-primary);
+}
+
+.doc__meta-line {
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-3);
-  align-items: baseline;
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-type-display-l-size);
-  font-weight: var(--vt-weight-semibold);
+  align-items: center;
+  gap: var(--vt-space-2);
 }
-
-.doc__status,
-.doc__record-state {
-  font-family: var(--vt-font-body);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
-}
-
-.doc__status[data-status='open'] { color: var(--vt-accent); }
-.doc__status[data-status='paid'] { color: var(--vt-status-success); }
-.doc__status[data-status='uncollectible'] { color: var(--vt-status-danger); }
-.doc__status[data-status='void'],
-.doc__status[data-status='credited'],
-.doc__status[data-status='draft'] { color: var(--vt-text-secondary); }
-
-.doc__record-state[data-state='issued'] { color: var(--vt-status-success); }
-.doc__record-state[data-state='pending'] { color: var(--vt-status-warning); }
-.doc__record-state[data-state='failed'],
-.doc__record-state[data-state='abandoned'] { color: var(--vt-status-danger); }
 
 .doc__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
   gap: var(--vt-space-4);
-  margin-block-end: var(--vt-space-4);
-}
-
-.doc__panel {
-  padding: var(--vt-space-4);
-}
-
-.doc__wide {
-  margin-block-end: var(--vt-space-4);
-}
-
-.doc__heading {
-  margin: 0 0 var(--vt-space-4);
-  font-size: var(--vt-type-body-m-size);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.doc__facts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-}
-
-.doc__label {
-  margin: 0;
-  color: var(--vt-text-secondary);
-  font-size: var(--vt-type-caption-size);
-  letter-spacing: var(--vt-type-overline-tracking);
-  text-transform: uppercase;
-}
-
-.doc__value {
-  margin: var(--vt-space-1) 0 0;
-  overflow-wrap: anywhere;
 }
 
 .doc__number {
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-mono-s);
   font-variant-numeric: tabular-nums;
 }
 
@@ -339,26 +245,22 @@ const columns = computed<VtColumn<Line>[]>(() => [
   color: var(--vt-status-warning);
 }
 
-.doc__missing {
-  margin: 0;
-  color: var(--vt-status-warning);
-}
-
-.doc__meta {
+.doc__hint {
   display: block;
+  margin: 0;
   color: var(--vt-text-tertiary);
-  font-size: var(--vt-type-body-m-size);
+  font: var(--vt-type-caption);
 }
 
 .doc__link {
   color: var(--vt-accent);
 }
 
-.doc__scroll {
-  overflow-x: auto;
+.doc__strong {
+  font: var(--vt-type-body-s-medium);
 }
 
-.doc__fiscal {
+.doc__records {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
@@ -370,12 +272,8 @@ const columns = computed<VtColumn<Line>[]>(() => [
 .doc__record {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--vt-space-3);
-  align-items: baseline;
-}
-
-.doc__record-kind {
-  font-weight: var(--vt-weight-semibold);
 }
 
 @media (max-width: 64rem) {
