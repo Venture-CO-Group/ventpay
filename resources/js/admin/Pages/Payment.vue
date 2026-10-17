@@ -372,7 +372,7 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
   margin: 0;
   color: var(--vt-text-secondary);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 
@@ -429,7 +429,7 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
 
 .pay__dispute-state {
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 

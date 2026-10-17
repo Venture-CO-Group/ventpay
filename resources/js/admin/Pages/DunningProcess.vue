@@ -283,7 +283,7 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 .dp__step-mark {
   font-family: var(--vt-font-body);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 

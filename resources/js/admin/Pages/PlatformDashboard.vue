@@ -72,7 +72,7 @@ const { t } = useI18n()
   margin: 0;
   color: var(--vt-text-secondary);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 

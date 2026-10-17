@@ -134,7 +134,7 @@ const onSubmit = (): void => {
 .iscope__legend {
   padding: 0;
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
   color: var(--vt-text-tertiary);
 }

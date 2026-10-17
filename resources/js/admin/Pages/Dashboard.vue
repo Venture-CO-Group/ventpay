@@ -428,7 +428,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
   margin: 0;
   color: var(--vt-text-secondary);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 
@@ -490,7 +490,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 .dash__flag--on {
   background: var(--vt-status-success);
   /* TODO @venture-co-group/design: --vt-on-success (HUMAN-QUEUE #98). Design 2.x
-     dropped the neutral scale; bg/base reads on the success colour (dark on green). */
+     dropped the neutral scale; bg/base reads on the success colour (dark on light). */
   color: var(--vt-bg-base);
 }
 

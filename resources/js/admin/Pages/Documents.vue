@@ -190,7 +190,7 @@ const moreHref = (): string => listHref('/admin/documents', props.filters, { cur
 
 .docs__status {
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 

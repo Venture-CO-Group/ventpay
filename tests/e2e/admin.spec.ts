@@ -100,7 +100,8 @@ for (const detail of details) {
     })
     await login(page, 'owner', detail.list)
 
-    const link = page.locator(`a[href^="${detail.link}"]`).first()
+    // A record's own link, not the list's "new" action that shares the prefix.
+    const link = page.locator(`a[href^="${detail.link}"]:not([href$="/new"])`).first()
     await expect(link).toBeVisible()
     await link.click()
 
@@ -146,6 +147,7 @@ test('the dunning override reschedules, and the screen says to when', async ({ p
 
   // The whole wall-clock moment, not only the day: read in the wrong zone, the
   // same field would land an hour or two off, on the same date.
-  await expect(page.getByRole('status')).toContainText(local)
+  // The test-mode banner is a status region too: the confirmation is the one that names the date.
+  await expect(page.getByRole('status').filter({ hasText: local })).toContainText(local)
   expect(problems).toEqual([])
 })

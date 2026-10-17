@@ -319,7 +319,7 @@ const submitAbandon = (): void => {
 .iset__state {
   font-family: var(--vt-font-body);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
   color: var(--vt-text-tertiary);
 }
@@ -405,7 +405,7 @@ const submitAbandon = (): void => {
 
 .iset__stepMark {
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
   color: var(--vt-text-tertiary);
 }

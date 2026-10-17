@@ -290,7 +290,7 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
   margin: 0;
   color: var(--vt-text-secondary);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 
@@ -355,7 +355,7 @@ const datedPayments = computed(() => (props.payments ?? []).filter((p): p is Pay
 
 .prof__state {
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 

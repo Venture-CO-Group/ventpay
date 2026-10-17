@@ -273,7 +273,7 @@ const columns = computed<VtColumn<Line>[]>(() => [
 .doc__record-state {
   font-family: var(--vt-font-body);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 
@@ -321,7 +321,7 @@ const columns = computed<VtColumn<Line>[]>(() => [
   margin: 0;
   color: var(--vt-text-secondary);
   font-size: var(--vt-type-caption-size);
-  letter-spacing: 0.04em;
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
 }
 
