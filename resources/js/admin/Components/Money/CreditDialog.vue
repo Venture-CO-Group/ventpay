@@ -17,7 +17,7 @@ const open = ref(false)
 
 <template>
   <div class="cd">
-    <VtButton variant="subtle" @click="open = true">{{ t('creditDialog.open') }}</VtButton>
+    <VtButton variant="ghost" @click="open = true">{{ t('creditDialog.open') }}</VtButton>
     <MoneyActionDialog
       :open="open"
       kind="credit"

@@ -91,9 +91,10 @@ test.describe.serial('starting a setup through scopes, the client step and aband
     await expect(catalogWrite).toBeDisabled()
     await expect(page.getByText(/Only an owner can grant this scope|Ezt a scope-ot csak owner adhatja ki/).first()).toBeVisible()
 
-    // The design system hides the native checkbox behind its own control
-    // (the same reason `DunningProcess.vue`'s e2e test forces the radio).
-    await page.getByRole('checkbox', { name: /View token wallets|Token-pénztárcák olvasása/ }).check({ force: true })
+    // The design system hides the native checkbox behind its own control: click its label, as a person does.
+    const wallets = page.getByRole('checkbox', { name: /View token wallets|Token-pénztárcák olvasása/ })
+    await page.locator('label', { has: wallets }).click()
+    await expect(wallets).toBeChecked()
     await page.getByRole('button', { name: /Save scopes|Scope-ok mentése/ }).click()
 
     // Not merely "Service client" text — that heading is ALSO the form's own

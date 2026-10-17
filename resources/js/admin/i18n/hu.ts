@@ -1,6 +1,6 @@
 export default {
     nav: {
-        dashboard: 'Áttekintés',
+        dashboard: 'Kezdőlap',
         subscriptions: 'Előfizetések',
         customers: 'Ügyfelek',
         catalog: 'Katalógus',
@@ -8,13 +8,13 @@ export default {
         payments: 'Fizetések',
         dunning: 'Behajtás',
         ledger: 'Főkönyv',
-        tokens: 'Tokenek',
+        tokens: 'Token-tárcák',
         connectors: 'Connectorok',
         customerNotifications: 'Értesítések',
-        audit: 'Audit',
+        audit: 'Auditnapló',
         developer: 'Fejlesztői napló',
         integrations: 'Integrációk',
-        platform: 'Platform',
+        platform: 'Platform-admin',
         members: 'Tagok',
         roleLimits: 'Szerepkör-limitek',
     },
@@ -30,7 +30,10 @@ export default {
         language: 'Nyelv',
         userMenu: 'Fiók',
         signOutDesc: 'ventPay és ventSSO',
-        group: { overview: 'Kezdőlap', customers: 'Ügyfelek', money: 'Pénzügy', setup: 'Beállítás' },
+        group: { overview: 'Kezdőlap', customers: 'Ügyfelek', money: 'Pénzügy', setup: 'Beállítás', configure: 'Beállítás', platform: 'Platform' },
+        tenantPlan: 'Bérlő · {mode}',
+        modeTestBadge: 'Teszt mód',
+        modeLiveBadge: 'Éles',
         desc: {
             dashboard: 'Futó bevétel, előfizetés-állapotok, éles kapcsolók',
             platform: 'Az összes bérlő egyben',
@@ -181,6 +184,8 @@ export default {
         fxMoveTitle: '{currency}/HUF napi mozgás {percent}%',
         fxMoveBody: 'Küszöb: {limit}% · jegyzés: {date}',
         stateBreakdown: 'Előfizetések állapot szerint',
+        lede: 'A kiválasztott bérlő futó bevétele, előfizetés-állapotai és éles kapcsolói.',
+        movementNetLabel: 'Nettó',
     },
     // Minden `SubscriptionState` esetre pontosan egy sor, és ezt szerződéses
     // teszt méri. Az első változatból az `unpaid` és az `incomplete_expired`
@@ -227,12 +232,17 @@ export default {
         ending: 'Megszűnik',
         atPeriodEnd: 'A periódus végén',
         more: 'Továbbiak',
+        lede: 'Minden előfizetés, és hol tart a pénze.',
+        colState: 'Állapot',
     },
     customers: {
         none: 'Még nincs ügyfél.',
         noEmail: 'Nincs megadott e-mail-cím',
         since: '{date} óta',
         more: 'Továbbiak',
+        lede: 'A bérlő által számlázott munkaterületek.',
+        colCustomer: 'Ügyfél',
+        colCreated: 'Létrehozva',
     },
     customer: {
         back: 'Összes ügyfél',
@@ -410,6 +420,7 @@ export default {
             service_client: 'Szolgáltatás-kliens: {id}',
             system: 'Maga a ventPay',
         },
+        lede: 'Minden írás: ki mit változtatott. Szűrés szereplőre, műveletre vagy erőforrásra.',
     },
     table: {
         selectAll: 'Minden sor kijelölése',
@@ -463,6 +474,9 @@ export default {
         taxAwaitingReversal: '{amount} ÁFA visszafordításra vár',
         more: 'Továbbiak',
         unknownCustomer: 'Ismeretlen ügyfél',
+        lede: 'Számlák és jóváírások, a bekötött számlázón keresztül kiállítva.',
+        status: 'Állapot',
+        actions: 'Műveletek',
     },
     document: {
         back: 'Összes bizonylat',
@@ -548,6 +562,9 @@ export default {
         attention: 'Folyamatban lévő visszatérítés vagy visszatartó vita',
         more: 'Továbbiak',
         unknownCustomer: 'Ismeretlen ügyfél',
+        lede: 'Minden terhelés, visszatérítés és hiba, minden gatewayen.',
+        colCustomer: 'Ügyfél',
+        colState: 'Állapot',
     },
     payment: {
         back: 'Összes fizetés',
@@ -662,6 +679,7 @@ export default {
         next: 'Következő kísérlet: {at}',
         more: 'Továbbiak',
         unknownCustomer: 'Ismeretlen ügyfél',
+        lede: 'A sikertelen megújítások újrapróbálása: hol tart az egyes folyamat, és mi következik.',
     },
     dunningProcess: {
         back: 'Összes behajtás',
@@ -733,6 +751,8 @@ export default {
         side: { debit: 'T', credit: 'K' },
         closedBy: 'lezárta: {who}',
         reason: 'Indok: {reason}',
+        lede: 'A számlázási eseményekből épített kettős könyvelési nézet.',
+        sideColumn: 'Oldal',
     },
     accountType: {
         asset: 'Eszköz',
@@ -748,6 +768,10 @@ export default {
         low: 'Az alacsony-egyenleg küszöb alatt',
         more: 'Továbbiak',
         unknownCustomer: 'Ismeretlen ügyfél',
+        lede: 'Token-tárcák és egyenlegük.',
+        colWallet: 'Tárca',
+        colBalance: 'Egyenleg',
+        colLimits: 'Korlátok',
     },
     tokenWallet: {
         back: 'Összes pénztárca',
@@ -803,6 +827,8 @@ export default {
             zero: 'Nulla kulcs',
             exempt: 'ÁFA-mentes',
         },
+        active: 'Aktív',
+        lede: 'Termékek és verziózott csomagok. A közzétett verzió nem változik; a szerkesztés piszkozatot hoz létre.',
     },
     cataloguePlan: {
         back: 'Összes plan',
@@ -946,6 +972,8 @@ export default {
         forever: 'Örökös',
     },
     connectors: {
+        webhookOk: 'Beállítva',
+        webhookNone: 'Hiányzik',
         switches: 'Éles kapcsolók',
         switchesNote: 'Ember állítja a környezetben — soha nem erről a képernyőről, és soha nem kódból.',
         tenantOffboarded: 'Ez a bérlő ki van vezetve. A gateway visszaengedése és a számlázófiók aktiválása letiltva — az új terhelések leállítása továbbra is működik.',
@@ -1022,6 +1050,10 @@ export default {
             gateway_resumed: 'Az új terhelések visszaengedve.',
             invoicer_activated: 'Az új bizonylatok mostantól a kiválasztott számlázófiókon indulnak.',
         },
+        lede: 'Fizetési átjárók, számlázók, az árfolyamforrás és az éles kapcsolók ehhez a bérlőhöz.',
+        credentials: 'Hitelesítő adatok',
+        webhook: 'Webhook',
+        verified: 'Ellenőrizve',
     },
     customerNotifications: {
         intro: 'Mely események értesítik az ügyfelet, melyik ventMail-sablonon keresztül és milyen változókkal. A sablon és a küldés a ventMailé; a ventPay csak az alábbi változókat adja át.',
@@ -1086,6 +1118,7 @@ export default {
     platform: {
         title: 'Platform',
         scope: '{count} bérlő együtt — egyetlen bérlő neve sem áll a száma mellett.',
+        tenants: 'Bérlők',
     },
     error: {
         title: 'Nem elérhető',

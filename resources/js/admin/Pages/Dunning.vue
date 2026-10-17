@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtAvatar, VtBadge, VtButton, VtCard, VtChip, VtEmptyState, VtPageHeader, VtProgressBar, type VtBadgeTone } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import ListDrawer from '../Components/Lists/ListDrawer.vue'
@@ -41,15 +41,24 @@ const { t } = useI18n()
 const stateOptions: State[] = ['active', 'awaiting_customer', 'recovered', 'exhausted', 'stopped']
 
 const moreHref = (): string => listHref('/admin/dunning', props.filters, { cursor: props.nextCursor ?? null })
+
+/** The state filter: a chip per state, each a server visit (the list is paged on the server). */
+function filterBy(option: State | null): void {
+  router.visit(listHref('/admin/dunning', props.filters, { state: option }))
+}
+
+// The state as a word and a tone: colour never carries it alone.
+const TONE: Record<State, VtBadgeTone> = { active: 'warning', awaiting_customer: 'info', recovered: 'success', exhausted: 'danger', stopped: 'neutral' }
+const BAR: Record<State, 'accent' | 'success' | 'warning' | 'danger'> = { active: 'warning', awaiting_customer: 'accent', recovered: 'success', exhausted: 'danger', stopped: 'accent' }
 </script>
 
 <template>
   <AdminLayout>
     <Head :title="t('nav.dunning')" />
 
-    <h1 class="dun__title">{{ t('nav.dunning') }}</h1>
+    <VtPageHeader :title="t('nav.dunning')" :description="t('dunning.lede')" />
 
-    <p v-if="!tenant" class="dun__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" :title="t('dashboard.pickTenant')" icon="building" />
 
     <template v-else>
       <ListToolbar
@@ -61,40 +70,52 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
         :active-view-id="activeViewId"
       />
 
-      <nav class="dun__filters" :aria-label="t('dunning.filter')">
-        <Link :href="listHref('/admin/dunning', filters, { state: null })" class="dun__filter" :aria-current="!state ? 'page' : undefined">{{ t('dunning.all') }}</Link>
-        <Link
+      <div class="dun__filters" role="group" :aria-label="t('dunning.filter')">
+        <VtChip :selected="!state" :aria-current="!state ? 'page' : undefined" @update:selected="filterBy(null)">{{ t('dunning.all') }}</VtChip>
+        <VtChip
           v-for="option in stateOptions"
           :key="option"
-          :href="listHref('/admin/dunning', filters, { state: option })"
-          class="dun__filter"
+          :selected="state === option"
           :aria-current="state === option ? 'page' : undefined"
+          @update:selected="filterBy(option)"
         >
           {{ t(`dunningState.${option}`) }}
-        </Link>
-      </nav>
+        </VtChip>
+      </div>
 
-      <p v-if="!processes.length" class="dun__empty">{{ t('dunning.none') }}</p>
+      <VtEmptyState v-if="!processes.length" :heading-level="2" :title="t('dunning.none')" icon="refresh" />
 
       <ul v-else class="dun__list">
         <li v-for="row in processes" :key="row.id">
-          <VtGlassPanel class="dun__row">
-            <div class="dun__who">
-              <Link :href="`/admin/dunning/${row.id}`" class="dun__link">{{ row.customerName ?? t('dunning.unknownCustomer') }}</Link>
-              <span class="dun__meta">{{ t('dunning.since', { date: row.startedAt }) }}</span>
+          <VtCard class="dun__card">
+            <div class="dun__head">
+              <VtAvatar :name="row.customerName ?? t('dunning.unknownCustomer')" size="md" />
+              <div class="dun__who">
+                <Link :href="`/admin/dunning/${row.id}`" class="dun__link">{{ row.customerName ?? t('dunning.unknownCustomer') }}</Link>
+                <span class="dun__meta">
+                  <template v-if="row.lastFailureCode"><code class="dun__code">{{ row.lastFailureCode }}</code> · </template>{{ t('dunning.since', { date: row.startedAt }) }}
+                </span>
+              </div>
+              <VtBadge :tone="TONE[row.state]" :data-state="row.state">{{ t(`dunningState.${row.state}`) }}</VtBadge>
+            </div>
+            <VtProgressBar
+              :value="row.attempts"
+              :max="Math.max(row.plannedAttempts, 1)"
+              :tone="BAR[row.state]"
+              :label="t('dunning.attempts', { done: row.attempts, planned: row.plannedAttempts })"
+              :value-text="t('dunning.attempts', { done: row.attempts, planned: row.plannedAttempts })"
+            />
+            <div class="dun__foot">
+              <span class="dun__meta">
+                {{ t('dunning.attempts', { done: row.attempts, planned: row.plannedAttempts }) }}<template v-if="row.nextAttemptAt"> · {{ t('dunning.next', { at: row.nextAttemptAt }) }}</template>
+              </span>
               <ListOpenButton :name="row.customerName" @open="navigation.open(row.id)" />
             </div>
-            <span class="dun__state" :data-state="row.state">{{ t(`dunningState.${row.state}`) }}</span>
-            <div class="dun__progress">
-              <span class="dun__value">{{ t('dunning.attempts', { done: row.attempts, planned: row.plannedAttempts }) }}</span>
-              <span v-if="row.nextAttemptAt" class="dun__meta">{{ t('dunning.next', { at: row.nextAttemptAt }) }}</span>
-              <span v-if="row.lastFailureCode" class="dun__meta dun__code">{{ row.lastFailureCode }}</span>
-            </div>
-          </VtGlassPanel>
+          </VtCard>
         </li>
       </ul>
 
-      <Link v-if="nextCursor" :href="moreHref()" class="dun__more">{{ t('dunning.more') }}</Link>
+      <VtButton v-if="nextCursor" :as="Link" :href="moreHref()" variant="secondary" class="dun__more">{{ t('dunning.more') }}</VtButton>
 
       <ListDrawer kind="dunning" :open="open" :drawer="drawer" @close="navigation.close()" />
     </template>
@@ -102,31 +123,10 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
 </template>
 
 <style scoped>
-.dun__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
-
 .dun__filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--vt-space-2);
-  margin-block-end: var(--vt-space-5);
-}
-
-.dun__filter {
-  padding: var(--vt-space-1) var(--vt-space-3);
-  border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
-  text-decoration: none;
-}
-
-.dun__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
 }
 
 .dun__list {
@@ -138,66 +138,54 @@ const moreHref = (): string => listHref('/admin/dunning', props.filters, { curso
   list-style: none;
 }
 
-.dun__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr);
+.dun__card :deep(.vt-card__body) {
+  display: flex;
+  flex-direction: column;
   gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
 }
 
-.dun__who,
-.dun__progress {
+.dun__head {
   display: flex;
+  align-items: center;
+  gap: var(--vt-space-3);
+}
+
+.dun__who {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--vt-space-1);
   min-inline-size: 0;
 }
 
 .dun__link {
-  color: var(--vt-text);
-  font-weight: var(--vt-weight-semibold);
+  color: var(--vt-text-primary);
+  font: var(--vt-type-body-s-medium);
   text-decoration: none;
 }
 
+.dun__link:hover {
+  color: var(--vt-accent-hover);
+}
+
 .dun__meta {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font: var(--vt-type-caption);
 }
 
 .dun__code {
-  font-family: var(--vt-font-mono);
+  font: var(--vt-type-mono-s);
 }
 
-.dun__value {
-  font-variant-numeric: tabular-nums;
-}
-
-.dun__state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
-  text-transform: uppercase;
-}
-
-.dun__state[data-state='active'],
-.dun__state[data-state='awaiting_customer'] { color: var(--vt-color-warning); }
-.dun__state[data-state='recovered'] { color: var(--vt-color-success); }
-.dun__state[data-state='exhausted'] { color: var(--vt-color-danger); }
-.dun__state[data-state='stopped'] { color: var(--vt-text-muted); }
-
-.dun__empty {
-  color: var(--vt-text-subtle);
+.dun__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vt-space-3);
 }
 
 .dun__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
-  color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .dun__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  align-self: flex-start;
 }
 </style>

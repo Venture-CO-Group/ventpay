@@ -3,6 +3,7 @@
 // here moves the URL or asks the server; nothing is computed or stored locally.
 import { router, usePage } from '@inertiajs/vue3'
 import {
+  VtBanner,
   VtButton,
   VtFilterBar,
   VtSavedViews,
@@ -84,7 +85,7 @@ function select(id: string): void {
 
 <template>
   <section class="ltb" :aria-label="t('lists.toolbar')">
-    <p v-if="filterError" class="ltb__error" role="status">{{ t('lists.invalid') }}</p>
+    <VtBanner v-if="filterError" tone="warning" role="status">{{ t('lists.invalid') }}</VtBanner>
 
     <div class="ltb__row">
       <VtFilterBar
@@ -97,15 +98,15 @@ function select(id: string): void {
       />
 
       <div class="ltb__export">
-        <VtButton variant="glass" size="sm" :loading="exporter.state.value === 'working'" @click="exporter.start(filters)">
+        <VtButton variant="secondary" size="sm" :loading="exporter.state.value === 'working'" @click="exporter.start(filters)">
           {{ t('lists.export.csv') }}
         </VtButton>
         <!-- XLSX is not offered: it needs a spreadsheet library the project does not have yet. -->
         <p v-if="exporter.state.value === 'working'" class="ltb__status" role="status">{{ t('lists.export.preparing') }}</p>
-        <a v-else-if="exporter.state.value === 'ready' && exporter.download.value" class="ltb__download" :href="exporter.download.value" download>
+        <VtButton v-else-if="exporter.state.value === 'ready' && exporter.download.value" as="a" variant="ghost" size="sm" icon="download" :href="exporter.download.value" download>
           {{ t('lists.export.download') }}
-        </a>
-        <p v-else-if="exporter.state.value === 'failed'" class="ltb__error" role="alert">{{ t('lists.export.failed') }}</p>
+        </VtButton>
+        <VtBanner v-else-if="exporter.state.value === 'failed'" tone="danger" role="alert">{{ t('lists.export.failed') }}</VtBanner>
       </div>
     </div>
 
@@ -118,7 +119,7 @@ function select(id: string): void {
       @rename="rename"
       @delete="remove"
     />
-    <p v-if="viewError" class="ltb__error" role="alert">{{ viewError }}</p>
+    <VtBanner v-if="viewError" tone="danger" role="alert">{{ viewError }}</VtBanner>
   </section>
 </template>
 
@@ -127,7 +128,6 @@ function select(id: string): void {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-5);
 }
 
 .ltb__row {
@@ -150,22 +150,9 @@ function select(id: string): void {
   align-items: flex-end;
 }
 
-.ltb__status,
-.ltb__error {
-  margin: 0;
-  font-size: var(--vt-fs-body-sm);
-}
-
 .ltb__status {
-  color: var(--vt-text-subtle);
-}
-
-.ltb__error {
-  color: var(--vt-color-warning);
-}
-
-.ltb__download {
-  color: var(--vt-accent);
-  font-size: var(--vt-fs-body-sm);
+  margin: 0;
+  color: var(--vt-text-tertiary);
+  font: var(--vt-type-caption);
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3'
-import { VtBadge, VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
+import { VtBadge, VtBanner, VtButton, VtCard, VtEmptyState, VtField, VtKeyValue, VtModal, VtPageHeader, VtTextarea } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -138,9 +138,9 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
   <AdminLayout>
     <Head :title="t('nav.connectors')" />
 
-    <h1 class="con__title">{{ t('nav.connectors') }}</h1>
+    <VtPageHeader :title="t('nav.connectors')" :description="t('connectors.lede')" />
 
-    <p v-if="written" class="con__done" role="status">{{ t(`connectors.done.${written}`) }}</p>
+    <VtBanner v-if="written" tone="success" role="status" class="con__done">{{ t(`connectors.done.${written}`) }}</VtBanner>
 
     <!--
       HUMAN-QUEUE #80 review (PR #100), (4): shown from the page's own
@@ -148,57 +148,43 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
       `X-Inertia` request ever goes out. `stop` is not guarded and stays
       enabled below.
     -->
-    <p v-if="tenantOffboarded" class="con__warn" role="status">{{ t('connectors.tenantOffboarded') }}</p>
+    <VtBanner v-if="tenantOffboarded" tone="warning" role="status">{{ t('connectors.tenantOffboarded') }}</VtBanner>
 
-    <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.switches')">
-      <h2 class="con__heading">{{ t('connectors.switches') }}</h2>
-      <p class="con__meta">{{ t('connectors.switchesNote') }}</p>
-      <ul class="con__list">
-        <li v-for="s in switches" :key="s.env" class="con__item">
-          <span class="con__code">{{ s.env }}</span>
-          <!-- The word carries the state; the colour only repeats it. -->
-          <span class="con__state" :data-on="s.on">{{ s.on ? t('connectors.on') : t('connectors.off') }}</span>
-        </li>
-      </ul>
-      <p class="con__meta">{{ t('connectors.drivers', { payments: drivers.payments, invoicing: drivers.invoicing }) }}</p>
-    </VtGlassPanel>
+    <VtEmptyState v-if="!tenant" :heading-level="2" icon="building" :title="t('dashboard.pickTenant')" />
 
-    <p v-if="!tenant" class="con__meta">{{ t('dashboard.pickTenant') }}</p>
-
-    <template v-else>
-      <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.gateways')">
-        <h2 class="con__heading">{{ t('connectors.gateways') }}</h2>
+    <!-- Figma: the gateway, the invoicer and the FX source side by side. -->
+    <div v-else class="con__grid con__grid--three">
+      <VtCard :title="t('connectors.gateways')" :heading-level="2" class="con__panel" :aria-label="t('connectors.gateways')">
         <p class="con__meta">{{ t('connectors.credentialsNote') }}</p>
         <p v-if="!gateways.length" class="con__meta">{{ t('connectors.noGateways') }}</p>
         <ul v-else class="con__list">
           <li v-for="g in gateways" :key="g.id" class="con__item">
-            <div class="con__cell">
-              <span class="con__name">{{ g.displayName }}</span>
-              <span class="con__meta con__code">{{ g.provider }}</span>
+            <div class="con__head">
+              <div class="con__cell">
+                <span class="con__name">{{ g.displayName }}</span>
+                <span class="con__meta con__code">{{ g.provider }}</span>
+              </div>
+              <div class="con__badges">
+                <VtBadge :tone="g.newChargesStoppedAt ? 'warning' : 'success'">{{ t('connectors.status.label') }}: {{ g.newChargesStoppedAt ? t('connectors.status.stopped') : t('connectors.status.ready') }}</VtBadge>
+                <VtBadge :tone="g.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ g.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+              </div>
             </div>
-            <div class="con__cell">
-              <span class="con__state" :data-on="g.livemode">{{ g.livemode ? t('connectors.livemode') : t('connectors.testmode') }}</span>
-              <span class="con__meta">{{ t(`connectors.source.${g.credentialSource}`) }}</span>
-            </div>
-            <div class="con__cell">
-              <span :class="g.webhookConfigured ? 'con__meta' : 'con__warn'">
-                {{ g.webhookConfigured ? t('connectors.webhookSet') : t('connectors.webhookMissing') }}
-              </span>
-              <span class="con__meta">
-                {{ g.verifiedAt ? t('connectors.verifiedAt', { date: g.verifiedAt }) : t('connectors.unverified') }}
-              </span>
+            <div class="con__facts">
+              <VtKeyValue :label="t('connectors.world.label')">
+                <span class="con__state" :data-on="g.livemode">{{ g.livemode ? t('connectors.livemode') : t('connectors.testmode') }}</span>
+              </VtKeyValue>
+              <VtKeyValue :label="t('connectors.credentials')">{{ t(`connectors.source.${g.credentialSource}`) }}</VtKeyValue>
+              <VtKeyValue :label="t('connectors.webhook')">
+                <VtBadge :tone="g.webhookConfigured ? 'neutral' : 'warning'">{{ g.webhookConfigured ? t('connectors.webhookOk') : t('connectors.webhookNone') }}</VtBadge>
+              </VtKeyValue>
+              <p v-if="!g.webhookConfigured" class="con__warn">{{ t('connectors.webhookMissing') }}</p>
+              <VtKeyValue :label="t('connectors.verified')">{{ g.verifiedAt ? t('connectors.verifiedAt', { date: g.verifiedAt }) : t('connectors.unverified') }}</VtKeyValue>
             </div>
             <div class="con__cell">
               <span :class="g.newChargesStoppedAt ? 'con__warn' : 'con__meta'">
                 {{ g.newChargesStoppedAt ? t('connectors.newChargesStopped', { date: g.newChargesStoppedAt }) : t('connectors.newChargesTaken') }}
               </span>
               <span v-if="g.newChargesStoppedReason" class="con__meta">{{ g.newChargesStoppedReason }}</span>
-            </div>
-            <div class="con__cell con__wide">
-              <div class="con__badges">
-                <VtBadge :tone="g.newChargesStoppedAt ? 'warning' : 'success'">{{ t('connectors.status.label') }}: {{ g.newChargesStoppedAt ? t('connectors.status.stopped') : t('connectors.status.ready') }}</VtBadge>
-                <VtBadge :tone="g.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ g.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
-              </div>
               <span class="con__meta">{{ t('connectors.stopHistory.title') }}</span>
               <ul v-if="g.stops.length" class="con__history">
                 <li v-for="(st, n) in g.stops" :key="n" class="con__meta con__code">
@@ -207,9 +193,9 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </ul>
               <span v-else class="con__meta">{{ t('connectors.stopHistory.none') }}</span>
             </div>
-            <div class="con__cell con__wide">
+            <div class="con__test">
               <span class="con__meta">{{ g.lastCheckedAt ? t('connectors.test.lastChecked', { date: g.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="g.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${g.lastCheckOutcome}`) }}</template></span>
-              <VtButton variant="subtle" :loading="testing === g.id" :disabled="testing !== null || !sameWorld(g.livemode)" @click="runTest('gateway', g.id)">
+              <VtButton variant="secondary" size="sm" icon="zap" :loading="testing === g.id" :disabled="testing !== null || !sameWorld(g.livemode)" @click="runTest('gateway', g.id)">
                 {{ t('connectors.test.action') }}
               </VtButton>
               <span v-if="!sameWorld(g.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
@@ -222,16 +208,15 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </VtField>
               <p v-if="errorFor('gateway', g.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <p v-if="errorFor('gateway', g.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
+              <VtButton type="submit" :variant="g.newChargesStoppedAt ? 'secondary' : 'danger'" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
                 {{ g.newChargesStoppedAt ? t('connectors.resumeNewCharges') : t('connectors.stopNewCharges') }}
               </VtButton>
             </form>
           </li>
         </ul>
-      </VtGlassPanel>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.invoicers')">
-        <h2 class="con__heading">{{ t('connectors.invoicers') }}</h2>
+      <VtCard :title="t('connectors.invoicers')" :heading-level="2" class="con__panel" :aria-label="t('connectors.invoicers')">
         <p class="con__meta">{{ t('connectors.invoicersNote') }}</p>
         <!--
           HUMAN-QUEUE #95 (a), owner decision 2026-10-01 (PR #101 review,
@@ -244,20 +229,24 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
         <p v-if="!hasActiveInvoicer" class="con__warn">{{ t('connectors.noInvoicer') }}</p>
         <ul v-if="invoicers.length" class="con__list">
           <li v-for="i in invoicers" :key="i.id" class="con__item">
-            <div class="con__cell">
-              <span class="con__name">{{ i.displayName }}</span>
-              <span class="con__meta con__code">{{ i.provider }}</span>
+            <div class="con__head">
+              <div class="con__cell">
+                <span class="con__name">{{ i.displayName }}</span>
+                <span class="con__meta con__code">{{ i.provider }}</span>
+              </div>
+              <!-- The normal state, so no warning colour: the word says it. -->
+              <div class="con__badges">
+                <VtBadge :tone="i.active ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ i.active ? t('connectors.active') : t('connectors.inactive') }}</VtBadge>
+                <VtBadge :tone="i.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ i.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+              </div>
             </div>
-            <!-- The normal state, so no warning colour: the word says it. -->
-            <div class="con__badges">
-              <VtBadge :tone="i.active ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ i.active ? t('connectors.active') : t('connectors.inactive') }}</VtBadge>
-              <VtBadge :tone="i.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ i.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+            <div class="con__facts">
+              <VtKeyValue :label="t('connectors.credentials')">{{ t('connectors.source.env') }}</VtKeyValue>
+              <VtKeyValue :label="t('connectors.verified')">{{ i.verifiedAt ? t('connectors.verifiedAt', { date: i.verifiedAt }) : t('connectors.unverified') }}</VtKeyValue>
             </div>
-            <div class="con__cell con__wide">
-              <span class="con__meta">{{ t('connectors.source.env') }}</span>
-              <span class="con__meta">{{ i.verifiedAt ? t('connectors.verifiedAt', { date: i.verifiedAt }) : t('connectors.unverified') }}</span>
+            <div class="con__test">
               <span class="con__meta">{{ i.lastCheckedAt ? t('connectors.test.lastChecked', { date: i.lastCheckedAt }) : t('connectors.test.neverTested') }}<template v-if="i.lastCheckOutcome"> — {{ t(`connectors.test.outcome.${i.lastCheckOutcome}`) }}</template></span>
-              <VtButton variant="subtle" :loading="testing === i.id" :disabled="testing !== null || !sameWorld(i.livemode)" @click="runTest('invoicer', i.id)">
+              <VtButton variant="secondary" size="sm" icon="zap" :loading="testing === i.id" :disabled="testing !== null || !sameWorld(i.livemode)" @click="runTest('invoicer', i.id)">
                 {{ t('connectors.test.action') }}
               </VtButton>
               <span v-if="!sameWorld(i.livemode)" class="con__meta">{{ t('connectors.test.otherWorld') }}</span>
@@ -271,53 +260,68 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="errorFor('invoicer', i.id).connector === 'invoicer_switch_forbidden'" class="con__warn">{{ t('connectors.invoicerSwitchForbidden') }}</p>
               <p v-else-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <p v-if="errorFor('invoicer', i.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)">
+              <VtButton type="submit" variant="secondary" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)">
                 {{ t('connectors.activateInvoicer') }}
               </VtButton>
             </form>
           </li>
         </ul>
-      </VtGlassPanel>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.fx.title')">
-        <h2 class="con__heading">{{ t('connectors.fx.title') }}</h2>
-        <div class="con__badges">
+      <VtCard :title="t('connectors.fx.title')" :heading-level="2" class="con__panel" :aria-label="t('connectors.fx.title')">
+        <template #badge>
           <VtBadge :tone="outcomeTone(fx.outcome)">{{ t(`connectors.test.outcome.${fx.outcome}`) }}</VtBadge>
-          <VtBadge tone="neutral">{{ t('connectors.world.label') }}: {{ t('connectors.world.test') }} / {{ t('connectors.world.live') }}</VtBadge>
+        </template>
+        <div class="con__facts">
+          <VtKeyValue :label="t('connectors.credentials')">{{ t('connectors.source.env') }}</VtKeyValue>
+          <VtKeyValue :label="t('connectors.world.label')">{{ t('connectors.world.test') }} / {{ t('connectors.world.live') }}</VtKeyValue>
         </div>
-        <p class="con__meta">{{ t('connectors.source.env') }}</p>
         <p class="con__meta">{{ t('connectors.fx.source', { source: fx.source }) }}</p>
         <p v-if="fx.source === 'null'" class="con__meta">{{ t('connectors.fx.none') }}</p>
         <p v-else-if="!fx.latestQuoteDate" class="con__warn">{{ t('connectors.fx.noQuotation') }}</p>
         <p v-else class="con__meta">{{ t('connectors.fx.latest', { date: fx.latestQuoteDate, age: fx.ageDays ?? 0, max: fx.maxStaleDays }) }}</p>
-        <div>
-          <VtButton variant="subtle" :loading="testing === 'fx'" :disabled="testing !== null" @click="runTest('fx', 'fx')">{{ t('connectors.test.action') }}</VtButton>
+        <div class="con__test">
+          <VtButton variant="secondary" size="sm" icon="refresh" :loading="testing === 'fx'" :disabled="testing !== null" @click="runTest('fx', 'fx')">{{ t('connectors.test.action') }}</VtButton>
         </div>
         <p v-if="resultFor('fx', 'fx')" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('fx', 'fx')}`) }) }}</p>
-      </VtGlassPanel>
-    </template>
+      </VtCard>
+    </div>
 
-    <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.family.title')">
-      <h2 class="con__heading">{{ t('connectors.family.title') }}</h2>
-      <p class="con__meta">{{ t('connectors.family.note') }}</p>
-      <ul class="con__list">
-        <li v-for="host in (['ventmail', 'ventvault'] as const)" :key="host" class="con__item">
-          <span class="con__name">{{ t(`connectors.family.${host}`) }}</span>
-          <div class="con__badges">
-            <VtBadge :tone="family[host] ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ family[host] ? t('connectors.status.connected') : t('connectors.status.disabled') }}</VtBadge>
-            <VtBadge tone="neutral">{{ t('connectors.world.label') }}: {{ world === 'live' ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
-          </div>
-          <span class="con__meta">{{ t('connectors.source.env') }}</span>
-        </li>
-      </ul>
-    </VtGlassPanel>
+    <!-- Figma: the live switches beside the Venture family hosts. -->
+    <div class="con__grid con__grid--split">
+      <VtCard :title="t('connectors.switches')" :heading-level="2" class="con__panel" :aria-label="t('connectors.switches')">
+        <p class="con__meta">{{ t('connectors.switchesNote') }}</p>
+        <!-- Display only: a switch is flipped by a person in the environment, never here. -->
+        <div class="con__facts">
+          <VtKeyValue v-for="s in switches" :key="s.env" :label="s.env">
+            <template #label><span class="con__code">{{ s.env }}</span></template>
+            <!-- The word carries the state; the colour only repeats it. -->
+            <VtBadge :tone="s.on ? 'warning' : 'neutral'" class="con__state" :data-on="s.on">{{ s.on ? t('connectors.on') : t('connectors.off') }}</VtBadge>
+          </VtKeyValue>
+        </div>
+        <p class="con__meta">{{ t('connectors.drivers', { payments: drivers.payments, invoicing: drivers.invoicing }) }}</p>
+      </VtCard>
+
+      <VtCard :title="t('connectors.family.title')" :heading-level="2" class="con__panel" :aria-label="t('connectors.family.title')">
+        <p class="con__meta">{{ t('connectors.family.note') }}</p>
+        <div class="con__facts">
+          <VtKeyValue v-for="host in (['ventmail', 'ventvault'] as const)" :key="host" :label="t(`connectors.family.${host}`)">
+            <span class="con__badges">
+              <VtBadge :tone="family[host] ? 'success' : 'neutral'">{{ t('connectors.status.label') }}: {{ family[host] ? t('connectors.status.connected') : t('connectors.status.disabled') }}</VtBadge>
+              <VtBadge tone="neutral">{{ t('connectors.world.label') }}: {{ world === 'live' ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
+            </span>
+          </VtKeyValue>
+        </div>
+        <span class="con__meta">{{ t('connectors.source.env') }}</span>
+      </VtCard>
+    </div>
 
     <VtModal v-if="canManage" :open="confirmingStop !== null" :title="t('connectors.confirmStopTitle')" @close="confirmingStop = null">
       <p class="con__meta">{{ t('connectors.confirmStopBody') }}</p>
       <div class="con__choices">
         <VtButton variant="ghost" @click="confirmingStop = null">{{ t('connectors.cancel') }}</VtButton>
         <VtButton
-          variant="subtle"
+          variant="danger"
           :loading="busy !== null"
           :disabled="busy !== null"
           @click="confirmingStop && write('gateway', confirmingStop, `/admin/connectors/gateways/${confirmingStop}/stop`)"
@@ -330,9 +334,31 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
 </template>
 
 <style scoped>
-.con__done {
-  margin: 0 0 var(--vt-space-4);
-  color: var(--vt-color-success);
+.con__grid {
+  display: grid;
+  gap: var(--vt-space-4);
+  align-items: start;
+}
+
+.con__grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.con__grid--split {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+@media (max-width: 75rem) {
+  .con__grid--three,
+  .con__grid--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.con__panel :deep(.vt-card__body) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
 }
 
 .con__choices {
@@ -345,44 +371,41 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-2);
-  min-width: var(--vt-space-32);
-}
-
-.con__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.con__panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
-}
-
-.con__heading {
-  margin: 0;
-  font-size: var(--vt-fs-body);
-  font-weight: var(--vt-weight-semibold);
+  padding-block-start: var(--vt-space-3);
+  border-block-start: thin solid var(--vt-border-subtle);
 }
 
 .con__list {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-2);
+  gap: var(--vt-space-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .con__item {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--vt-space-4);
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.con__item + .con__item {
+  padding-block-start: var(--vt-space-4);
+  border-block-start: thin solid var(--vt-border-subtle);
+}
+
+.con__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--vt-space-2);
+}
+
+.con__facts {
+  display: flex;
+  flex-direction: column;
 }
 
 .con__cell {
@@ -392,27 +415,24 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
   min-inline-size: 0;
 }
 
+.con__test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
+}
+
 .con__name {
-  font-weight: var(--vt-weight-semibold);
+  font: var(--vt-type-body-s-medium);
 }
 
 .con__code {
-  font-family: var(--vt-font-mono);
-}
-
-.con__state {
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
-  font-weight: var(--vt-weight-semibold);
-}
-
-.con__state[data-on='true'] {
-  color: var(--vt-color-warning);
+  font: var(--vt-type-mono-s);
 }
 
 .con__warn {
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font: var(--vt-type-body-s);
 }
 
 .con__badges {
@@ -430,20 +450,9 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
   list-style: none;
 }
 
-.con__wide {
-  grid-column: 1 / -1;
-  align-items: flex-start;
-}
-
 .con__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
-}
-
-@media (max-width: 48rem) {
-  .con__item {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 </style>

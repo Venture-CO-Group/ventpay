@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtCard, VtChip, VtDataTable, VtEmptyState, VtPageHeader, type VtDataColumn } from '@venture-co-group/ui'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type RailState } from '../Components/MoneyRail.vue'
@@ -44,15 +45,23 @@ const { t } = useI18n()
 // enum has: `incomplete_expired` is a dead end nobody browses to, and a
 // filter list that mirrors an enum is a list nobody reads.
 const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled'] as const
+const chooseState = (option: string | null): void => router.visit(listHref('/admin/subscriptions', props.filters, { state: option }))
+
+// Unified UI v2 (Figma "Pay · Subscriptions"): one DataTable; the rail stays the state.
+const columns = computed<VtDataColumn<Row>[]>(() => [
+  { key: 'state', label: t('subscriptions.colState') },
+  { key: 'intervalUnit', label: t('subscriptions.interval') },
+  { key: 'periodEnd', label: t('subscriptions.periodEnd') },
+])
 </script>
 
 <template>
   <AdminLayout>
     <Head :title="t('nav.subscriptions')" />
 
-    <h1 class="subs__title">{{ t('nav.subscriptions') }}</h1>
+    <VtPageHeader :title="t('nav.subscriptions')" :description="t('subscriptions.lede')" />
 
-    <p v-if="!tenant" class="subs__empty">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :title="t('dashboard.pickTenant')" icon="repeat" :heading-level="2" />
 
     <template v-else>
       <ListToolbar
@@ -64,27 +73,19 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
         :active-view-id="activeViewId"
       />
 
-      <nav class="subs__filters" :aria-label="t('subscriptions.filter')">
-        <Link :href="listHref('/admin/subscriptions', filters, { state: null })" class="subs__filter" :aria-current="!state ? 'page' : undefined">
-          {{ t('subscriptions.all') }}
-        </Link>
-        <Link
-          v-for="option in stateOptions"
-          :key="option"
-          :href="listHref('/admin/subscriptions', filters, { state: option })"
-          class="subs__filter"
-          :aria-current="state === option ? 'page' : undefined"
-        >
+      <div class="subs__filters" role="group" :aria-label="t('subscriptions.filter')">
+        <VtChip :selected="!state" @update:selected="chooseState(null)">{{ t('subscriptions.all') }}</VtChip>
+        <VtChip v-for="option in stateOptions" :key="option" :selected="state === option" @update:selected="chooseState(option)">
           {{ t(`state.${option}`) }}
-        </Link>
-      </nav>
+        </VtChip>
+      </div>
 
-      <p v-if="!subscriptions.length" class="subs__empty">{{ t('subscriptions.none') }}</p>
+      <VtEmptyState v-if="!subscriptions.length" :title="t('subscriptions.none')" icon="repeat" :heading-level="2" />
 
-      <ul v-else class="subs__list">
-        <li v-for="row in subscriptions" :key="row.id">
-          <VtGlassPanel class="subs__row">
-            <div class="subs__rail">
+      <VtCard v-else flush>
+        <VtDataTable :columns="columns" :rows="subscriptions" row-key="id" role="region" :aria-label="t('nav.subscriptions')">
+          <template #cell="{ row, column }">
+            <div v-if="column.key === 'state'" class="subs__rail">
               <!--
                 The state goes straight through. No condition, no threshold,
                 no "past due for more than N days" — the rail shows what the
@@ -93,29 +94,19 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
               <MoneyRail :state="row.state" :step="row.dunningStep ?? 0" />
               <ListOpenButton @open="navigation.open(row.id)" />
             </div>
-
-            <dl class="subs__facts">
-              <div class="subs__fact">
-                <dt class="subs__label">{{ t('subscriptions.interval') }}</dt>
-                <dd class="subs__value">{{ t(`interval.${row.intervalUnit}`, row.intervalCount) }} · {{ row.currency }}</dd>
-              </div>
-              <div class="subs__fact">
-                <dt class="subs__label">{{ t('subscriptions.periodEnd') }}</dt>
-                <dd class="subs__value">{{ row.periodEnd }}</dd>
-              </div>
-              <div v-if="row.cancelAtPeriodEnd && !row.endedAt" class="subs__fact">
-                <dt class="subs__label">{{ t('subscriptions.ending') }}</dt>
-                <!--
-                  A separate fact, not a state. A subscription set to end at
-                  period end is still active today — collapsing the two would
-                  lose exactly the difference somebody is scanning for.
-                -->
-                <dd class="subs__value">{{ t('subscriptions.atPeriodEnd') }}</dd>
-              </div>
-            </dl>
-          </VtGlassPanel>
-        </li>
-      </ul>
+            <span v-else-if="column.key === 'intervalUnit'">{{ t(`interval.${row.intervalUnit}`, row.intervalCount) }} · {{ row.currency }}</span>
+            <span v-else class="subs__period">
+              {{ row.periodEnd }}
+              <!--
+                A separate fact, not a state. A subscription set to end at
+                period end is still active today — collapsing the two would
+                lose exactly the difference somebody is scanning for.
+              -->
+              <span v-if="row.cancelAtPeriodEnd && !row.endedAt" class="subs__ending">{{ t('subscriptions.ending') }}: {{ t('subscriptions.atPeriodEnd') }}</span>
+            </span>
+          </template>
+        </VtDataTable>
+      </VtCard>
 
       <Link v-if="nextCursor" :href="listHref('/admin/subscriptions', props.filters, { cursor: nextCursor })" class="subs__more">
         {{ t('subscriptions.more') }}
@@ -127,87 +118,34 @@ const stateOptions = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'can
 </template>
 
 <style scoped>
-.subs__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
-
 .subs__filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--vt-space-2);
-  margin-block-end: var(--vt-space-5);
-}
-
-.subs__filter {
-  padding: var(--vt-space-1) var(--vt-space-3);
-  border-radius: var(--vt-radius-full);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
-  text-decoration: none;
-}
-
-.subs__filter[aria-current='page'] {
-  background: var(--vt-surface);
-  color: var(--vt-text);
-}
-
-.subs__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.subs__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  gap: var(--vt-space-4);
-  align-items: center;
-  padding: var(--vt-space-4);
 }
 
 .subs__rail {
-  min-inline-size: 0;
-}
-
-.subs__facts {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--vt-space-5);
-  margin: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--vt-space-1);
+  min-inline-size: calc(var(--vt-space-12) * 5);
 }
 
-.subs__label {
-  margin: 0;
-  color: var(--vt-text-muted);
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
-  text-transform: uppercase;
+.subs__period {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
 }
 
-.subs__value {
-  margin: var(--vt-space-1) 0 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.subs__empty {
-  color: var(--vt-text-subtle);
+.subs__ending {
+  color: var(--vt-status-warning);
+  font: var(--vt-type-caption);
 }
 
 .subs__more {
-  display: inline-block;
-  margin-block-start: var(--vt-space-5);
+  align-self: flex-start;
   color: var(--vt-accent);
-}
-
-@media (max-width: 48rem) {
-  .subs__row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  font: var(--vt-type-body-s-medium);
 }
 </style>

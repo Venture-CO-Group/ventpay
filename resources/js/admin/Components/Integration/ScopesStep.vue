@@ -78,7 +78,7 @@ const onSubmit = (): void => {
     <VtField :label="t('integrations.scopes.planAllowList')" :hint="t('integrations.scopes.planAllowListHint')">
       <div class="iscope__planAdd">
         <VtInput v-model="newPlanId" :placeholder="t('integrations.scopes.planAllowListPlaceholder')" @keydown.enter.prevent="addPlanId" />
-        <VtButton type="button" variant="subtle" size="sm" @click="addPlanId">{{ t('integrations.scopes.planAllowListAdd') }}</VtButton>
+        <VtButton type="button" variant="ghost" size="sm" @click="addPlanId">{{ t('integrations.scopes.planAllowListAdd') }}</VtButton>
       </div>
     </VtField>
     <ul v-if="planAllowList.length" class="iscope__planList">
@@ -92,7 +92,7 @@ const onSubmit = (): void => {
 
     <p v-if="versionConflict" class="iscope__conflict" role="alert">
       {{ t('integrations.versionConflict.message') }}
-      <VtButton type="button" variant="subtle" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+      <VtButton type="button" variant="ghost" size="sm" @click="reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
     </p>
     <p v-else-if="code" class="iscope__error" role="alert">{{ t(`integrations.scopes.errors.${code}`) }}</p>
 
@@ -111,15 +111,15 @@ const onSubmit = (): void => {
 
 .iscope__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .iscope__hint,
 .iscope__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iscope__fieldset {
@@ -133,10 +133,10 @@ const onSubmit = (): void => {
 
 .iscope__legend {
   padding: 0;
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
 .iscope__row {
@@ -147,8 +147,8 @@ const onSubmit = (): void => {
 
 .iscope__ownerOnly {
   margin: 0 0 0 var(--vt-space-6);
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-caption);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-caption-size);
 }
 
 .iscope__planAdd {
@@ -174,13 +174,13 @@ const onSubmit = (): void => {
 
 .iscope__code {
   font-family: var(--vt-font-mono);
-  font-size: var(--vt-fs-body-sm);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iscope__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iscope__conflict {
@@ -189,7 +189,7 @@ const onSubmit = (): void => {
   align-items: center;
   gap: var(--vt-space-2);
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

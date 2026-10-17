@@ -39,7 +39,7 @@ const complete = (): void => {
 
       <p v-if="marking.versionConflict.value" class="iawaiting__conflict" role="alert">
         {{ t('integrations.versionConflict.message') }}
-        <VtButton type="button" variant="subtle" size="sm" @click="marking.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+        <VtButton type="button" variant="ghost" size="sm" @click="marking.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
       </p>
       <p v-else-if="marking.code.value" class="iawaiting__error" role="alert">{{ t(`integrations.awaiting.errors.${marking.code.value}`) }}</p>
 
@@ -55,7 +55,7 @@ const complete = (): void => {
       <template v-if="isOwner">
         <p v-if="completing.versionConflict.value" class="iawaiting__conflict" role="alert">
           {{ t('integrations.versionConflict.message') }}
-          <VtButton type="button" variant="subtle" size="sm" @click="completing.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+          <VtButton type="button" variant="ghost" size="sm" @click="completing.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
         </p>
         <p v-else-if="completing.code.value" class="iawaiting__error" role="alert">
           {{ t(`integrations.awaiting.errors.${completing.code.value}`) }}
@@ -79,29 +79,29 @@ const complete = (): void => {
 
 .iawaiting__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .iawaiting__hint {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iawaiting__ownerOnly {
   margin: 0;
   padding: var(--vt-space-3);
   border-radius: var(--vt-radius-md);
-  background: var(--vt-surface);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  background: var(--vt-surface-1);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iawaiting__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iawaiting__conflict {
@@ -110,7 +110,7 @@ const complete = (): void => {
   align-items: center;
   gap: var(--vt-space-2);
   margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-warning);
+  font-size: var(--vt-type-body-m-size);
 }
 </style>

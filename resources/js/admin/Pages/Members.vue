@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { VtBadge, VtButton, VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
+import { VtBadge, VtButton, VtCard, VtPageHeader, VtTable, type VtColumn } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -32,20 +32,23 @@ const columns = computed<VtColumn<Member>[]>(() => [
   <AdminLayout>
     <Head :title="t('nav.members')" />
 
-    <h1 class="mem__title">{{ t('nav.members') }}</h1>
-    <p class="mem__meta">
-      <VtBadge>{{ t('members.mirror') }}</VtBadge>
-      {{ t('members.mirrorNote') }}
-    </p>
+    <VtPageHeader :title="t('nav.members')">
+      <template #description>
+        <span class="mem__meta">
+          <VtBadge tone="accent" :dot="false">{{ t('members.mirror') }}</VtBadge>
+          {{ t('members.mirrorNote') }}
+        </span>
+      </template>
+    </VtPageHeader>
 
     <!-- TODO: ventSSO — invite, change role and remove are written in ventSSO
          (HUMAN-QUEUE #126); until its API is open these are disabled. -->
     <div class="mem__actions">
-      <VtButton disabled variant="subtle">{{ t('members.invite') }}</VtButton>
+      <VtButton disabled variant="ghost">{{ t('members.invite') }}</VtButton>
       <span class="mem__meta">{{ t('members.writeDisabled') }}</span>
     </div>
 
-    <VtGlassPanel as="section" class="mem__panel" :aria-label="t('nav.members')">
+    <VtCard class="mem__panel" :aria-label="t('nav.members')">
       <p v-if="!members.length" class="mem__meta">{{ t('members.empty') }}</p>
       <div v-else class="mem__scroll">
         <VtTable :columns="columns" :rows="members" :caption="t('nav.members')">
@@ -57,25 +60,19 @@ const columns = computed<VtColumn<Member>[]>(() => [
           </template>
         </VtTable>
       </div>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
 <style scoped>
-.mem__title {
-  margin: 0 0 var(--vt-space-3);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .mem__meta {
   display: flex;
   gap: var(--vt-space-3);
   align-items: center;
   margin: 0 0 var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .mem__actions {
@@ -85,9 +82,6 @@ const columns = computed<VtColumn<Member>[]>(() => [
   margin-block-end: var(--vt-space-4);
 }
 
-.mem__panel {
-  padding: var(--vt-space-4);
-}
 
 .mem__scroll {
   overflow-x: auto;

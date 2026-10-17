@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VtButton, VtField, VtModal, VtTextarea } from '@venture-co-group/ui'
+import { VtBanner, VtButton, VtField, VtModal, VtTextarea } from '@venture-co-group/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMoneyAction } from '../../Composables/useMoneyAction'
@@ -27,15 +27,15 @@ const send = (): void => {
 
 <template>
   <div class="rad">
-    <VtButton variant="subtle" @click="open = true">{{ t('restoreDialog.open') }}</VtButton>
+    <VtButton variant="ghost" @click="open = true">{{ t('restoreDialog.open') }}</VtButton>
     <VtModal :open="open" :title="t('restoreDialog.title')" @close="open = false">
       <form class="rad__form" @submit.prevent="send">
         <p class="rad__meta">{{ t('restoreDialog.note') }}</p>
         <VtField :label="t('moneyAction.reason')" :hint="t('moneyAction.reasonHint')" :error="errors.reason" required>
           <VtTextarea v-model="reason" :rows="3" :invalid="!!errors.reason" />
         </VtField>
-        <p v-if="errors.tenant_offboarded" class="rad__refused" role="alert">{{ t('moneyAction.errors.tenant_offboarded') }}</p>
-        <p v-if="refusal" class="rad__refused" role="alert">{{ refusal }}</p>
+        <VtBanner v-if="errors.tenant_offboarded" tone="danger" role="alert">{{ t('moneyAction.errors.tenant_offboarded') }}</VtBanner>
+        <VtBanner v-if="refusal" tone="danger" role="alert">{{ refusal }}</VtBanner>
         <div class="rad__actions">
           <VtButton variant="ghost" type="button" @click="open = false">{{ t('moneyAction.cancel') }}</VtButton>
           <VtButton type="submit" :loading="busy" :disabled="busy">{{ t('restoreDialog.submit') }}</VtButton>
@@ -54,15 +54,10 @@ const send = (): void => {
 
 .rad__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-caption);
 }
 
-.rad__refused {
-  margin: 0;
-  color: var(--vt-color-warning);
-  font-size: var(--vt-fs-body-sm);
-}
 
 .rad__actions {
   display: flex;

@@ -4,6 +4,18 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.17.0] — 2026-10-17 — Unified UI v2
+
+### Changed
+
+- **Unified UI v2** (Figma "Venture Apps — Unified UI v2", 11 · ventPay): the admin runs on the family AppShell —
+  `@venture-co-group/design` 2.1 + `@venture-co-group/ui` 2.1.2: a sidebar (Home · Customers · Money · Configure ·
+  Platform, the tenant switch in its workspace menu), a top bar (breadcrumb, ⌘K palette, the test/live world, the bell,
+  language, account menu) under the `app/pay` glow line; every screen on the shared page header, cards, tables, KPIs,
+  banners and fields (no more VtGlassPanel). The world in view still tops every screen (ADR 0004 §7).
+- Forms, Idempotency-Keys, confirm dialogs and the read-only live switches are unchanged; amounts come formatted from
+  the backend. Screens beside the Figma and the deviations: `docs/screenshots/unified-v2/README.md`.
+
 ## [1.16.0] — 2026-10-16 — UI v2 in one package, and the Stripe fixtures recorded (A4)
 
 One release by the owner's request: the rest of UI v2 (U3–U10, U12) and A4 together. Every

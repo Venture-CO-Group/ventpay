@@ -1,0 +1,22 @@
+/*
+ * The page base under the admin (Unified UI v2): a box-sizing reset, the page background, the
+ * body text. Tokens only. A file, not an inline <style>: the dev host's CSP blocks inline styles,
+ * and prod can drop 'unsafe-inline' for styles once nothing else needs it.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--vt-bg-base);
+  color: var(--vt-text-primary);
+}
+
+body {
+  font: var(--vt-type-body-s);
+  -webkit-font-smoothing: antialiased;
+}

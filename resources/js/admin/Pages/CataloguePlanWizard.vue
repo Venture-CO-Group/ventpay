@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
+import { VtButton, VtCard, VtField, VtInput, VtPageHeader, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCatalogueWizard } from '../Composables/useCatalogueWizard'
@@ -142,13 +142,14 @@ const tierError = (index: number, field: string): string | undefined =>
   <AdminLayout>
     <Head :title="t('catalogWizard.plan.title')" />
 
-    <Link href="/admin/catalog" class="cw__back">{{ t('cataloguePlan.back') }}</Link>
-    <h1 class="cw__title">{{ t('catalogWizard.plan.title') }}</h1>
-    <p v-if="plan && version" class="cw__meta">
-      <span class="cw__code">{{ props.plan?.productKey }} / {{ props.plan?.planKey }}</span> · {{ props.plan?.name }}
-    </p>
+    <VtPageHeader :title="t('catalogWizard.plan.title')">
+      <template #overline><Link href="/admin/catalog" class="cw__back">{{ t('cataloguePlan.back') }}</Link></template>
+      <template v-if="plan && version" #description>
+        <span class="cw__meta"><span class="cw__code">{{ props.plan?.productKey }} / {{ props.plan?.planKey }}</span> · {{ props.plan?.name }}</span>
+      </template>
+    </VtPageHeader>
 
-    <VtGlassPanel class="cw__panel">
+    <VtCard class="cw__panel">
       <p
         v-for="bag in [planStep, publishStep]"
         :key="bag === planStep ? 'plan' : 'publish'"
@@ -258,10 +259,10 @@ const tierError = (index: number, field: string): string | undefined =>
                     {{ t('catalogWizard.plan.removeTier') }}
                   </VtButton>
                 </div>
-                <VtButton type="button" variant="subtle" size="sm" @click="addTier">{{ t('catalogWizard.plan.addTier') }}</VtButton>
+                <VtButton type="button" variant="ghost" size="sm" @click="addTier">{{ t('catalogWizard.plan.addTier') }}</VtButton>
               </fieldset>
 
-              <VtButton type="button" variant="glass" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
+              <VtButton type="button" variant="secondary" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
             </div>
           </div>
         </template>
@@ -291,7 +292,7 @@ const tierError = (index: number, field: string): string | undefined =>
           </div>
         </template>
       </VtWizard>
-    </VtGlassPanel>
+    </VtCard>
   </AdminLayout>
 </template>
 
@@ -299,33 +300,26 @@ const tierError = (index: number, field: string): string | undefined =>
 .cw__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
-.cw__title {
-  margin: 0 0 var(--vt-space-2);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .cw__heading {
   margin: 0;
-  font-size: var(--vt-fs-body);
+  font-size: var(--vt-type-body-m-size);
   font-weight: var(--vt-weight-semibold);
 }
 
 .cw__panel {
   margin-block-start: var(--vt-space-4);
-  padding: var(--vt-space-5);
 }
 
 .cw__fields {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-4);
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
 }
 
 .cw__fields--wide {
@@ -344,8 +338,8 @@ const tierError = (index: number, field: string): string | undefined =>
 
 .cw__legend {
   padding-inline: var(--vt-space-2);
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__tier-row {
@@ -369,17 +363,17 @@ const tierError = (index: number, field: string): string | undefined =>
 
 .cw__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .cw__warn {
   margin: 0;
-  color: var(--vt-color-warning);
+  color: var(--vt-status-warning);
 }
 
 .cw__error {
   margin: 0;
-  color: var(--vt-color-danger);
+  color: var(--vt-status-danger);
 }
 </style>

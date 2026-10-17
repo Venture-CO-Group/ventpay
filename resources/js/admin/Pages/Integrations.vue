@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtInput } from '@venture-co-group/ui'
+import { VtButton, VtCard, VtEmptyState, VtField, VtInput, VtPageHeader } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -49,13 +49,12 @@ const submit = (): void => {
   <AdminLayout>
     <Head :title="t('nav.integrations')" />
 
-    <h1 class="iwiz__title">{{ t('nav.integrations') }}</h1>
+    <VtPageHeader :title="t('nav.integrations')" :description="t('shell.desc.integrations')" />
 
-    <p v-if="!tenant" class="iwiz__meta">{{ t('dashboard.pickTenant') }}</p>
+    <VtEmptyState v-if="!tenant" :heading-level="2" icon="building" :title="t('dashboard.pickTenant')" />
 
     <template v-else>
-      <VtGlassPanel as="section" class="iwiz__panel" :aria-label="t('integrations.start.title')">
-        <h2 class="iwiz__heading">{{ t('integrations.start.title') }}</h2>
+      <VtCard :title="t('integrations.start.title')" :heading-level="2" class="iwiz__panel" :aria-label="t('integrations.start.title')">
         <p class="iwiz__meta">{{ t('integrations.start.hint') }}</p>
 
         <!--
@@ -83,10 +82,9 @@ const submit = (): void => {
           <p v-if="errors.start" class="iwiz__error" role="alert">{{ t(`integrations.start.errors.${errors.start}`) }}</p>
           <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('integrations.start.submit') }}</VtButton>
         </form>
-      </VtGlassPanel>
+      </VtCard>
 
-      <VtGlassPanel as="section" class="iwiz__panel" :aria-label="t('integrations.list.title')">
-        <h2 class="iwiz__heading">{{ t('integrations.list.title') }}</h2>
+      <VtCard :title="t('integrations.list.title')" :heading-level="2" class="iwiz__panel" :aria-label="t('integrations.list.title')">
         <p v-if="!setups.length" class="iwiz__meta">{{ t('integrations.list.empty') }}</p>
         <ul v-else class="iwiz__list">
           <li v-for="setup in setups" :key="setup.id">
@@ -103,32 +101,23 @@ const submit = (): void => {
             </Link>
           </li>
         </ul>
-      </VtGlassPanel>
+      </VtCard>
     </template>
   </AdminLayout>
 </template>
 
 <style scoped>
-.iwiz__title {
-  margin: 0 0 var(--vt-space-5);
-  font-family: var(--vt-font-display);
-  font-size: var(--vt-fs-h2);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .iwiz__panel {
+  margin-block-end: var(--vt-space-4);
+}
+
+.iwiz__panel :deep(.vt-card__body) {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  margin-block-end: var(--vt-space-4);
-  padding: var(--vt-space-4);
 }
 
-.iwiz__heading {
-  margin: 0;
-  font-size: var(--vt-fs-body);
-  font-weight: var(--vt-weight-semibold);
-}
 
 .iwiz__form {
   display: flex;
@@ -136,7 +125,7 @@ const submit = (): void => {
   gap: var(--vt-space-3);
   /* One spacing step alone was far narrower than the text and button it holds. */
   inline-size: 100%;
-  max-inline-size: calc(var(--vt-space-32) * 4);
+  max-inline-size: calc(calc(var(--vt-space-8) * 4) * 4);
 }
 
 .iwiz__list {
@@ -155,12 +144,12 @@ const submit = (): void => {
   align-items: center;
   padding: var(--vt-space-3);
   border-radius: var(--vt-radius-md);
-  color: var(--vt-text);
+  color: var(--vt-text-primary);
   text-decoration: none;
 }
 
 .iwiz__row:hover {
-  background: var(--vt-surface);
+  background: var(--vt-surface-1);
 }
 
 .iwiz__cell {
@@ -179,26 +168,26 @@ const submit = (): void => {
 }
 
 .iwiz__state {
-  font-size: var(--vt-fs-caption);
-  letter-spacing: var(--vt-tracking-wide);
+  font-size: var(--vt-type-caption-size);
+  letter-spacing: var(--vt-type-overline-tracking);
   text-transform: uppercase;
-  color: var(--vt-text-subtle);
+  color: var(--vt-text-tertiary);
 }
 
-.iwiz__state[data-state='completed'] { color: var(--vt-color-success); }
-.iwiz__state[data-state='abandoned'] { color: var(--vt-text-muted); }
-.iwiz__state[data-state='awaiting_ventsso'] { color: var(--vt-color-warning); }
+.iwiz__state[data-state='completed'] { color: var(--vt-status-success); }
+.iwiz__state[data-state='abandoned'] { color: var(--vt-text-secondary); }
+.iwiz__state[data-state='awaiting_ventsso'] { color: var(--vt-status-warning); }
 
 .iwiz__meta {
   margin: 0;
-  color: var(--vt-text-subtle);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-type-body-m-size);
 }
 
 .iwiz__error {
   margin: 0;
-  color: var(--vt-color-danger);
-  font-size: var(--vt-fs-body-sm);
+  color: var(--vt-status-danger);
+  font-size: var(--vt-type-body-m-size);
 }
 
 @media (max-width: 48rem) {
