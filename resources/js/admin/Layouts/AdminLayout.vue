@@ -303,7 +303,7 @@ const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${
         <template #user-menu>
           <div class="usermenu" data-testid="user-menu-panel">
             <div class="usermenu__head">
-              <VtAvatar :name="identity?.name ?? identity?.email ?? ''" size="lg" />
+              <VtAvatar :name="identity?.name ?? identity?.email ?? ''" size="lg" aria-hidden="true" />
               <div class="usermenu__who">
                 <strong>{{ identity?.name ?? identity?.email }}</strong>
                 <span class="usermenu__meta">{{ [identity?.name ? identity?.email : null, role].filter(Boolean).join(' · ') }}</span>

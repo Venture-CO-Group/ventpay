@@ -23,7 +23,7 @@
     "dependencies": {
         "@inertiajs/vue3": "^2.3.28",
         "@venture-co-group/design": "^2.1.0",
-        "@venture-co-group/ui": "^2.1.1",
+        "@venture-co-group/ui": "^2.1.2",
         "vue": "^3.5.43",
         "vue-i18n": "^11.4.12"
     }
