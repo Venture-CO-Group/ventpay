@@ -9,7 +9,7 @@
     <title inertia>ventPay</title>
     {{-- The typefaces come with the design package (fonts.css), served from this origin: no third-party font host. --}}
     {{-- The page behind the app: never the browser's white, even past a scroll edge. --}}
-    <style>html, body { margin: 0; background: var(--vt-bg-base); }</style>
+    <style>html, body { margin: 0; background: var(--vt-bg-base); color: var(--vt-text-primary); } body { font: var(--vt-type-body-s); -webkit-font-smoothing: antialiased; }</style>
     @vite(['resources/js/admin/main.ts'])
     @inertiaHead
 </head>
