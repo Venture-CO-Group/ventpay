@@ -97,13 +97,12 @@ const columns = computed<VtDataColumn<TableRow>[]>(() => [
       />
 
       <div class="docs__filters" role="group" :aria-label="t('documents.filter')">
-        <VtChip :selected="!status" :aria-current="!status ? 'page' : undefined" @update:selected="filterBy(null)">{{ t('documents.all') }}</VtChip>
+        <VtChip :selected="!status" @update:selected="filterBy(null)">{{ t('documents.all') }}</VtChip>
         <VtChip
           v-for="option in stateOptions"
           :key="option"
           :selected="status === option"
-          :aria-current="status === option ? 'page' : undefined"
-          @update:selected="filterBy(option)"
+                    @update:selected="filterBy(option)"
         >
           {{ t(`documentStatus.${option}`) }}
         </VtChip>

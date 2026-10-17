@@ -31,7 +31,7 @@ export default {
         userMenu: 'Fiók',
         signOutDesc: 'ventPay és ventSSO',
         group: { overview: 'Kezdőlap', customers: 'Ügyfelek', money: 'Pénzügy', setup: 'Beállítás', configure: 'Beállítás', platform: 'Platform' },
-        tenantPlan: 'Tenant · {mode}',
+        tenantPlan: 'Bérlő · {mode}',
         modeTestBadge: 'Teszt mód',
         modeLiveBadge: 'Éles',
         desc: {
@@ -184,7 +184,7 @@ export default {
         fxMoveTitle: '{currency}/HUF napi mozgás {percent}%',
         fxMoveBody: 'Küszöb: {limit}% · jegyzés: {date}',
         stateBreakdown: 'Előfizetések állapot szerint',
-        lede: 'A kiválasztott tenant futó bevétele, előfizetés-állapotai és éles kapcsolói.',
+        lede: 'A kiválasztott bérlő futó bevétele, előfizetés-állapotai és éles kapcsolói.',
         movementNetLabel: 'Nettó',
     },
     // Minden `SubscriptionState` esetre pontosan egy sor, és ezt szerződéses
@@ -240,7 +240,7 @@ export default {
         noEmail: 'Nincs megadott e-mail-cím',
         since: '{date} óta',
         more: 'Továbbiak',
-        lede: 'A tenant által számlázott munkaterületek.',
+        lede: 'A bérlő által számlázott munkaterületek.',
         colCustomer: 'Ügyfél',
         colCreated: 'Létrehozva',
     },
@@ -1050,7 +1050,7 @@ export default {
             gateway_resumed: 'Az új terhelések visszaengedve.',
             invoicer_activated: 'Az új bizonylatok mostantól a kiválasztott számlázófiókon indulnak.',
         },
-        lede: 'Fizetési átjárók, számlázók, az árfolyamforrás és az éles kapcsolók ehhez a tenanthoz.',
+        lede: 'Fizetési átjárók, számlázók, az árfolyamforrás és az éles kapcsolók ehhez a bérlőhöz.',
         credentials: 'Hitelesítő adatok',
         webhook: 'Webhook',
         verified: 'Ellenőrizve',
@@ -1118,7 +1118,7 @@ export default {
     platform: {
         title: 'Platform',
         scope: '{count} bérlő együtt — egyetlen bérlő neve sem áll a száma mellett.',
-        tenants: 'Tenantok',
+        tenants: 'Bérlők',
     },
     error: {
         title: 'Nem elérhető',

@@ -13,6 +13,7 @@ import '@venture-co-group/design/tokens.css'
 import '@venture-co-group/design/typography.css'
 import '@venture-co-group/design/utilities.css'
 import '@venture-co-group/ui/style.css'
+import './base.css'
 
 import en from './i18n/en'
 import hu from './i18n/hu'

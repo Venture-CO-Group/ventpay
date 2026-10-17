@@ -156,13 +156,13 @@ const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
       <VtCard :title="t('document.taxBreakdown')" :heading-level="2" :aria-label="t('document.taxBreakdown')">
         <!-- "Not decided" said in words: a draft without a determination has
              no tax YET, which is not the same as a zero-rated supply. -->
-        <VtBanner v-if="!tax" tone="warning">{{ t('document.noDetermination') }}</VtBanner>
+        <VtBanner v-if="!tax" tone="warning" role="status">{{ t('document.noDetermination') }}</VtBanner>
         <template v-else>
           <VtKeyValue :label="t('document.treatment')">{{ t(`taxTreatment.${tax.treatment}`) }}</VtKeyValue>
           <VtKeyValue v-if="tax.rate" :label="t('document.rate')"><span class="doc__number">{{ tax.rate }}</span></VtKeyValue>
           <!-- Under manual review there is no rate: the row's 0 would be a
                claim that the supply is taxed at nothing. -->
-          <VtBanner v-if="!tax.rate" tone="warning">{{ t('document.awaitingReview') }}</VtBanner>
+          <VtBanner v-if="!tax.rate" tone="warning" role="status">{{ t('document.awaitingReview') }}</VtBanner>
           <VtKeyValue v-if="tax.reference" :label="t('document.reference')">{{ tax.reference }}</VtKeyValue>
         </template>
       </VtCard>
@@ -197,7 +197,7 @@ const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
     </VtCard>
 
     <VtCard :title="t('document.fiscal')" :heading-level="2" :flush="fiscal.length > 0">
-      <VtBanner v-if="!fiscal.length" tone="warning">{{ t('document.noFiscal') }}</VtBanner>
+      <VtBanner v-if="!fiscal.length" tone="warning" role="status">{{ t('document.noFiscal') }}</VtBanner>
       <VtDataTable v-else :columns="fiscalColumns" :rows="fiscalRows" row-key="key" role="region" :aria-label="t('document.fiscal')">
         <template #cell="{ row, column, value }">
           <span v-if="column.key === 'kind'" class="doc__strong">{{ t(`fiscalKind.${row.kind}`) }}</span>

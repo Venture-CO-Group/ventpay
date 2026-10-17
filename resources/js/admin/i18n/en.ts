@@ -491,7 +491,7 @@ export default {
         actions: 'Actions',
     },
     document: {
-        back: 'All billing documents',
+        back: 'All documents',
         customer: 'Customer',
         period: 'Period',
         finalized: 'Finalized',

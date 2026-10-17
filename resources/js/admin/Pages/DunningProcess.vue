@@ -127,7 +127,7 @@ const columns = computed<VtDataColumn<AttemptRow>[]>(() => [
   <AdminLayout>
     <Head :title="t('nav.dunning')" />
 
-    <Link href="/admin/dunning" class="dp__back">← {{ t('dunningProcess.back') }}</Link>
+    <Link href="/admin/dunning" class="dp__back"><span aria-hidden="true">←</span> {{ t('dunningProcess.back') }}</Link>
 
     <VtPageHeader :title="process.customerName ?? t('dunning.unknownCustomer')">
       <template #description>

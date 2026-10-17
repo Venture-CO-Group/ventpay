@@ -43,8 +43,9 @@ const { t } = useI18n()
 // The account type as a word and a tone: colour never carries it alone.
 const TYPE_TONE: Record<string, VtBadgeTone> = { asset: 'info', liability: 'neutral', equity: 'neutral', revenue: 'success', expense: 'warning' }
 
-type BalanceRow = Balance & { sideLabel: string }
-const rows = computed<BalanceRow[]>(() => props.balances.map((row) => ({ ...row, sideLabel: row.side ? t(`ledger.side.${row.side}`) : '' })))
+type BalanceRow = Balance & { key: string; sideLabel: string }
+// One row per account AND currency (the snapshot's unique index): the position is the key.
+const rows = computed<BalanceRow[]>(() => props.balances.map((row, index) => ({ ...row, key: String(index), sideLabel: row.side ? t(`ledger.side.${row.side}`) : '' })))
 const columns = computed<VtDataColumn<BalanceRow>[]>(() => [
   { key: 'account', label: t('ledger.account'), mono: true },
   { key: 'name', label: t('ledger.name') },
@@ -71,15 +72,15 @@ const columns = computed<VtDataColumn<BalanceRow>[]>(() => [
     <template v-else>
       <!-- Not decoration: a provisional figure gets quoted as the book of
            record unless the page says what it is. -->
-      <VtBanner v-if="provisional" tone="warning" class="led__provisional">{{ t('notice.provisional') }}</VtBanner>
-      <VtBanner v-if="stale" tone="warning" class="led__provisional">{{ t('ledger.stale') }}</VtBanner>
+      <VtBanner v-if="provisional" tone="warning" role="status" class="led__provisional">{{ t('notice.provisional') }}</VtBanner>
+      <VtBanner v-if="stale" tone="warning" role="status" class="led__provisional">{{ t('ledger.stale') }}</VtBanner>
 
       <VtCard :title="t('ledger.balances')" :heading-level="2" :flush="built && balances.length > 0" :aria-label="t('ledger.balances')">
         <!-- Not built is not empty: "nothing booked" would be false for a
              tenant whose entries the snapshot has not taken in yet. -->
-        <VtBanner v-if="!built" tone="warning" class="led__provisional">{{ t('ledger.notBuilt') }}</VtBanner>
+        <VtBanner v-if="!built" tone="warning" role="status" class="led__provisional">{{ t('ledger.notBuilt') }}</VtBanner>
         <p v-else-if="!balances.length" class="led__meta">{{ t('ledger.none') }}</p>
-        <VtDataTable v-else :columns="columns" :rows="rows" row-key="account" role="region" :aria-label="t('ledger.balances')">
+        <VtDataTable v-else :columns="columns" :rows="rows" row-key="key" role="region" :aria-label="t('ledger.balances')">
           <template #cell="{ row, column, value }">
             <VtBadge v-if="column.key === 'type' && row.type" :tone="TYPE_TONE[row.type] ?? 'neutral'" :dot="false">{{ t(`accountType.${row.type}`) }}</VtBadge>
             <template v-else-if="column.key === 'type'">—</template>

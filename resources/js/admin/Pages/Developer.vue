@@ -152,13 +152,12 @@ function replayState(id: string): 'idle' | 'pending' {
       <VtPillNav :items="tabItems" :current="tab" :label="t('developer.tabs')" class="dev__tabs" @select="selectTab" />
 
       <div class="dev__filters" role="group" :aria-label="t('developer.filters')">
-        <VtChip :selected="!filter" :aria-current="!filter ? 'true' : undefined" @update:selected="filterBy(null)">{{ t('developer.all') }}</VtChip>
+        <VtChip :selected="!filter" @update:selected="filterBy(null)">{{ t('developer.all') }}</VtChip>
         <VtChip
           v-for="value in FILTERS[tab]"
           :key="value"
           :selected="filter === value"
-          :aria-current="filter === value ? 'true' : undefined"
-          @update:selected="filterBy(value)"
+                    @update:selected="filterBy(value)"
         >
           {{ t(`developer.filter.${value}`) }}
         </VtChip>

@@ -198,7 +198,7 @@ const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${
       <VtSidebar
         app="pay"
         :app-subtitle="t('shell.tagline')"
-        :workspace="shell?.tenant?.slug ?? t('shell.noTenant')"
+        :workspace="shell && shell.tenants.length > 0 ? (shell.tenant?.slug ?? t('shell.noTenant')) : undefined"
         :workspace-plan="shell ? t('shell.tenantPlan', { mode: t(`shell.mode.${shell.mode}Short`) }) : undefined"
         :workspace-menu-label="tenantLabel"
         :workspace-button-attrs="{ 'data-testid': 'tenant-switch' }"
@@ -302,7 +302,7 @@ const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${
         </template>
         <template #user-menu>
           <div class="usermenu" data-testid="user-menu-panel">
-            <div class="usermenu__head" role="presentation">
+            <div class="usermenu__head">
               <VtAvatar :name="identity?.name ?? identity?.email ?? ''" size="lg" />
               <div class="usermenu__who">
                 <strong>{{ identity?.name ?? identity?.email }}</strong>
