@@ -4,6 +4,15 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.17.1] — 2026-10-22 — PHP 8.3.36 (PHP2Shell)
+
+### Security
+- The production image runs on `php:8.3.36-fpm-alpine3.23` (was `8.3.28`): PHP 8.3.36 fixes PHP2Shell
+  (CVE-2026-109618, CVE-2026-109619, CVSS 9.2, unauthenticated remote code execution).
+- Build-time npm dependencies past new high advisories (`npm audit fix`, lockfile only): `vite` 7.3.6 → 7.3.7
+  (GHSA-9jrq-w75r-8gcw, GHSA-rq7h-c2jc-7f22, launch-editor GHSA-r825-w8mm-5pxw and others) and `follow-redirects`
+  1.16.0 → 1.16.1 (GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c). Nothing else changes.
+
 ## [1.17.0] — 2026-10-17 — Unified UI v2
 
 ### Changed
