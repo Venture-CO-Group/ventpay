@@ -13,7 +13,7 @@
 # Built and pushed only by .github/workflows/release.yml. Never on the server.
 # (docker/php/Dockerfile is the development image; this is not it.)
 
-ARG PHP_IMAGE=php:8.3.28-fpm-alpine3.23
+ARG PHP_IMAGE=php:8.3.36-fpm-alpine3.23
 ARG COMPOSER_IMAGE=composer:2.9.8
 ARG CADDY_IMAGE=caddy:2.11.7-alpine
 
