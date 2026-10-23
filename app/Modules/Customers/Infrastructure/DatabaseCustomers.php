@@ -104,15 +104,19 @@ final class DatabaseCustomers implements Customers
 
     public function visibleToCaller(string $customerId): bool
     {
-        $prefix = $this->currentServiceClientPrefix();
+        $scope = $this->callerScope();
 
-        if ($prefix === null) {
+        if ($scope === true) {
             return true;
+        }
+
+        if ($scope === false) {
+            return false;
         }
 
         $externalRef = $this->externalRefOf($customerId);
 
-        return $externalRef !== null && str_starts_with($externalRef, $prefix.':');
+        return $externalRef !== null && str_starts_with($externalRef, $scope.':');
     }
 
     public function externalRefOf(string $customerId): ?string
@@ -508,14 +512,20 @@ final class DatabaseCustomers implements Customers
      * `external_ref` under its OWN `customer_ref` prefix — otherwise one
      * family app could create a customer in another's name.
      *
-     * Only a SERVICE CLIENT is checked. A person (`member`) acts for the
-     * whole tenant, the same reason `RequireScope` never asks a member for a
-     * scope; and the system — a command, a seeder, a migration backfill — is
-     * trusted the same way `Authorization::require()` trusts it.
+     * Closed on both former gaps (Vemoa M3.4, owner-approved 2026-10-23):
      *
-     * A client with no prefix recorded is unchanged (backward compatible):
-     * every client registered before this guard existed keeps writing
-     * whatever it always did, and a manual backfill is what gives it one.
+     * - a SERVICE CLIENT with no prefix pinned writes no reference at all.
+     *   It used to write anything (backward compatibility); no such client
+     *   ever authenticated in production — the development verifier refused
+     *   everything there — so closing it costs nobody a working integration.
+     * - a PERSON (`member`) may write a reference only under a prefix a live
+     *   service client of this tenant holds: an admin may create a customer
+     *   on behalf of an app, but not invent a namespace no app owns — a
+     *   reference nobody will ever look up, or one a later client inherits.
+     *
+     * The system — a command, a seeder, a migration backfill — is trusted the
+     * same way `Authorization::require()` trusts it. Any other actor type is
+     * refused: a new kind of caller is decided here, not let through.
      */
     private function assertPrefixAllowed(?string $externalRef): void
     {
@@ -523,21 +533,34 @@ final class DatabaseCustomers implements Customers
             return;
         }
 
-        $prefix = $this->currentServiceClientPrefix();
-
-        if ($prefix === null) {
-            return;
-        }
+        $actor = $this->actors->actor();
 
         // `ExternalRef::assertValid()` already guaranteed a colon is present.
         $given = substr($externalRef, 0, strpos($externalRef, ':') ?: 0);
 
-        if ($given !== $prefix) {
-            /** @var string $clientId set together with the prefix below */
-            $clientId = $this->actors->actor()->id;
-
-            throw ExternalRefPrefixMismatch::forClient($clientId);
+        if ($actor->type === 'system') {
+            return;
         }
+
+        if ($actor->type === 'member') {
+            if (! $this->serviceClients->prefixIsLive($given)) {
+                throw ExternalRefPrefixMismatch::forMember();
+            }
+
+            return;
+        }
+
+        if ($actor->type === 'service_client' && $actor->id !== null) {
+            $prefix = $this->serviceClients->find($actor->id)->customerRefPrefix;
+
+            if ($prefix === null || $given !== $prefix) {
+                throw ExternalRefPrefixMismatch::forClient($actor->id);
+            }
+
+            return;
+        }
+
+        throw ExternalRefPrefixMismatch::forClient((string) $actor->id);
     }
 
     /**
@@ -549,32 +572,36 @@ final class DatabaseCustomers implements Customers
      */
     private function externalRefVisibleToCaller(string $externalRef): bool
     {
-        $prefix = $this->currentServiceClientPrefix();
+        $scope = $this->callerScope();
 
-        if ($prefix === null) {
+        if ($scope === true) {
             return true;
         }
 
-        return str_starts_with($externalRef, $prefix.':');
+        return $scope !== false && str_starts_with($externalRef, $scope.':');
     }
 
     /**
-     * The calling service client's own `customer_ref_prefix` — null for
-     * anybody but a service client with one configured, the same reading
-     * `assertPrefixAllowed()` and `visibleToCaller()` both give it: a person
-     * (`member`) acts for the whole tenant, the system is trusted the same
-     * way `Authorization::require()` trusts it, and an unconfigured client
-     * keeps seeing everything it always did.
+     * What the CURRENT caller may see: `true` for the whole tenant (the
+     * system; a person, whose admin screens are the tenant's own), the
+     * prefix for a service client that has one, and `false` — nothing that
+     * carries a reference — for a service client without one or any actor
+     * type nobody decided about (Vemoa M3.4, 2026-10-23: the unpinned client
+     * used to see everything).
      */
-    private function currentServiceClientPrefix(): ?string
+    private function callerScope(): string|bool
     {
         $actor = $this->actors->actor();
 
-        if ($actor->type !== 'service_client' || $actor->id === null) {
-            return null;
+        if ($actor->type === 'system' || $actor->type === 'member') {
+            return true;
         }
 
-        return $this->serviceClients->find($actor->id)->customerRefPrefix;
+        if ($actor->type !== 'service_client' || $actor->id === null) {
+            return false;
+        }
+
+        return $this->serviceClients->find($actor->id)->customerRefPrefix ?? false;
     }
 
     private function table(string $table): Builder

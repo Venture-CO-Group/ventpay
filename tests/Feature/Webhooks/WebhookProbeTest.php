@@ -324,3 +324,22 @@ it('a próba RÖVIDEBB timeout-tal és connect-timeout-tal fut, mint a valódi k
     expect((int) config('ventpay.webhooks.probe_timeout_seconds'))
         ->toBeLessThan((int) config('ventpay.webhooks.timeout_seconds'));
 });
+
+it('v2: egy CSAK a v2-t ellenőrző fogyasztó is passed — a rontott láb v2 aláírása sem illeszkedik (Vemoa M3.4)', function () {
+    wp_as_member('admin');
+
+    $secret = app(EndpointSecret::class)->for($this->endpoint->id, 1);
+
+    Http::fake(function ($request) use ($secret) {
+        [$t, $sig] = explode(',', $request->header('X-VentPay-Signature-V2')[0]);
+        $expected = hash_hmac(
+            'sha256',
+            substr($t, 2)."\n".$request->header('X-VentPay-Event-Id')[0]."\n".$request->header('X-VentPay-Event')[0]."\n".$request->body(),
+            $secret,
+        );
+
+        return hash_equals($expected, substr($sig, 3)) ? Http::response('', 200) : Http::response('invalid signature', 401);
+    });
+
+    expect($this->probe->probe($this->endpoint->id))->toBe(ProbeResult::Passed);
+});

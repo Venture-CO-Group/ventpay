@@ -66,7 +66,7 @@ beforeEach(function () {
 
     foreach ([$this->beta, $this->tenant] as $tenant) {
         $this->context->bind($tenant->id, Mode::Test);
-        active_service_client(['client_id' => 'ventmail', 'name' => 'ventMail', 'scopes' => ['checkout.write']]);
+        active_service_client(['customer_ref_prefix' => 'ventmail', 'client_id' => 'ventmail', 'name' => 'ventMail', 'scopes' => ['checkout.write']]);
     }
 
     DB::table('gateway_accounts')->insert([

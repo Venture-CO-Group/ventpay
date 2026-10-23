@@ -944,6 +944,15 @@ final class DatabaseSubscriptions implements Subscriptions
         $from = SubscriptionState::from((string) $row->state);
 
         if (! $immediately) {
+            // Already ending at the boundary: the state asked for is the state
+            // it is in. A second mark would write a second event and a second
+            // `subscription.changed` for nothing, and move `canceled_at` —
+            // "when did the customer cancel" — to whoever asked last (a /v1
+            // retry with a fresh Idempotency-Key, Vemoa M3.4).
+            if ((bool) $row->cancel_at_period_end && ! $from->isTerminal()) {
+                return $this->find($subscriptionId);
+            }
+
             // The state does not move: entitlement runs to the end of the
             // period the customer already paid for, and it is the renewal
             // that stops, not the service (spec 9.4).
@@ -2429,6 +2438,7 @@ final class DatabaseSubscriptions implements Subscriptions
             advanceBilledPeriodStart: $row->advance_billed_period_start === null
                 ? null
                 : Carbon::parse((string) $row->advance_billed_period_start),
+            canceledAt: ($row->canceled_at ?? null) === null ? null : Carbon::parse((string) $row->canceled_at),
         );
     }
 

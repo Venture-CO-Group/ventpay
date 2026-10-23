@@ -47,7 +47,7 @@ final class EntitlementResolver
             // the consuming app treat absence as a failure, and it could not
             // tell that apart from ventPay being down — which is exactly the
             // distinction the fail-open rule rests on.
-            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null, null);
+            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null, null, false);
         }
 
         return $this->snapshot(
@@ -58,6 +58,9 @@ final class EntitlementResolver
             $best->features,
             $best->currentPeriodEnd,
             $best->planId,
+            // Only while it still grants something: a cancelled or expired
+            // subscription has no renewal left to switch off.
+            $best->cancelAtPeriodEnd && ! $best->state->isTerminal(),
         );
     }
 
@@ -140,6 +143,7 @@ final class EntitlementResolver
         array $features,
         ?Carbon $validUntil,
         ?string $planId,
+        bool $cancelAtPeriodEnd,
     ): EntitlementSnapshot {
         if ($access === EntitlementAccess::Revoked) {
             // A revoked entitlement grants nothing, so it lists nothing. The
@@ -156,13 +160,24 @@ final class EntitlementResolver
         // be lost in the noise.
         ksort($features);
 
-        $etag = hash('sha256', json_encode([
+        $parts = [
             $plan,
             $status,
             $access->value,
             $features,
             $validUntil?->toIso8601String(),
-        ], JSON_THROW_ON_ERROR));
+        ];
+
+        // Hashed only when set (Vemoa M3.4): every snapshot that is not
+        // ending keeps the etag it had before the field existed, so adding
+        // it publishes no `entitlement.changed` for anybody — and a
+        // cancellation, or taking one back, is a new etag, a new version and
+        // one event.
+        if ($cancelAtPeriodEnd) {
+            $parts[] = 'cancel_at_period_end';
+        }
+
+        $etag = hash('sha256', json_encode($parts, JSON_THROW_ON_ERROR));
 
         return new EntitlementSnapshot(
             customerId: $customerId,
@@ -176,6 +191,7 @@ final class EntitlementResolver
             // already names, never an independent fact that could change
             // without the key also changing.
             planId: $planId,
+            cancelAtPeriodEnd: $cancelAtPeriodEnd,
         );
     }
 }

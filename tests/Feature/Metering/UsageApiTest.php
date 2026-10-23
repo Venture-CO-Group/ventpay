@@ -40,7 +40,7 @@ beforeEach(function () {
     $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
-        'client_id' => 'ventstudio',
+        'customer_ref_prefix' => 'ventstudio', 'client_id' => 'ventstudio',
         'name' => 'ventStudio',
         'scopes' => ['usage.write'],
     ]);
@@ -167,7 +167,7 @@ it('MÁSIK bérlő nem jelenthet erre az ügyfélre', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
     app(TenantContext::class)->runFor($beta->id, fn () => active_service_client([
-        'client_id' => 'ventstudio',
+        'customer_ref_prefix' => 'ventstudio', 'client_id' => 'ventstudio',
         'name' => 'ventStudio',
         'scopes' => ['usage.write'],
     ]), Mode::Test);

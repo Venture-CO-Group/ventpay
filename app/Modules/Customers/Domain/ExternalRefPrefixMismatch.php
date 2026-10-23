@@ -28,6 +28,15 @@ final class ExternalRefPrefixMismatch extends RuntimeException implements Unproc
         return new self("Service client '{$clientId}' may not create a customer under another app's customer_ref prefix.");
     }
 
+    /**
+     * A person naming a prefix no live service client of this tenant holds
+     * (Vemoa M3.4, 2026-10-23).
+     */
+    public static function forMember(): self
+    {
+        return new self('A customer_ref may only be written under the prefix of a live service client of this tenant.');
+    }
+
     public function problemType(): string
     {
         return 'external-ref-prefix-mismatch';

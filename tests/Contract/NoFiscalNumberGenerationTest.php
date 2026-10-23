@@ -49,7 +49,10 @@ it('a fiskális sorszámot egyetlen hely írja, és a szolgáltató válaszábó
     $writers = [];
 
     foreach (invoicing_sources() as $path => $source) {
-        if (! str_contains($path, '/Modules/Invoicing/')) {
+        // Named, not a directory: this controller's `number` is a RESPONSE
+        // field (`GET /v1/invoices`, Vemoa M3.4), the invoicer's number read
+        // back — it writes no table.
+        if (! str_contains($path, '/Modules/Invoicing/') || str_ends_with($path, 'Modules/Invoicing/Http/Controllers/InvoiceController.php')) {
             // Más modul sorszámozott tételsora nem ennek a tesztnek a dolga;
             // a fiskális szám az Invoicingban él.
             continue;

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Http\Controllers\CheckoutSessionController;
+use App\Modules\Billing\Http\Controllers\SubscriptionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
 use App\Modules\Billing\Http\Controllers\TokenOrderController;
 use App\Modules\Catalog\Http\Controllers\CouponController;
@@ -12,6 +13,7 @@ use App\Modules\Catalog\Http\Controllers\PriceController;
 use App\Modules\Catalog\Http\Controllers\SellableTokenPackageController;
 use App\Modules\Catalog\Http\Controllers\TokenPackageController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
+use App\Modules\Invoicing\Http\Controllers\InvoiceController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
@@ -43,6 +45,16 @@ Route::prefix('v1')
 
             Route::middleware(['scope:subscriptions.write', 'idempotency'])
                 ->post('{subscription}/change', [SubscriptionPreviewController::class, 'change']);
+
+            // Vemoa M3.4 (2026-10-23): read one, end it at the boundary (or
+            // now, when asked), and take a boundary cancellation back.
+            Route::middleware('scope:subscriptions.read')
+                ->get('{subscription}', [SubscriptionController::class, 'show']);
+
+            Route::middleware(['scope:subscriptions.write', 'idempotency'])->group(function (): void {
+                Route::post('{subscription}/cancel', [SubscriptionController::class, 'cancel']);
+                Route::post('{subscription}/resume', [SubscriptionController::class, 'resume']);
+            });
         });
 
         // Specifikáció 3.4 point 2, HUMAN-QUEUE #119: send the customer to the
@@ -65,6 +77,13 @@ Route::prefix('v1')
         // anybody honours.
         Route::middleware('scope:entitlements.read')
             ->get('entitlements', [EntitlementController::class, 'show']);
+
+        // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the
+        // PDF the invoicer produced for each — read-only, so GET only.
+        Route::prefix('invoices')->middleware('scope:invoices.read')->group(function (): void {
+            Route::get('/', [InvoiceController::class, 'index']);
+            Route::get('{invoice}/pdf', [InvoiceController::class, 'pdf']);
+        });
 
         // Specifikáció 16: tokens.
         //

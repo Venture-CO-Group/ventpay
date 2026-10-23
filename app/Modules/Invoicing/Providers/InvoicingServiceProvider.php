@@ -6,6 +6,7 @@ namespace App\Modules\Invoicing\Providers;
 
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
+use App\Modules\Invoicing\Domain\Contracts\CustomerInvoices;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
@@ -18,6 +19,7 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\Contracts\SearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
+use App\Modules\Invoicing\Infrastructure\DatabaseCustomerInvoices;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
@@ -53,6 +55,8 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             InvoicerConnectionTest::class => DatabaseInvoicerConnectionTest::class,
             Issuers::class => ConfigIssuers::class,
             InvoicePreviews::class => DatabaseInvoicePreviews::class,
+            // Vemoa M3.4: a consumer app's customer's issued documents.
+            CustomerInvoices::class => DatabaseCustomerInvoices::class,
         ];
     }
 

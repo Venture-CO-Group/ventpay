@@ -110,3 +110,49 @@ it('a RÖVID platform-titkot elutasítja', function () {
 
     expect(fn () => (new EndpointSecret)->for(KAT_ENDPOINT, 1))->toThrow(RuntimeException::class);
 });
+
+/*
+ * The v2 signature (webhook-consumers.md 1.1, Vemoa M3.4, 2026-10-23): the
+ * event id and the event type are inside the signed message, so a consumer
+ * no longer trusts two unsigned headers. The vector was computed OUTSIDE this
+ * code (Python `hmac`, the same way the v1 vector above reproduces), over
+ * `"{t}\n{event_id}\n{event_type}\n{body}"` with the same hex-string key.
+ */
+const KAT_EVENT_ID = '7f3c0b2a-0000-4000-8000-0000000000aa';
+const KAT_EVENT_TYPE = 'entitlement.changed';
+/** @var list<string> */
+const KAT_V2_SIGNATURE_PARTS = [
+    'e1b4af18',
+    'fc43e6d4',
+    '1f03c79e',
+    'f3638d49',
+    '4dd86f29',
+    '51e4bfc9',
+    '33037cd2',
+    '9c3c4698',
+];
+
+it('a v2 aláírás a RÖGZÍTETT vektort adja — az esemény azonosítója és típusa is alá van írva', function () {
+    expect(WebhookSignature::signV2(KAT_TIMESTAMP, KAT_EVENT_ID, KAT_EVENT_TYPE, KAT_BODY, kat_key()))
+        ->toBe(implode('', KAT_V2_SIGNATURE_PARTS));
+});
+
+it('a v2 aláírás elmozdul, ha az esemény típusát vagy azonosítóját átcímkézik', function () {
+    $signed = WebhookSignature::signV2(KAT_TIMESTAMP, KAT_EVENT_ID, KAT_EVENT_TYPE, KAT_BODY, kat_key());
+
+    expect(WebhookSignature::signV2(KAT_TIMESTAMP, KAT_EVENT_ID, 'subscription.canceled', KAT_BODY, kat_key()))->not->toBe($signed)
+        ->and(WebhookSignature::signV2(KAT_TIMESTAMP, '7f3c0b2a-0000-4000-8000-0000000000ab', KAT_EVENT_TYPE, KAT_BODY, kat_key()))->not->toBe($signed)
+        // The v1 construction is a different message: neither signature
+        // stands in for the other.
+        ->and(WebhookSignature::sign(KAT_TIMESTAMP, KAT_BODY, kat_key()))->not->toBe($signed);
+});
+
+it('a v2 egy sortörést tartalmazó azonosítót vagy típust nem ír alá — az elválasztó egyértelmű marad', function (string $id, string $type) {
+    expect(fn () => WebhookSignature::signV2(KAT_TIMESTAMP, $id, $type, KAT_BODY, kat_key()))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'id' => ["a\nb", KAT_EVENT_TYPE],
+    'type' => [KAT_EVENT_ID, "entitlement.changed\n{}"],
+    'empty id' => ['', KAT_EVENT_TYPE],
+    'empty type' => [KAT_EVENT_ID, ''],
+]);

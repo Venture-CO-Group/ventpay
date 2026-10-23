@@ -21,6 +21,7 @@ use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\UnavailableMembershipAdmin;
 use App\Modules\Identity\Infrastructure\Sso\UnavailableStepUpVerifier;
 use App\Modules\Identity\Infrastructure\Sso\VentSsoOidc;
+use App\Modules\Identity\Infrastructure\Sso\VentSsoServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Providers\ModuleServiceProvider;
@@ -39,10 +40,6 @@ final class IdentityServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
-            // TODO ventSSO: a development stand-in that verifies no signature
-            // and refuses to run once an issuer is configured (client_credentials
-            // tokens for family apps: a later packet).
-            ServiceTokenVerifier::class => DevServiceTokenVerifier::class,
             ServiceClients::class => DatabaseServiceClients::class,
             // TODO ventSSO (HUMAN-QUEUE #125): the step-up flow. Until it
             // exists this refuses — fail-closed, no emergency path (D11).
@@ -65,6 +62,19 @@ final class IdentityServiceProvider extends ModuleServiceProvider
         ));
 
         $this->app->bind(OidcSignIn::class, VentSsoOidc::class);
+
+        // Family applications' /v1 tokens (Vemoa M3.4, 2026-10-23): with an
+        // issuer configured, ventSSO `client_credentials` tokens verified
+        // against its JWK set; without one, only the development verifier,
+        // which refuses outside local/testing with the dev switch on. Neither
+        // branch accepts anything by default — fail closed.
+        $this->app->bind(ServiceTokenVerifier::class, function (): ServiceTokenVerifier {
+            $issuer = $this->app['config']->get('ventpay.family.ventsso_issuer');
+
+            return is_string($issuer) && trim($issuer) !== ''
+                ? $this->app->make(VentSsoServiceTokenVerifier::class)
+                : $this->app->make(DevServiceTokenVerifier::class);
+        });
 
         // With an issuer configured, ID tokens are verified against its JWK
         // set; without one, only the development verifier exists, and it

@@ -32,7 +32,7 @@ beforeEach(function () {
     $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
-        'client_id' => 'ventsign',
+        'customer_ref_prefix' => 'ventsign', 'client_id' => 'ventsign',
         'name' => 'ventSign',
         'scopes' => ['tokens.read', 'tokens.write'],
     ]);
@@ -174,7 +174,7 @@ it('MÁSIK bérlő nem látja ezt a tárcát', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
     $this->context->bind($beta->id, Mode::Test);
-    active_service_client(['client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
+    active_service_client(['customer_ref_prefix' => 'ventsign', 'client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
     $this->context->forget();
 
     $this->withHeaders(['Authorization' => 'Bearer '.token_token($beta->id, 'tokens.read')])

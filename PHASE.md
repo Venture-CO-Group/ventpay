@@ -18,6 +18,20 @@
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
 
+## Vemoa M3.4 — a ventPay oldala (`v1.18.0`, 2026-10-23)
+
+- Tulajdonosi jóváhagyás 2026-10-23: ami a Vemoa előfizetéséhez a ventPay-ből hiányzott. `/v1` csak bővül,
+  minden kapcsoló `false`.
+- Megépült: éles service-token ellenőrzés (ventSSO `client_credentials`, JWKS + kulcsforgatás, `iss`/`aud`/`exp`/`nbf`,
+  `tenant_id` claim → bérlő, `ventpay:<scope>` → a kliens sora a plafon; a fejlesztői ellenőrző csak kibocsátó
+  nélkül, local/testing alatt); a `customer_ref`-előtag mindkét rése zárva (előtag nélküli kliens, személy);
+  `GET /v1/subscriptions/{id}`, `POST …/cancel` (alapból periódus végére), `POST …/resume`;
+  `entitlement.changed.cancel_at_period_end` verzióugrással; `GET /v1/invoices?customer_ref=` és
+  `GET /v1/invoices/{id}/pdf` (`invoices.read`); webhook v2 aláírás (`docs/webhook-consumers.md` 1.1);
+  `ventpay:register-service-client`.
+- Hátravan (emberi + ventSSO): HUMAN-QUEUE #140 — a ventSSO-nak kliensenkénti `tenant_id` claim kell az M2M
+  tokenben, utána a Vemoa kliens felvétele és attesztálása.
+
 ## UI v2 és funkcióbővítés — indul (2026-10-14)
 
 - Forrás: `docs/prompts/ventpay-ui-v2-prompt.md`; jóváhagyott terv és tulajdonosi döntések (D1–D10):

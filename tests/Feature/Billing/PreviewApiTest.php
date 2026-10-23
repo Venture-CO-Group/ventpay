@@ -33,7 +33,7 @@ beforeEach(function () {
     foreach ([$this->alpha, $this->beta] as $tenant) {
         $this->context->bind($tenant->id, Mode::Test);
         active_service_client([
-            'client_id' => 'admin',
+            'customer_ref_prefix' => 'ventstudio', 'client_id' => 'admin',
             'name' => 'Admin console',
             'scopes' => ['subscriptions.read', 'subscriptions.write', 'catalog.read'],
         ]);
@@ -57,7 +57,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customerId = app(Customers::class)->create('Kovács Bt.')->id;
+    $customerId = app(Customers::class)->create('Kovács Bt.', null, 'ventstudio:kovacs')->id;
     $this->subscription = $this->subscriptions->create($customerId, $pro->id, 'HUF');
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
 

@@ -25,6 +25,14 @@ function period_start_writes(string $directory): array
     $finder = (new Finder)->files()->in($directory)->name('*.php');
 
     foreach ($finder as $file) {
+        // Named, not a directory: this controller's `current_period_start`
+        // is a RESPONSE field (`GET /v1/subscriptions/{id}`, Vemoa M3.4) read
+        // back from the subscription — it writes no table. Any other file,
+        // HTTP layer included, stays under the rule.
+        if (str_ends_with($file->getPathname(), 'Modules/Billing/Http/Controllers/SubscriptionController.php')) {
+            continue;
+        }
+
         $source = $file->getContents();
         $offset = 0;
 

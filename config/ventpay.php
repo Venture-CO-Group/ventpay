@@ -311,6 +311,31 @@ return [
             // must not live on in a session that keeps being used.
             'max_session_hours' => 10,
         ],
+
+        /*
+         * Family applications calling /v1 (Vemoa M3.4, 2026-10-23): ventSSO
+         * `client_credentials` access tokens for the ventPay RESOURCE (RFC
+         * 8707). ventSSO makes the requested `resource` the token's `aud`, and
+         * a resource is an absolute URI — so the audience is this deployment's
+         * own address, not the word "ventpay". Several, comma-separated, for a
+         * move between addresses; an empty list refuses every token.
+         *
+         * Scopes travel in ventSSO's `namespace:action` form
+         * (`ventpay:subscriptions.read`); the namespace is stripped and what
+         * remains is checked against the client row, which stays the ceiling.
+         */
+        'service_tokens' => [
+            'audiences' => array_values(array_filter(array_map(
+                'trim',
+                // Default: this deployment's own APP_URL — never a hard-coded
+                // production address, so a dev or staging box sharing the
+                // issuer does not accept production's tokens.
+                explode(',', (string) (env('VENTPAY_SERVICE_TOKEN_AUDIENCE') ?: env('APP_URL', ''))),
+            ))),
+            'scope_namespace' => 'ventpay',
+            // Smaller than the sign-in's: a machine token lives 15 minutes.
+            'leeway_seconds' => 30,
+        ],
     ],
 
     /*
@@ -532,7 +557,7 @@ return [
             // tenants changed without it. Null when the customer carries none.
             'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective', 'customer_ref'],
             'subscription.canceled' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'customer_ref'],
-            'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag', 'customer_ref'],
+            'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag', 'customer_ref', 'cancel_at_period_end'],
             // `source` (M6.4b): `subscription` or `token_package`. A token
             // package's document has no subscription — `subscription_id` is
             // null there — and a consumer should read which it is, not infer

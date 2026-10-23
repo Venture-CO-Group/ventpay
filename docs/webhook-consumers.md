@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.0 · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.1 (2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -30,6 +30,45 @@ Az ellenőrzés, sorrendben:
 6. **Konstans idejű összehasonlítás** (`hash_equals` vagy megfelelője). Egy sima
    `===` elárulja, hány bájt egyezett, és abból az aláírás bájtonként
    kitalálható.
+
+## 1.1 A v2 aláírás — az esemény azonosítója és típusa is alá van írva (1.1, 2026-10-23)
+
+A v1 aláírás a törzset és az időbélyeget fedi, az `X-VentPay-Event-Id` és az
+`X-VentPay-Event` fejlécet NEM. Aki ezekre deduplikál és ezek szerint
+ágazik el, két aláíratlan állításra épít: egy útközben módosított fejléc egy
+aláírt törzset új azonosítóval (a deduplikáción át) újrajátszhat, vagy más
+eseménynek címkézhet. Ezért minden kézbesítés mostantól egy második fejlécet
+is visz:
+
+```
+X-VentPay-Signature-V2: t=<unix másodperc>,v2=<hex sha256>[,v2=<hex sha256>]
+```
+
+- **Az aláírt üzenet:** `"{t}\n{event_id}\n{event_type}\n{nyers törzs}"` —
+  négy rész, egy-egy sortöréssel (`\n`, 0x0A) elválasztva. Az `event_id` az
+  `X-VentPay-Event-Id`, az `event_type` az `X-VentPay-Event` fejléc értéke,
+  BÁJTRA, ahogy megkaptad. Egyik sem tartalmazhat sortörést (a ventPay ilyet
+  nem ír alá), így az üzenetnek egyetlen olvasata van.
+- **A `t`, a kulcs, a kulcsforgatás és a ±300 másodperces tolerancia
+  ugyanaz, mint a v1-nél** (1. fejezet, 4–6. pont): ugyanaz a hex-string
+  kulcs, forgatás alatt két `v2=`, bármelyik egyezése elég, konstans idejű
+  összehasonlítás.
+- **Ellenőrzés:** számold ki a HMAC-ot a FOGADOTT fejlécekből és törzsből;
+  ha egyezik, a fejlécben lévő azonosító és típus a miénk, és arra
+  deduplikálhatsz és ágazhatsz el.
+
+```php
+[$t, $sigs] = /* t= és a v2= értékek az X-VentPay-Signature-V2-ből */;
+$message = $t."\n".$request->header('X-VentPay-Event-Id')."\n"
+    .$request->header('X-VentPay-Event')."\n".$request->getContent();
+$ok = collect($sigs)->contains(fn ($s) => hash_equals(hash_hmac('sha256', $message, $key), $s));
+```
+
+**A v1 változatlanul érvényes és kimegy** — egyetlen meglévő fogyasztó sem
+törik; a v2 bővítés. Új fogyasztó a v2-t ellenőrizze. A próbaküldés
+(`webhook.test`, 3.0.5) mindkét lábon v2-t is visz, és a rontott láb v2
+aláírása sem illeszkedik: a csak v2-t ellenőrző végpont ugyanúgy átmegy a
+próbán.
 
 ## 2. Az idempotencia
 
@@ -365,6 +404,27 @@ feldolgozás lenne):
 
 A javasolt feldolgozás változatlan: aláírás → deduplikálás az `X-VentPay-Event-Id`-n → visszakérdezés
 a `/v1`-en (3.0.3).
+
+### 3.0.7 `entitlement.changed.cancel_at_period_end` és a `/v1` előfizetés-végpontok (Vemoa M3.4, 2026-10-23)
+
+- **Új mező az `entitlement.changed` végén:** `cancel_at_period_end` (logikai,
+  additív, a `customer_ref` után). `true`: az ügyfél a periódus végére
+  lemondta az előfizetést — a hozzáférés `valid_until`-ig az, amit az `access`
+  mond, utána nem újul meg. A `GET /v1/entitlements` válasza ugyanezt a mezőt
+  viszi.
+- **A lemondás most már jogosultság-változás:** a periódus végi lemondás
+  (`POST /v1/subscriptions/{id}/cancel`) és a visszavonása
+  (`POST /v1/subscriptions/{id}/resume`) egy-egy `subscription.changed`
+  (`change`: `cancel_at_period_end`, illetve `cancellation_revoked`) MELLETT
+  egy-egy `entitlement.changed`-et is ad, verzióugrással és új `etag`-gel.
+  Azonnali lemondásnál (`at_period_end: false`) `subscription.canceled` és
+  `entitlement.changed` (`access: revoked`) jön.
+- **Egyetlen más pillanatkép etagje sem változott:** a mező csak `true`
+  értéknél kerül az etag számításába, tehát a bővítés miatt senki nem kap
+  fölösleges `entitlement.changed`-et.
+- Az előfizetés jelen állapota: `GET /v1/subscriptions/{id}`; a kiállított
+  számlák: `GET /v1/invoices?customer_ref=` és `GET /v1/invoices/{id}/pdf`
+  (OpenAPI: `docs/openapi/ventpay-v1.yaml`).
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

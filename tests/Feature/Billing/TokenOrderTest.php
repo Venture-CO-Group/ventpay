@@ -54,7 +54,7 @@ beforeEach(function () {
 
     foreach ([$this->beta, $this->tenant] as $tenant) {
         $this->context->bind($tenant->id, Mode::Test);
-        active_service_client(['client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
+        active_service_client(['customer_ref_prefix' => 'app', 'client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
     }
 
     $this->loadTaxRate('HU', 'standard', 2_700);

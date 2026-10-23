@@ -121,8 +121,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
 
         $validDocument = $this->document($setupId);
         $validTimestamp = Date::now()->getTimestamp();
-        $validSignature = WebhookSignature::sign($validTimestamp, $validDocument, $secret);
-        $validStatus = $this->send($endpoint, $validTimestamp, $validDocument, $validSignature, $pin);
+        $validStatus = $this->send($endpoint, $validTimestamp, $validDocument, $validDocument, $secret, $pin);
 
         if ($validStatus === null) {
             return $this->failed($endpoint->id, 'valid_leg_unreachable');
@@ -147,8 +146,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
         $tamperedDocument = $this->document($setupId);
         $tamperedTimestamp = Date::now()->getTimestamp();
         $neverSent = bin2hex(random_bytes(32));
-        $tamperedSignature = WebhookSignature::sign($tamperedTimestamp, $neverSent, $secret);
-        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $tamperedDocument, $tamperedSignature, $pin);
+        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $tamperedDocument, $neverSent, $secret, $pin);
 
         return match (true) {
             $tamperedStatus === null => $this->failed($endpoint->id, 'tampered_leg_unreachable'),
@@ -187,17 +185,27 @@ final readonly class HttpWebhookProbe implements WebhookProbe
     }
 
     /**
+     * @param  string  $signedOver  the bytes both signatures cover: the
+     *                              document itself on the valid leg, bytes
+     *                              never sent on the tampered one — so the
+     *                              v1 AND the v2 signature are wrong there
+     *                              (Vemoa M3.4: a consumer that checks only
+     *                              v2 is probed as honestly as one on v1)
      * @return int|null the HTTP status, or null when the request could not
      *                  even be attempted (timeout, connection failure)
      */
-    private function send(WebhookEndpoint $endpoint, int $timestamp, string $document, string $signature, ?string $pin): ?int
+    private function send(WebhookEndpoint $endpoint, int $timestamp, string $document, string $signedOver, string $secret, ?string $pin): ?int
     {
+        $eventId = (string) Str::uuid();
+        $signature = WebhookSignature::sign($timestamp, $signedOver, $secret);
+        $signatureV2 = WebhookSignature::signV2($timestamp, $eventId, 'webhook.test', $signedOver, $secret);
+
         try {
             // Pinned to the address the guard just passed (#102), both legs.
             $response = Http::withOptions($pin === null ? [] : ['curl' => [CURLOPT_RESOLVE => [$pin]]])->withHeaders([
                 'Content-Type' => 'application/json',
                 'X-VentPay-Event' => 'webhook.test',
-                'X-VentPay-Event-Id' => (string) Str::uuid(),
+                'X-VentPay-Event-Id' => $eventId,
                 'X-VentPay-Delivery' => (string) Str::uuid(),
                 // Always "1" on both legs: neither is a retry, and a header
                 // that said otherwise would just move the "which leg is
@@ -206,6 +214,7 @@ final readonly class HttpWebhookProbe implements WebhookProbe
                 'X-VentPay-Attempt' => '1',
                 'X-VentPay-Key-Version' => (string) $endpoint->secretVersion,
                 'X-VentPay-Signature' => 't='.$timestamp.',v1='.$signature,
+                'X-VentPay-Signature-V2' => 't='.$timestamp.',v2='.$signatureV2,
             ])
                 // Shorter than a real delivery's: the wizard screen is a
                 // person waiting for an answer, not a retry ladder.
