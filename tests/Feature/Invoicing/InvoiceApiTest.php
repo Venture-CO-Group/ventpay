@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -187,3 +188,40 @@ it('idegen vevő, függőben lévő, ismeretlen vagy értelmezhetetlen számla P
 
     inv_api_get($tenant, "/v1/invoices/{$id}/pdf", $client)->assertNotFound();
 })->with(['foreign customer', 'other app on ours', 'foreign tenant', 'pending', 'unknown', 'malformed']);
+
+it('egy számla nélküli vevőre üres lista, nem 404', function () {
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(Customers::class)
+        ->create('Új Kft.', null, 'vemoa:biz_new'), Mode::Test);
+
+    inv_api_get($this->tenant->id, '/v1/invoices?customer_ref=vemoa:biz_new')
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.next_cursor', null);
+});
+
+it('a rögzített összeg nélküli bizonylat a számlázási bizonylat végösszegét adja, a sztornó semmit', function () {
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('fiscal_documents')->where('id', $this->pending)->update([
+        'state' => 'issued', 'external_id' => 'ext-sto', 'number' => 'STO-1', 'issued_at' => Carbon::parse('2026-03-11T10:00:00Z'),
+    ]), Mode::Test);
+    $storno = $this->pending;
+    $proforma = app(TenantContext::class)->runFor($this->tenant->id, fn () => inv_api_fiscal($this->tenant->id, $this->account, $this->document, 'proforma', 'issued', '2026-03-10T10:00:00Z', number: 'DIJ-1'), Mode::Test);
+
+    $response = inv_api_get($this->tenant->id, '/v1/invoices?customer_ref=vemoa:biz_1')->assertOk();
+    $byId = collect($response->json('data'))->keyBy('id');
+
+    expect($byId[$proforma]['total'])->toMatchArray(['currency' => 'HUF'])
+        ->and($byId[$proforma]['total']['amount_minor'])->toBeInt()
+        ->and($byId[$storno]['total'])->toBeNull();
+});
+
+it('egy archívumból már nem olvasható PDF 409, és nem szivárogtat utat', function () {
+    $id = app(TenantContext::class)->runFor($this->tenant->id, fn () => inv_api_fiscal($this->tenant->id, $this->account, $this->foreignDocument, 'proforma', 'issued', '2026-03-12T10:00:00Z', number: 'DIJ-2', pdf: true), Mode::Test);
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('customers')
+        ->where('id', DB::table('billing_documents')->where('id', $this->foreignDocument)->value('customer_id'))
+        ->update(['external_ref' => 'vemoa:biz_2']), Mode::Test);
+    Storage::disk('local')->delete('ventvault-pending/'.$this->tenant->id.'/'.$id.'.pdf');
+
+    inv_api_get($this->tenant->id, "/v1/invoices/{$id}/pdf")
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/invoice-pdf-not-ready');
+});
