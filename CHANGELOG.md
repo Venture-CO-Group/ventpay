@@ -4,6 +4,43 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.18.0] — 2026-10-23 — Vemoa M3.4: service tokens, subscription cancel, invoices, signed event ids
+
+Owner-approved 2026-10-23: the parts ventPay was missing for Vemoa's subscription. `/v1` is only extended.
+Every live switch stays `false`.
+
+### Added
+- **Production service-token verification** (`VentSsoServiceTokenVerifier`, replaces the development stand-in
+  wherever `VENTSSO_ISSUER` is set): ventSSO `client_credentials` access tokens, RS256 against ventSSO's JWK set
+  (cached; an unknown `kid` refetches once — key rotation), `iss` exact, `aud` = this deployment's resource address
+  (`VENTPAY_SERVICE_TOKEN_AUDIENCE`, default `APP_URL` — `https://pay.ventureco.app` in production), `exp`/`nbf` with a 30 s leeway, `sub` =
+  the client id, a `tenant_id` claim naming the ventPay tenant, scopes as `ventpay:<scope>`. The client row stays the
+  ceiling and is asked on every request (revoked / unattested → 401); a token asking for no scope gets none; agent
+  tokens (`act`) are refused; a lifetime over an hour is refused; ventSSO unreachable → 401 (fail closed, logged);
+  an unknown `kid` refetches the JWKS once per `kid` a minute, five a minute in all. Without an issuer only the development
+  verifier exists, and it still refuses outside local/testing.
+- `GET /v1/subscriptions/{id}`, `POST /v1/subscriptions/{id}/cancel` (`at_period_end`, default `true`) and
+  `POST /v1/subscriptions/{id}/resume` (`subscriptions.read` / `subscriptions.write`, Idempotency-Key). A second
+  boundary cancellation and a resume of a subscription that is not ending write nothing.
+- `GET /v1/entitlements` and `entitlement.changed` carry `cancel_at_period_end` (additive): a boundary cancellation
+  and taking it back each give a new etag, a version bump and one `entitlement.changed`; no other snapshot's etag
+  moved.
+- `GET /v1/invoices?customer_ref=` (issued fiscal documents, newest first, cursor-paged) and
+  `GET /v1/invoices/{id}/pdf` (the invoicer's own PDF from the archive; 409 `invoice-pdf-not-ready` until archived),
+  new scope `invoices.read`.
+- **Webhook signature v2** (`docs/webhook-consumers.md` 1.1): `X-VentPay-Signature-V2: t=…,v2=…` over
+  `"{t}\n{event_id}\n{event_type}\n{body}"`, beside the unchanged v1; the probe sends it on both legs. KAT vector
+  computed outside the code.
+- `ventpay:register-service-client` — records a family app's ventSSO client (scopes, pinned `customer_ref` prefix,
+  optional `--attest`).
+
+### Changed
+- **`customer_ref` prefix closed on both gaps:** a service client without a pinned prefix writes no `customer_ref`
+  and sees no customer that carries one (it used to see and write everything); a person (`member`) may write a
+  reference only under a prefix a live service client of the tenant holds. No production client was affected — no
+  service token passed in production before this release.
+- `SubscriptionAccess` holds the by-id visibility rules of every `/v1/subscriptions/{id}…` endpoint.
+
 ## [1.17.1] — 2026-10-22 — PHP 8.3.36 (PHP2Shell)
 
 ### Security

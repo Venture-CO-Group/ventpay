@@ -66,7 +66,7 @@ final readonly class DatabaseEntitlements implements Entitlements
      * makes that old entry a plain cache miss instead of a crash: the next
      * read recomputes, under a key the old entry never occupied.
      */
-    private const CACHE_KEY_VERSION = 'v2';
+    private const CACHE_KEY_VERSION = 'v3';
 
     public function __construct(
         private DatabaseManager $database,
@@ -211,6 +211,7 @@ final readonly class DatabaseEntitlements implements Entitlements
                 // never keys — resolved via the same `Catalog` contract call
                 // above, not a second one.
                 planId: $planId,
+                cancelAtPeriodEnd: $subscription->cancelAtPeriodEnd,
             );
         }
 
@@ -271,6 +272,8 @@ final readonly class DatabaseEntitlements implements Entitlements
                     // only knows its own reference cannot tell which of its
                     // tenants this snapshot is about from `customer_id` alone.
                     'customer_ref' => $this->customers->externalRefOf($snapshot->customerId),
+                    // Additive, after `customer_ref` (Vemoa M3.4).
+                    'cancel_at_period_end' => $snapshot->cancelAtPeriodEnd,
                 ]));
             });
         } catch (UniqueConstraintViolationException) {

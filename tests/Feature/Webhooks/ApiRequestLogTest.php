@@ -109,7 +109,7 @@ describe('a /v1 kérés naplósora', function () {
         $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
         $this->context->bind($this->tenant->id, Mode::Test);
 
-        active_service_client(['client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
+        active_service_client(['customer_ref_prefix' => 'ventsign', 'client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
         app(Customers::class)->create('Aláíró Kft.', null, 'ventsign:tenant_7');
 
         $this->context->forget();

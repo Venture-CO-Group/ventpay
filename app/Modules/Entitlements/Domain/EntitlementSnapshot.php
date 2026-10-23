@@ -36,6 +36,11 @@ final readonly class EntitlementSnapshot implements JsonSerializable
          * catalogue lookup.
          */
         public ?string $planId = null,
+        /**
+         * The winning subscription ends at `valid_until` and will not renew
+         * (Vemoa M3.4, 2026-10-23) — additive on the wire.
+         */
+        public bool $cancelAtPeriodEnd = false,
     ) {}
 
     /**
@@ -50,6 +55,9 @@ final readonly class EntitlementSnapshot implements JsonSerializable
             'access' => $this->access->value,
             'valid_until' => $this->validUntil?->toIso8601String(),
             'etag' => $this->etag,
+            // Additive (Vemoa M3.4): the renewal is off; access stays as
+            // `access` says until `valid_until`.
+            'cancel_at_period_end' => $this->cancelAtPeriodEnd,
         ];
     }
 }

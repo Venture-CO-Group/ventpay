@@ -366,6 +366,17 @@ final readonly class HttpWebhookSender implements WebhookSender
                 // which one worked — precisely when that is the question.
                 'X-VentPay-Key-Version' => (string) $endpoint->secretVersion,
                 'X-VentPay-Signature' => $this->signature($endpoint, $timestamp, $document),
+                // The same timestamp and keys, with the event id and type
+                // signed in (webhook-consumers.md 1.1, Vemoa M3.4): beside
+                // v1, never instead of it — every consumer verifying v1 today
+                // keeps working unchanged.
+                'X-VentPay-Signature-V2' => $this->signatureV2(
+                    $endpoint,
+                    $timestamp,
+                    (string) $row->event_id,
+                    (string) $row->event_name,
+                    $document,
+                ),
             ])
                 ->timeout((int) Config::get('ventpay.webhooks.timeout_seconds', 10))
                 // Never follow one. The https rule holds for the FIRST hop
@@ -493,6 +504,23 @@ final readonly class HttpWebhookSender implements WebhookSender
         foreach ($this->versionsFor($endpoint) as $version) {
             $secret = $this->secrets->for($endpoint->id, $version);
             $signatures[] = 'v1='.WebhookSignature::sign($timestamp, $document, $secret);
+        }
+
+        return 't='.$timestamp.','.implode(',', $signatures);
+    }
+
+    /**
+     * `t=<unix>,v2=<current>[,v2=<previous>]` — the v1 header's twin over
+     * `"{t}\n{event_id}\n{event_type}\n{body}"`, under the same keys and
+     * the same rotation window.
+     */
+    private function signatureV2(WebhookEndpoint $endpoint, int $timestamp, string $eventId, string $eventType, string $document): string
+    {
+        $signatures = [];
+
+        foreach ($this->versionsFor($endpoint) as $version) {
+            $secret = $this->secrets->for($endpoint->id, $version);
+            $signatures[] = 'v2='.WebhookSignature::signV2($timestamp, $eventId, $eventType, $document, $secret);
         }
 
         return 't='.$timestamp.','.implode(',', $signatures);

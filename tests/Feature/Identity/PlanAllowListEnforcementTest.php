@@ -13,6 +13,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
@@ -71,6 +72,10 @@ beforeEach(function () {
     active_service_client([
         'client_id' => 'restricted',
         'name' => 'Restricted app',
+        // Vemoa M3.4: a client without a pinned prefix sees no customer, so
+        // the restricted client owns `ventstudio`; the unrestricted one is
+        // handed it (`pal_prefix_to()`) by the tests that read customers.
+        'customer_ref_prefix' => 'ventstudio',
         'scopes' => ['catalog.read', 'subscriptions.read', 'subscriptions.write', 'entitlements.read'],
         'plan_allow_list' => [$pro->id],
         'credential_status' => 'active',
@@ -93,6 +98,18 @@ beforeEach(function () {
 
     $this->context->forget();
 });
+
+/**
+ * Moves the `ventstudio` prefix to another client — one prefix, one live
+ * owner per tenant (the unique index), so the two clients take turns.
+ */
+function pal_prefix_to(string $tenantId, string $clientId): void
+{
+    app(TenantContext::class)->runFor($tenantId, function () use ($clientId): void {
+        DB::table('service_clients')->update(['customer_ref_prefix' => null]);
+        DB::table('service_clients')->where('client_id', $clientId)->update(['customer_ref_prefix' => 'ventstudio']);
+    }, Mode::Test);
+}
 
 function pal_token(string $tenantId, string $clientId): string
 {
@@ -195,6 +212,8 @@ it('egy, a kliens JELENLEGI plan-jén KÍVÜLI előfizetés váltása 404, és n
 });
 
 it('engedélyezett planre a preview és a change is átmegy — korlátlan kliens', function () {
+    pal_prefix_to($this->tenant->id, 'unrestricted');
+
     test()->withHeaders([
         'Authorization' => 'Bearer '.pal_token($this->tenant->id, 'unrestricted'),
         'Idempotency-Key' => (string) Str::uuid(),
@@ -254,6 +273,8 @@ it('egy másik, nem engedélyezett planen lévő ügyfél entitlementje 404 cust
 });
 
 it('korlátlan kliens mindkét ügyfél entitlementjét olvashatja', function () {
+    pal_prefix_to($this->tenant->id, 'unrestricted');
+
     test()->withHeaders(['Authorization' => 'Bearer '.pal_token($this->tenant->id, 'unrestricted')])
         ->getJson('/v1/entitlements?customer_ref=ventstudio:business_customer')
         ->assertOk()

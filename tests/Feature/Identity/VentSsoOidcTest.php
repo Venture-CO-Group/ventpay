@@ -175,18 +175,30 @@ it('élesben http végpontot nem fogad el a discoveryből (a titok és a JWKS ti
     app(OidcSignIn::class)->begin('https://pay.example/cb');
 })->throws(SsoUnavailable::class, 'https');
 
-it('ismeretlen kid esetén percenként legfeljebb egyszer kéri újra a JWKS-t', function () {
+it('ismeretlen kid esetén kid-enként percenként legfeljebb egyszer kéri újra a JWKS-t', function () {
+    // Vemoa M3.4 security review: the budget is per `kid` (with a small
+    // global ceiling), so one invented kid cannot keep a real rotation out
+    // until the cache expires — a second, genuine rotation in the same
+    // minute is fetched; the SAME unknown kid again is not.
     sign_in_with($this->sso);
     $this->sso->rotate();
     expect(sign_in_with($this->sso)->identity->subject)->toBe('user-42');
 
-    // A second rotation within the same minute: no further refetch, the token is refused.
     $this->sso->rotate();
     $fetches = fn () => collect(Http::recorded())->filter(fn ($pair) => str_ends_with($pair[0]->url(), '/jwks.json'))->count();
     $before = $fetches();
 
-    expect(fn () => sign_in_with($this->sso))->toThrow(InvalidSsoToken::class)
-        ->and($fetches())->toBe($before);
+    expect(sign_in_with($this->sso)->identity->subject)->toBe('user-42')
+        ->and($fetches())->toBe($before + 1);
+
+    // An id token signed with a key nobody publishes, under a kid already
+    // tried this minute: refused, without another fetch.
+    $this->sso->respondWith($this->sso->idToken(foreignKey: true), $this->sso->accessToken());
+    $after = $fetches();
+
+    expect(fn () => app(OidcSignIn::class)->complete('the-code', 'the-verifier', 'the-nonce', 'https://pay.example/auth/callback'))
+        ->toThrow(InvalidSsoToken::class)
+        ->and($fetches())->toBe($after);
 });
 
 it('a kid nélküli hozzáférési tokent (Passport) a ventSSO egyetlen kulcsával ellenőrzi', function () {

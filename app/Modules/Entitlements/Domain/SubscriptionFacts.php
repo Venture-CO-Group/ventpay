@@ -33,5 +33,13 @@ final readonly class SubscriptionFacts
          * the id to enforce it without a second catalogue lookup of its own.
          */
         public ?string $planId = null,
+        /**
+         * Whether the customer has asked for this subscription to end at the
+         * period boundary (Vemoa M3.4, 2026-10-23). Additive: it changes no
+         * access — entitlement runs to the end of the paid period — but a
+         * consuming app has to be able to say "ends on …" without asking
+         * a second endpoint.
+         */
+        public bool $cancelAtPeriodEnd = false,
     ) {}
 }

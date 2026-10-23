@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 3222482442b2c1188ebf9f532cb06002abeab690a6014cafe34c1ecc3bbe434f
+// Source: 69234df35ce71f6041278fe4b12d921df5b0a568d0299a70f1f049b99aaf91f5
 
-export const VENTPAY_OPENAPI_SHA256 = '3222482442b2c1188ebf9f532cb06002abeab690a6014cafe34c1ecc3bbe434f'
+export const VENTPAY_OPENAPI_SHA256 = '69234df35ce71f6041278fe4b12d921df5b0a568d0299a70f1f049b99aaf91f5'
 
 export interface CheckoutSession {
   id: string
@@ -71,6 +71,43 @@ export interface Problem {
   title: string
   status: number
   detail?: string
+}
+
+/** Vemoa M3.4 (2026-10-23). */
+export interface Subscription {
+  id: string
+  /** A fogyasztó app saját hivatkozása az ügyfélre. */
+  customer_ref: string | null
+  plan_version_id: string
+  state: 'incomplete' | 'incomplete_expired' | 'trialing' | 'active' | 'past_due' | 'unpaid' | 'paused' | 'canceled'
+  currency: string
+  interval: 'day' | 'week' | 'month' | 'year'
+  interval_count: number
+  current_period_start: string
+  current_period_end: string
+  trial_end: string | null
+  /** A periódus végén lezárul, nem újul meg. */
+  cancel_at_period_end: boolean
+  /** Mikor kérték a lemondást; a visszavonás törli. */
+  canceled_at: string | null
+  ended_at: string | null
+}
+
+/** Vemoa M3.4 (2026-10-23). Egy kiállított bizonylat. */
+export interface Invoice {
+  id: string
+  billing_document_id: string
+  customer_ref: string | null
+  kind: 'invoice' | 'storno' | 'correction' | 'proforma' | 'receipt'
+  /** A számlázó sorszáma. A ventPay soha nem generál sorszámot. */
+  number: string
+  /** `false`: a teszt mód Null számlázójának címkéje, amit adóhatóság soha nem lát. */
+  is_fiscal: boolean
+  /** Bruttó végösszeg; `null` a sztornónál, ami nem összegről szól. */
+  total: MoneyAmount | null
+  issued_at: string
+  /** `false`: a PDF még nincs archiválva — a letöltés addig 409. */
+  pdf_available: boolean
 }
 
 export interface SubscriptionChangeResult {
@@ -205,6 +242,8 @@ export type GetEntitlementsResponse = {
   access: 'full' | 'read_only' | 'revoked'
   valid_until: string | null
   etag: string
+  /** Additív (Vemoa M3.4, 2026-10-23). `true`: az ügyfél lemondta az előfizetést a periódus végére — a hozzáférés `valid_until`-ig az, amit az `access` mond, utána nem újul meg. A lemondás és a visszavonása új `etag`-et, új verziót és egy `entitlement.changed` eseményt ad; a többi pillanatkép etagje nem változott. */
+  cancel_at_period_end: boolean
 }
 
 /** Path and query parameters of `getTokenBalance`. */
@@ -291,6 +330,63 @@ export type ChangeSubscriptionPlanRequest = {
 /** Successful response body of `changeSubscriptionPlan`. */
 export type ChangeSubscriptionPlanResponse = {
   data: SubscriptionChangeResult
+}
+
+/** Path and query parameters of `getSubscription`. */
+export interface GetSubscriptionParams {
+  subscription: string
+}
+
+/** Successful response body of `getSubscription`. */
+export type GetSubscriptionResponse = {
+  data: Subscription
+}
+
+/** Path and query parameters of `cancelSubscription`. */
+export interface CancelSubscriptionParams {
+  subscription: string
+}
+
+/** Request body of `cancelSubscription`. */
+export type CancelSubscriptionRequest = {
+  at_period_end?: boolean
+}
+
+/** Successful response body of `cancelSubscription`. */
+export type CancelSubscriptionResponse = {
+  data: Subscription
+}
+
+/** Path and query parameters of `resumeSubscription`. */
+export interface ResumeSubscriptionParams {
+  subscription: string
+}
+
+/** Successful response body of `resumeSubscription`. */
+export type ResumeSubscriptionResponse = {
+  data: Subscription
+}
+
+/** Path and query parameters of `listInvoices`. */
+export interface ListInvoicesParams {
+  customer_ref: string
+  limit?: number
+  /** Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422, nem csendben az első oldal. */
+  cursor?: string
+}
+
+/** Successful response body of `listInvoices`. */
+export type ListInvoicesResponse = {
+  data: Invoice[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
+}
+
+/** Path and query parameters of `getInvoicePdf`. */
+export interface GetInvoicePdfParams {
+  invoice: string
 }
 
 /** Request body of `recordUsage`. */
@@ -678,6 +774,11 @@ export const operations = {
   purchaseTokens: { method: 'POST', path: '/tokens/purchase' },
   previewSubscriptionChange: { method: 'POST', path: '/subscriptions/{subscription}/preview' },
   changeSubscriptionPlan: { method: 'POST', path: '/subscriptions/{subscription}/change' },
+  getSubscription: { method: 'GET', path: '/subscriptions/{subscription}' },
+  cancelSubscription: { method: 'POST', path: '/subscriptions/{subscription}/cancel' },
+  resumeSubscription: { method: 'POST', path: '/subscriptions/{subscription}/resume' },
+  listInvoices: { method: 'GET', path: '/invoices' },
+  getInvoicePdf: { method: 'GET', path: '/invoices/{invoice}/pdf' },
   recordUsage: { method: 'POST', path: '/usage' },
   listPlans: { method: 'GET', path: '/catalog/plans' },
   createPlan: { method: 'POST', path: '/catalog/plans' },

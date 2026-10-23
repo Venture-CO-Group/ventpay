@@ -22,6 +22,9 @@ final class FakeVentSso
 
     public const KID = 'test-key-1';
 
+    /** The resource a service token is asked for (its `aud`). */
+    public const RESOURCE = 'https://pay.example';
+
     private OpenSSLAsymmetricKey $key;
 
     private OpenSSLAsymmetricKey $foreign;
@@ -34,12 +37,15 @@ final class FakeVentSso
 
     private string $discoveryIssuer = self::ISSUER;
 
+    private bool $down = false;
+
     public static function install(): self
     {
         config()->set('ventpay.family.ventsso_issuer', self::ISSUER);
         config()->set('ventpay.identity.oidc.client_id', 'client-uuid');
         config()->set('ventpay.identity.oidc.client_secret', 'the-secret');
         config()->set('ventpay.identity.client_role_key', 'ventpay');
+        config()->set('ventpay.identity.service_tokens.audiences', [self::RESOURCE]);
 
         $sso = new self;
         Http::fake(['*' => $sso->router()]);
@@ -63,6 +69,12 @@ final class FakeVentSso
     public function discoveryNames(string $issuer): void
     {
         $this->discoveryIssuer = $issuer;
+    }
+
+    /** ventSSO unreachable: every request answers 503. */
+    public function goDown(): void
+    {
+        $this->down = true;
     }
 
     /** A key rotation at ventSSO: new key, new kid. */
@@ -112,6 +124,40 @@ final class FakeVentSso
         ], $foreignKey, withKid: false);
     }
 
+    /**
+     * Like ventSSO's `client_credentials` token for a resource (RFC 8707,
+     * ventSSO v1.6): `iss`, `aud` = the resource, `sub` = the client id,
+     * `scopes` as a list, whole-second dates and a `kid` in the header. The
+     * `tenant_id` claim is the per-client claim ventPay asks ventSSO to add.
+     *
+     * @param  array<string, mixed>  $claims
+     */
+    public function serviceToken(array $claims = [], bool $foreignKey = false, bool $withKid = true): string
+    {
+        return $this->sign([
+            'iss' => self::ISSUER,
+            'aud' => self::RESOURCE,
+            'jti' => bin2hex(random_bytes(8)),
+            'sub' => 'vemoa-client',
+            'iat' => time(),
+            'nbf' => time(),
+            'exp' => time() + 900,
+            'scopes' => ['ventpay:subscriptions.read'],
+            ...$claims,
+        ], $foreignKey, $withKid);
+    }
+
+    /**
+     * A token signed with a symmetric key named like the published one: the
+     * HS256-with-the-public-key confusion a verifier must refuse.
+     *
+     * @param  array<string, mixed>  $claims
+     */
+    public function hs256Token(array $claims): string
+    {
+        return JWT::encode($claims, $this->publicPem(), 'HS256', $this->kid);
+    }
+
     public function publicPem(): string
     {
         return (string) openssl_pkey_get_details($this->key)['key'];
@@ -121,6 +167,10 @@ final class FakeVentSso
     {
         return function (Request $request): PromiseInterface {
             $url = $request->url();
+
+            if ($this->down) {
+                return Http::response('down', 503);
+            }
 
             return match (true) {
                 str_ends_with($url, '/.well-known/openid-configuration') => Http::response([

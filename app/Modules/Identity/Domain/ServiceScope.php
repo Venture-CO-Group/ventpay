@@ -26,6 +26,8 @@ enum ServiceScope: string
     case CatalogWrite = 'catalog.write';
     // HUMAN-QUEUE #119: send a customer to the hosted card page.
     case CheckoutWrite = 'checkout.write';
+    // Vemoa M3.4 (2026-10-23): a customer's issued invoices and their PDFs.
+    case InvoicesRead = 'invoices.read';
 
     public static function isKnown(string $scope): bool
     {

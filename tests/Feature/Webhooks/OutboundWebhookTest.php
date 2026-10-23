@@ -1507,3 +1507,48 @@ it('a kézbesítés az ellenőrzött címre van rögzítve — a beállítás a 
 
     expect($seen)->toBe(['ventsign.test:443:93.184.216.34']);
 });
+
+it('v2: a kézbesítés az esemény azonosítóját és típusát is aláírja, a v1 mellett (webhook-consumers.md 1.1)', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $eventId = outbox_event_id('evt-v2');
+
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], $eventId);
+    $this->sender->deliverDue();
+
+    Http::assertSent(function ($request) use ($endpoint, $eventId): bool {
+        $v1 = $request->header('X-VentPay-Signature')[0] ?? '';
+        $v2 = $request->header('X-VentPay-Signature-V2')[0] ?? '';
+
+        expect($v1)->toMatch('/^t=\d+,v1=[a-f0-9]{64}$/')
+            ->and($v2)->toMatch('/^t=\d+,v2=[a-f0-9]{64}$/')
+            ->and($request->header('X-VentPay-Event-Id')[0] ?? null)->toBe($eventId);
+
+        [$t, $sig] = explode(',', $v2);
+        // Ugyanaz az időbélyeg, mint a v1-é: egy fogyasztó a kettőt egy
+        // toleranciaablakkal méri.
+        expect($t)->toBe(explode(',', $v1)[0]);
+
+        // Független újraszámolás a dokumentált alakból, nem a kód függvényével.
+        $expected = hash_hmac(
+            'sha256',
+            substr($t, 2)."\n".$eventId."\nsubscription.changed\n".$request->body(),
+            app(EndpointSecret::class)->for($endpoint->id, 1),
+        );
+
+        return hash_equals($expected, substr($sig, 3));
+    });
+});
+
+it('v2: kulcsforgatás alatt a v2 fejléc is két aláírást visz', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->endpoints->rotateSecret($endpoint->id);
+
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], outbox_event_id('evt-v2-rot'));
+    $this->sender->deliverDue();
+
+    Http::assertSent(fn ($request): bool => count(explode(',', $request->header('X-VentPay-Signature-V2')[0] ?? '')) === 3);
+});

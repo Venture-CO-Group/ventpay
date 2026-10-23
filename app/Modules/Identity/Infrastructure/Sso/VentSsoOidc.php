@@ -47,6 +47,9 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
 {
     private const ALGORITHM = 'RS256';
 
+    /** All JWKS refetches for unknown keys, per issuer, per minute. */
+    private const REFETCHES_PER_MINUTE = 5;
+
     public function __construct(
         private readonly Http $http,
         private readonly Cache $cache,
@@ -146,24 +149,62 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
     }
 
     /**
+     * A ventSSO access token issued for a RESOURCE (RFC 8707) — the
+     * `client_credentials` token a family application presents to /v1.
+     *
+     * The same checks as a sign-in's tokens — signature against the published
+     * keys, the configured issuer exactly, an expiry, a subject — with the
+     * audience being one of `$audiences` instead of this client, and no `azp`
+     * rule: a machine token names a resource, not an OpenID client. Who the
+     * caller is and what it may do is the caller's business
+     * (`VentSsoServiceTokenVerifier`).
+     *
+     * @param  list<string>  $audiences
+     * @return array<string, mixed> with a non-empty string `sub`
+     *
+     * @throws InvalidSsoToken
+     * @throws SsoUnavailable when ventSSO's keys cannot be had
+     */
+    public function resourceTokenClaims(string $jwt, array $audiences, int $leewaySeconds): array
+    {
+        if ($audiences === []) {
+            throw InvalidSsoToken::because('no service-token audience is configured');
+        }
+
+        return $this->decode($jwt, requireIssuer: true, audiences: $audiences, leeway: $leewaySeconds);
+    }
+
+    /**
+     * @param  list<string>|null  $audiences  null: this OpenID client (a sign-in's tokens)
      * @return array<string, mixed> with a non-empty string `sub`
      */
-    private function decode(string $jwt, bool $requireIssuer): array
+    private function decode(string $jwt, bool $requireIssuer, ?array $audiences = null, ?int $leeway = null): array
     {
+        $leeway ??= (int) $this->config->get('ventpay.identity.oidc.leeway_seconds', 60);
+
         try {
-            $claims = $this->decodeWith($this->keys(refresh: false), $jwt);
+            $claims = $this->decodeWith($this->keys(refresh: false), $jwt, $leeway);
+        } catch (SsoUnavailable $e) {
+            // ventSSO's keys could not be had: an outage, said as one — not
+            // folded into "bad token", where nobody would see it.
+            throw $e;
         } catch (UnexpectedValueException $e) {
             if (! str_contains($e->getMessage(), '"kid"')) {
                 throw InvalidSsoToken::because($this->reason($e));
             }
-            // A key we have not seen: ventSSO may have rotated. One refetch —
-            // at most once a minute, so unknown kids cannot turn every request
-            // into a JWKS fetch.
-            if (! $this->cache->add('ventpay:oidc:jwks-refetch:'.sha1($this->issuer()), true, 60)) {
+            // A key we have not seen: ventSSO may have rotated. One refetch per
+            // unknown `kid` a minute, and at most a few a minute in all — so
+            // unknown kids cannot turn every request into a JWKS fetch, and a
+            // stranger burning the slot with one invented `kid` cannot keep
+            // the real rotated key out until the cache expires (security
+            // review, Vemoa M3.4).
+            if (! $this->mayRefetch($jwt)) {
                 throw InvalidSsoToken::because('unknown signing key');
             }
             try {
-                $claims = $this->decodeWith($this->keys(refresh: true), $jwt);
+                $claims = $this->decodeWith($this->keys(refresh: true), $jwt, $leeway);
+            } catch (SsoUnavailable $retry) {
+                throw $retry;
             } catch (Throwable $retry) {
                 throw InvalidSsoToken::because($this->reason($retry));
             }
@@ -178,16 +219,28 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         }
 
         $audience = $claims['aud'] ?? null;
-        $audiences = is_array($audience) ? $audience : [$audience];
+        $named = is_array($audience) ? $audience : [$audience];
 
-        if (! in_array($this->clientId(), $audiences, true)) {
-            throw InvalidSsoToken::because('wrong audience');
-        }
+        if ($audiences !== null) {
+            // A resource token: one of the configured audiences, compared
+            // exactly (a trailing slash is the only spelling forgiven, the
+            // way ventSSO itself compares resources).
+            $wanted = array_map(fn (string $a): string => rtrim($a, '/'), $audiences);
+            $given = array_map(fn (mixed $a): mixed => is_string($a) ? rtrim($a, '/') : $a, $named);
 
-        // OIDC Core 3.1.3.7: with several audiences, the token must have been
-        // issued to us (azp).
-        if (count($audiences) > 1 && ($claims['azp'] ?? null) !== $this->clientId()) {
-            throw InvalidSsoToken::because('authorized party is not this client');
+            if (array_intersect($wanted, array_filter($given, 'is_string')) === []) {
+                throw InvalidSsoToken::because('wrong audience');
+            }
+        } else {
+            if (! in_array($this->clientId(), $named, true)) {
+                throw InvalidSsoToken::because('wrong audience');
+            }
+
+            // OIDC Core 3.1.3.7: with several audiences, the token must have been
+            // issued to us (azp).
+            if (count($named) > 1 && ($claims['azp'] ?? null) !== $this->clientId()) {
+                throw InvalidSsoToken::because('authorized party is not this client');
+            }
         }
 
         // A NumericDate, which RFC 7519 allows to be fractional — and ventSSO's
@@ -211,10 +264,10 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
      * @param  array<string, Key>  $keys
      * @return array<string, mixed>
      */
-    private function decodeWith(array $keys, string $jwt): array
+    private function decodeWith(array $keys, string $jwt, int $leeway): array
     {
         $previous = JWT::$leeway;
-        JWT::$leeway = (int) $this->config->get('ventpay.identity.oidc.leeway_seconds', 60);
+        JWT::$leeway = $leeway;
 
         try {
             $decoded = $this->hasKid($jwt) ? JWT::decode($jwt, $keys) : $this->decodeWithoutKid($jwt, $keys);
@@ -252,6 +305,26 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         }
 
         throw new UnexpectedValueException('no published key verifies a token without a "kid"');
+    }
+
+    /**
+     * The refetch budget: once a minute per `kid` (or per "no kid"), and no
+     * more than REFETCHES_PER_MINUTE a minute per issuer.
+     */
+    private function mayRefetch(string $jwt): bool
+    {
+        $issuer = sha1($this->issuer());
+        $header = json_decode(JWT::urlsafeB64Decode(explode('.', $jwt, 2)[0]), true);
+        $kid = is_array($header) && is_string($header['kid'] ?? null) ? $header['kid'] : '';
+        $global = 'ventpay:oidc:jwks-refetch-count:'.$issuer.':'.intdiv(time(), 60);
+
+        $this->cache->add($global, 0, 120);
+
+        if ((int) $this->cache->increment($global) > self::REFETCHES_PER_MINUTE) {
+            return false;
+        }
+
+        return $this->cache->add('ventpay:oidc:jwks-refetch:'.$issuer.':'.sha1($kid), true, 60);
     }
 
     private function hasKid(string $jwt): bool

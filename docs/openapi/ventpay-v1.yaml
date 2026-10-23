@@ -52,7 +52,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [plan, status, features, access, valid_until, etag]
+                required: [plan, status, features, access, valid_until, etag, cancel_at_period_end]
                 properties:
                   plan:
                     type: [string, 'null']
@@ -81,6 +81,14 @@ paths:
                     format: date-time
                   etag:
                     type: string
+                  cancel_at_period_end:
+                    type: boolean
+                    description: >
+                      Additív (Vemoa M3.4, 2026-10-23). `true`: az ügyfél lemondta az
+                      előfizetést a periódus végére — a hozzáférés `valid_until`-ig
+                      az, amit az `access` mond, utána nem újul meg. A lemondás és a
+                      visszavonása új `etag`-et, új verziót és egy `entitlement.changed`
+                      eseményt ad; a többi pillanatkép etagje nem változott.
         '304':
           description: >
             A kliensnél lévő pillanatkép még érvényes. **Törzs nélkül** —
@@ -459,6 +467,222 @@ paths:
             új plan ára nem periodikus díj (`not-proratable-by-day`). A válasz
             garantáltan azt jelenti, hogy a váltás NEM történt meg: minden
             elutasítás az írás előtt keletkezik.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /subscriptions/{subscription}:
+    get:
+      summary: Egy előfizetés
+      description: >
+        Vemoa M3.4 (2026-10-23). Az előfizetés jelen állapota, a fogyasztó app
+        saját ügyfél-hivatkozásával (`customer_ref`). Idegen bérlő, idegen
+        előtagú ügyfél vagy a hívó plan-engedélylistáján kívüli plan esetén
+        ugyanaz a 404, mint egy nem létező azonosítóra.
+      operationId: getSubscription
+      security:
+        - serviceToken: [subscriptions.read]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/cancel:
+    post:
+      summary: Előfizetés lemondása
+      description: >
+        Vemoa M3.4 (2026-10-23). Alapból a PERIÓDUS VÉGÉRE mond le (spec 9.4):
+        az állapot és a hozzáférés a kifizetett periódus végéig marad, csak a
+        megújítás áll le; a periódus végén az előfizetés `canceled` lesz.
+        `at_period_end: false` azonnal lezárja (arányos jóváírás nélkül). Egy
+        már a periódus végére lemondott előfizetés újabb lemondása (más
+        kulccsal is) nem ír semmit, és a jelen állapotot adja. Esemény:
+        `subscription.changed` (`change: cancel_at_period_end`) vagy azonnali
+        lemondásnál `subscription.canceled`, majd `entitlement.changed`
+        verzióugrással (`cancel_at_period_end: true`, illetve `access: revoked`).
+      operationId: cancelSubscription
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                at_period_end:
+                  type: boolean
+                  default: true
+      responses:
+        '200':
+          description: Az előfizetés a lemondás után
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Az előfizetés már lezárult, vagy közben elmozdult.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/resume:
+    post:
+      summary: A periódus végi lemondás visszavonása
+      description: >
+        Vemoa M3.4 (2026-10-23). A periódus vége ELŐTT visszavonja a lemondást:
+        az előfizetés megújul, mintha le sem mondták volna. Lemondás nélküli
+        előfizetésre nem ír semmit, és a jelen állapotot adja. Esemény:
+        `subscription.changed` (`change: cancellation_revoked`), majd
+        `entitlement.changed` verzióugrással (`cancel_at_period_end: false`).
+        Egy már lezárult előfizetés nem hozható vissza (409) — az új előfizetés.
+      operationId: resumeSubscription
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Az előfizetés a visszavonás után
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Az előfizetés már lezárult.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /invoices:
+    get:
+      summary: Az ügyfél kiállított számlái
+      description: >
+        Vemoa M3.4 (2026-10-23). A számlázó által KIÁLLÍTOTT bizonylatok
+        (számla, helyesbítő, sztornó, nyugta, díjbekérő) a legújabbal kezdve;
+        a függőben lévő vagy elbukott kiállítás még nem bizonylat, nem
+        szerepel. Az ügyfelet a fogyasztó app saját hivatkozása azonosítja.
+      operationId: listInvoices
+      security:
+        - serviceToken: [invoices.read]
+      parameters:
+        - name: customer_ref
+          in: query
+          required: true
+          schema: { type: string, maxLength: 255 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422, nem csendben az első oldal.
+          schema: { type: string, maxLength: 256 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invoice'
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+        '404':
+          description: Nincs ilyen, a hívó számára látható hivatkozású ügyfél (`customer-not-found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Hiányzó `customer_ref`, vagy értelmezhetetlen `cursor`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /invoices/{invoice}/pdf:
+    get:
+      summary: A számla PDF-je
+      description: >
+        Vemoa M3.4 (2026-10-23). A számlázó saját PDF-je, ahogy a ventPay
+        kiállításkor archiválta (spec 13.4) — a ventPay nem renderel bizonylatot.
+        Letöltésként (`Content-Disposition: attachment`), `Cache-Control: no-store`
+        mellett: vevői adatot tartalmaz.
+      operationId: getInvoicePdf
+      security:
+        - serviceToken: [invoices.read]
+      parameters:
+        - name: invoice
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: A PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Nincs ilyen, a hívó számára látható kiállított bizonylat.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            A bizonylat ki van állítva, de a PDF-je még nincs archiválva
+            (`invoice-pdf-not-ready`) — később újra kell próbálni.
           content:
             application/problem+json:
               schema:
@@ -1781,6 +2005,57 @@ components:
           type: integer
         detail:
           type: string
+    Subscription:
+      type: object
+      description: Vemoa M3.4 (2026-10-23).
+      required: [id, customer_ref, plan_version_id, state, currency, interval, interval_count, current_period_start, current_period_end, trial_end, cancel_at_period_end, canceled_at, ended_at]
+      properties:
+        id: { type: string, format: uuid }
+        customer_ref:
+          type: [string, 'null']
+          description: A fogyasztó app saját hivatkozása az ügyfélre.
+        plan_version_id: { type: string, format: uuid }
+        state:
+          type: string
+          enum: [incomplete, incomplete_expired, trialing, active, past_due, unpaid, paused, canceled]
+        currency: { type: string }
+        interval: { type: string, enum: [day, week, month, year] }
+        interval_count: { type: integer }
+        current_period_start: { type: string, format: date-time }
+        current_period_end: { type: string, format: date-time }
+        trial_end: { type: [string, 'null'], format: date-time }
+        cancel_at_period_end:
+          type: boolean
+          description: A periódus végén lezárul, nem újul meg.
+        canceled_at:
+          type: [string, 'null']
+          format: date-time
+          description: Mikor kérték a lemondást; a visszavonás törli.
+        ended_at: { type: [string, 'null'], format: date-time }
+    Invoice:
+      type: object
+      description: Vemoa M3.4 (2026-10-23). Egy kiállított bizonylat.
+      required: [id, billing_document_id, customer_ref, kind, number, is_fiscal, total, issued_at, pdf_available]
+      properties:
+        id: { type: string, format: uuid }
+        billing_document_id: { type: string, format: uuid }
+        customer_ref: { type: [string, 'null'] }
+        kind: { type: string, enum: [invoice, storno, correction, proforma, receipt] }
+        number:
+          type: string
+          description: A számlázó sorszáma. A ventPay soha nem generál sorszámot.
+        is_fiscal:
+          type: boolean
+          description: '`false`: a teszt mód Null számlázójának címkéje, amit adóhatóság soha nem lát.'
+        total:
+          description: Bruttó végösszeg; `null` a sztornónál, ami nem összegről szól.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/MoneyAmount'
+        issued_at: { type: string, format: date-time }
+        pdf_available:
+          type: boolean
+          description: '`false`: a PDF még nincs archiválva — a letöltés addig 409.'
     SubscriptionChangeResult:
       type: object
       required: [id, plan_version_id, state, current_period_end, proration]

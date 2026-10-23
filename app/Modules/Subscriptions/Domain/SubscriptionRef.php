@@ -41,6 +41,11 @@ final readonly class SubscriptionRef
          * (HUMAN-QUEUE #119 (a)).
          */
         public ?Carbon $advanceBilledPeriodStart = null,
+        /**
+         * When the customer asked to cancel — at the boundary or at once — or
+         * null. Cleared when a boundary cancellation is taken back.
+         */
+        public ?Carbon $canceledAt = null,
     ) {}
 
     /**

@@ -36,7 +36,7 @@ beforeEach(function () {
     $this->context->bind($this->tenant->id, Mode::Test);
 
     active_service_client([
-        'client_id' => 'app',
+        'customer_ref_prefix' => 'ventstudio', 'client_id' => 'app',
         'name' => 'ventStudio',
         'scopes' => ['entitlements.read'],
     ]);
@@ -122,7 +122,7 @@ it('MÁSIK bérlő tokenje nem látja ezt az ügyfelet', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
     $this->context->bind($beta->id, Mode::Test);
-    active_service_client(['client_id' => 'app', 'name' => 'Másik', 'scopes' => ['entitlements.read']]);
+    active_service_client(['customer_ref_prefix' => 'ventstudio', 'client_id' => 'app', 'name' => 'Másik', 'scopes' => ['entitlements.read']]);
     $this->context->forget();
 
     $this->withHeaders(['Authorization' => 'Bearer '.entitlement_token($beta->id)])
