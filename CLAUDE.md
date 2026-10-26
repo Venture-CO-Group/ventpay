@@ -121,7 +121,8 @@ Pénzt a frontend nem számol — minden összeg a backendtől jön, formázva i
 
 `https://pay.ventureco.app` a trust boxon (`ssh trust`, `/srv/apps/ventpay`), a ventSSO mintáján:
 `Dockerfile` + `deploy/` (blue/green `deploy.sh`, `init-env.sh`, `set-secret.sh`,
-`stripe-webhook-endpoint.sh`), image csak a CI-ből (`release.yml` → `ghcr.io/venture-co-group/ventpay`).
+`stripe-webhook-endpoint.sh`, `stripe-portal-configuration.sh` — mindkettő `--live`-val az élő világra —, és
+`update-scripts.sh <tag>`: a szerveren lévő deploy-fájlok a kiadásból, mert a `deploy.sh` csak az image-et cseréli), image csak a CI-ből (`release.yml` → `ghcr.io/venture-co-group/ventpay`).
 Működtetés: `venture-infra` `docs/RUNBOOK-trust.md`, ventPay-fejezet. Terv és döntések:
 `docs/plans/deploy-test-mode.md`.
 

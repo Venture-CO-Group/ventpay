@@ -380,14 +380,14 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
      */
     public function createPortalSession(string $customerReference, string $returnUrl, string $idempotencyKey): string
     {
-        $configuration = (string) Config::get('ventpay.payments.stripe.portal_configuration', '');
+        [$configuration, $slot] = $this->client->portalConfiguration();
 
         if (preg_match('/^bpc_[A-Za-z0-9]+$/', $configuration) !== 1) {
             // Fail closed. The account's default page may let the customer
             // edit their details, read invoices that are not ours or cancel a
             // provider-side subscription — the card-only configuration is the
             // one this system may hand out (deploy/stripe-portal-configuration.sh).
-            throw new RuntimeException('No card-only portal configuration is set (STRIPE_PORTAL_CONFIGURATION).');
+            throw new RuntimeException("No card-only portal configuration is set for this world ({$slot}).");
         }
 
         $payload = [

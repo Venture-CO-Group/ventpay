@@ -112,13 +112,21 @@ VENTPAY_BILLING_TIMING=advance
 STRIPE_SECRET=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PORTAL_CONFIGURATION=
-STRIPE_PORTAL_CONFIGURATION_MODE=
 SZAMLAZZ_AGENT_KEY=
 # The Számlázz.hu TEST account (test-mode invoicing, A3); empty → NullInvoicer.
 SZAMLAZZ_TEST_AGENT_KEY=
 # The LIVE world's Stripe slots (ADR 0004 §9): only with PAYMENTS_LIVE=true.
 STRIPE_LIVE_SECRET=
 STRIPE_LIVE_WEBHOOK_SECRET=
+# stripe-portal-configuration.sh --live (the live world's card page).
+STRIPE_LIVE_PORTAL_CONFIGURATION=
+
+# ventMail (HUMAN-QUEUE #99): the key via set-secret.sh VENTMAIL_API_KEY. Sending
+# is the owner's switch: VENTPAY_MAIL_DRIVER=ventmail + VENTMAIL_ENABLED=true.
+VENTMAIL_URL=
+VENTMAIL_API_KEY=
+# Where the operator alerts go (alarms, failed scheduled jobs). Empty: log only.
+VENTPAY_ALERT_EMAIL=
 
 VENTPAY_WEBHOOK_SIGNING_SECRET=$(openssl rand -hex 32)
 VENTPAY_USAGE_REFERENCE_KEY_ID=v1

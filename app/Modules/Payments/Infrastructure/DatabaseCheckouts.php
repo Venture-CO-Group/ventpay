@@ -24,6 +24,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantTermsStore;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -54,6 +55,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         private Outbox $outbox,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private TenantTermsStore $tenantTerms,
     ) {}
 
     public function start(
@@ -113,6 +115,9 @@ final readonly class DatabaseCheckouts implements Checkouts
             ]);
         }
 
+        $terms = $this->terms();
+        $shown = $this->mandate($terms);
+
         $session = $gateway->createCheckoutSession(new CheckoutSessionRequest(
             customerReference: $customerReference,
             successUrl: $successUrl,
@@ -120,20 +125,23 @@ final readonly class DatabaseCheckouts implements Checkouts
             checkoutId: $id,
             // From our checkout, never random (spec 12.4).
             idempotencyKey: 'checkout:'.$id,
-            consentText: (string) Config::get($this->termsText() === null
-                ? 'ventpay.payments.checkout_mandate.text'
-                : 'ventpay.payments.checkout_mandate.with_terms.text'),
-            termsText: $this->termsText(),
+            consentText: $shown['text'],
+            termsText: $terms['acceptance'] ?? null,
         ));
 
         if ($session->customerReference !== $customerReference) {
             throw GatewayContradiction::differentCustomer($session->reference, $customerReference, $session->customerReference);
         }
 
-        $this->database->connection()->transaction(function () use ($id, $session): void {
+        $this->database->connection()->transaction(function () use ($id, $session, $terms, $shown): void {
             $this->table()->where('id', $id)->update([
                 'gateway_reference' => $session->reference,
                 'expires_at' => $session->expiresAt,
+                // What the page showed — the mandate and the audit quote this,
+                // not whatever the settings say when the page completes.
+                'terms_version' => $terms['version'] ?? null,
+                'mandate_text_version' => $shown['text_version'],
+                'mandate_text' => $shown['text'],
                 'updated_at' => Date::now(),
             ]);
             // Whose page this is, for the notification that will come back
@@ -275,7 +283,8 @@ final readonly class DatabaseCheckouts implements Checkouts
             throw GatewayContradiction::unusableSetup($reference);
         }
 
-        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference, $session->termsAccepted);
+        $mandate = $session->termsAccepted ? $this->mandateShownOn($row) : $this->mandate(null);
+        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference, $mandate);
 
         $this->database->connection()->transaction(function () use ($row, $paymentMethodId, $customerId, $session): void {
             $completed = $this->table()->where('id', $row->id)->where('status', CheckoutStatus::Open->value)->update([
@@ -307,7 +316,7 @@ final readonly class DatabaseCheckouts implements Checkouts
                     // that was on the page: the evidence a withdrawal dispute
                     // is answered with (ÁSZF 8.2).
                     'terms_accepted' => $session->termsAccepted,
-                    'terms_version' => $session->termsAccepted ? (string) Config::get('ventpay.payments.terms.version') : null,
+                    'terms_version' => $session->termsAccepted ? ($row->terms_version ?? $this->terms()['version'] ?? null) : null,
                 ],
             );
         });
@@ -344,7 +353,10 @@ final readonly class DatabaseCheckouts implements Checkouts
      * token is the card's identity, and a card with a live mandate gets no
      * second one — the checkout's two notifications both arrive here.
      */
-    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference, bool $termsAccepted = false): string
+    /**
+     * @param  array{text_version: string, text: string}|null  $mandate  the consent the page showed; null: the plain one
+     */
+    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference, ?array $mandate = null): string
     {
         if ($setup->customerReference !== $customerReference) {
             throw GatewayContradiction::differentCustomer($setup->reference, $customerReference, $setup->customerReference);
@@ -353,7 +365,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         // The text the page actually showed: the one naming the terms only when
         // the customer accepted them there — a mandate quoting terms nobody
         // was shown would claim a consent that was never given.
-        $mandate = $termsAccepted ? 'ventpay.payments.checkout_mandate.with_terms' : 'ventpay.payments.checkout_mandate';
+        $mandate ??= $this->mandate(null);
 
         return $this->database->connection()->transaction(function () use ($setup, $customerId, $mandate): string {
             $method = $this->payments->storePaymentMethod(
@@ -383,11 +395,7 @@ final readonly class DatabaseCheckouts implements Checkouts
                 // The consent the provider's page showed for a card saved for
                 // later. No country: the page tells us none, and the twelfth
                 // prohibition rules out the address it came from.
-                $mandate = $this->payments->acceptMandate(
-                    $method->id,
-                    (string) Config::get($mandate.'.text_version'),
-                    (string) Config::get($mandate.'.text'),
-                );
+                $mandate = $this->payments->acceptMandate($method->id, $mandate['text_version'], $mandate['text']);
 
                 if ($setup->mandateReference !== null) {
                     $this->database->connection()->table('mandates')->where('id', $mandate->id)
@@ -400,23 +408,84 @@ final readonly class DatabaseCheckouts implements Checkouts
     }
 
     /**
-     * The terms acceptance shown on the page, or null while no terms URL is
-     * configured (HUMAN-QUEUE #113: the ÁSZF has to be published first, and
-     * its address set in the provider account's public details too).
+     * The terms shown on the page, or null while none are configured.
+     *
+     * The tenant's OWN terms first (owner decision D5, 2026-10-26:
+     * `ventpay:set-tenant-terms`, with the Hungarian sentence unless it set
+     * its own); otherwise the deployment's (`VENTPAY_TERMS_URL`,
+     * HUMAN-QUEUE #113: the ÁSZF has to be published first, and its address
+     * set in the provider account's public details too).
+     *
+     * @return array{url: string, version: string, acceptance: string, tenant: bool}|null
      */
-    private function termsText(): ?string
+    private function terms(): ?array
     {
+        $own = $this->tenantTerms->current();
+
+        if ($own !== null) {
+            $template = $own->acceptanceText ?? (string) Config::get('ventpay.payments.terms.tenant_acceptance_text');
+
+            return [
+                'url' => $own->url,
+                'version' => $own->version,
+                'acceptance' => str_replace([':url', ':version'], [$own->url, $own->version], $template),
+                'tenant' => true,
+            ];
+        }
+
         $url = (string) Config::get('ventpay.payments.terms.url', '');
 
         if ($url === '') {
             return null;
         }
 
-        return str_replace(
-            [':url', ':version'],
-            [$url, (string) Config::get('ventpay.payments.terms.version')],
-            (string) Config::get('ventpay.payments.terms.acceptance_text'),
-        );
+        $version = (string) Config::get('ventpay.payments.terms.version');
+
+        return [
+            'url' => $url,
+            'version' => $version,
+            'acceptance' => str_replace([':url', ':version'], [$url, $version], (string) Config::get('ventpay.payments.terms.acceptance_text')),
+            'tenant' => false,
+        ];
+    }
+
+    /**
+     * The consent text and its version: the plain one, or the one naming the
+     * terms — the tenant's own version when the tenant has its own terms.
+     *
+     * @param  array{url: string, version: string, acceptance: string, tenant: bool}|null  $terms
+     * @return array{text_version: string, text: string}
+     */
+    private function mandate(?array $terms): array
+    {
+        if ($terms === null) {
+            return [
+                'text_version' => (string) Config::get('ventpay.payments.checkout_mandate.text_version'),
+                'text' => (string) Config::get('ventpay.payments.checkout_mandate.text'),
+            ];
+        }
+
+        $key = $terms['tenant'] ? 'ventpay.payments.checkout_mandate.with_tenant_terms' : 'ventpay.payments.checkout_mandate.with_terms';
+
+        return [
+            'text_version' => (string) Config::get($key.'.text_version'),
+            'text' => str_replace(':version', $terms['version'], (string) Config::get($key.'.text')),
+        ];
+    }
+
+    /**
+     * The consent the checkout's page showed, as recorded when it started;
+     * a row from before the snapshot existed falls back to the settings.
+     *
+     * @return array{text_version: string, text: string}
+     */
+    private function mandateShownOn(object $row): array
+    {
+        if (is_string($row->mandate_text_version ?? null) && is_string($row->mandate_text ?? null)) {
+            return ['text_version' => $row->mandate_text_version, 'text' => $row->mandate_text];
+        }
+
+        return $this->mandate($this->terms());
     }
 
     private function hosted(): HostedCheckoutGateway&PaymentGateway

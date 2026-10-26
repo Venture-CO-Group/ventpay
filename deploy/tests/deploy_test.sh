@@ -218,6 +218,17 @@ expect "refuses a value with characters a secret cannot have" '[ "$rc" -ne 0 ]'
 WHSEC="whsec_$(openssl rand -hex 8)"
 printf '%s\n' "$WHSEC" | "$SET" STRIPE_WEBHOOK_SECRET >/dev/null 2>&1
 expect "adds a key that was not there yet" 'grep -qx "STRIPE_WEBHOOK_SECRET=$WHSEC" "$APP_DIR/.env"'
+MAIL_KEY="vm_$(openssl rand -hex 12)"
+out="$(printf '%s\n' "$MAIL_KEY" | "$SET" VENTMAIL_API_KEY 2>&1)" || true
+expect "stores the ventMail API key, never echoing it" 'grep -qx "VENTMAIL_API_KEY=$MAIL_KEY" "$APP_DIR/.env" && ! grep -qF "$MAIL_KEY" <<<"$out"'
+expect "a ventMail key leaves the live switches alone" 'grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env" && ! grep -q "^VENTMAIL_ENABLED=" "$APP_DIR/.env"'
+teardown
+
+setup
+printf 'PAYMENTS_LIVE=true\nPAYMENTS_DRIVER=stripe\nSTRIPE_SECRET=\n' >"$APP_DIR/.env"
+LIVE_KEY="sk_""live_$(openssl rand -hex 12)"
+printf '%s\n' "$LIVE_KEY" | "$SET" STRIPE_LIVE_SECRET >/dev/null 2>&1
+expect "with PAYMENTS_LIVE=true the live key goes in the live slot, the test slot untouched" 'grep -qx "STRIPE_LIVE_SECRET=$LIVE_KEY" "$APP_DIR/.env" && grep -qx "STRIPE_SECRET=" "$APP_DIR/.env"'
 teardown
 
 echo "stripe-webhook-endpoint.sh"
@@ -266,6 +277,47 @@ expect "refuses without a key" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 printf 'PAYMENTS_LIVE=false\n%s=%s\n' STRIPE_SECRET "sk_test_$(openssl rand -hex 6)" >"$APP_DIR/.env"
 rc=0; FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1 || rc=$?
 expect "an existing endpoint without a stored secret is a manual step, not a second endpoint" '[ "$rc" -ne 0 ] && ! called "-X POST"'
+rc=0; "$HOOK" --bogus >/dev/null 2>&1 || rc=$?
+expect "refuses an unknown option" '[ "$rc" -ne 0 ]'
+teardown
+
+# The LIVE world (owner decision 2026-10-26): its own key slot, its own signing secret.
+setup
+curl_stub
+cp "$HERE/../set-secret.sh" "$APP_DIR/"
+TEST_KEY="sk_test_$(openssl rand -hex 12)"
+LIVE_KEY="sk_""live_$(openssl rand -hex 12)"
+FAKE_WHSEC="whsec_$(openssl rand -hex 12)"
+TEST_WHSEC="whsec_$(openssl rand -hex 12)"
+export FAKE_WHSEC
+printf 'PAYMENTS_LIVE=true\nSTRIPE_SECRET=%s\nSTRIPE_WEBHOOK_SECRET=%s\nSTRIPE_LIVE_SECRET=%s\nSTRIPE_LIVE_WEBHOOK_SECRET=\n' "$TEST_KEY" "$TEST_WHSEC" "$LIVE_KEY" >"$APP_DIR/.env"
+out="$("$HOOK" --live 2>&1)" || true
+expect "--live creates the endpoint with the LIVE key and stores STRIPE_LIVE_WEBHOOK_SECRET" 'grep -qx "STRIPE_LIVE_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env" && grep -qF "$LIVE_KEY" "$CALLS.stdin" && ! grep -qF "$TEST_KEY" "$CALLS.stdin"'
+expect "--live leaves the test world's signing secret alone" 'grep -qx "STRIPE_WEBHOOK_SECRET=$TEST_WHSEC" "$APP_DIR/.env"'
+expect "--live: the key reaches neither argv nor the terminal" '! grep -qF "$LIVE_KEY" "$CALLS" && ! grep -qF "$LIVE_KEY" <<<"$out" && ! grep -qF "$FAKE_WHSEC" <<<"$out"'
+: >"$CALLS"; : >"$CALLS.stdin"
+FAKE_EXISTING=1 "$HOOK" --live >/dev/null 2>&1
+expect "--live is idempotent: an existing live endpoint gets its events, no second endpoint" 'called "webhook_endpoints/we_1" && ! called "description=" && grep -qx "STRIPE_LIVE_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env"'
+: >"$CALLS"; : >"$CALLS.stdin"
+FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1
+expect "without --live the TEST world is configured, even with PAYMENTS_LIVE=true" 'grep -qF "$TEST_KEY" "$CALLS.stdin" && ! grep -qF "$LIVE_KEY" "$CALLS.stdin"'
+teardown
+
+setup
+curl_stub
+cp "$HERE/../set-secret.sh" "$APP_DIR/"
+printf 'PAYMENTS_LIVE=false\n%s=sk_%s\n' STRIPE_LIVE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$HOOK" --live >/dev/null 2>&1 || rc=$?
+expect "--live refuses while PAYMENTS_LIVE=false, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=true\n%s=sk_test_%s\n' STRIPE_LIVE_SECRET "$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$HOOK" --live >/dev/null 2>&1 || rc=$?
+expect "--live refuses a test key in the live slot" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=true\nSTRIPE_LIVE_SECRET=\n' >"$APP_DIR/.env"
+rc=0; "$HOOK" --live >/dev/null 2>&1 || rc=$?
+expect "--live refuses without a live key" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=true\n%s=sk_%s\nSTRIPE_LIVE_WEBHOOK_SECRET=\n' STRIPE_LIVE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; FAKE_EXISTING=1 "$HOOK" --live >/dev/null 2>&1 || rc=$?
+expect "--live: an existing endpoint without a stored live secret is a manual step" '[ "$rc" -ne 0 ] && ! called "-X POST"'
 teardown
 
 echo "stripe-portal-configuration.sh"
@@ -291,14 +343,80 @@ expect "creates a card-only configuration and records its id" 'grep -qx "STRIPE_
 expect "the API key never reaches curl's argv, and .env keeps its mode" '! grep -qF "$TEST_KEY" "$CALLS" && [ "$(stat -c %a "$APP_DIR/.env" 2>/dev/null || stat -f %Lp "$APP_DIR/.env")" = 600 ]'
 : >"$CALLS"
 "$PORTAL" >/dev/null 2>&1
-expect "idempotent: a recorded configuration is left alone" '[ ! -s "$CALLS" ] && grep -qx "STRIPE_PORTAL_CONFIGURATION_MODE=test" "$APP_DIR/.env"'
-printf 'PAYMENTS_LIVE=true\n%s=sk_%s\nSTRIPE_PORTAL_CONFIGURATION=bpc_Pr0be1\nSTRIPE_PORTAL_CONFIGURATION_MODE=test\n' STRIPE_SECRET "live_$(openssl rand -hex 6)" >"$APP_DIR/.env"
+expect "idempotent: a recorded configuration is left alone" '[ ! -s "$CALLS" ] && grep -qx "STRIPE_PORTAL_CONFIGURATION=bpc_Pr0be1" "$APP_DIR/.env"'
+: >"$CALLS"; : >"$CALLS.stdin"
+LIVE_KEY="sk_""live_$(openssl rand -hex 12)"
+printf 'PAYMENTS_LIVE=true\nSTRIPE_SECRET=%s\nSTRIPE_LIVE_SECRET=%s\nSTRIPE_PORTAL_CONFIGURATION=bpc_TestW0rld\nSTRIPE_PORTAL_CONFIGURATION_MODE=test\n' "$TEST_KEY" "$LIVE_KEY" >"$APP_DIR/.env"
+chmod 600 "$APP_DIR/.env"
+"$PORTAL" --live >/dev/null 2>&1
+expect "--live records the live configuration in its own key, with the live key" 'grep -qx "STRIPE_LIVE_PORTAL_CONFIGURATION=bpc_Pr0be1" "$APP_DIR/.env" && grep -qF "$LIVE_KEY" "$CALLS.stdin" && ! grep -qF "$TEST_KEY" "$CALLS.stdin"'
+expect "--live keeps the test world's configuration (both worlds run side by side)" 'grep -qx "STRIPE_PORTAL_CONFIGURATION=bpc_TestW0rld" "$APP_DIR/.env" && [ "$(grep -c "^STRIPE_LIVE_PORTAL_CONFIGURATION=" "$APP_DIR/.env")" = 1 ]'
+: >"$CALLS"
+"$PORTAL" --live >/dev/null 2>&1
+expect "--live is idempotent" '[ ! -s "$CALLS" ]'
 "$PORTAL" >/dev/null 2>&1
-expect "after the switch to live the test-mode configuration is replaced, not kept" 'called "billing_portal/configurations" && grep -qx "STRIPE_PORTAL_CONFIGURATION_MODE=live" "$APP_DIR/.env" && [ "$(grep -c "^STRIPE_PORTAL_CONFIGURATION=" "$APP_DIR/.env")" = 1 ]'
+expect "without --live, a recorded test configuration is left alone even with PAYMENTS_LIVE=true" '[ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=false\n%s=sk_%s\n' STRIPE_LIVE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$PORTAL" --live >/dev/null 2>&1 || rc=$?
+expect "--live refuses while PAYMENTS_LIVE=false, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=true\n%s=rk_test_%s\n' STRIPE_LIVE_SECRET "$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$PORTAL" --live >/dev/null 2>&1 || rc=$?
+expect "--live refuses a test key in the live slot" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 : >"$CALLS"
 printf 'PAYMENTS_LIVE=false\n%s=sk_%s\n' STRIPE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
 rc=0; "$PORTAL" >/dev/null 2>&1 || rc=$?
 expect "refuses a live key in test mode, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+teardown
+
+echo "update-scripts.sh"
+UPDATE="$HERE/../update-scripts.sh"
+
+gh_stub() {
+    cat >"$WORK/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >>"$CALLS"
+if [ -n "${FAKE_FAIL:-}" ] && [[ "$*" =~ $FAKE_FAIL ]]; then exit 1; fi
+case "$2" in
+    */git/ref/tags/*) echo "tag 1111111111111111111111111111111111111111"; exit 0 ;;
+    */git/tags/*) echo "abcdefabcdefabcdefabcdefabcdefabcdefabcd"; exit 0 ;;
+esac
+path="${2#repos/Venture-CO-Group/ventpay/contents/deploy/}"
+file="${path%%\?*}"
+case "$file" in
+    *.sh) printf '#!/usr/bin/env bash\n# %s from the release\necho %s\n' "$file" "$file" ;;
+    *) printf '# %s from the release\n' "$file" ;;
+esac
+STUB
+    chmod +x "$WORK/bin/gh"
+}
+
+setup
+gh_stub
+printf 'PAYMENTS_LIVE=false\nSECRET_STAYS=1\n' >"$APP_DIR/.env"
+printf '#!/usr/bin/env bash\necho old\n' >"$APP_DIR/set-secret.sh"
+rc=0; "$UPDATE" latest >/dev/null 2>&1 || rc=$?
+expect "refuses anything but a version tag or a full SHA" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+"$UPDATE" v1.19.0 >/dev/null 2>&1
+expect "pins the tag to its commit (annotated tag dereferenced)" 'called "git/ref/tags/v1.19.0" && called "git/tags/1111111111111111111111111111111111111111" && [ "$(cat "$APP_DIR/.scripts-sha")" = abcdefabcdefabcdefabcdefabcdefabcdefabcd ]'
+expect "fetches every deploy file at that one commit" 'for f in deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh update-scripts.sh compose.prod.yml compose.data.yml pay.caddy; do called "contents/deploy/$f\\?ref=abcdefabcdefabcdefabcdefabcdefabcdefabcd" || exit 1; done'
+expect "replaces the scripts and keeps them executable" 'grep -q "set-secret.sh from the release" "$APP_DIR/set-secret.sh" && [ -x "$APP_DIR/stripe-portal-configuration.sh" ] && [ -x "$APP_DIR/deploy.sh" ]'
+expect "records which release the scripts are from, and leaves .env alone" '[ "$(cat "$APP_DIR/.scripts-tag")" = v1.19.0 ] && grep -qx "SECRET_STAYS=1" "$APP_DIR/.env"'
+teardown
+
+setup
+gh_stub
+printf '#!/usr/bin/env bash\necho old\n' >"$APP_DIR/set-secret.sh"
+export FAKE_FAIL='stripe-portal-configuration'
+rc=0; "$UPDATE" v1.19.0 >/dev/null 2>&1 || rc=$?
+expect "one failed download changes nothing" '[ "$rc" -ne 0 ] && grep -qx "echo old" "$APP_DIR/set-secret.sh" && [ ! -f "$APP_DIR/.scripts-tag" ] && [ -z "$(ls "$APP_DIR" | grep -E "^\.update\.")" ]'
+teardown
+
+setup
+"$DEPLOY" v1.19.0 >"$WORK/out" 2>&1
+expect "deploy.sh says when the scripts on the box are not from the release it deploys" 'grep -q "update-scripts.sh v1.19.0" "$WORK/out" && [ "$(deployed)" = v1.19.0 ]'
+echo v1.19.0 >"$APP_DIR/.scripts-tag"
+"$DEPLOY" v1.19.0 >"$WORK/out" 2>&1
+expect "... and is quiet when they are" '! grep -q "update-scripts.sh" "$WORK/out"'
 teardown
 
 echo

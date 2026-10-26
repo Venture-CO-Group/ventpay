@@ -259,6 +259,21 @@ final class StripeClient
         return $this->world()->value;
     }
 
+    /**
+     * The card-replacement page's configuration for the bound world, and the
+     * environment key it comes from (HUMAN-QUEUE #119). A configuration
+     * belongs to one Stripe mode, so each world has its own — the test one
+     * never stands in for the live one (deploy/stripe-portal-configuration.sh).
+     *
+     * @return array{string, string} the configuration id (maybe empty), its key
+     */
+    public function portalConfiguration(): array
+    {
+        return $this->world()->isLive()
+            ? [(string) Config::get('ventpay.payments.stripe.live_portal_configuration', ''), 'STRIPE_LIVE_PORTAL_CONFIGURATION']
+            : [(string) Config::get('ventpay.payments.stripe.portal_configuration', ''), 'STRIPE_PORTAL_CONFIGURATION'];
+    }
+
     private function secret(): string
     {
         return StripeKeyGuard::secretFor($this->world());

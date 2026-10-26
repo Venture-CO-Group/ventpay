@@ -124,6 +124,7 @@ return [
             'notification_settings',
             'role_limits',
             'role_limit_usages',
+            'tenant_terms',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -243,6 +244,7 @@ return [
             'reasons',
             'gateway_account_stops',
             'role_limits',
+            'tenant_terms',
         ],
     ],
 
@@ -379,6 +381,16 @@ return [
                     .'recurring fees, at the times and in the amounts set out in the merchant\'s Terms of '
                     .'Service (version 2026-10-13), until the subscription ends or the card is removed.',
             ],
+            // A tenant's OWN terms (owner decision D5, 2026-10-26): the same
+            // consent in Hungarian, naming the tenant's version (`:version`,
+            // filled in; the stored mandate keeps the text as shown).
+            'with_tenant_terms' => [
+                'text_version' => 'hosted-card-setup-2026-10c',
+                'text' => 'A kártya mentésével hozzájárulsz, hogy a kereskedő az előfizetés ismétlődő díjait '
+                    .'erről a kártyáról terhelje, az Általános Szerződési Feltételeiben (:version verzió) '
+                    .'meghatározott időpontokban és összegekben, amíg az előfizetés meg nem szűnik vagy a '
+                    .'kártyát el nem távolítod.',
+            ],
         ],
 
         // The Terms of Service (ÁSZF, docs/jog/aszf.md) the customer accepts
@@ -391,6 +403,12 @@ return [
             'acceptance_text' => 'I accept the [Terms of Service](:url) (version :version). I ask for the '
                 .'service to start now, and I acknowledge that if I withdraw within 14 days I pay for '
                 .'the part already provided.',
+            // A tenant's own terms (`ventpay:set-tenant-terms`, D5) use this
+            // Hungarian sentence unless the tenant set its own. Wording to
+            // be confirmed with the ÁSZF (#113).
+            'tenant_acceptance_text' => 'Elfogadom az [Általános Szerződési Feltételeket](:url) (:version verzió). '
+                .'Kérem a szolgáltatás azonnali megkezdését, és tudomásul veszem, hogy ha 14 napon belül '
+                .'elállok, az addig teljesített szolgáltatás arányos díját megfizetem.',
         ],
 
         'stripe' => [
@@ -413,11 +431,15 @@ return [
             'api_version' => env('STRIPE_API_VERSION', '2025-08-27.basil'),
             // Specifikáció 12.5.
             'webhook_tolerance_seconds' => 300,
-            // The card-replacement page's configuration (HUMAN-QUEUE #119).
-            // Empty means the account's default; `deploy/stripe-portal-
-            // configuration.sh` creates one that allows nothing but a card
-            // change.
+            // The card-replacement page's configuration (HUMAN-QUEUE #119),
+            // the TEST world's. Empty: no card page (fail closed, never the
+            // account's default); `deploy/stripe-portal-configuration.sh`
+            // creates one that allows nothing but a card change.
             'portal_configuration' => env('STRIPE_PORTAL_CONFIGURATION', ''),
+            // The live world's own (a configuration belongs to one Stripe
+            // mode): `stripe-portal-configuration.sh --live`. Never falls
+            // back to the test one.
+            'live_portal_configuration' => env('STRIPE_LIVE_PORTAL_CONFIGURATION', ''),
         ],
 
         /*
@@ -1708,6 +1730,35 @@ return [
             // Inside the threshold it is allowed; it is never silent.
             'fx.rate_stale',
         ],
+    ],
+
+    /*
+     * Operator alerts by e-mail, through ventMail (owner decision D3,
+     * 2026-10-26; HUMAN-QUEUE #26, #99, #60 (b)). The recipient is not decided
+     * yet: empty → the log (and the admin bell) only, as before. Sending also
+     * needs ventMail switched on (VENTPAY_MAIL_DRIVER=ventmail +
+     * VENTMAIL_ENABLED=true) and the `ventpay.operator_alert` template stored
+     * in ventMail (variables: alert_kind, alert_name, reference, tenant_id,
+     * mode, occurred_at, admin_url — identifiers only, no personal data).
+     */
+    'alerts' => [
+        'email' => env('VENTPAY_ALERT_EMAIL', ''),
+        'template' => 'ventpay.operator_alert',
+        // The five of HUMAN-QUEUE #26. The rest of `outbox.alarms` stays in
+        // the bell and the log; adding one here is a review, not an env edit.
+        'mail_alarms' => [
+            'payment.outcome_unknown',
+            'payment.refund_outcome_unknown',
+            'payment.refund_contradicted',
+            'dispute.exceeds_payment',
+            'payment.money_after_close',
+        ],
+        // The test world's alarms are rehearsals: not mailed unless asked for.
+        'test_world' => filter_var(env('VENTPAY_ALERT_TEST_WORLD', false), FILTER_VALIDATE_BOOLEAN),
+        // The same alert (kind, name, tenant, world) at most once per window.
+        'dedup_minutes' => (int) env('VENTPAY_ALERT_DEDUP_MINUTES', 60),
+        // And at most this many alert mails an hour, all together.
+        'max_per_hour' => (int) env('VENTPAY_ALERT_MAX_PER_HOUR', 20),
     ],
 
     /*

@@ -13,7 +13,7 @@ use Symfony\Component\Finder\Finder;
  * `quantity`, nincs állapot, nincs semmi, amit a tulajdonos modul hozzátenne).
  */
 $ownership = [
-    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs', 'reasons', 'role_limits', 'role_limit_usages'],
+    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs', 'reasons', 'role_limits', 'role_limit_usages', 'tenant_terms'],
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],

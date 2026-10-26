@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Élesítés a Vemoa-előfizetéshez — kódrész kész (`v1.19.0`, 2026-10-26, HUMAN-QUEUE #141)**. *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,17 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Élesítés a Vemoa-előfizetéshez — a kódrész (`v1.19.0`, 2026-10-26)
+
+- Tulajdonosi döntések D1–D8 (HUMAN-QUEUE #141): csak `INVOICING_LIVE` (egy nappal korábban) és `PAYMENTS_LIVE`;
+  `FX_LIVE`, `LEDGER_AUTHORITATIVE` `false`, csak HUF. A kapcsolók ebben a kiadásban is `false`-ok.
+- Megépült: K1 élő módú Stripe-szkriptek (`--live`), külön élő portál-konfiguráció, `update-scripts.sh`,
+  `VENTMAIL_API_KEY` a `set-secret.sh`-ban; K2 `ventpay:seed-vemoa-catalog`; K3 bérlőnkénti ÁSZF
+  (`ventpay:set-tenant-terms`, magyar elfogadó mondat); K4 e-mailes riasztás a ventMailen át (`VENTPAY_ALERT_EMAIL`);
+  K7 HUMAN-QUEUE (#26, #60, #75, #86, #118, #135, #116, #31, #32, #76 (c), #99, #113, #140, #22).
+- Hátra (emberi): a lépések `docs/elesitesi-lepesek.md` 0.2 szerint; a riasztási cím (D3); a ventMail-sablon
+  `ventpay.operator_alert`; a RUNBOOK-trust 8.3–8.5 javítása (venture-infra PR).
 
 ## Vemoa M3.4 — a ventPay oldala (`v1.18.0`, 2026-10-23)
 
