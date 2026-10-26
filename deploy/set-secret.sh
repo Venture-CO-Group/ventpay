@@ -14,6 +14,7 @@
 #   VENTSSO_CLIENT_ID        the client identifier ventSSO issued
 #   VENTSSO_CLIENT_SECRET    the client secret ventSSO issued
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
+#   VENTMAIL_API_KEY         ventMail's API key (`messages:send`, transactional channel; HUMAN-QUEUE #99 (a))
 # A running release reads .env at container start: redeploy (deploy.sh <tag>)
 # for the new value to take effect.
 set -euo pipefail
@@ -24,8 +25,8 @@ cd "$APP_DIR"
 [ -f .env ] || { echo ".env missing (init-env.sh)" >&2; exit 1; }
 
 case "$key" in
-    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY>" >&2; exit 2 ;;
+    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY) ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then

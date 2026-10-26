@@ -34,6 +34,31 @@ argv-ben és logban nem jelenik meg). A kapcsolók átbillentésének sorrendje 
 `venture-infra` `docs/RUNBOOK-trust.md` ventPay-fejezete. A `PAYMENTS_LIVE` előtt a trust box 4/16-ra
 méretezendő (HUMAN-QUEUE #115).
 
+### 0.2 A Vemoa-előfizetés élesítése (tulajdonosi döntések, 2026-10-26, HUMAN-QUEUE #141)
+
+**D1** módosítja a #116 sorrendet: csak az `INVOICING_LIVE` és a `PAYMENTS_LIVE` billen, a számlázás **egy
+nappal** a fizetés előtt; az `FX_LIVE` és a `LEDGER_AUTHORITATIVE` `false` marad (csak HUF); a
+`LEDGER_AUTHORITATIVE` az első éles hó végi zárás után, a könyvelővel (**D2**). A **D8** kimondottan elfogadja,
+ami addig hiányzik (egy Stripe-kulcs telepítésenként, PDF a helyi köteten, nincs 100 000 Ft feletti admin
+visszatérítés, nincs éles token-értékesítés, #6 és #9 később); az ÁSZF (#113) nem halasztható.
+
+A ventPay-oldali parancsok a `v1.19.0`-tól (a szerveren, `/srv/apps/ventpay`; `ops` = a RUNBOOK 8.1 segédje):
+
+| Lépés | Parancs |
+|---|---|
+| a deploy-fájlok a kiadásból (a `deploy.sh` nem frissíti magát) | `./update-scripts.sh v1.19.0 && ./deploy.sh v1.19.0` |
+| a ventMail kulcsa | `./set-secret.sh VENTMAIL_API_KEY` (terminálból rejtve, vagy csőből stdin-ről) |
+| a riasztás címzettje (D3; amíg nincs eldöntve, üres → csak napló) | `.env`: `VENTPAY_ALERT_EMAIL=<cím>` |
+| a Vemoa katalógusa és azonosítói | `ops ventpay:seed-vemoa-catalog` → `VENTPAY_PLAN_VERSION_START/_PRO/_STUDIO=<uuid>` és a `vemoa` bérlő uuid-ja |
+| a Vemoa ÁSZF-je (D5) | `ops ventpay:set-tenant-terms vemoa --url=https://… --terms-version=<v>` (a címet a Stripe Dashboard → Public details → Terms of service mezőbe is) |
+| T−1 nap: számlázás (D4, D6) | `./set-secret.sh SZAMLAZZ_AGENT_KEY`; `.env`: `INVOICING_LIVE=true`, `INVOICING_DRIVER=szamlazz`; `ops ventpay:register-invoicer-account vemoa --mode=live`; `./deploy.sh v1.19.0` |
+| T nap: fizetés | `.env`: `PAYMENTS_LIVE=true` → `./set-secret.sh STRIPE_LIVE_SECRET` → `./stripe-webhook-endpoint.sh --live` → `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.19.0` → `ops ventpay:register-gateway-account vemoa --mode=live` |
+
+A két Stripe-szkript `--live` nélkül a TESZT világot állítja (a `STRIPE_SECRET`-tel, a `STRIPE_WEBHOOK_SECRET`-be
+és a `STRIPE_PORTAL_CONFIGURATION`-be); `--live`-val az élőt (`STRIPE_LIVE_SECRET` → `STRIPE_LIVE_WEBHOOK_SECRET`,
+`STRIPE_LIVE_PORTAL_CONFIGURATION`), és csak `PAYMENTS_LIVE=true` mellett. A két világ egymás mellett fut.
+A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
+
 ## 1. `PAYMENTS_LIVE`
 
 **Kulcsok és ellenőrzés élő szolgáltató ellen**
@@ -45,7 +70,7 @@ méretezendő (HUMAN-QUEUE #115).
 
 **Kód- és folyamatpontok**
 - A 3DS `action_url` és a `client_secret` a kimenő webhookban: #25, #90.
-- A riasztások címzettje a ventMail élesítéséig: #26.
+- A riasztások címzettje a ventMail élesítéséig: #26. *(`v1.19.0`: az e-mailes út kész, a címzett `VENTPAY_ALERT_EMAIL` — D3.)*
 - A napi rekonciliáció nem nulla kilépő kódja, és hogy ki olvassa: #60, #32.
 - A nyers webhook-törzs szűrt tárolása és a spec 12.5: #31.
 - Az útban lévő fizetés mellé kiállított helyesbítő: #67.

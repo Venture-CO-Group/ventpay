@@ -86,6 +86,14 @@ ops() { colour ops "$tag" --profile ops run --rm --no-deps -T ops artisan "$@"; 
 
 log "deploying $tag to $next (serving: ${previous:-nothing} on ${active:-no colour})"
 
+# The files beside this script do not come with the image (update-scripts.sh).
+# A note, not a stop: a rollback to an older tag runs with newer scripts on
+# purpose, and the scripts stay backward compatible with the releases they serve.
+scripts_tag="$(cat .scripts-tag 2>/dev/null || true)"
+if [ "$scripts_tag" != "$tag" ]; then
+    log "note: the deploy files here are from ${scripts_tag:-an unrecorded release}; if $tag changed deploy/, run ./update-scripts.sh $tag first"
+fi
+
 # 1. pull
 docker pull "$IMAGE:$tag" >/dev/null || die "cannot pull $IMAGE:$tag; nothing changed"
 log "pulled $(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag" 2>/dev/null || echo "$IMAGE:$tag")"

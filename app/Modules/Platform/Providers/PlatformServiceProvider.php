@@ -6,6 +6,7 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Alerts\OperatorAlert;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
 use App\Modules\Platform\Domain\Contracts\Authorization;
@@ -18,6 +19,7 @@ use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\NotificationCatalogue;
 use App\Modules\Platform\Domain\Contracts\NotificationSettings;
+use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\OutboxMoments;
@@ -26,8 +28,11 @@ use App\Modules\Platform\Domain\Contracts\RoleLimits;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Contracts\TenantTermsStore;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
+use App\Modules\Platform\Domain\Outbox\OutboxAlarmRaised;
+use App\Modules\Platform\Infrastructure\Alerts\MailOperatorAlerts;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
@@ -46,6 +51,7 @@ use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
+use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantTermsStore;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
@@ -61,6 +67,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
+use Throwable;
 
 /**
  * Platform module — Money value object, idempotency, audit, outbox, TenantContext and RLS plumbing.
@@ -92,6 +99,8 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             RoleLimits::class => DatabaseRoleLimits::class,
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
+            TenantTermsStore::class => DatabaseTenantTermsStore::class,
+            OperatorAlerts::class => MailOperatorAlerts::class,
             // Application depends on this, not on the Infrastructure client
             // directly (SendVentMailMessage) — Http → Application → Domain
             // ← Infrastructure, and a job importing an adapter class is that
@@ -176,11 +185,60 @@ final class PlatformServiceProvider extends ModuleServiceProvider
     private function alarmOnFailedSchedules(): void
     {
         Event::listen(function (ScheduledTaskFailed $event): void {
+            $task = (string) ($event->task->description ?? $event->task->command);
+
             Log::error('A scheduled job failed.', [
-                'task' => $event->task->description ?? $event->task->command,
+                'task' => $task,
                 'exception' => $event->exception::class,
             ]);
+
+            // And by e-mail (owner decision D3, 2026-10-26): the task and the
+            // exception's CLASS — its message may carry anything.
+            $this->app->make(OperatorAlerts::class)->raise(new OperatorAlert(
+                OperatorAlert::SCHEDULED_TASK_FAILED,
+                self::taskName($task),
+                $event->exception::class,
+            ));
         });
+
+        // An outbox alarm, by e-mail too (D3; HUMAN-QUEUE #26). Dispatched
+        // inside the state change's transaction with the tenant and the world
+        // still bound; the alerts never throw back into it.
+        Event::listen(function (OutboxAlarmRaised $alarm): void {
+            try {
+                $tenants = $this->app->make(TenantContext::class);
+
+                $this->app->make(OperatorAlerts::class)->raise(new OperatorAlert(
+                    OperatorAlert::OUTBOX_ALARM,
+                    $alarm->name,
+                    $alarm->outboxEventId,
+                    $tenants->has() ? $tenants->id() : null,
+                    $tenants->has() ? $tenants->mode()->value : null,
+                ));
+            } catch (Throwable $e) {
+                // Never into the state change's transaction; the alarm's own log line stands.
+                Log::warning('An operator alert could not be raised for an outbox alarm.', [
+                    'event' => $alarm->name,
+                    'exception' => $e::class,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * The command's own name out of a scheduled task's command line
+     * (`'/usr/local/bin/php' 'artisan' ventpay:reconcile --livemode`), so the
+     * alert names the job and not the interpreter's path.
+     */
+    private static function taskName(string $task): string
+    {
+        if (preg_match('/\bventpay:[a-z0-9:-]+/', $task, $match) === 1) {
+            return $match[0];
+        }
+
+        // Every scheduled task is a `ventpay:` command today; anything else is
+        // not named in a mail (a command line can carry arguments).
+        return 'unnamed scheduled task';
     }
 
     /**

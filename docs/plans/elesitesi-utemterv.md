@@ -32,6 +32,10 @@ rekonciliációja (#109 (b) hiba, nyitva); ventMail-küldés.
 1. teszt mód + Stripe E2E (kész, a (b) hibával) → 2. box 4 vCPU / 16 GB (#115) →
 3. `LEDGER_AUTHORITATIVE` → 4. `INVOICING_LIVE` → 5. `FX_LIVE` → 6. `PAYMENTS_LIVE` utoljára.
 
+**MÓDOSÍTVA (tulajdonos, 2026-10-26, D1–D2, HUMAN-QUEUE #141) a Vemoa-előfizetéshez:** csak `INVOICING_LIVE`
+(T−1 nap) → `PAYMENTS_LIVE` (T nap); `FX_LIVE` és `LEDGER_AUTHORITATIVE` `false`, csak HUF; a
+`LEDGER_AUTHORITATIVE` az első éles hó végi zárás után, a könyvelővel. A lépések: `docs/elesitesi-lepesek.md` 0.2.
+
 **Miért így:** a pénzmozgás a visszafordíthatatlan lépés, ezért az jön utoljára; előtte a könyvelés
 (append-only főkönyv, könyvelői jóváhagyás), a fiskális számlázás (sorszám, NAV) és az árfolyam
 már megvan és ellenőrzött. A box átméretezése rövid leállás (a ventSSO-t is érinti), ezért az

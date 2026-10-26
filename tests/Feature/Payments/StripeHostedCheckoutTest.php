@@ -262,6 +262,53 @@ it('kártyára szűkített konfiguráció nélkül a kártyacsere-oldal nem nyí
     Http::assertNothingSent();
 });
 
+it('az éles világ a SAJÁT kártyacsere-konfigurációját használja, a teszt világét soha', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.live_secret', 'rk_'.'live_placeholder');
+    config()->set('ventpay.payments.stripe.portal_configuration', 'bpc_TestW0rld');
+    config()->set('ventpay.payments.stripe.live_portal_configuration', 'bpc_LiveW0rld');
+
+    $context = app(TenantContext::class);
+    $context->bind($this->tenant->id, Mode::Live);
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_probe',
+        'livemode' => true,
+        'credential_source' => 'env',
+        'display_name' => 'Alpha live',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    Http::fake(['api.stripe.com/v1/billing_portal/sessions' => Http::response(['id' => 'bps_2', 'url' => 'https://billing.stripe.com/p/session/live_1'])]);
+
+    app(StripeGateway::class)->createPortalSession('cus_Pr0beCustomer01', 'https://app.example.test/billing', 'portal:live:1');
+
+    Http::assertSent(fn (Request $request): bool => $request['configuration'] === 'bpc_LiveW0rld');
+
+    // And the test world keeps its own, side by side.
+    $context->bind($this->tenant->id, Mode::Test);
+    Http::fake(['api.stripe.com/v1/billing_portal/sessions' => Http::response(['id' => 'bps_3', 'url' => 'https://billing.stripe.com/p/session/test_2'])]);
+    app(StripeGateway::class)->createPortalSession('cus_Pr0beCustomer01', 'https://app.example.test/billing', 'portal:test:2');
+
+    Http::assertSent(fn (Request $request): bool => $request['configuration'] === 'bpc_TestW0rld');
+});
+
+it('az éles világ saját konfiguráció nélkül nem nyit kártyacsere-oldalt — a teszt világé nem helyettesíti', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.live_secret', 'rk_'.'live_placeholder');
+    config()->set('ventpay.payments.stripe.portal_configuration', 'bpc_TestW0rld');
+    config()->set('ventpay.payments.stripe.live_portal_configuration', '');
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
+    Http::fake();
+
+    expect(fn () => app(StripeGateway::class)->createPortalSession('cus_Pr0beCustomer01', 'https://app.example.test/billing', 'portal:live:2'))
+        ->toThrow(RuntimeException::class, 'STRIPE_LIVE_PORTAL_CONFIGURATION');
+
+    Http::assertNothingSent();
+});
+
 it('MIT-nél csak a szolgáltató SAJÁT mandátumát idézi', function () {
     Http::fake(['api.stripe.com/*' => Http::response([
         'id' => 'pi_Pr0be', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => 3_100_000, 'currency' => 'huf',

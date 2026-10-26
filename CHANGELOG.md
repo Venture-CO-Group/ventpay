@@ -4,6 +4,49 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.19.0] — 2026-10-26 — Go-live for the Vemoa subscription: live Stripe scripts, Vemoa catalogue, tenant terms, alert e-mail
+
+Owner decisions of 2026-10-26 (HUMAN-QUEUE #141, D1–D8): only `INVOICING_LIVE` (a day early) and `PAYMENTS_LIVE`
+go live for the Vemoa subscription; `FX_LIVE` and `LEDGER_AUTHORITATIVE` stay `false`, HUF only. **Every live switch
+stays `false` in this release** — flipping them is the owner's step (`docs/elesitesi-lepesek.md` 0.2).
+**This release changes `deploy/`: run `./update-scripts.sh v1.19.0` on the server before `./deploy.sh v1.19.0`.**
+
+### Added
+- `deploy/update-scripts.sh <tag>` — brings the deploy files on the box (scripts, compose files, `pay.caddy`) to a
+  release, all or nothing (the tag is pinned to its commit first, every file downloaded at that commit,
+  syntax-checked, then renamed into place; `.env` never touched), and records `.scripts-tag` and `.scripts-sha`. `deploy.sh` notes when the files are from another release (a note, not a stop —
+  rollbacks run newer scripts on purpose).
+- `--live` for `deploy/stripe-webhook-endpoint.sh` and `deploy/stripe-portal-configuration.sh`: the live world reads
+  `STRIPE_LIVE_SECRET` and writes `STRIPE_LIVE_WEBHOOK_SECRET` / `STRIPE_LIVE_PORTAL_CONFIGURATION`, only with
+  `PAYMENTS_LIVE=true` and a live key; without it the test world, as before. Both worlds run side by side.
+- `STRIPE_LIVE_PORTAL_CONFIGURATION`: the live world's card page uses its own configuration; the test one never stands
+  in for it (fail closed).
+- `set-secret.sh VENTMAIL_API_KEY`.
+- `ventpay:seed-vemoa-catalog` — the `vemoa` tenant (if missing) and `vemoa-start` 4 990, `vemoa-pro` 9 990,
+  `vemoa-studio` 9 990 HUF per calendar (per unit), monthly, net, published, with spec 23.2's entitlement names;
+  prints the tenant id and `VENTPAY_PLAN_VERSION_START/_PRO/_STUDIO=<uuid>`. Idempotent; an existing plan whose
+  price, model or features differ from the reviewed ones (or a `vemoa` tenant not in HUF) is left alone and
+  reported with a non-zero exit.
+- Per-tenant Terms of Service on the hosted checkout (D5): `tenant_terms` (RLS), `ventpay:set-tenant-terms <slug>
+  --url= --terms-version= [--text=] [--clear]` (audited). A tenant's own terms get the Hungarian acceptance sentence
+  and a Hungarian mandate text (`hosted-card-setup-2026-10c`) naming its version; without them `VENTPAY_TERMS_URL`
+  applies, unchanged. The address is https, at most 500 characters, without `()[]<>` or spaces (it sits in a
+  markdown link; also a database check); the filled-in sentence at most 1200 characters (the provider's limit).
+- `checkout_sessions.terms_version`, `mandate_text_version`, `mandate_text`: what the page showed, recorded when the
+  checkout starts; the mandate and the `checkout.completed` audit quote it, so terms changed while a page is open
+  do not rewrite the evidence (rows from before fall back to the settings).
+- Operator alerts by e-mail through ventMail (D3; HUMAN-QUEUE #26, #60 (b)): the five alarms of #26 (live world) and
+  every failed scheduled job go to `VENTPAY_ALERT_EMAIL` with the stored template `ventpay.operator_alert` —
+  identifiers only (alarm, outbox row or exception class, tenant, world, time), never a payload or a message. Once
+  per alert per `VENTPAY_ALERT_DEDUP_MINUTES` (60), at most `VENTPAY_ALERT_MAX_PER_HOUR` (20); a derived
+  idempotency key. Empty address or ventMail off → the log only, as before. Never throws into the state change; a
+  mail held back by the hourly cap or a failed queue push does not silence its window.
+
+### Changed
+- `stripe-portal-configuration.sh` no longer writes `STRIPE_PORTAL_CONFIGURATION_MODE` (one key per world now).
+- D6 (fizmod bankkártya, due date = the supply day = the issue day under advance billing, `szamlaNyelve` hu) was
+  already the configuration's default; a contract test now holds it.
+
 ## [1.18.0] — 2026-10-23 — Vemoa M3.4: service tokens, subscription cancel, invoices, signed event ids
 
 Owner-approved 2026-10-23: the parts ventPay was missing for Vemoa's subscription. `/v1` is only extended.
