@@ -96,7 +96,11 @@ final class SetRequestLocale
         // different languages on a replay. `amount_minor`/`currency`, the
         // field a client may actually compute on, are unaffected either way
         // — `display` says so itself, in its own OpenAPI description.
-        $response->headers->set('Content-Language', $locale);
+        // A response that is in one language only (the public ÁSZF pages,
+        // #113) says so itself and keeps it.
+        if (! $response->headers->has('Content-Language')) {
+            $response->headers->set('Content-Language', $locale);
+        }
         // The picker's cookie decides it too, so a cache keys on both.
         $response->setVary(array_values(array_unique([...$response->getVary(), 'Accept-Language', 'Cookie'])));
 

@@ -1,13 +1,16 @@
 # Általános Szerződési Feltételek — fizetős előfizetések
 
-**Verzió:** 2026-10-13 · **Állapot:** a tulajdonos jóváhagyta (2026-10-28, HUMAN-QUEUE #113); a szolgáltató 2026-10-28-tól a Venture CO Group Kft. (korábban Venture CO Scribers Kft.)
+**Verzió:** 1.0 · **Hatályos:** 2026-10-28 · **Állapot:** KÖZZÉTÉVE — https://pay.ventureco.app/aszf (hatályos), állandó cím: https://pay.ventureco.app/aszf/1.0 (a tulajdonos jóváhagyta 2026-10-28-án, HUMAN-QUEUE #113); a szolgáltató 2026-10-28-tól a Venture CO Group Kft. (korábban Venture CO Scribers Kft.). A korábbi munkaverzió-jelölés 2026-10-13 volt.
 
-> **Belső megjegyzés, nem része a közzéteendő szövegnek.** Ez a szöveg a ventPay tényleges
+> **Belső megjegyzés, nem része a közzéteendő szövegnek.** Ez a munkapéldány. A **közzétett,
+> megváltoztathatatlan** szöveg a `resources/legal/aszf/1.0.md` — a ventPay maga szolgálja ki
+> (`/aszf`, `/aszf/1.0`; `config/ventpay.php` `legal`); a hash-ét a
+> `tests/Feature/Platform/PublicTermsPagesTest.php` rögzíti. Ez a szöveg a ventPay tényleges
 > működését írja le (előre fizetés, kártyás terhelés, dunning, lemondás), és összhangba hozza a
-> fizetési oldalon megjelenő három mondatot — lásd a **B. mellékletet**. Közzététel előtt jogász
-> nézze át; a `<KITÖLTENDŐ>` helyeket a tulajdonos tölti ki. Ha a ventPay működése (pl. a
-> dunning ütemezése, `config/ventpay.php`) változik, ezt a szöveget is módosítani kell, új
-> verziószámmal — a verziószám a kártya-hozzájárulás szövegében is szerepel.
+> fizetési oldalon megjelenő három mondatot — lásd a **B. mellékletet**. Ha a ventPay működése
+> (pl. a dunning ütemezése, `config/ventpay.php`) változik, ezt a szöveget is módosítani kell, és
+> **új verzióként** közzétenni (új fájl `resources/legal/aszf/<verzió>.md`, új `current`) — a
+> verziószám a kártya-hozzájárulás szövegében is szerepel, a régi változat a címén marad.
 
 ---
 
@@ -19,25 +22,27 @@
 | Székhely | 1036 Budapest, Pacsirtamező utca 65. VI. em. 4. ajtó |
 | Cégjegyzékszám | 01-09-437392 |
 | Adószám | 32687062-1-41 |
-| Közösségi adószám | HU32687062 `<ELLENŐRIZENDŐ>` |
-| Ügyfélszolgálat (e-mail) | `<KITÖLTENDŐ>` |
-| Tárhelyszolgáltató | Vultr Holdings LLC (EU adatközpont, Frankfurt) — `<jogász ellenőrzi>` |
+| Közösségi adószám | HU32687062 |
+| Ügyfélszolgálat (e-mail) | support@ventureco.group |
+| Tárhelyszolgáltató | Vultr Holdings LLC (EU adatközpont, Frankfurt) |
 
 (a továbbiakban: **Szolgáltató**)
 
 ## 2. A feltételek hatálya
 
-2.1. Ezek a feltételek a Szolgáltató által nyújtott Venture szolgáltatások (például a ventMail)
-**fizetős előfizetéseire** vonatkoznak: a megrendelésre, a díjfizetésre, a megújulásra, a
+2.1. Ezek a feltételek a Szolgáltató által nyújtott Venture szolgáltatások (például a ventMail és a
+Vemoa) **fizetős előfizetéseire** vonatkoznak: a megrendelésre, a díjfizetésre, a megújulásra, a
 csomagváltásra és a megszűnésre. A szolgáltatás tartalmát és használatának szabályait az adott
-szolgáltatás saját felhasználási feltételei írják le.
+szolgáltatás saját felhasználási feltételei írják le. Egy szolgáltatás különös feltételeit e
+feltételek melléklete tartalmazhatja (a Vemoa-előfizetésé a C. melléklet).
 
 2.2. **Vevő** az, aki az előfizetést megrendeli. **Fogyasztó** az önálló foglalkozásán és
 gazdasági tevékenységén kívül eljáró természetes személy; **vállalkozás** minden más vevő.
 
 2.3. A szerződés elektronikus úton jön létre, nem minősül írásba foglalt szerződésnek, a
-Szolgáltató nem iktatja; nyelve magyar. A feltételek mindenkor hatályos és korábbi változatai a
-`<KITÖLTENDŐ: közzétételi cím>` címen érhetők el.
+Szolgáltató nem iktatja; nyelve magyar. A feltételek mindenkor hatályos változata a
+https://pay.ventureco.app/aszf címen, a korábbi és a hatályos változatok a verziószámukkal
+(például https://pay.ventureco.app/aszf/1.0) érhetők el.
 
 ## 3. Megrendelés
 
@@ -134,15 +139,17 @@ legkésőbb 14 napon belül, a fizetéskor használt kártyára téríti vissza.
 írásban válaszol.
 
 9.2. A fogyasztó a lakóhelye vagy tartózkodási helye szerint illetékes, illetve a Szolgáltató
-székhelye szerinti (Pest Vármegyei) **békéltető testülethez** fordulhat. `<jogász ellenőrzi: a
-testület címe>`
+székhelye szerinti **békéltető testülethez** fordulhat. A Szolgáltató székhelye szerint illetékes
+testület a Budapesti Békéltető Testület (1016 Budapest, Krisztina krt. 99. I. em. 111.; levelezési
+cím: 1253 Budapest, Pf. 10.; e-mail: bekelteto.testulet@bkik.hu).
 
 9.3. A szerződésre a magyar jog irányadó.
 
 ## 10. Adatkezelés
 
-A számlázási és fizetési adatok kezelését az Adatkezelési tájékoztató írja le
-(`<KITÖLTENDŐ: cím>`). A számlázási adatokat a Szolgáltató a számviteli törvény szerinti ideig
+A számlázási és fizetési adatok kezelését a Szolgáltató adatkezelési tájékoztatója írja le, amely
+az adott szolgáltatás felületén érhető el (a Vemoa-előfizetésnél: https://vemoa.app/adatvedelem).
+A számlázási adatokat a Szolgáltató a számviteli törvény szerinti ideig
 (8 év) őrzi meg. A Stripe-nál tárolt ügyféladat (e-mail-cím) az ügyfél adatainak törlésekor sem
 törlődik automatikusan a Stripe-nál (tulajdonosi döntés, 2026-10-13); a Stripe adatkezelése a
 Stripe saját tájékoztatója szerint történik.
@@ -151,7 +158,8 @@ Stripe saját tájékoztatója szerint történik.
 
 A Szolgáltató a feltételeket egyoldalúan módosíthatja; a módosításról legalább **30 nappal** a
 hatálybalépés előtt e-mailben értesíti a Vevőt. A díjakat érintő módosításra a 4.3. pont
-vonatkozik.
+vonatkozik. A módosított feltételek új verziószámot kapnak; a korábbi változatok a 2.3. pontban
+írt címen elérhetők maradnak.
 
 ---
 
@@ -165,7 +173,7 @@ Havi díj, nettó, + ÁFA (tulajdonosi döntés, 2026-10-12, HUMAN-QUEUE #112):
 | Business | 8 990 | 25 | 29 |
 
 A Vemoa-előfizetés díjait és különös feltételeit a **C. melléklet** tartalmazza
-(`docs/jog/aszf-vemoa-melleklet.md`).
+(`docs/jog/aszf-vemoa-melleklet.md`; közzétéve: https://pay.ventureco.app/aszf/vemoa).
 
 ## B. melléklet — a fizetési oldal szövegei (belső, nem közzéteendő)
 
@@ -174,16 +182,21 @@ a feltételeire hivatkozik, így egy állítást tesznek:
 
 | # | Hol | Szöveg | ÁSZF |
 |---|---|---|---|
-| 1 | a gomb előtt kipipálandó (ha a `VENTPAY_TERMS_URL` be van állítva) | „I accept the Terms of Service (version 2026-10-13). I ask for the service to start now, and I acknowledge that if I withdraw within 14 days I pay for the part already provided." | 3.2., 8.2. |
-| 2 | a gomb fölött; **ezt rögzíti a ventPay mandátumként** (`hosted-card-setup-2026-10b`) | „By saving this card you allow the merchant to charge it for the subscription's recurring fees, at the times and in the amounts set out in the merchant's Terms of Service (version 2026-10-13), until the subscription ends or the card is removed." | 5.1., 5.3. |
+| 1 | a gomb előtt kipipálandó (ha a `VENTPAY_TERMS_URL` be van állítva) | „I accept the Terms of Service (version 1.0). I ask for the service to start now, and I acknowledge that if I withdraw within 14 days I pay for the part already provided." | 3.2., 8.2. |
+| 2 | a gomb fölött; **ezt rögzíti a ventPay mandátumként** (`hosted-card-setup-2026-10d`; a 2026-10-13-as munkaverziót nevező `-10b` a már rögzített mandátumokon marad) | „By saving this card you allow the merchant to charge it for the subscription's recurring fees, at the times and in the amounts set out in the merchant's Terms of Service (version 1.0), until the subscription ends or the card is removed." | 5.1., 5.3. |
+| 1–2 bérlői ÁSZF-fel (Vemoa) | a bérlő saját feltételeivel (`ventpay:set-tenant-terms`) a magyar mondat és a magyar mandátumszöveg (`hosted-card-setup-2026-10c`), a bérlő verziójával (`1.0`) | „Elfogadom az Általános Szerződési Feltételeket (1.0 verzió). …” | 3.2., 8.2., 5.3. |
 | 3 | a Stripe saját mondata a gomb alatt (nem a mi szövegünk) | „By saving your payment information, you allow Venture CO Group Kft. to charge you for future payments in accordance with their terms." | „their terms" = ez a dokumentum |
 
 Ami a háromhoz még kell (tulajdonosi lépések):
 
-1. Az ÁSZF közzététele egy nyilvános címen (pl. `https://ventureco.app/aszf`).
-2. Ugyanez a cím a Stripe Dashboard → Settings → Public details → **Terms of service** mezőbe —
-   e nélkül a Stripe elutasítja a kipipálandó elfogadást.
-3. Utána a szerveren `VENTPAY_TERMS_URL=<cím>`; ettől kezdve az 1. mondat megjelenik, és a
-   Stripe a gombot csak elfogadás után engedi.
+1. ✅ Az ÁSZF közzétéve (2026-10-28): https://pay.ventureco.app/aszf (hatályos),
+   https://pay.ventureco.app/aszf/1.0 (állandó); a Vemoa-melléklettel együtt:
+   https://pay.ventureco.app/aszf/vemoa/1.0.
+2. A Stripe Dashboard → Settings → Public details → **Terms of service** mezőbe:
+   `https://pay.ventureco.app/aszf` — e nélkül a Stripe elutasítja a kipipálandó elfogadást.
+   A Stripe-fiók nyilvános cégneve (Public business name): **Venture CO Group Kft.**
+3. A Vemoa-bérlőre: `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0 --terms-version=1.0`.
+   Más bérlőre (ha kell) a szerveren `VENTPAY_TERMS_URL=https://pay.ventureco.app/aszf/1.0`;
+   ettől kezdve az 1. mondat megjelenik, és a Stripe a gombot csak elfogadás után engedi.
 4. Angol nyelvű változat: a fizetési oldal szövegei angolok (a termék alapnyelve), az ÁSZF magyar
    — a jogász döntse el, kell-e angol ÁSZF a külföldi vevőknek.

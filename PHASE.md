@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**. *Előtte:* `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**. *Előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,18 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Nyilvános ÁSZF, kibocsátói adatok, SAQ A (`v1.21.0`, 2026-10-28)
+
+- Tulajdonosi válaszok (2026-10-28): bankszámla és közösségi adószám a kibocsátóba (#111 ✅, a `verify-deployment`
+  kibocsátói kapuja átmegy); az ÁSZF és a Vemoa-melléklet közzététele a ventPay-en (#113): https://pay.ventureco.app/aszf,
+  `/aszf/1.0`, `/aszf/vemoa`, `/aszf/vemoa/1.0` — süti és szkript nélkül, verziónként megváltoztathatatlanul; #87 részleges
+  vita: riasztás + emberi döntés (lezárva); SAQ A kitöltve (#9), a v4.0.1 r1 kutatva; az asztali gyakorlat forgatókönyve
+  (#96 f, javasolt 2026-11-04).
+- Ami emberi marad: a `v1.21.0` deployja, a Vemoa szolgáltatói ÁSZF-oldala (https://vemoa.app/aszf/szolgaltatoknak — a melléklet
+  hivatkozik rá, a Vemoa még nem szolgálja ki; előfeltétel), `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0
+  --terms-version=1.0`, Stripe Public details (ToS: `https://pay.ventureco.app/aszf`, cégnév: Venture CO Group Kft.); SAQ A:
+  Stripe AOC/szerződés, Stripe Dashboard MFA, ASV, telefonszám + `acct_…`, aláírás; az asztali gyakorlat.
 
 ## Élesítés a Vemoa-előfizetéshez — végleges döntések (`v1.20.0`, 2026-10-28)
 

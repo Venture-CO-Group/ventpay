@@ -45,6 +45,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // whenever the screens change.
             Route::group([], base_path('routes/admin.php'));
 
+            // The public ÁSZF pages: no middleware group, so no session and
+            // no cookie (HUMAN-QUEUE #113, 2026-10-28).
+            Route::group([], base_path('routes/legal.php'));
+
             // The end-to-end login: testing environment AND the e2e switch,
             // or the file is never read (owner's decision, 2026-09-24).
             if (E2eRoutes::shouldRegister((string) app()->environment(), config('ventpay.e2e.enabled'))) {

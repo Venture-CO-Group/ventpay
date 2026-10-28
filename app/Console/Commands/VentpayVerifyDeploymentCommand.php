@@ -85,6 +85,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->issuersAreComplete(),
         );
 
+        $failed += $this->check(
+            'VENTPAY_TERMS_URL names the published ÁSZF version the mandate quotes (HUMAN-QUEUE #113)',
+            fn (): ?string => $this->termsUrlIsThePublishedVersion(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -526,5 +531,33 @@ final class VentpayVerifyDeploymentCommand extends Command
         }
 
         return $problems === [] ? null : 'Issuer company facts missing — '.implode('; ', $problems).' (config/issuers/).';
+    }
+
+    /**
+     * The checkout's acceptance sentence and the mandate quote
+     * `ventpay.payments.terms.version`; the address beside them must be the
+     * permanent page of exactly that version (`/aszf/{version}`), or the
+     * evidence would name one text while linking another. Empty: no terms
+     * are asked for, nothing to check. A tenant's own terms
+     * (`ventpay:set-tenant-terms`) are not this setting.
+     */
+    private function termsUrlIsThePublishedVersion(): ?string
+    {
+        $url = (string) Config::get('ventpay.payments.terms.url', '');
+
+        if ($url === '') {
+            return null;
+        }
+
+        $version = (string) Config::get('ventpay.payments.terms.version');
+        // Read as an array: the version has a dot, which a config path would split.
+        $versions = (array) Config::get('ventpay.legal.documents.aszf.versions', []);
+        $permalink = rtrim((string) Config::get('ventpay.legal.base_url'), '/').'/'.Config::get('ventpay.legal.documents.aszf.path').'/'.$version;
+
+        if (! array_key_exists($version, $versions) || $url !== $permalink) {
+            return "VENTPAY_TERMS_URL must be the permalink of version {$version}: {$permalink}.";
+        }
+
+        return null;
     }
 }

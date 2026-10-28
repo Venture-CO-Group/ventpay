@@ -72,6 +72,9 @@ kérdések. Ezeket nem hallgatjuk el, még ha a repóból nem is dönthetők el 
    szakasz ebben a dokumentumban egy **javaslat**, amit a tulajdonosnak kell jóváhagynia és
    tényleges runbookká tennie — amíg ez nem történt meg, a 12.10.1 követelmény **nem
    jelölhető „megfelelő”-nek** (In Place) egy tényleges önértékelésben.
+   **Frissítés (2026-10-28):** a tulajdonos a tervet jóváhagyta (HUMAN-QUEUE #96 (f)); az éves
+   kipróbálás forgatókönyve `docs/pci-incidens-asztali-gyakorlat.md` — a 12.10.1 „Igen”
+   (`docs/pci-saq-a-kitoltes.md`).
 4. **A Stripe (és ha él, SimplePay) dashboard hozzáférés-kezelése hatályon belül van.** A SAQ-A
    megköveteli, hogy a hosztolt fizetési felületet kezelő adminisztrációs felület (a PSP
    dashboard) hozzáférése is védett legyen: egyedi felhasználói fiókok, MFA (PCI DSS 8.x
@@ -84,6 +87,9 @@ kérdések. Ezeket nem hallgatjuk el, még ha a repóból nem is dönthetők el 
    tenantok felé) a repóból nem dönthető el** — a `docs/ventpay-specifikacio.md` szerint a
    ventPay minden Venture SaaS-t kiszolgál, ami arra utal, hogy a tenantok a családon belüliek
    lehetnek, nem feltétlenül külső jogi entitások — ez tulajdonosi/jogi tisztázást igényel.
+   **Frissítés (2026-10-28):** ma egyetlen bérlő él (a Vemoa), és a Vemoa üzemeltetője ugyanaz a
+   jogi személy (Venture CO Group Kft.), mint a ventPay-é — a ventPay így ma nem TPSP más
+   kereskedő felé. Ha egyszer külső jogi személy lesz bérlő, ez a pont újra nyílik.
 
 ---
 

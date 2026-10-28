@@ -50,16 +50,16 @@ A ventPay-oldali parancsok a `v1.20.0`-tól (a szerveren, `/srv/apps/ventpay`; `
 
 | Lépés | Parancs |
 |---|---|
-| a deploy-fájlok a kiadásból | `./update-scripts.sh v1.20.0 && ./deploy.sh v1.20.0` (a `v1.20.0` migrációt hoz: `step_up_challenges`) |
+| a deploy-fájlok a kiadásból | `./update-scripts.sh v1.21.0 && ./deploy.sh v1.21.0` (a `v1.20.0` migrációt hozott: `step_up_challenges`; a `v1.21.0` a kitöltött kibocsátót és a nyilvános ÁSZF-oldalakat) |
 | a ventMail kulcsa | `./set-secret.sh VENTMAIL_API_KEY` |
 | a riasztás címzettje (D3) | `.env`: `VENTPAY_ALERT_EMAIL=director@ventureco.group` (+ ventMail be: `VENTPAY_MAIL_DRIVER=ventmail`, `VENTMAIL_ENABLED=true`, a `ventpay.operator_alert` sablon a ventMailben) |
-| a kibocsátó bankszámlaszáma és közösségi adószáma (D4) | `config/issuers/venture-co-group.php` `bank_account`, `eu_vat_number` — PR-ben, céges tényadat; amíg `<KITÖLTENDŐ>`, a `verify-deployment` `INVOICING_LIVE` mellett megáll |
+| a kibocsátó bankszámlaszáma és közösségi adószáma (D4) | ✅ `v1.21.0`: `config/issuers/venture-co-group.php` — bankszámla 12072552-02017439-00100003, közösségi adószám HU32687062; a `verify-deployment` kibocsátói kapuja átmegy. A Számlázz.hu-fiók eladói adatai ezekkel egyezzenek (#110) |
 | a Vemoa katalógusa és azonosítói | `ops ventpay:seed-vemoa-catalog` → `VENTPAY_PLAN_VERSION_START/_PRO/_STUDIO=<uuid>` és a `vemoa` bérlő uuid-ja |
-| az ÁSZF (D5) | közzététel (ÁSZF + C. melléklet), majd `ops ventpay:set-tenant-terms vemoa --url=https://… --terms-version=<v>`; ugyanez a cím a Stripe Dashboard → Public details → Terms of service mezőbe; a Stripe nyilvános cégneve „Venture CO Group Kft.” |
+| az ÁSZF (D5) | a `v1.21.0` deployjával kerül közzé: https://pay.ventureco.app/aszf (`/aszf/1.0`) és https://pay.ventureco.app/aszf/vemoa (`/aszf/vemoa/1.0`). Utána: `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0 --terms-version=1.0`; a Stripe Dashboard → Settings → Public details → Terms of service: `https://pay.ventureco.app/aszf`; a Stripe nyilvános cégneve (Public business name) „Venture CO Group Kft.”. **Előfeltétel:** a https://vemoa.app/aszf/szolgaltatoknak oldal éljen (a melléklet hivatkozik rá; a Vemoa még nem szolgálja ki) |
 | főkönyv (D1, D2) | `.env`: `LEDGER_AUTHORITATIVE=true` |
-| árfolyam (D1) | `.env`: `FX_LIVE=true`, `FX_PROVIDER=mnb` → `./deploy.sh v1.20.0` → `ops ventpay:load-fx-rates` (egyszer; utána a napi ütemezés) |
-| T−1 nap: számlázás (D4, D6) | `./set-secret.sh SZAMLAZZ_AGENT_KEY`; `.env`: `INVOICING_LIVE=true`, `INVOICING_DRIVER=szamlazz`; `ops ventpay:register-invoicer-account vemoa --mode=live`; `./deploy.sh v1.20.0` |
-| T nap: fizetés | `.env`: `PAYMENTS_LIVE=true` → `./set-secret.sh STRIPE_LIVE_SECRET` → `./stripe-webhook-endpoint.sh --live` → `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.20.0` → `ops ventpay:register-gateway-account vemoa --mode=live` |
+| árfolyam (D1) | `.env`: `FX_LIVE=true`, `FX_PROVIDER=mnb` → `./deploy.sh v1.21.0` → `ops ventpay:load-fx-rates` (egyszer; utána a napi ütemezés) |
+| T−1 nap: számlázás (D4, D6) | `./set-secret.sh SZAMLAZZ_AGENT_KEY`; `.env`: `INVOICING_LIVE=true`, `INVOICING_DRIVER=szamlazz`; `ops ventpay:register-invoicer-account vemoa --mode=live`; `./deploy.sh v1.21.0` |
+| T nap: fizetés | `.env`: `PAYMENTS_LIVE=true` → `./set-secret.sh STRIPE_LIVE_SECRET` → `./stripe-webhook-endpoint.sh --live` → `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.21.0` → `ops ventpay:register-gateway-account vemoa --mode=live` |
 | minden lépés előtt | `ops ventpay:verify-deployment` — `v1.20.0`-tól az `FX_LIVE` (MNB-forrás + friss jegyzés, #38) és az `INVOICING_LIVE` (kibocsátói cégadatok, #111) kapuját is nézi |
 | T nap után | az első éles `ventpay:reconcile` kézzel, tulajdonosi jelenléttel (#60 (a)); dead letter esetén `ops ventpay:replay-outbox vemoa --mode=live` (#94 (c)) |
 
@@ -67,9 +67,8 @@ A ventPay-oldali parancsok a `v1.20.0`-tól (a szerveren, `/srv/apps/ventpay`; `
 enélkül a 100 000 Ft feletti visszatérítésnél a ventSSO `interaction_required`-et ad. A megerősítés új ablakban nyílik
 (a böngésző engedje a felugró ablakot a `pay.ventureco.app`-on). Új redirect URI nem kell: a meglévő `/auth/callback`-re jön vissza.
 
-**Ami emberi marad:** a bankszámlaszám és a közösségi adószám (#111); döntés: kell-e szabály a RÉSZLEGES elvesztett vitára token-rendelésen (#87; ma riasztás, ember dönt); a Stripe éles kulcs (D8); az ÁSZF közzététele és a hiányzó helyek
-(ügyfélszolgálati e-mail, verzió, hatálybalépés, a Vemoa szolgáltatói ÁSZF címe; #113); a SAQ-A `<TULAJDONOS>` pontjai és
-az aláírás (#9); az incidens-terv asztali gyakorlata (#96 (f)); a ventMail-sablon és a ventMail bekapcsolása (#26, #99);
+**Ami emberi marad:** a Stripe éles kulcs (D8); a `v1.21.0` deployja, a Vemoa szolgáltatói ÁSZF-oldala (https://vemoa.app/aszf/szolgaltatoknak), a `set-tenant-terms` és a Stripe Public details (#113); a SAQ-A maradék `<TULAJDONOS>` pontjai és
+az aláírás (#9); az incidens-terv asztali gyakorlata (#96 (f), forgatókönyv: `docs/pci-incidens-asztali-gyakorlat.md`); a ventMail-sablon és a ventMail bekapcsolása (#26, #99);
 az első éles rekonciliáció (#60 (a)); a Számlázz.hu-fiók eladói adatainak egyeztetése (#110); a box 4/16 (#115).
 
 A két Stripe-szkript `--live` nélkül a TESZT világot állítja (a `STRIPE_SECRET`-tel, a `STRIPE_WEBHOOK_SECRET`-be

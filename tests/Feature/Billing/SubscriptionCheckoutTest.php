@@ -402,27 +402,27 @@ it('a hibás közösségi adószámot elutasítja', function () {
 });
 
 it('beállított ÁSZF-címmel az oldal az ÁSZF elfogadását kéri, verzióval — és a visszakérdezett elfogadást rögzíti', function () {
-    config(['ventpay.payments.terms.url' => 'https://ventureco.app/aszf']);
+    config(['ventpay.payments.terms.url' => 'https://pay.ventureco.app/aszf/1.0']);
     checkout_provider();
 
     checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
 
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions')
         && $request['consent_collection']['terms_of_service'] === 'required'
-        && str_contains((string) $request['custom_text']['submit']['message'], 'Terms of Service (version 2026-10-13)')
-        && str_contains((string) $request['custom_text']['terms_of_service_acceptance']['message'], '(https://ventureco.app/aszf) (version 2026-10-13)'));
+        && str_contains((string) $request['custom_text']['submit']['message'], 'Terms of Service (version 1.0)')
+        && str_contains((string) $request['custom_text']['terms_of_service_acceptance']['message'], '(https://pay.ventureco.app/aszf/1.0) (version 1.0)'));
 
     checkout_provider('complete', ['consent' => ['terms_of_service' => 'accepted']]);
     checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
 
     $this->context->bind($this->tenant->id, Mode::Test);
 
-    expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10b')
-        ->and(DB::table('audit_logs')->where('action', 'checkout.completed')->value('changes'))->toContain('"terms_version": "2026-10-13"');
+    expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10d')
+        ->and(DB::table('audit_logs')->where('action', 'checkout.completed')->value('changes'))->toContain('"terms_version": "1.0"');
 });
 
 it('a bérlő SAJÁT ÁSZF-je a globális helyett: az ő címe, verziója és a magyar elfogadó mondat (D5, 2026-10-26)', function () {
-    config(['ventpay.payments.terms.url' => 'https://ventureco.app/aszf']);
+    config(['ventpay.payments.terms.url' => 'https://pay.ventureco.app/aszf/1.0']);
     $this->artisan('ventpay:set-tenant-terms', ['tenant' => 'alpha', '--url' => 'https://alpha.example.test/aszf', '--terms-version' => '2026-10-26'])
         ->assertSuccessful();
     checkout_provider();
@@ -477,7 +477,7 @@ it('a bérlő saját elfogadó mondata, ha megadta — a :url és a :version hel
 });
 
 it('a másik bérlő ÁSZF-je nem szivárog át: a béta saját beállítása nélkül a globálisat kapja', function () {
-    config(['ventpay.payments.terms.url' => 'https://ventureco.app/aszf']);
+    config(['ventpay.payments.terms.url' => 'https://pay.ventureco.app/aszf/1.0']);
     $this->artisan('ventpay:set-tenant-terms', ['tenant' => 'beta', '--url' => 'https://beta.example.test/aszf', '--terms-version' => '1'])
         ->assertSuccessful();
     checkout_provider();
@@ -485,7 +485,7 @@ it('a másik bérlő ÁSZF-je nem szivárog át: a béta saját beállítása n�
     checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
 
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions')
-        && str_contains((string) $request['custom_text']['terms_of_service_acceptance']['message'], '(https://ventureco.app/aszf) (version 2026-10-13)'));
+        && str_contains((string) $request['custom_text']['terms_of_service_acceptance']['message'], '(https://pay.ventureco.app/aszf/1.0) (version 1.0)'));
 });
 
 it('ÁSZF nélkül a mandátum nem hivatkozik ÁSZF-verzióra', function () {

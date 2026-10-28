@@ -4,6 +4,39 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.21.0] — 2026-10-28 — Public ÁSZF pages, issuer facts complete, SAQ A filled in
+
+Owner's answers of 2026-10-28 (HUMAN-QUEUE #111, #113, #87, #9, #96 (f)). **Every live switch stays `false`.**
+No migration.
+
+### Added
+- **Public ÁSZF pages served by ventPay** (#113): `/aszf` (current ÁSZF), `/aszf/{version}` (permalink, e.g.
+  `/aszf/1.0`), `/aszf/vemoa` and `/aszf/vemoa/{version}` (the Vemoa annex C with the full ÁSZF it belongs to, on one
+  page). Plain Hungarian HTML, printable, no script, no cookie, no session (routes outside the `web` group,
+  `routes/legal.php`), CSP `default-src 'none'`. Sources: `resources/legal/<document>/<version>.md`, listed in
+  `config('ventpay.legal')`; a published version is immutable — its sha256 is pinned in
+  `tests/Feature/Platform/PublicTermsPagesTest.php`, a correction is a new version.
+- `docs/pci-incidens-asztali-gyakorlat.md` — a 30-minute incident tabletop script (#96 (f)), proposed for 2026-11-04.
+- `ventpay:verify-deployment`: a non-empty `VENTPAY_TERMS_URL` must be the permalink of the terms version the mandate
+  quotes (`https://pay.ventureco.app/aszf/1.0`).
+
+### Changed
+- `config/issuers/venture-co-group.php`: bank account `12072552-02017439-00100003` and EU VAT number `HU32687062`
+  (owner, #111) — the `INVOICING_LIVE` issuer gate of `ventpay:verify-deployment` passes.
+- The deployment-wide terms version is `1.0` (was the draft label `2026-10-13`); the English consent naming it is a new
+  mandate text version, `hosted-card-setup-2026-10d` (mandates already accepted keep `-10b`).
+- ÁSZF 1.0 and annex 1.0 filled in: provider Venture CO Group Kft., support `support@ventureco.group` (Vemoa:
+  `support@vemoa.app`, new C.1.4), effective 2026-10-28, Vemoa provider terms `https://vemoa.app/aszf/szolgaltatoknak`,
+  conciliation body: Budapesti Békéltető Testület (the seat is in Budapest).
+- `docs/pci-saq-a-kitoltes.md` completed from code, infra and docs; SAQ A v4.0.1 r1 researched: 6.4.3/11.6.1 removed,
+  the script criterion does not apply to redirect merchants (FAQ 1588) but does to Vemoa's embedded guest card setup on
+  the platform Stripe account (evidenced by Vemoa's enforced CSP); ASV scans (11.3.2) apply (FAQ 1604); 8.3.7 (password
+  history) is open in ventSSO.
+- `.dockerignore` keeps `resources/legal/**` in the image.
+
+### Decided
+- #87: a PARTIAL lost chargeback on a token order keeps the operator alert and a manual human decision — closed.
+
 ## [1.20.0] — 2026-10-28 — Final go-live decisions: all four switches, ventSSO step-up, token sales, dead-letter alerts
 
 Owner's FINAL go-live decisions of 2026-10-28 (HUMAN-QUEUE #141, superseding the D1–D8 of 2026-10-26): **all four

@@ -21,6 +21,9 @@ storage/logs
 docs
 tests
 *.md
+# The published ÁSZF versions are served by the app (HUMAN-QUEUE #113):
+# their Markdown sources must reach the image whatever the pattern above.
+!resources/legal/**
 
 deploy
 test-results
