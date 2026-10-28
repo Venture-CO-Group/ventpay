@@ -182,6 +182,9 @@ final class ReportingController extends Controller
             'total_minor' => $entry->totalMinor,
             'manual' => $entry->manual,
             'reverses_entry_id' => $entry->reversesEntryId,
+            // HUMAN-QUEUE #94 (f): additive. A late event booked into the first
+            // open month says here which moment it belonged to.
+            'booked_late_from' => $entry->bookedLateFrom?->toIso8601String(),
             'lines' => array_map(fn (JournalLineRow $line): array => [
                 'account' => $line->accountCode,
                 'debit_minor' => $line->debitMinor,

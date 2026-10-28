@@ -1,6 +1,18 @@
 # ADR 0005 — 2FA step-up és szerepkör-limitek
 
-**Állapot:** Elfogadva (2026-10-14)
+**Állapot:** Elfogadva (2026-10-14) · **Megvalósítva (`v1.20.0`, 2026-10-28, tulajdonosi döntés D8, HUMAN-QUEUE #125)** — a ventSSO v1.6.1 óta adja a step-upot.
+
+> **A megvalósítás eltérései az alábbi szövegtől (2026-10-28):** (1) az `amr`-ből csak az `mfa` számít (a ventSSO saját
+> útmutatása: `otp` önmagában nem elég, e-mailes kód soha nem faktor); (2) az `acr` a `urn:venture:acr:mfa` vagy a `phr`
+> (passkey) lehet; (3) a ventSSO a MEGLÉVŐ `/auth/callback`-re tér vissza (a step-up `state`-je alapján a
+> `SignInController` továbbadja a `/admin/step-up/complete`-nek), így nem kell új redirect URI; (4) az admin felület a
+> megerősítést új ablakban nyitja, és utána ugyanazzal a kulccsal küldi újra a kérést; (5) a
+> `ventpay.identity.step_up.enabled` (`VENTPAY_STEP_UP_ENABLED`, alap `true`) csak bezárni tud; (6) a challenge a
+> `step_up_challenges` táblában él (bérlő + világ RLS), a kulcsot SHA-256 lenyomatként tárolja, 90 nap után a
+> `ventpay:prune-kernel` törli; (7) a kötésbe az erőforrás (típus és azonosító) is bekerül a törzs-hashsel együtt;
+> (8) kérésenként legfeljebb egy élő (pending/satisfied) challenge (részleges egyedi index), a lejárt `expired` lesz;
+> (9) a challenge megnyitása előtti belépés (`auth_time` < `created_at` − 60 s) nem teljesíti.
+
 **Kapcsolódó:** `docs/plans/ui-v2.md` D2, D6, D10, U9; prompt §2.3, §2.4; spec 14.4; HUMAN-QUEUE #125, #128; ADR 0004
 **Érinti:** Identity, Platform, Admin, Payments, Billing, Ledger, Fx
 

@@ -7,6 +7,7 @@ namespace App\Modules\Metering\Infrastructure;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Metering\Domain\PaidWalletOverdraftRefused;
 use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Domain\RevokedTokens;
 use App\Modules\Metering\Domain\TokenMovement;
@@ -374,6 +375,14 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 'low_balance_announced' => $cleared ? false : (bool) $wallet->low_balance_announced,
                 'updated_at' => Date::now(),
             ]);
+
+            // HUMAN-QUEUE #82 (a), both ways: a wallet that is SOLD to takes
+            // no NEW overdraft. A limit set before its first paid lot shrinks
+            // to what is still owed on it (zero once covered), audited — the
+            // debt already run up stays settleable, no more is added.
+            if ($billingDocumentId !== null) {
+                $this->closeOverdraftOnPaidWallet($walletId);
+            }
 
             return $movement;
         });
@@ -785,6 +794,13 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         $this->database->connection()->transaction(function () use ($walletId, $limit): void {
             $wallet = $this->lock($walletId);
 
+            // HUMAN-QUEUE #82 (a): a wallet that is SOLD to takes no overdraft
+            // — a consumption no purchase ever covers is service without
+            // revenue or VAT. Lowering to zero is always allowed.
+            if ($limit > 0 && $this->transactions()->where('wallet_id', $walletId)->whereNotNull('billing_document_id')->exists()) {
+                throw new PaidWalletOverdraftRefused($walletId);
+            }
+
             $this->wallets()->where('id', $walletId)->update([
                 'overdraft_limit' => $limit,
                 'updated_at' => Date::now(),
@@ -799,6 +815,32 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 after: ['overdraft_limit' => $limit],
             );
         });
+    }
+
+    private function closeOverdraftOnPaidWallet(string $walletId): void
+    {
+        $wallet = $this->wallets()->where('id', $walletId)->first(['overdraft_limit', 'balance']);
+
+        if ($wallet === null || (int) $wallet->overdraft_limit === 0) {
+            return;
+        }
+
+        $limit = max(0, -(int) $wallet->balance);
+
+        if ($limit === (int) $wallet->overdraft_limit) {
+            return;
+        }
+
+        $this->wallets()->where('id', $walletId)->update(['overdraft_limit' => $limit, 'updated_at' => Date::now()]);
+
+        $this->audit->recordChange(
+            action: 'token_wallet.overdraft_changed',
+            resourceType: 'token_wallet',
+            resourceId: $walletId,
+            actor: $this->actors->actor(),
+            before: ['overdraft_limit' => (int) $wallet->overdraft_limit],
+            after: ['overdraft_limit' => $limit],
+        );
     }
 
     /**

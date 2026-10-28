@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -72,6 +73,16 @@ final class VentpayVerifyDeploymentCommand extends Command
         $failed += $this->check(
             'no live switch before rows are kept apart by mode (ADR 0004, U2b)',
             fn (): ?string => $this->liveOnlyWithModeIsolation(),
+        );
+
+        $failed += $this->check(
+            'FX_LIVE reads the MNB, and a recent quotation is loaded (HUMAN-QUEUE #38, #5)',
+            fn (): ?string => $this->fxLiveHasASource(),
+        );
+
+        $failed += $this->check(
+            'INVOICING_LIVE has every issuer company fact filled in (HUMAN-QUEUE #111)',
+            fn (): ?string => $this->issuersAreComplete(),
         );
 
         if ($failed > 0) {
@@ -455,5 +466,65 @@ final class VentpayVerifyDeploymentCommand extends Command
         return $isolated && $eventsCarryMode
             ? null
             : implode(', ', $on).' on, but the mode isolation of ADR 0004 (U2b) is not complete: live rows would be written as test. Turn it off until U2b is deployed.';
+    }
+
+    /**
+     * Without a source the system converts nothing (#38): every foreign
+     * currency document refuses with FxRateTooOld. With FX_LIVE on that is a
+     * deployment that cannot do what it was switched on for — said here, not
+     * by the first refused invoice. Run `ventpay:load-fx-rates` once first.
+     */
+    private function fxLiveHasASource(): ?string
+    {
+        if (Config::get('ventpay.live.fx') !== true) {
+            return null;
+        }
+
+        if (Config::get('ventpay.fx.provider') !== 'mnb') {
+            return 'FX_LIVE is on but FX_PROVIDER is not mnb: no conversion would ever find a quotation.';
+        }
+
+        $since = now('Europe/Budapest')->subDays(max(1, (int) Config::get('ventpay.fx.max_stale_days', 5)))->toDateString();
+
+        $fresh = $this->database()->table('fx_rates')
+            ->where('source', 'mnb')
+            ->where('quote_date', '>=', $since)
+            ->exists();
+
+        return $fresh
+            ? null
+            : "FX_LIVE is on but no MNB quotation since {$since} is loaded: run ventpay:load-fx-rates and check the daily schedule.";
+    }
+
+    /**
+     * The Számlázz.hu seller block comes from the account behind the agent
+     * key, not from this file — but the preview, the documents and a person
+     * comparing the two read it (#110, #111). A placeholder left in it is a
+     * company fact nobody filled in.
+     */
+    private function issuersAreComplete(): ?string
+    {
+        if (Config::get('ventpay.live.invoicing') !== true) {
+            return null;
+        }
+
+        $issuers = app(Issuers::class);
+        $keys = array_values(array_unique([
+            (string) Config::get('ventpay.invoicing.default_issuer'),
+            ...array_values(array_map('strval', (array) Config::get('ventpay.invoicing.tenant_issuers', []))),
+        ]));
+        $problems = [];
+
+        foreach ($keys as $key) {
+            $tenant = array_search($key, (array) Config::get('ventpay.invoicing.tenant_issuers', []), true);
+            $issuer = $issuers->forTenant(is_string($tenant) ? $tenant : '__default__');
+            $missing = $issuer->missing();
+
+            if ($missing !== []) {
+                $problems[] = "{$issuer->name}: ".implode(', ', $missing);
+            }
+        }
+
+        return $problems === [] ? null : 'Issuer company facts missing — '.implode('; ', $problems).' (config/issuers/).';
     }
 }

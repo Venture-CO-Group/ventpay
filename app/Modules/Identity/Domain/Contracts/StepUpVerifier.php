@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Domain\Contracts;
 
 use App\Modules\Identity\Domain\StepUpBinding;
+use App\Modules\Identity\Domain\StepUpChallenge;
 use App\Modules\Identity\Domain\StepUpEvidence;
 use App\Modules\Identity\Domain\StepUpUnavailable;
 
@@ -25,6 +26,15 @@ interface StepUpVerifier
      * @throws StepUpUnavailable when ventSSO does not offer a step-up
      */
     public function evidenceFor(StepUpBinding $binding): ?StepUpEvidence;
+
+    /**
+     * Opens (or finds the still open) challenge for exactly this request: the
+     * person completes it at ventSSO, then sends the SAME request again with
+     * the same Idempotency-Key.
+     *
+     * @throws StepUpUnavailable when ventSSO does not offer a step-up
+     */
+    public function challenge(StepUpBinding $binding): StepUpChallenge;
 
     /**
      * Spends the challenge: one step-up lets exactly one request through.

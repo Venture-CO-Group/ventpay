@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Domain\PaidWalletOverdraftRefused;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -164,6 +165,7 @@ it('TULAJDONSÁG: több fizetett tétel, árazatlan tétel és overdraft keveré
     for ($round = 0; $round < 25; $round++) {
         $wallet = $this->tokens->open($this->customerId, 'mix-'.$round)->id;
         $this->tokens->allowOverdraft($wallet, 20);
+        $limit = 20;
         $lots = [];
         $balance = 0;
 
@@ -176,13 +178,15 @@ it('TULAJDONSÁG: több fizetett tétel, árazatlan tétel és overdraft keveré
                 $lot = $this->tokens->creditPaidLot($wallet, $tokens, "mix-{$round}-{$step}", Carbon::parse('2026-12-01'), Money::of($value, $this->huf), (string) Str::uuid());
                 $lots[$lot->id] = [$tokens, $value];
                 $balance += $tokens;
+                // #82 (a): a paid lot closes the overdraft down to what is still owed.
+                $limit = min($limit, max(0, -$balance));
             } elseif ($roll === 4) {
                 // Árazatlan jóváírás: semmit nem szabadíthat fel.
                 $tokens = mt_rand(1, 10);
                 $this->tokens->purchase($wallet, $tokens, "grant-{$round}-{$step}", Carbon::parse('2026-12-01'));
                 $balance += $tokens;
-            } elseif ($balance + 20 > 0) {
-                $take = mt_rand(1, max(1, min(15, $balance + 20)));
+            } elseif ($balance + $limit > 0) {
+                $take = mt_rand(1, max(1, min(15, $balance + $limit)));
                 $this->tokens->consume($wallet, $take, "mix-{$round}-c{$step}");
                 $balance -= $take;
             }
@@ -249,4 +253,29 @@ it('az adatbázis a negatív felszabadítást és a bizonylat nélküli értéke
         'amount' => 5, 'kind' => 'purchase', 'value_minor' => 5_000, 'value_currency' => 'HUF',
         'created_at' => now(), 'updated_at' => now(),
     ]));
+});
+
+it('#82 (a): fizetett tételes tárcán nincs overdraft — nem nulla limit elutasítva, a nulla mindig mehet', function () {
+    $this->tokens->creditPaidLot($this->wallet, 10, 'token-order:paid', null, Money::of(10_000, $this->huf), (string) Str::uuid());
+
+    expect(fn () => $this->tokens->allowOverdraft($this->wallet, 5))
+        ->toThrow(PaidWalletOverdraftRefused::class);
+
+    $this->tokens->allowOverdraft($this->wallet, 0);
+
+    expect((int) DB::table('token_wallets')->where('id', $this->wallet)->value('overdraft_limit'))->toBe(0);
+});
+
+it('#82 (a), a másik irány: a korábban adott overdraftot az első fizetett tétel a még tartozott mélységre zárja', function () {
+    $wallet = $this->tokens->open($this->customerId, 'od-close')->id;
+    $this->tokens->allowOverdraft($wallet, 10);
+    $this->tokens->consume($wallet, 8, 'od-1');
+
+    $this->tokens->creditPaidLot($wallet, 5, 'od-paid', null, Money::of(5_000, $this->huf), (string) Str::uuid());
+
+    // −8 + 5 = −3: a 3 még tartozott marad rendezhető, új overdraft nincs.
+    expect((int) DB::table('token_wallets')->where('id', $wallet)->value('overdraft_limit'))->toBe(3);
+
+    $this->tokens->creditPaidLot($wallet, 5, 'od-paid-2', null, Money::of(5_000, $this->huf), (string) Str::uuid());
+    expect((int) DB::table('token_wallets')->where('id', $wallet)->value('overdraft_limit'))->toBe(0);
 });

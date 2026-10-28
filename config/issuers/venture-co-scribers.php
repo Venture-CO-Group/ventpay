@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 /*
- * Számlakibocsátó: Venture CO Scribers Kft. — the default issuer.
+ * Számlakibocsátó: Venture CO Scribers Kft. — NOT the default since 2026-10-28
+ * (owner decision D4: Venture CO Group Kft., config/issuers/venture-co-group.php).
+ * Kept for the multi-company model: a tenant may still be mapped to it.
  *
  * One file per issuing company (config/issuers/<key>.php); `ventpay.invoicing.
  * default_issuer` names the default, `ventpay.invoicing.tenant_issuers` maps a

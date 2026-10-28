@@ -7,7 +7,7 @@ namespace App\Modules\Admin\Application;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Identity\Domain\Contracts\StepUpVerifier;
 use App\Modules\Identity\Domain\StepUpBinding;
-use App\Modules\Identity\Domain\StepUpEvidence;
+use App\Modules\Identity\Domain\StepUpPolicy;
 use App\Modules\Identity\Domain\StepUpUnavailable;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\RoleLimit;
@@ -52,9 +52,6 @@ use Throwable;
  */
 final readonly class AuthorizeSensitiveOperation
 {
-    /** Clock skew allowed on `auth_time` (the OIDC leeway). */
-    private const LEEWAY_SECONDS = 60;
-
     public function __construct(
         private Authorization $authorization,
         private RoleLimits $limits,
@@ -63,6 +60,7 @@ final readonly class AuthorizeSensitiveOperation
         private Currencies $currencies,
         private TenantContext $tenants,
         private AuditLog $audit,
+        private StepUpPolicy $policy,
     ) {}
 
     /**
@@ -199,7 +197,9 @@ final readonly class AuthorizeSensitiveOperation
             subject: $operation->identity->subject,
             operation: $operation->name,
             idempotencyKey: $operation->idempotencyKey,
-            bodyHash: $operation->bodyHash,
+            // The RESOURCE too (security review, 2026-10-28): the same body and
+            // key against another payment is another request.
+            bodyHash: hash('sha256', $operation->bodyHash.'|'.$operation->resourceType.':'.$operation->resourceId),
         );
     }
 
@@ -219,12 +219,26 @@ final readonly class AuthorizeSensitiveOperation
         }
 
         if ($evidence === null) {
-            $this->record($operation, 'step_up.requested', $context);
+            // The person proves a fresh second factor at ventSSO for THIS
+            // request, then sends it again with the same Idempotency-Key.
+            try {
+                $challenge = $this->stepUp->challenge($binding);
+            } catch (StepUpUnavailable) {
+                $this->record($operation, 'step_up.rejected', $context + ['cause' => 'unavailable']);
 
-            throw new SensitiveOperationRefused('step_up_required', 'A fresh second factor is required for this amount.');
+                throw new SensitiveOperationRefused('step_up_unavailable', 'A fresh second factor is required, and ventSSO cannot provide one now.');
+            }
+
+            $this->record($operation, 'step_up.requested', $context + ['challenge_id' => $challenge->id]);
+
+            throw new SensitiveOperationRefused('step_up_required', 'A fresh second factor is required for this amount.', [
+                'challenge_id' => $challenge->id,
+                'step_up_url' => $challenge->path(),
+                'expires_at' => $challenge->expiresAt,
+            ]);
         }
 
-        $fault = $this->faultIn($evidence, $operation);
+        $fault = $this->policy->fault($evidence, $operation->identity->subject, Carbon::now()->getTimestamp());
 
         if ($fault !== null) {
             $this->record($operation, 'step_up.rejected', $context + ['cause' => $fault]);
@@ -233,39 +247,6 @@ final readonly class AuthorizeSensitiveOperation
         }
 
         $this->record($operation, 'step_up.satisfied', $context);
-    }
-
-    /**
-     * The verifier's answer, checked again here: a verifier that is wrong must
-     * not open the door.
-     */
-    private function faultIn(StepUpEvidence $evidence, SensitiveOperation $operation): ?string
-    {
-        if ($evidence->subject !== $operation->identity->subject) {
-            return 'subject_mismatch';
-        }
-
-        $now = Carbon::now()->getTimestamp();
-        $maxAge = (int) Config::get('ventpay.identity.step_up.max_age_seconds', 300);
-
-        if ($evidence->authTime === null || $now - $evidence->authTime > $maxAge || $evidence->authTime - $now > self::LEEWAY_SECONDS) {
-            return 'auth_time_stale';
-        }
-
-        /** @var list<string> $accepted */
-        $accepted = (array) Config::get('ventpay.identity.step_up.mfa_amr', []);
-
-        if (array_intersect($evidence->amr, $accepted) === []) {
-            return 'amr_missing';
-        }
-
-        $acr = Config::get('ventpay.identity.step_up.acr');
-
-        if (is_string($acr) && $acr !== '' && $evidence->acr !== $acr) {
-            return 'acr_mismatch';
-        }
-
-        return null;
     }
 
     /**

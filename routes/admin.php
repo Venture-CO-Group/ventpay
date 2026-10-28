@@ -45,6 +45,7 @@ use App\Modules\Admin\Http\Controllers\SearchController;
 use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
+use App\Modules\Admin\Http\Controllers\StepUpController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Controllers\TokenPackageWizardController;
 use App\Modules\Admin\Http\Controllers\TokensController;
@@ -195,6 +196,13 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 Route::post('/payments/{payment}/refund', AdminRefundController::class)->whereUuid('payment')->name('payments.refund');
                 Route::post('/documents/{document}/credit', AdminCreditController::class)->whereUuid('document')->name('documents.credit');
+            });
+            // THE STEP-UP (ADR 0005, HUMAN-QUEUE #125): to ventSSO for a fresh
+            // second factor, and back. Reads the session's tenant and world;
+            // a GET, as an OIDC round trip is.
+            Route::middleware(['admin.tenant'])->group(function (): void {
+                Route::get('/step-up/complete', [StepUpController::class, 'complete'])->name('step-up.complete');
+                Route::get('/step-up/{challenge}', [StepUpController::class, 'start'])->whereUuid('challenge')->name('step-up.start');
             });
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');

@@ -10,9 +10,11 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Orders\NoPaymentMethod;
 use App\Modules\Billing\Domain\Orders\TokenCredit;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
+use App\Modules\Billing\Domain\Orders\TokenOrderNothingUnspent;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
+use App\Modules\Payments\Domain\Contracts\DisputeLosses;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
@@ -61,6 +63,7 @@ final readonly class TokenPackageOrders
         // tenant has left.
         private Tenants $tenantStanding,
         private ChargingPolicy $charging,
+        private DisputeLosses $disputeLosses,
     ) {}
 
     /**
@@ -249,7 +252,7 @@ final readonly class TokenPackageOrders
             $revoked = $this->wallets->revokeUnspent($id, 'credit:'.$idempotencyKey);
 
             if ($revoked->tokens === 0 || ! $revoked->value->isPositive()) {
-                throw new \InvalidArgumentException("Token order {$id} has nothing unspent to credit.");
+                throw new TokenOrderNothingUnspent("Token order {$id} has nothing unspent to credit.");
             }
 
             $note = $this->billing->creditTokenSale($id, $revoked->value, $reason, $idempotencyKey);
@@ -261,6 +264,39 @@ final readonly class TokenPackageOrders
                 gross: $note->amount,
             );
         });
+    }
+
+    /**
+     * A lost chargeback on a token order (HUMAN-QUEUE #87, owner decision D8):
+     * the unspent tokens go back with the money — but only when the dispute
+     * took the WHOLE paid amount. A partial chargeback is a person's call
+     * (how many tokens does a 10% loss cost?), not a rule invented here.
+     *
+     * @return 'not_a_token_sale'|'not_paid'|'partial'|'nothing_unspent'|'credited'
+     */
+    public function takeBackAfterLostDispute(string $id, string $disputeId): string
+    {
+        $sale = $this->documents->sale($id);
+
+        if ($sale === null) {
+            return 'not_a_token_sale';
+        }
+
+        if ($sale->document->status !== DocumentStatus::Paid) {
+            return 'not_paid';
+        }
+
+        if ($this->disputeLosses->lostOn($id) < $sale->document->total->minus($sale->document->credited)->amountMinor) {
+            return 'partial';
+        }
+
+        try {
+            $this->creditUnspent($id, 'Elvesztett kártyás vita (chargeback): a fel nem használt tokenek visszavonva.', 'dispute-lost:'.$disputeId);
+        } catch (TokenOrderNothingUnspent) {
+            return 'nothing_unspent';
+        }
+
+        return 'credited';
     }
 
     /** Whether the paid order's tokens are in the wallet. */

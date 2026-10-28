@@ -259,8 +259,10 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // jóváírása a következő bizonylaton (#93 b): kiegyenlítés, nem engedmény.
     // A 34–35. a leírt követelés megtérülése (#91), a visszafordítás után és
     // előtt. A 36. a realizált árfolyamnyereség (ADR 0011): a devizás
-    // követelés FIFO-lotja és a kifizetés forintja közti különbözet.
-    expect(ledger_scenarios())->toHaveCount(36);
+    // követelés FIFO-lotja és a kifizetés forintja közti különbözet. A 37.
+    // az elvesztett chargeback token-rendelésen (#87): a fel nem használt rész
+    // helyesbítője a követelést csökkenti, visszajárót nem könyvel.
+    expect(ledger_scenarios())->toHaveCount(37);
 });
 
 /**

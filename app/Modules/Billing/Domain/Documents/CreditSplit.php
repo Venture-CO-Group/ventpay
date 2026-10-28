@@ -27,6 +27,21 @@ final readonly class CreditSplit
         public Money $refundDue,
     ) {}
 
+    /**
+     * From the claim that still STANDS (security review, 2026-10-28): total −
+     * what was paid + what lost chargebacks took back − what earlier credit
+     * notes already released. The same answer as `of()` while no dispute was
+     * lost (an earlier refund-due credit only ever comes once that claim is
+     * zero); after a lost dispute, the only correct one — a credit note then
+     * relieves the re-opened claim first and owes back only what is beyond it.
+     */
+    public static function ofStandingClaim(Money $amount, Money $standingClaim): self
+    {
+        $relief = Money::of(max(0, min($amount->amountMinor, $standingClaim->amountMinor)), $amount->currency);
+
+        return new self($relief, $amount->minus($relief));
+    }
+
     public static function of(Money $amount, Money $total, Money $creditedSoFar, Money $paid): self
     {
         $unpaid = $total->amountMinor - $creditedSoFar->amountMinor - $paid->amountMinor;

@@ -1,6 +1,6 @@
 # Általános Szerződési Feltételek — fizetős előfizetések
 
-**Verzió:** 2026-10-13 · **Állapot:** TERVEZET, jogi átnézésre vár (HUMAN-QUEUE #113)
+**Verzió:** 2026-10-13 · **Állapot:** a tulajdonos jóváhagyta (2026-10-28, HUMAN-QUEUE #113); a szolgáltató 2026-10-28-tól a Venture CO Group Kft. (korábban Venture CO Scribers Kft.)
 
 > **Belső megjegyzés, nem része a közzéteendő szövegnek.** Ez a szöveg a ventPay tényleges
 > működését írja le (előre fizetés, kártyás terhelés, dunning, lemondás), és összhangba hozza a
@@ -15,11 +15,11 @@
 
 | | |
 |---|---|
-| Név | Venture CO Scribers Kft. |
-| Székhely | 2162 Őrbottyán, Tó utca 113. |
-| Cégjegyzékszám | 13-09-231650 |
-| Adószám | 28973940-1-13 |
-| Közösségi adószám | HU28973940 |
+| Név | Venture CO Group Kft. |
+| Székhely | 1036 Budapest, Pacsirtamező utca 65. VI. em. 4. ajtó |
+| Cégjegyzékszám | 01-09-437392 |
+| Adószám | 32687062-1-41 |
+| Közösségi adószám | HU32687062 `<ELLENŐRIZENDŐ>` |
 | Ügyfélszolgálat (e-mail) | `<KITÖLTENDŐ>` |
 | Tárhelyszolgáltató | Vultr Holdings LLC (EU adatközpont, Frankfurt) — `<jogász ellenőrzi>` |
 
@@ -164,6 +164,9 @@ Havi díj, nettó, + ÁFA (tulajdonosi döntés, 2026-10-12, HUMAN-QUEUE #112):
 | Pro | 5 990 | 16 | 18 |
 | Business | 8 990 | 25 | 29 |
 
+A Vemoa-előfizetés díjait és különös feltételeit a **C. melléklet** tartalmazza
+(`docs/jog/aszf-vemoa-melleklet.md`).
+
 ## B. melléklet — a fizetési oldal szövegei (belső, nem közzéteendő)
 
 A fizetési oldalon három mondat jelenik meg. Mind ugyanarra a dokumentumra, **ennek a verziónak**
@@ -173,7 +176,7 @@ a feltételeire hivatkozik, így egy állítást tesznek:
 |---|---|---|---|
 | 1 | a gomb előtt kipipálandó (ha a `VENTPAY_TERMS_URL` be van állítva) | „I accept the Terms of Service (version 2026-10-13). I ask for the service to start now, and I acknowledge that if I withdraw within 14 days I pay for the part already provided." | 3.2., 8.2. |
 | 2 | a gomb fölött; **ezt rögzíti a ventPay mandátumként** (`hosted-card-setup-2026-10b`) | „By saving this card you allow the merchant to charge it for the subscription's recurring fees, at the times and in the amounts set out in the merchant's Terms of Service (version 2026-10-13), until the subscription ends or the card is removed." | 5.1., 5.3. |
-| 3 | a Stripe saját mondata a gomb alatt (nem a mi szövegünk) | „By saving your payment information, you allow Venture CO Scribers Kft. to charge you for future payments in accordance with their terms." | „their terms" = ez a dokumentum |
+| 3 | a Stripe saját mondata a gomb alatt (nem a mi szövegünk) | „By saving your payment information, you allow Venture CO Group Kft. to charge you for future payments in accordance with their terms." | „their terms" = ez a dokumentum |
 
 Ami a háromhoz még kell (tulajdonosi lépések):
 

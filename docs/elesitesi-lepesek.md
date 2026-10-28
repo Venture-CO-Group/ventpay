@@ -2,7 +2,7 @@
 
 > Az időrendi terv felelősökkel, fázisokra bontva: [`docs/plans/elesitesi-utemterv.md`](plans/elesitesi-utemterv.md). Ez a dokumentum a lépéseket kapcsolónként sorolja fel.
 
-*Állapot: 2026-09-29. A tervezett packet-lista lezárult (PHASE.md). Élesítés előtt még
+*Állapot: 2026-10-28 (a végleges élesítési döntések: 0.2). Korábban: 2026-09-29. A tervezett packet-lista lezárult (PHASE.md). Élesítés előtt még
 két fajta munka van hátra: kódtételek (7. szakasz) és emberi döntések vagy műveletek. Ez a
 dokumentum mindkettőt kapcsolónként sorolja fel. Minden éles kapcsoló alapértéke `false`
 (CLAUDE.md 6. pont), és kódból nem billenthető át (9. tiltás).*
@@ -15,7 +15,7 @@ döntés hiányzik, azt **Döntés** jelöli.
 
 | Mit | Ki | Hol |
 |---|---|---|
-| Az alapág védelme a GitHubon: kötelező zöld CI, a közvetlen push tiltva. Ma nincs bekapcsolva, ezért minden merge előtt kézzel ellenőrizzük a CI-t. | tulajdonos | repó beállítások |
+| ✅ Az alapág (`master`) védelme a GitHubon (2026-10-28, a tulajdonos kérésére): a CI tíz PR-ellenőrzése kötelezően zöld, adminra is; force push és törlés tiltva. | tulajdonos | repó beállítások |
 | Az `NPM_TOKEN` repository secret a `@venture-co-group` csomagokhoz | tulajdonos | `docs/csomag-registry-atadas.md` 6. pont |
 | A ventSSO OIDC kliens regisztrálása. Enélkül az admin felületre senki nem lép be. | tulajdonos | #68 |
 | Az éles DB role-topológia: ki futtatja a migrációt, és melyik szerep nem superuser | tulajdonos + üzemeltetés | #11 |
@@ -34,25 +34,43 @@ argv-ben és logban nem jelenik meg). A kapcsolók átbillentésének sorrendje 
 `venture-infra` `docs/RUNBOOK-trust.md` ventPay-fejezete. A `PAYMENTS_LIVE` előtt a trust box 4/16-ra
 méretezendő (HUMAN-QUEUE #115).
 
-### 0.2 A Vemoa-előfizetés élesítése (tulajdonosi döntések, 2026-10-26, HUMAN-QUEUE #141)
+### 0.2 A Vemoa-előfizetés élesítése — VÉGLEGES döntések (tulajdonos, 2026-10-28, HUMAN-QUEUE #141)
 
-**D1** módosítja a #116 sorrendet: csak az `INVOICING_LIVE` és a `PAYMENTS_LIVE` billen, a számlázás **egy
-nappal** a fizetés előtt; az `FX_LIVE` és a `LEDGER_AUTHORITATIVE` `false` marad (csak HUF); a
-`LEDGER_AUTHORITATIVE` az első éles hó végi zárás után, a könyvelővel (**D2**). A **D8** kimondottan elfogadja,
-ami addig hiányzik (egy Stripe-kulcs telepítésenként, PDF a helyi köteten, nincs 100 000 Ft feletti admin
-visszatérítés, nincs éles token-értékesítés, #6 és #9 később); az ÁSZF (#113) nem halasztható.
+A 2026-10-26-i D1–D8-at felülírja. **D1:** mind a négy kapcsoló élesedik — `INVOICING_LIVE`, `FX_LIVE`,
+`LEDGER_AUTHORITATIVE`, `PAYMENTS_LIVE`. **D2:** a főkönyvi hitelesség most; a könyvelő megerősítette: bevétel a
+kibocsátáskor elhatárolás nélkül, havi ledger-export + bizonylat-CSV, hó végi zárás, a Stripe-díj fordított ÁFÁ-ja a
+havi zárásban. **D3:** riasztás: `VENTPAY_ALERT_EMAIL=director@ventureco.group` (csak a szerver `.env`-jében).
+**D4:** kibocsátó a Venture CO Group Kft., egy Számlázz.hu-fiók. **D5:** a ventPay ÁSZF-je + Vemoa-melléklet
+(`docs/jog/aszf.md` + `docs/jog/aszf-vemoa-melleklet.md`). **D6:** kártya, határidő = kiállítás napja, magyar.
+**D7:** #31, #32, #76 (c) lezárva. **D8:** a Stripe éles kulcs az élesítés napján; számla-PDF a helyi köteten
+(elfogadva); a 100 000 Ft feletti admin-visszatérítés a ventSSO step-uppal megépült (#125); az éles
+token-értékesítés kész (#82 (a), #87, #88); #6 elfogadva; #9 SAQ-A tervezet aláírásra (`docs/pci-saq-a-kitoltes.md`).
 
-A ventPay-oldali parancsok a `v1.19.0`-tól (a szerveren, `/srv/apps/ventpay`; `ops` = a RUNBOOK 8.1 segédje):
+A ventPay-oldali parancsok a `v1.20.0`-tól (a szerveren, `/srv/apps/ventpay`; `ops` = a RUNBOOK 8.1 segédje):
 
 | Lépés | Parancs |
 |---|---|
-| a deploy-fájlok a kiadásból (a `deploy.sh` nem frissíti magát) | `./update-scripts.sh v1.19.0 && ./deploy.sh v1.19.0` |
-| a ventMail kulcsa | `./set-secret.sh VENTMAIL_API_KEY` (terminálból rejtve, vagy csőből stdin-ről) |
-| a riasztás címzettje (D3; amíg nincs eldöntve, üres → csak napló) | `.env`: `VENTPAY_ALERT_EMAIL=<cím>` |
+| a deploy-fájlok a kiadásból | `./update-scripts.sh v1.20.0 && ./deploy.sh v1.20.0` (a `v1.20.0` migrációt hoz: `step_up_challenges`) |
+| a ventMail kulcsa | `./set-secret.sh VENTMAIL_API_KEY` |
+| a riasztás címzettje (D3) | `.env`: `VENTPAY_ALERT_EMAIL=director@ventureco.group` (+ ventMail be: `VENTPAY_MAIL_DRIVER=ventmail`, `VENTMAIL_ENABLED=true`, a `ventpay.operator_alert` sablon a ventMailben) |
+| a kibocsátó bankszámlaszáma és közösségi adószáma (D4) | `config/issuers/venture-co-group.php` `bank_account`, `eu_vat_number` — PR-ben, céges tényadat; amíg `<KITÖLTENDŐ>`, a `verify-deployment` `INVOICING_LIVE` mellett megáll |
 | a Vemoa katalógusa és azonosítói | `ops ventpay:seed-vemoa-catalog` → `VENTPAY_PLAN_VERSION_START/_PRO/_STUDIO=<uuid>` és a `vemoa` bérlő uuid-ja |
-| a Vemoa ÁSZF-je (D5) | `ops ventpay:set-tenant-terms vemoa --url=https://… --terms-version=<v>` (a címet a Stripe Dashboard → Public details → Terms of service mezőbe is) |
-| T−1 nap: számlázás (D4, D6) | `./set-secret.sh SZAMLAZZ_AGENT_KEY`; `.env`: `INVOICING_LIVE=true`, `INVOICING_DRIVER=szamlazz`; `ops ventpay:register-invoicer-account vemoa --mode=live`; `./deploy.sh v1.19.0` |
-| T nap: fizetés | `.env`: `PAYMENTS_LIVE=true` → `./set-secret.sh STRIPE_LIVE_SECRET` → `./stripe-webhook-endpoint.sh --live` → `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.19.0` → `ops ventpay:register-gateway-account vemoa --mode=live` |
+| az ÁSZF (D5) | közzététel (ÁSZF + C. melléklet), majd `ops ventpay:set-tenant-terms vemoa --url=https://… --terms-version=<v>`; ugyanez a cím a Stripe Dashboard → Public details → Terms of service mezőbe; a Stripe nyilvános cégneve „Venture CO Group Kft.” |
+| főkönyv (D1, D2) | `.env`: `LEDGER_AUTHORITATIVE=true` |
+| árfolyam (D1) | `.env`: `FX_LIVE=true`, `FX_PROVIDER=mnb` → `./deploy.sh v1.20.0` → `ops ventpay:load-fx-rates` (egyszer; utána a napi ütemezés) |
+| T−1 nap: számlázás (D4, D6) | `./set-secret.sh SZAMLAZZ_AGENT_KEY`; `.env`: `INVOICING_LIVE=true`, `INVOICING_DRIVER=szamlazz`; `ops ventpay:register-invoicer-account vemoa --mode=live`; `./deploy.sh v1.20.0` |
+| T nap: fizetés | `.env`: `PAYMENTS_LIVE=true` → `./set-secret.sh STRIPE_LIVE_SECRET` → `./stripe-webhook-endpoint.sh --live` → `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.20.0` → `ops ventpay:register-gateway-account vemoa --mode=live` |
+| minden lépés előtt | `ops ventpay:verify-deployment` — `v1.20.0`-tól az `FX_LIVE` (MNB-forrás + friss jegyzés, #38) és az `INVOICING_LIVE` (kibocsátói cégadatok, #111) kapuját is nézi |
+| T nap után | az első éles `ventpay:reconcile` kézzel, tulajdonosi jelenléttel (#60 (a)); dead letter esetén `ops ventpay:replay-outbox vemoa --mode=live` (#94 (c)) |
+
+**A step-up (#125) a tulajdonos oldalán:** a ventSSO-fiókján legyen második faktor (hitelesítő alkalmazás vagy passkey) —
+enélkül a 100 000 Ft feletti visszatérítésnél a ventSSO `interaction_required`-et ad. A megerősítés új ablakban nyílik
+(a böngésző engedje a felugró ablakot a `pay.ventureco.app`-on). Új redirect URI nem kell: a meglévő `/auth/callback`-re jön vissza.
+
+**Ami emberi marad:** a bankszámlaszám és a közösségi adószám (#111); döntés: kell-e szabály a RÉSZLEGES elvesztett vitára token-rendelésen (#87; ma riasztás, ember dönt); a Stripe éles kulcs (D8); az ÁSZF közzététele és a hiányzó helyek
+(ügyfélszolgálati e-mail, verzió, hatálybalépés, a Vemoa szolgáltatói ÁSZF címe; #113); a SAQ-A `<TULAJDONOS>` pontjai és
+az aláírás (#9); az incidens-terv asztali gyakorlata (#96 (f)); a ventMail-sablon és a ventMail bekapcsolása (#26, #99);
+az első éles rekonciliáció (#60 (a)); a Számlázz.hu-fiók eladói adatainak egyeztetése (#110); a box 4/16 (#115).
 
 A két Stripe-szkript `--live` nélkül a TESZT világot állítja (a `STRIPE_SECRET`-tel, a `STRIPE_WEBHOOK_SECRET`-be
 és a `STRIPE_PORTAL_CONFIGURATION`-be); `--live`-val az élőt (`STRIPE_LIVE_SECRET` → `STRIPE_LIVE_WEBHOOK_SECRET`,
@@ -70,7 +88,7 @@ A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
 
 **Kód- és folyamatpontok**
 - A 3DS `action_url` és a `client_secret` a kimenő webhookban: #25, #90.
-- A riasztások címzettje a ventMail élesítéséig: #26. *(`v1.19.0`: az e-mailes út kész, a címzett `VENTPAY_ALERT_EMAIL` — D3.)*
+- A riasztások címzettje: #26. *(`v1.19.0`: az e-mailes út kész; 2026-10-28: a címzett director@ventureco.group — D3.)*
 - A napi rekonciliáció nem nulla kilépő kódja, és hogy ki olvassa: #60, #32.
 - A nyers webhook-törzs szűrt tárolása és a spec 12.5: #31.
 - Az útban lévő fizetés mellé kiállított helyesbítő: #67.
@@ -79,14 +97,13 @@ A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
 - `requires_confirmation`-ben ragadt fizetés: #86.
 - A visszajött visszatérítés belső jelzése: #93.
 - Kártyaszám-szűrés a `SafeReason`-ben, a `PayloadRedaction`-ben és a secret-scanben: #96 (e) ✅.
-- A kártyaadat-incidens terve (PCI 12.10.1) jóváhagyva és kipróbálva: #96 (f),
+- A kártyaadat-incidens terve (PCI 12.10.1): jóváhagyva (2026-10-28); a kipróbálás (asztali gyakorlat) ütemezendő: #96 (f),
   `docs/pci-saq-a-eljaras.md` 5.
 - **Döntés:** fusson-e tovább a behajtás egy kivezetett bérlőnél: #80.
 
 **Vita és díjak**
-- A vita-képviselet: szerepek, határidő, emlékeztető: #7. Az eljárás a
-  `docs/vita-kepviseleti-eljaras.md`. Szerepek nélkül az első chargeback határideje gazda
-  nélkül telik le.
+- ✅ A vita-képviselet: a gazda a tulajdonos (2026-10-28, #7). Az eljárás a
+  `docs/vita-kepviseleti-eljaras.md`.
 - A domain `DisputeReason` a szolgáltató okkódja helyett, és a dead letter riasztása: #92 ✅.
 - **Döntés:** a `dispute.lost` maradjon-e csak ajánlás a fogyasztó appnak: #96 (b).
 - A PSP- és a chargeback-díj a Stripe díjából a főkönyvbe kerül: #96 (c) ✅. Élő fiókon
@@ -111,24 +128,25 @@ A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
 - **Döntés:** a saját nyilatkozatú, nem uniós cím ma 0% ÁFA-t ad: #46.
 - **Döntés:** a számlázófiók-váltás a #22-ig maradjon-e címke: #95 (a).
 - **Adótanácsadói megerősítés:** döntési fa, kulcstábla, OSS, fordított adózás: #4, #45, #75.
-- A token-lánc könyvelési pontjai: #82, #87, #88, #89.
+- A token-lánc könyvelési pontjai: #82 ✅, #87 ✅, #88 ✅ (`v1.20.0`, D8), #89.
 - A visszakérdezéssel megtalált okirat jelentett összege: #96 (a).
 
-## 3. `FX_LIVE`
+## 3. `FX_LIVE` — élesítve a D1 szerint (2026-10-28)
 
-- Az MNB hívási forma, és mit ad a szolgáltatás egy szünnapra: #5.
-- Konverzió forrás nélkül, az első devizás számla előtt: #38.
-- Az MNB-árfolyamválasztás bejelentése: #4.
+- ✅ Az MNB hívási forma (`http`, kiugrás-őrrel), és a szünnap: üres nap, a `FX_MAX_STALE_DAYS` alapértéke 5 (húsvét, karácsony): #5.
+- ✅ Konverzió forrás nélkül: a `verify-deployment` `FX_LIVE` mellett MNB-forrást és friss jegyzést követel; az élesítés napján `ventpay:load-fx-rates` egyszer: #38.
+- ✅ Az MNB-árfolyamválasztáshoz nem kell bejelentés: #4.
 
-## 4. `LEDGER_AUTHORITATIVE`
+## 4. `LEDGER_AUTHORITATIVE` — élesítve a D1/D2 szerint (2026-10-28)
 
-- A számlatükör könyvelői átnézése: #1, #70 (b). Az átnézés alapja a `docs/szamlatukor.md`.
-- A késői tételek hónapja és a #70 utáni pontok, **tulajdonosi megerősítéssel**: #94.
+- ✅ A számlatükör és a könyvelési pontok könyvelői megerősítése: #1, #70 (b), #114, #119.
+- ✅ A késői tételek hónapja és a #70 utáni pontok: #94 — a (c) dead letter riasztás + `ventpay:replay-outbox` és az (f)
+  `booked_late_from` a `/v1` exportban megépült (`v1.20.0`); a devizás pontok ((d), (h), (j)) az első devizás bizonylat előtt.
 
 ## 5. v1 launch
 
-- Az adatkezelési tájékoztató a spec 21.4 alapján: #6.
-- A PCI SAQ-A önértékelés: #9. Az eljárás a `docs/pci-saq-a-eljaras.md`. Az SAQ-A verzióját
+- ✅ Az adatkezelési tájékoztató: elfogadva (2026-10-28, #6).
+- A PCI SAQ-A önértékelés: #9 — a kitöltött tervezet aláírásra: `docs/pci-saq-a-kitoltes.md`. Az eljárás a `docs/pci-saq-a-eljaras.md`. Az SAQ-A verzióját
   és a TPSP-kérdést a tulajdonos vagy egy QSA erősíti meg. A kártyamezőt hordozó
   checkout-oldal ebben a repóban nincs megépítve. A script-követelmények az első kártyamezőt
   hordozó fogyasztó app élesítésekor esedékesek: #96 (d).

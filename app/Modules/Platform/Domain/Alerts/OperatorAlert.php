@@ -18,6 +18,12 @@ final readonly class OperatorAlert
 
     public const SCHEDULED_TASK_FAILED = 'scheduled_task_failed';
 
+    /** The relay gave up on an outbox event (HUMAN-QUEUE #94 c): the name is the event's, the reference its row. */
+    public const OUTBOX_DEAD_LETTER = 'outbox_dead_letter';
+
+    /** A token order needs a person after a lost dispute (HUMAN-QUEUE #87): partial, unpaid, or the credit failed. */
+    public const TOKEN_ORDER = 'token_order';
+
     public function __construct(
         public string $kind,
         public string $name,

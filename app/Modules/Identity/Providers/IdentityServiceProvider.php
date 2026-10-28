@@ -9,13 +9,16 @@ use App\Modules\Identity\Domain\Contracts\OidcSignIn;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
+use App\Modules\Identity\Domain\Contracts\StepUpCompletion;
 use App\Modules\Identity\Domain\Contracts\StepUpVerifier;
 use App\Modules\Identity\Domain\Contracts\WorkspaceMemberDirectory;
 use App\Modules\Identity\Domain\Contracts\WorkspaceMembers;
 use App\Modules\Identity\Domain\RoleMapper;
+use App\Modules\Identity\Domain\StepUpPolicy;
 use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
 use App\Modules\Identity\Infrastructure\DatabaseServiceClients;
 use App\Modules\Identity\Infrastructure\DatabaseWorkspaceMembers;
+use App\Modules\Identity\Infrastructure\Sso\DatabaseStepUpVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\UnavailableMembershipAdmin;
@@ -41,9 +44,7 @@ final class IdentityServiceProvider extends ModuleServiceProvider
     {
         return [
             ServiceClients::class => DatabaseServiceClients::class,
-            // TODO ventSSO (HUMAN-QUEUE #125): the step-up flow. Until it
-            // exists this refuses — fail-closed, no emergency path (D11).
-            StepUpVerifier::class => UnavailableStepUpVerifier::class,
+            StepUpCompletion::class => DatabaseStepUpVerifier::class,
             // TODO ventSSO (HUMAN-QUEUE #126): the membership write API.
             MembershipAdmin::class => UnavailableMembershipAdmin::class,
             WorkspaceMembers::class => DatabaseWorkspaceMembers::class,
@@ -62,6 +63,23 @@ final class IdentityServiceProvider extends ModuleServiceProvider
         ));
 
         $this->app->bind(OidcSignIn::class, VentSsoOidc::class);
+
+        // The step-up (ADR 0005, HUMAN-QUEUE #125; ventSSO v1.6.1, owner
+        // decision D8 of 2026-10-28). Switched off, the verifier refuses
+        // everything above the threshold — the switch can only close.
+        $this->app->bind(StepUpPolicy::class, fn (): StepUpPolicy => new StepUpPolicy(
+            maxAgeSeconds: (int) $this->app['config']->get('ventpay.identity.step_up.max_age_seconds', 300),
+            mfaAmr: array_values(array_filter((array) $this->app['config']->get('ventpay.identity.step_up.mfa_amr', []), 'is_string')),
+            // What was asked for is always accepted too: a server whose
+            // VENTSSO_STEP_UP_ACR names another level must not refuse every step-up.
+            acceptedAcr: array_values(array_unique(array_filter([
+                ...(array) $this->app['config']->get('ventpay.identity.step_up.accepted_acr', []),
+                $this->app['config']->get('ventpay.identity.step_up.acr_values'),
+            ], fn (mixed $v): bool => is_string($v) && $v !== ''))),
+        ));
+        $this->app->scoped(StepUpVerifier::class, fn (): StepUpVerifier => $this->app['config']->get('ventpay.identity.step_up.enabled') === true
+            ? $this->app->make(DatabaseStepUpVerifier::class)
+            : $this->app->make(UnavailableStepUpVerifier::class));
 
         // Family applications' /v1 tokens (Vemoa M3.4, 2026-10-23): with an
         // issuer configured, ventSSO `client_credentials` tokens verified

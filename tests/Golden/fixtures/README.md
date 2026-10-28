@@ -126,3 +126,15 @@ forgatókönyv a leképzést dokumentálja; az overdraft és a „felszabadítá
     egy devizát hordozhat, tehát a díj a maga, önálló tétele lesz, elválasztva
     a terhelés EUR tételeitől. Ami ebből KIMARADT: a korábbi `currency_mismatch`
     elutasítás, ami eddig egyáltalán nem engedte ezt az eseményt megszületni.
+
+
+## Az elvesztett chargeback token-rendelésen — HUMAN-QUEUE #87, tulajdonosi döntés D8 (2026-10-28)
+
+37. `37-token-dispute-lost-credit.json` — ÚJ fixture, a meglévők nem változtak.
+    A részben elfogyasztott token-csomag fizetését a vevő bankja visszavitte
+    (elvesztett vita, a követelés újranyílik — mint a 07-esben). A fel nem
+    használt tokenek visszavonódnak, és pontosan az értékükre szól a
+    helyesbítő (mint a 25-ösben) — de a KÖVETELÉST csökkenti
+    (`receivable_relief_minor`), mert a pénz már visszament; a 2400-ra nem
+    könyvel. A felosztás a `DisputeLosses` Domain-lekérdezésből jön: a
+    bizonylat `paid_minor`-ja mínusz az elvesztett viták összege.

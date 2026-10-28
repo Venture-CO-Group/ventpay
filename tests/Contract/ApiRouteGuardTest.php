@@ -226,6 +226,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET admin/platform',
         // UI v2 U9: admin.session:owner, throttle:ventpay-admin, web — the per-role limits.
         'GET admin/settings/role-limits',
+        'GET admin/step-up/complete',
+        'GET admin/step-up/{challenge}',
         // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
         // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
         'GET admin/subscriptions',

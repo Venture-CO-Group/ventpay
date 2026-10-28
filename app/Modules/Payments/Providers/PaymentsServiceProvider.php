@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Providers;
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
+use App\Modules\Payments\Domain\Contracts\DisputeLosses;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
@@ -24,6 +25,7 @@ use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
 use App\Modules\Payments\Infrastructure\DatabaseActionLinks;
 use App\Modules\Payments\Infrastructure\DatabaseCheckouts;
+use App\Modules\Payments\Infrastructure\DatabaseDisputeLosses;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
@@ -80,6 +82,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);
         $this->app->scoped(GatewayConnectionTest::class, DatabaseGatewayConnectionTest::class);
         $this->app->scoped(GatewayStopHistory::class, DatabaseGatewayStopHistory::class);
+        $this->app->scoped(DisputeLosses::class, DatabaseDisputeLosses::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);

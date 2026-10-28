@@ -4,6 +4,51 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.20.0] — 2026-10-28 — Final go-live decisions: all four switches, ventSSO step-up, token sales, dead-letter alerts
+
+Owner's FINAL go-live decisions of 2026-10-28 (HUMAN-QUEUE #141, superseding the D1–D8 of 2026-10-26): **all four
+switches go live** — `PAYMENTS_LIVE`, `INVOICING_LIVE`, `FX_LIVE`, `LEDGER_AUTHORITATIVE`; the accountant confirmed the
+accounting points; the issuer is Venture CO Group Kft. **Every live switch stays `false` in this release** — flipping
+them is the owner's step (`docs/elesitesi-lepesek.md` 0.2). **Migration:** `step_up_challenges`.
+
+### Added
+- **ventSSO step-up for admin money actions above 100 000 Ft** (#125, ADR 0005; ventSSO v1.6.1): a refund or credit
+  above the threshold answers `403 step_up_required` with `challenge_id`, `step_up_url`, `expires_at`; the admin opens
+  `/admin/step-up/{id}` in a new window → ventSSO with `prompt=login`, `max_age=0`, `acr_values=urn:venture:acr:mfa`,
+  `login_hint` → back through the existing `/auth/callback` (no new redirect URI) → `/admin/step-up/complete`, which
+  verifies the ID token like a sign-in and requires the session's subject, `auth_time` ≤ 300 s, `amr ∋ mfa` and `acr` in
+  {`urn:venture:acr:mfa`, `phr`}. The challenge is bound to one request (tenant, world, person, operation,
+  Idempotency-Key digest, body hash), single-use, and spent before the money moves; the dialog resends the same request
+  with the same key. Role limits still come first. `VENTPAY_STEP_UP_ENABLED=false` can only close the door.
+- `ventpay:replay-outbox <tenant> [<event>] [--mode]` — lists the dead-lettered outbox events, or returns one to the
+  relay (#94 c); every dead letter raises an operator alert (`outbox_dead_letter`: name and row, no payload), mailed
+  for the live world.
+- `booked_late_from` on `/v1` ledger entries (#94 f) — additive; OpenAPI and `sdk/ventpay-v1.ts` regenerated.
+- `ventpay:verify-deployment`: with `FX_LIVE` on, `FX_PROVIDER=mnb` and an MNB quotation within `FX_MAX_STALE_DAYS`
+  (#38); with `INVOICING_LIVE` on, every issuer company fact filled in (#111).
+- Lost dispute on a token order (#87): for a WHOLE chargeback the unspent tokens are revoked and credited for exactly
+  their value, keyed on the dispute, in a queued job (`TakeBackTokensOfLostDispute`; the listener never throws, so the
+  chargeback's booking and the other listeners never wait on it); a partial chargeback raises an operator alert for a
+  person. New golden fixture 37.
+- `config/issuers/venture-co-group.php` — Venture CO Group Kft., the default issuer (D4); the bank account and the EU
+  VAT number are `<KITÖLTENDŐ>` (the owner fills them in).
+- Docs: `docs/jog/aszf-vemoa-melleklet.md` (Vemoa annex to the ventPay ÁSZF), `docs/pci-saq-a-kitoltes.md` (filled-in
+  SAQ-A draft for the owner to sign).
+
+### Changed
+- A credit note's split is computed from the claim that still STANDS (total − paid + lost chargebacks
+  (`Payments\DisputeLosses`) − earlier releases): identical to before without a lost dispute (property test); after
+  one it relieves the re-opened claim and books no refund (2400) for money that already went back.
+- A wallet that holds a paid lot takes no new overdraft (#82 a): `allowOverdraft` refuses a non-zero limit
+  (`PaidWalletOverdraftRefused`), and the first paid lot closes an earlier limit down to what is still owed.
+- The step-up binding includes the resource; at most one live challenge per request (partial unique index, `expired`
+  state); a sign-in older than the challenge does not satisfy it; `ventpay:replay-outbox` is audited.
+- `FX_MAX_STALE_DAYS` default 3 → 5 calendar days (#5): the longest Hungarian non-publishing gap (Easter, Christmas).
+- Operator alert mails also go for `token_order.paid_not_credited` (#88).
+- Step-up evidence: only `mfa` in `amr` counts (ventSSO's own guidance); `acr` must be the step-up level or `phr`.
+- The ÁSZF names Venture CO Group Kft.; spec 12.5 says the webhook body is stored redacted (#31), 12.6 the token
+  chargeback (#87), 7.3 the five-day threshold.
+
 ## [1.19.0] — 2026-10-26 — Go-live for the Vemoa subscription: live Stripe scripts, Vemoa catalogue, tenant terms, alert e-mail
 
 Owner decisions of 2026-10-26 (HUMAN-QUEUE #141, D1–D8): only `INVOICING_LIVE` (a day early) and `PAYMENTS_LIVE`

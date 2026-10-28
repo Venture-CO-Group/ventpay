@@ -192,7 +192,7 @@ it('PLAFON: soha több a visszatérítendőnél — részletek összege sem', fu
     expect((int) DB::table('refunds')->sum('amount_minor'))->toBe(90_000);
 });
 
-it('STEP-UP fail-closed: 100 000 Ft felett az owner is 403 step_up_unavailable — vészút nincs', function () {
+it('STEP-UP: 100 000 Ft felett az owner is 403 step_up_required, a megerősítés címével — vészút nincs', function () {
     $payment = ($this->payment)(500_000);
 
     // Pontosan a küszöb: nincs step-up.
@@ -200,21 +200,26 @@ it('STEP-UP fail-closed: 100 000 Ft felett az owner is 403 step_up_unavailable �
 
     // Szigorúan fölötte: elutasítva, a kulcs elhasználatlan marad.
     $key = (string) Str::uuid();
-    ($this->refund)($payment, ['amount' => '100001'], 'owner', $key)
+    $refused = ($this->refund)($payment, ['amount' => '100001'], 'owner', $key)
         ->assertForbidden()
-        ->assertJsonPath('type', 'https://ventpay.app/problems/step_up_unavailable');
+        ->assertJsonPath('type', 'https://ventpay.app/problems/step_up_required');
+
+    $challenge = (string) $refused->json('challenge_id');
+    expect($refused->json('step_up_url'))->toBe("/admin/step-up/{$challenge}")
+        ->and($refused->json('expires_at'))->toBeString()
+        ->and(DB::table('step_up_challenges')->where('id', $challenge)->value('state'))->toBe('pending');
 
     expect(($this->refunds)())->toBe(1)
         // A kulcs visszaadva: soha nem lett kész, a step-up után ugyanazzal újraküldhető.
         ->and(DB::table('idempotency_keys')->where('idempotency_key', $key)->whereNotNull('completed_at')->count())->toBe(0);
 });
 
-it('a nem owner a limit miatt akkor sem jut a step-upig, ha a limitjét a küszöb fölé emelték — ott step-up kell, és az nincs', function () {
+it('a nem owner a limit miatt akkor sem jut a step-upig — ha a limitjét a küszöb fölé emelték, ott step-up kell', function () {
     ($this->limit)('admin', 400_000);
     $payment = ($this->payment)(500_000);
 
     ($this->refund)($payment, ['amount' => '150000'], 'admin')
-        ->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/step_up_unavailable');
+        ->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/step_up_required');
     ($this->refund)($payment, ['amount' => '400001'], 'admin')
         ->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/limit_exceeded');
 
@@ -337,7 +342,7 @@ it('JÓVÁÍRÁS: a Domain credit-jén át, kódolt okkal, az indoklás hivatkoz
     expect(DB::table('audit_logs')->where('action', 'billing_document.credited')->value('changes'))->not->toContain('Kiesett');
 });
 
-it('jóváírás: step-up fail-closed a küszöb felett, másik tenant bizonylata 404', function () {
+it('jóváírás: step-up kell a küszöb felett, másik tenant bizonylata 404', function () {
     $documentId = $this->createFinalizableDocument($this->tenant->id, 300_000, 63_000);
     app(BillingDocuments::class)->finalize($documentId);
     $foreign = app(TenantContext::class)->runFor($this->other->id, fn () => $this->createFinalizableDocument($this->other->id, 10_000, 2_000), Mode::Test);
@@ -347,7 +352,7 @@ it('jóváírás: step-up fail-closed a küszöb felett, másik tenant bizonylat
         ->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
         ->postJson("/admin/documents/{$id}/credit", ['amount' => (string) $amount, 'reason_code' => 'billing_error', 'reason' => 'Hibás tétel a számlán.']);
 
-    $post($documentId, 100_001)->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/step_up_unavailable');
+    $post($documentId, 100_001)->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/step_up_required');
     $post($foreign, 1_000)->assertNotFound();
 
     expect(DB::table('billing_document_credits')->count())->toBe(0);

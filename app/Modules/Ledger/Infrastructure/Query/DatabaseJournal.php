@@ -84,6 +84,7 @@ final readonly class DatabaseJournal implements Journal
             manual: (bool) $row->manual,
             reversesEntryId: $row->reverses_entry_id === null ? null : (string) $row->reverses_entry_id,
             lines: $lines[(string) $row->id] ?? [],
+            bookedLateFrom: $row->booked_late_from === null ? null : Carbon::parse((string) $row->booked_late_from),
         ))->values()->all();
 
         $last = $rows->last();

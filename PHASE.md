@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **Élesítés a Vemoa-előfizetéshez — kódrész kész (`v1.19.0`, 2026-10-26, HUMAN-QUEUE #141)**. *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**. *Előtte:* `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,24 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Élesítés a Vemoa-előfizetéshez — végleges döntések (`v1.20.0`, 2026-10-28)
+
+- Tulajdonosi döntések, VÉGLEGES D1–D8 (HUMAN-QUEUE #141, a 2026-10-26-iakat felülírja): **mind a négy kapcsoló élesedik**
+  (`PAYMENTS_LIVE`, `INVOICING_LIVE`, `FX_LIVE`, `LEDGER_AUTHORITATIVE`); a könyvelő megerősítette a könyvelési pontokat
+  (#1, #114, #119); riasztás: director@ventureco.group (`VENTPAY_ALERT_EMAIL`, csak `.env`); kibocsátó a Venture CO Group Kft.;
+  ÁSZF + Vemoa-melléklet; #31/#32/#76 (c) lezárva; a vita gazdája a tulajdonos (#7); az incidens-terv jóváhagyva (#96 f).
+- Megépült: **ventSSO step-up** a 100 000 Ft feletti admin-visszatérítéshez és -jóváíráshoz (#125: `step_up_challenges`,
+  `/admin/step-up/{id}` → ventSSO `prompt=login`/`max_age=0`/`acr_values` → `/auth/callback` → `/admin/step-up/complete`,
+  ugyanaz a kérés ugyanazzal a kulccsal egyszer); **éles token-értékesítés**: fizetett tárcán nincs overdraft (#82 a),
+  elvesztett vitánál a fel nem használt tokenek visszavonása és helyesbítő a követelés csökkentésével (#87, `DisputeLosses`,
+  37-es aranyminta), a `token_order.paid_not_credited` e-mailben (#88); **dead letter** riasztás + `ventpay:replay-outbox`
+  (#94 c); `booked_late_from` a `/v1` főkönyvi exportban (#94 f); `FX_MAX_STALE_DAYS` 5 (#5 szünnap); a `verify-deployment`
+  `FX_LIVE` (#38) és `INVOICING_LIVE` kibocsátói kapuja (#111); kibocsátó `config/issuers/venture-co-group.php`.
+- Dokumentumok: `docs/jog/aszf-vemoa-melleklet.md` (C. melléklet), `docs/pci-saq-a-kitoltes.md` (SAQ-A tervezet aláírásra),
+  `docs/elesitesi-lepesek.md` 0.2. A `master` ág védett (kötelező zöld CI, force push és törlés tiltva).
+- Ami emberi marad: bankszámlaszám (#111), Stripe éles kulcs, ÁSZF közzététele (#113), SAQ-A aláírás (#9), asztali gyakorlat
+  (#96 f), ventMail-sablon és bekapcsolás (#26, #99), első éles rekonciliáció (#60 a), box 4/16 (#115).
 
 ## Élesítés a Vemoa-előfizetéshez — a kódrész (`v1.19.0`, 2026-10-26)
 

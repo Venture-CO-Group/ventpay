@@ -18,6 +18,7 @@ use App\Modules\Billing\Domain\Documents\RecoveryEvent;
 use App\Modules\Billing\Domain\Documents\RecoverySplit;
 use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
+use App\Modules\Payments\Domain\Contracts\DisputeLosses;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -52,6 +53,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
         private readonly Outbox $outbox,
         private readonly DocumentRows $rows,
         private readonly TaxDeterminations $determinations,
+        private readonly DisputeLosses $disputeLosses,
     ) {}
 
     public function find(string $documentId): DocumentRef
@@ -890,12 +892,15 @@ final class DatabaseBillingDocuments implements BillingDocuments
         // money that arrived: a charge that raced a credit note brings in more
         // than it settles, and that difference is `money_exceeds_outstanding`
         // for a person to give back, not something a credit note refunds.
-        $split = CreditSplit::of(
-            $amount,
-            Money::of((int) $row->total_minor, $currency),
-            $creditedSoFar,
-            Money::of((int) $row->paid_minor, $currency),
-        );
+        //
+        // And net of LOST CHARGEBACKS (#87): that money already went back to
+        // the customer through their bank, and the lost dispute re-opened the
+        // claim. A credit note after it relieves the claim; booking a refund
+        // (2400) for it would pay the same money back twice.
+        $releasedSoFar = (int) $this->credits()->where('billing_document_id', $documentId)->sum('receivable_relief_minor');
+        $standing = (int) $row->total_minor - (int) $row->paid_minor + $this->disputeLosses->lostOn($documentId) - $releasedSoFar;
+
+        $split = CreditSplit::ofStandingClaim($amount, Money::of($standing, $currency));
         $relief = $split->relief;
         $refundDue = $split->refundDue;
 

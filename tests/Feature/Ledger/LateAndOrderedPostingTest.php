@@ -10,6 +10,7 @@ use App\Modules\Ledger\Domain\JournalEntryDraft;
 use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Ledger\Infrastructure\DatabaseReconciliation;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Ledger\Infrastructure\Query\DatabaseJournal;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -68,6 +69,10 @@ it('a LEZÁRT hónap eseménye az első nyitott hónapba kerül, az eredeti dát
     // Augusztus eleje a bérlő naptárában (Budapest, nyári idő: UTC+2).
     expect(Carbon::parse((string) $entry->occurred_at)->equalTo(Carbon::parse('2026-07-31T22:00:00Z')))->toBeTrue()
         ->and(Carbon::parse((string) $entry->booked_late_from)->equalTo(Carbon::parse('2026-07-20T10:00:00Z')))->toBeTrue();
+
+    // És a `/v1` főkönyvi export olvasója is látja (#94 f).
+    $row = app(DatabaseJournal::class)->page(null, 10, settledBelow: PHP_INT_MAX)->entries[0];
+    expect($row->bookedLateFrom?->equalTo(Carbon::parse('2026-07-20T10:00:00Z')))->toBeTrue();
 });
 
 it('egymás utáni lezárt hónapokon át az ELSŐ nyitottig lép', function () {

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Alerts\OperatorAlert;
+use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -192,6 +194,56 @@ it('a kimerült ütemterv dead letterbe teszi az eseményt, nem próbálja örö
     app(RelayOutbox::class)->handle();
 
     expect((int) DB::table('outbox_events')->value('attempts'))->toBe($attemptsAtDeadLetter);
+});
+
+it('#94 (c): a dead letter riaszt (név és sor, payload nélkül), és a ventpay:replay-outbox visszaadja a relaynek', function () {
+    $raised = [];
+    app()->instance(OperatorAlerts::class, new class($raised) implements OperatorAlerts
+    {
+        public function __construct(private array &$raised) {}
+
+        public function raise(OperatorAlert $alert): void
+        {
+            $this->raised[] = $alert;
+        }
+    });
+
+    $failing = true;
+    Event::listen(OutboxEvent::class, function () use (&$failing): void {
+        if ($failing) {
+            throw new RuntimeException('a fogyasztó tartósan elhasal');
+        }
+    });
+
+    $this->outbox->record(new OutboxEvent('payment.failed', ['payment_id' => 'pay_1']));
+    $id = (string) DB::table('outbox_events')->value('id');
+
+    foreach (config('ventpay.outbox.retry_minutes') as $ignored) {
+        app(RelayOutbox::class)->handle();
+        DB::table('outbox_events')->update(['available_at' => now()->subMinute()]);
+    }
+    app(RelayOutbox::class)->handle();
+
+    expect($raised)->toHaveCount(1)
+        ->and($raised[0]->kind)->toBe(OperatorAlert::OUTBOX_DEAD_LETTER)
+        ->and($raised[0]->name)->toBe('payment.failed')
+        ->and($raised[0]->reference)->toBe($id)
+        ->and($raised[0]->tenantId)->toBe($this->tenant->id)
+        ->and($raised[0]->mode)->toBe('test');
+
+    $this->artisan('ventpay:replay-outbox', ['tenant' => $this->tenant->id])->expectsOutputToContain($id)->assertSuccessful();
+
+    $failing = false;
+    $this->artisan('ventpay:replay-outbox', ['tenant' => $this->tenant->id, 'event' => $id])->assertSuccessful();
+    app(RelayOutbox::class)->handle();
+
+    expect(DB::table('outbox_events')->where('id', $id)->value('published_at'))->not->toBeNull()
+        ->and(DB::table('outbox_events')->where('id', $id)->value('dead_lettered_at'))->toBeNull()
+        // Ki és mikor küldte vissza: auditban, a payload nélkül.
+        ->and(DB::table('audit_logs')->where('action', 'outbox_event.replayed')->where('resource_id', $id)->count())->toBe(1);
+
+    // Ami nem dead letter, azt nem adja vissza.
+    $this->artisan('ventpay:replay-outbox', ['tenant' => $this->tenant->id, 'event' => $id])->assertFailed();
 });
 
 it('egy mérgezett esemény nem állítja meg a többi tenant kézbesítését', function () {

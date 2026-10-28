@@ -92,3 +92,51 @@ it('a 13-as aranyminta számait adja: 12 700-ból 5 000 befolyt, a teljes sztorn
     expect($split->relief->amountMinor)->toBe((int) $events['billing_document.credited']['receivable_relief_minor'])
         ->and($split->refundDue->amountMinor)->toBe((int) $events['billing_document.credited']['refund_due_minor']);
 });
+
+it('az álló követelésből számolt felosztás elvesztett vita nélkül bitre ugyanaz, mint a régi (véletlen sorrendeken)', function () {
+    $huf = new Currency('HUF', 0);
+    mt_srand(20261028);
+
+    for ($round = 0; $round < 2_000; $round++) {
+        $total = mt_rand(1, 1_000_000);
+        $credited = 0;
+        $released = 0;
+        $paid = 0;
+        $paidYet = false;
+        $paymentAt = mt_rand(0, 4);
+
+        for ($step = 0; $step <= 5; $step++) {
+            if (! $paidYet && $step === $paymentAt) {
+                $outstanding = $total - $credited;
+                $paid = $outstanding === 0 ? 0 : mt_rand(1, $outstanding);
+                $paidYet = true;
+            }
+
+            $left = $total - $credited;
+
+            if ($left === 0) {
+                continue;
+            }
+
+            $amount = mt_rand(1, $left);
+            $old = CreditSplit::of(Money::of($amount, $huf), Money::of($total, $huf), Money::of($credited, $huf), Money::of($paid, $huf));
+            $new = CreditSplit::ofStandingClaim(Money::of($amount, $huf), Money::of($total - $paid - $released, $huf));
+
+            expect($new->relief->amountMinor)->toBe($old->relief->amountMinor)
+                ->and($new->refundDue->amountMinor)->toBe($old->refundDue->amountMinor);
+
+            $credited += $amount;
+            $released += $new->relief->amountMinor;
+        }
+    }
+});
+
+it('visszatérítéses helyesbítő, majd elvesztett vita a maradékra: az új helyesbítő a követelést csökkenti, a 30 nem megy vissza kétszer', function () {
+    $huf = new Currency('HUF', 0);
+    // 100, kifizetve 100; helyesbítő 30 → visszajáró 30 (kifizetve); a vita a maradék 70-et viszi; helyesbítő 70.
+    $standing = 100 - 100 + 70 - 0;
+
+    $split = CreditSplit::ofStandingClaim(Money::of(70, $huf), Money::of($standing, $huf));
+
+    expect($split->relief->amountMinor)->toBe(70)->and($split->refundDue->amountMinor)->toBe(0);
+});

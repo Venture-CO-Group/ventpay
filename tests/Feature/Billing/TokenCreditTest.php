@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Application\TakeBackTokensOfLostDispute;
 use App\Modules\Billing\Application\TokenPackageOrders;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
@@ -10,6 +11,8 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Platform\Domain\Alerts\OperatorAlert;
+use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -344,4 +347,87 @@ it('a parancs a túl hosszú kulcsot érthetően elutasítja', function () {
     $this->artisan('ventpay:credit-token-order', [
         'tenant' => $this->tenant->id, 'order' => $this->documentId, '--reason' => 'Lemondás.', '--key' => str_repeat('k', 151),
     ])->expectsOutputToContain('at most 150')->assertFailed();
+});
+
+function lost_dispute_on_order(object $test, int $amount): array
+{
+    $paymentId = (string) Str::uuid();
+    $disputeId = (string) Str::uuid();
+    DB::table('payments')->insert([
+        'id' => $paymentId, 'tenant_id' => $test->tenant->id, 'billing_document_id' => $test->documentId, 'customer_id' => $test->customerId,
+        'state' => 'succeeded', 'amount_minor' => 63_500, 'currency' => 'HUF', 'gateway_reference' => 'pi_'.Str::random(6), 'settled_at' => now(),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('disputes')->insert([
+        'id' => $disputeId, 'tenant_id' => $test->tenant->id, 'payment_id' => $paymentId, 'gateway_reference' => 'dp_'.Str::random(6),
+        'state' => 'lost', 'amount_minor' => $amount, 'currency' => 'HUF', 'opened_at' => now(), 'resolved_at' => now(),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return [$paymentId, $disputeId, new OutboxEvent('dispute.lost', [
+        'dispute_id' => $disputeId, 'payment_id' => $paymentId, 'customer_id' => $test->customerId,
+        'billing_document_id' => $test->documentId, 'amount_minor' => $amount, 'currency' => 'HUF', 'entitlement_decision' => 'revoke',
+    ], (string) Str::uuid(), $test->tenant->id, mode: Mode::Test)];
+}
+
+function run_take_back(object $test, string $disputeId): void
+{
+    app()->call([new TakeBackTokensOfLostDispute($test->tenant->id, $test->documentId, $disputeId, Mode::Test), 'handle']);
+}
+
+it('#87: a dispute.lost listener csak sorba tesz — soha nem dob, így a főkönyv és a többi listener nem vár rá', function () {
+    [, $disputeId, $lost] = lost_dispute_on_order($this, 63_500);
+
+    event($lost);
+
+    Queue::assertPushed(TakeBackTokensOfLostDispute::class, fn (TakeBackTokensOfLostDispute $job): bool => $job->disputeId === $disputeId && $job->billingDocumentId === $this->documentId);
+    expect(DB::table('billing_document_credits')->count())->toBe(0);
+});
+
+it('#87: teljes elvesztett chargeback — a fel nem használt tokenek visszavonva, a jóváírás a követelést csökkenti, visszajárót nem könyvel', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+    [, $disputeId] = lost_dispute_on_order($this, 63_500);
+
+    run_take_back($this, $disputeId);
+    // A queue újrapróbálása ugyanaz a jóváírás, nem egy második.
+    run_take_back($this, $disputeId);
+
+    expect($this->tokens->balance($this->wallet))->toBe(0)
+        ->and(DB::table('billing_document_credits')->count())->toBe(1);
+
+    $credit = DB::table('billing_document_credits')->first();
+    expect((int) $credit->amount_minor)->toBe(44_450)
+        ->and((int) $credit->receivable_relief_minor)->toBe(44_450)
+        ->and((int) $credit->refund_due_minor)->toBe(0)
+        ->and($credit->idempotency_key)->toBe('dispute-lost:'.$disputeId);
+});
+
+it('#87: RÉSZLEGES elvesztett vita — nincs automatikus visszavonás, ember dönt (riasztás)', function () {
+    $raised = [];
+    app()->instance(OperatorAlerts::class, new class($raised) implements OperatorAlerts
+    {
+        public function __construct(private array &$raised) {}
+
+        public function raise(OperatorAlert $alert): void
+        {
+            $this->raised[] = $alert;
+        }
+    });
+    [, $disputeId] = lost_dispute_on_order($this, 6_350);
+
+    run_take_back($this, $disputeId);
+
+    expect(DB::table('billing_document_credits')->count())->toBe(0)
+        ->and($this->tokens->balance($this->wallet))->toBe(100)
+        ->and($raised)->toHaveCount(1)
+        ->and($raised[0]->name)->toBe('token_order.dispute_partial');
+});
+
+it('#87: mindent elhasznált rendelésen nincs jóváírás', function () {
+    $this->tokens->consume($this->wallet, 100, 'env-all');
+    [, $disputeId] = lost_dispute_on_order($this, 63_500);
+
+    run_take_back($this, $disputeId);
+
+    expect(DB::table('billing_document_credits')->count())->toBe(0);
 });

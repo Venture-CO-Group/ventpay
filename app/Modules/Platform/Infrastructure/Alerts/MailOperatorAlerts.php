@@ -19,7 +19,8 @@ use Throwable;
  * HUMAN-QUEUE #26, #99, #60 (b)).
  *
  * What goes: the outbox alarms on `ventpay.alerts.mail_alarms` (the five of
- * #26) and every failed scheduled job. Live-world alarms only, unless
+ * #26, and the token order paid but not credited, #88), every failed
+ * scheduled job, and every outbox event the relay dead-letters (#94 c). Live-world alarms only, unless
  * `VENTPAY_ALERT_TEST_WORLD` says otherwise — the test world's alarms are
  * rehearsals. The log line each of these already writes stays the contract;
  * this is an addition beside it.
@@ -61,9 +62,13 @@ final readonly class MailOperatorAlerts implements OperatorAlerts
                 return;
             }
 
-            if ($alert->mode !== 'live' && ! (bool) Config::get('ventpay.alerts.test_world', false)) {
-                return;
-            }
+        }
+
+        // A world's alarms and dead letters: the live world's, unless the
+        // test world's rehearsals are asked for too.
+        if (in_array($alert->kind, [OperatorAlert::OUTBOX_ALARM, OperatorAlert::OUTBOX_DEAD_LETTER, OperatorAlert::TOKEN_ORDER], true)
+            && $alert->mode !== 'live' && ! (bool) Config::get('ventpay.alerts.test_world', false)) {
+            return;
         }
 
         $context = ['alert' => $alert->name, 'kind' => $alert->kind, 'reference' => $alert->reference, 'tenant_id' => $alert->tenantId];
@@ -81,7 +86,9 @@ final readonly class MailOperatorAlerts implements OperatorAlerts
         }
 
         $window = max(1, (int) Config::get('ventpay.alerts.dedup_minutes', 60)) * 60;
-        $identity = hash('sha256', implode('|', [$alert->kind, $alert->name, $alert->tenantId ?? '-', $alert->mode ?? '-']));
+        // A dead letter is one event: each its own mail (the hourly cap still holds).
+        $identity = hash('sha256', implode('|', [$alert->kind, $alert->name, $alert->tenantId ?? '-', $alert->mode ?? '-',
+            $alert->kind === OperatorAlert::OUTBOX_DEAD_LETTER ? ($alert->reference ?? '-') : '-']));
 
         $dedupKey = 'ventpay:operator-alert:'.$identity;
 

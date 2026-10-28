@@ -1334,6 +1334,17 @@ export default {
             abandoned: 'Megszakítva',
         },
     },
+    // A step-up megerősítő ablaka (ADR 0005).
+    stepUpDone: {
+        title: 'Második faktor',
+        satisfied: 'Megerősítve. Ez az ablak bezárható; a műveletet az eredeti ablak elküldi.',
+        failed: 'A megerősítés nem sikerült. Zárd be ezt az ablakot, és próbáld újra.',
+        declined: 'A megerősítést megszakítottad vagy a ventSSO elutasította.',
+        no_second_factor: 'A fiókodhoz nincs olyan második faktor (hitelesítő alkalmazás vagy passkey), amit elfogadunk. Állítsd be a ventSSO-ban, és próbáld újra.',
+        expired: 'Ez a megerősítési kérés lejárt vagy már felhasználták. Küldd el újra a műveletet.',
+        unavailable: 'A ventSSO most nem érhető el. Próbáld újra később.',
+        close: 'Ablak bezárása',
+    },
     // UI v2 U9 (ADR 0005, 0006): admin pénzmozgatások, szerepkör-limitek, tagok.
     moneyAction: {
         amount: 'Összeg ({currency})',
@@ -1342,7 +1353,10 @@ export default {
         reason: 'Indoklás',
         reasonHint: 'Kötelező. Hivatkozással tároljuk, az audit-naplóba nem másoljuk — ne írj személyes adatot az ügyfélről.',
         limits: 'A limited {perTransaction} műveletenként; ma még {remaining} marad.',
-        stepUp: '{threshold} felett friss második faktor kell a ventSSO-tól. Ez még nem érhető el, ezért a nagyobb összeget mindenkinek elutasítjuk.',
+        stepUp: '{threshold} felett friss második faktor kell a ventSSO-tól: egy új ablakban megerősíted, utána a műveletet ugyanígy elküldjük újra.',
+        stepUpConfirm: 'Megerősítés a ventSSO-ban',
+        stepUpPopupBlocked: 'A böngésző nem nyitotta meg a megerősítő ablakot. Engedélyezd a felugró ablakot ennél az oldalnál, és próbáld újra.',
+        stepUpWaiting: 'Várjuk a megerősítést a másik ablakban…',
         cancel: 'Mégse',
         reasonCodes: {
             requested_by_customer: 'Az ügyfél kérte',
@@ -1359,7 +1373,7 @@ export default {
             limit_exceeded: 'Ez meghaladja a műveletenkénti limitedet. A második faktor nem emeli — kérj egy ownert.',
             daily_limit_exceeded: 'Ezzel túllépnéd a napi limitedet. Próbáld holnap, vagy kérj egy ownert.',
             step_up_required: 'Ehhez az összeghez friss második faktor kell.',
-            step_up_unavailable: 'E fölött a ventSSO második faktora kell, és az még nem érhető el. A művelet elutasítva.',
+            step_up_unavailable: 'E fölött a ventSSO második faktora kell, és most nem érhető el. A művelet elutasítva.',
             fx_rate_unavailable: 'Nincs friss árfolyam, amihez a limitedet mérni lehetne.',
             refund_too_large: 'Ez több, mint amennyi ezen a fizetésen még visszatéríthető.',
             refund_refused: 'A visszatérítést elutasítottuk.',

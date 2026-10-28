@@ -1,6 +1,6 @@
 # ventPay — élesítési ütemterv (időrendi, felelősökkel)
 
-*Állapot: 2026-10-14, `v1.4.1` a trust boxon, teszt módban. Ez a dokumentum a **sorrendet és a
+*Állapot: 2026-10-28 — a végleges élesítési döntések (#141) a 2. szakaszban; a kódrész `v1.20.0`. Korábban: 2026-10-14, `v1.4.1` a trust boxon, teszt módban. Ez a dokumentum a **sorrendet és a
 felelősöket** adja. A kapcsolónkénti feltételek listája: `docs/elesitesi-lepesek.md`; a tételek
 részletei: `HUMAN-QUEUE.md` (a számok onnan valók). Az időbecslések durvák és Claude-munkára
 szólnak; ahol külső fél (hatóság, szolgáltató, könyvelő) a szűk keresztmetszet, ott „—".*
@@ -35,6 +35,13 @@ rekonciliációja (#109 (b) hiba, nyitva); ventMail-küldés.
 **MÓDOSÍTVA (tulajdonos, 2026-10-26, D1–D2, HUMAN-QUEUE #141) a Vemoa-előfizetéshez:** csak `INVOICING_LIVE`
 (T−1 nap) → `PAYMENTS_LIVE` (T nap); `FX_LIVE` és `LEDGER_AUTHORITATIVE` `false`, csak HUF; a
 `LEDGER_AUTHORITATIVE` az első éles hó végi zárás után, a könyvelővel. A lépések: `docs/elesitesi-lepesek.md` 0.2.
+
+**VÉGLEGESEN MÓDOSÍTVA (tulajdonos, 2026-10-28, #141 végleges D1–D8 — a fentit felülírja):** MIND A NÉGY kapcsoló élesedik:
+`LEDGER_AUTHORITATIVE` + `FX_LIVE` (a könyvelő megerősítette a könyvelési pontokat; FX-kapuk #4/#5/#38 zárva) →
+`INVOICING_LIVE` (T−1 nap; kibocsátó a Venture CO Group Kft.) → `PAYMENTS_LIVE` (T nap; a Stripe éles kulcsot a tulajdonos
+adja). A kódrész `v1.20.0`: ventSSO step-up a 100 000 Ft feletti admin-visszatérítéshez (#125), éles token-értékesítés
+(#82 (a), #87, #88), dead letter riasztás és visszajátszás (#94 (c)), `booked_late_from` a `/v1` exportban (#94 (f)),
+FX- és kibocsátó-kapu a `verify-deployment`-ben. A lépések és ami emberi marad: `docs/elesitesi-lepesek.md` 0.2.
 
 **Miért így:** a pénzmozgás a visszafordíthatatlan lépés, ezért az jön utoljára; előtte a könyvelés
 (append-only főkönyv, könyvelői jóváhagyás), a fiskális számlázás (sorszám, NAV) és az árfolyam
@@ -131,9 +138,9 @@ szerinti ellenőrzés és 24–48 óra megfigyelés. Hibánál a kapcsoló vissz
    cím) a tulajdonos döntése, a #26 jelenlegi szövege ezt kizárja.
 3. **Az előre számlázás adójogi kérdése (#119 (d)).** Ha az adótanácsadó szerint a teljesítési dátum nem lehet a periódus vége, a számlázási
    időzítés és a fiskális kérés változik — késői kódmunka az `INVOICING_LIVE` előtt. Ugyanide: az ÁSZF 7.3 pontja (azonnali megszüntetés visszatérítés nélkül).
-4. **Elfogadott korlátok az első élesítésnél, kimondva:** egy Stripe-fiók és egy telepítési kulcs (#22); a számla-PDF-ek titkosítatlanul a
-   helyi köteten a ventVault-ig (#12, #100); 100 000 Ft feletti admin visszatérítés tiltva a ventSSO step-upig (D11, #125). Ezeket a
-   tulajdonosnak ki kell mondania, mielőtt a C6 megtörténik.
+4. **Elfogadott korlátok az első élesítésnél, kimondva (tulajdonos, 2026-10-26 és 2026-10-28):** egy Stripe-fiók és egy telepítési kulcs (#22);
+   a számla-PDF-ek titkosítatlanul a helyi köteten a ventVault-ig (#12, #100). A 100 000 Ft feletti admin-visszatérítés már NEM korlát:
+   a ventSSO step-uppal megépült (`v1.20.0`, #125).
 5. **Az élő szolgáltatók első érintkezése.** A Számlázz.hu adapter több pontja (#3: mezőnevek, `orszag`, `penznem`, a sztornó visszakérdezése)
    dokumentációból és harmadik feles kliensekből épült; a sandbox-menet új hibákat hozhat, és a #21 újrarögzítés eltérései külön review-t kérnek.
    Az A8 ezért nem becsülhető előre.
