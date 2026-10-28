@@ -34,6 +34,10 @@ No migration.
   history) is open in ventSSO.
 - `.dockerignore` keeps `resources/legal/**` in the image.
 
+### Security
+- `symfony/mime` 7.4.18 → 7.4.22 (CVE-2026-45070, e-mail header injection via non-token characters; reported
+  2026-10-28), with its polyfills.
+
 ### Decided
 - #87: a PARTIAL lost chargeback on a token order keeps the operator alert and a manual human decision — closed.
 
