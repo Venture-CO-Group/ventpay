@@ -37,6 +37,8 @@ No migration.
 ### Security
 - `symfony/mime` 7.4.18 → 7.4.22 (CVE-2026-45070, e-mail header injection via non-token characters; reported
   2026-10-28), with its polyfills.
+- `vue-i18n` 11.4.12 → 11.4.16 (GHSA-8rc2-428q-7ww3, GHSA-83rm-6c8r-g728) and `qs` 6.17.0 (GHSA-6pq8-jhm2-2vcw), via
+  `npm audit fix` (lockfile only).
 
 ### Decided
 - #87: a PARTIAL lost chargeback on a token order keeps the operator alert and a manual human decision — closed.
