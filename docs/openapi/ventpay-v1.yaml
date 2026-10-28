@@ -2250,6 +2250,14 @@ components:
           format: uuid
           nullable: true
           description: A tétel, amit ez ellentételez. A ledger sort SOHA nem módosítunk — javítás csak ellentételezéssel.
+        booked_late_from:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            Ha egy lezárt hónapra eső esemény az első nyitott hónapba könyvelődött
+            (HUMAN-QUEUE #70 a), az eredeti pillanata; egyébként null. Additív mező
+            (HUMAN-QUEUE #94 f, 2026-10-28).
         lines:
           type: array
           items:

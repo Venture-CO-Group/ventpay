@@ -322,7 +322,8 @@ Az MNB szolgáltatás elérhetőségét és a pontos hívási formát az élesí
 
 Ha nincs friss jegyzés: a rendszer **nem talál ki árfolyamot**. Az utolsó ismert jegyzést
 használja, `stale=true` jelöléssel, és riasztást ad. Ha a jegyzés a küszöbnél (`FX_MAX_STALE_DAYS`,
-alap 3) régebbi, a devizás bizonylat-kiállítás **leáll**, nem becsül.
+alap 5 naptári nap — a leghosszabb hazai közlési szünet, húsvét és karácsony, HUMAN-QUEUE #5, 2026-10-28) régebbi,
+a devizás bizonylat-kiállítás **leáll**, nem becsül.
 
 ### 7.4 A multi-currency modell — döntés
 
@@ -621,8 +622,12 @@ terhel kétszer. A kulcs a `payment_attempts` sorban eltárolva.
 **Soha nem bízunk a webhook payloadban közvetlenül.** A folyamat:
 
 1. Aláírás ellenőrzés (Stripe: `Stripe-Signature`, időtűrés 300 s).
-2. A nyers törzs `gateway_events` táblába, append-only, a szolgáltatói esemény-azonosítóval
-   mint unique kulccsal. Duplikátum = 200 OK, feldolgozás nélkül.
+2. A törzs `gateway_events` táblába, append-only, a szolgáltatói esemény-azonosítóval
+   mint unique kulccsal. Duplikátum = 200 OK, feldolgozás nélkül. **A törzs SZŰRVE íródik**
+   (`PayloadRedaction`: kártyalejárat, nyers IP és kártyaszám-gyanús szöveg nélkül — 2. és 12. tiltás),
+   mellette a ténylegesen érkezett bájtok SHA-256 lenyomata. Vitában a nyers üzenet nem mutatható be,
+   csak az, hogy amit kaptunk, annak ez volt a lenyomata (tulajdonosi döntés, 2026-10-26 és 2026-10-28,
+   HUMAN-QUEUE #31).
 3. Válasz azonnal 200-zal. **A feldolgozás aszinkron.**
 4. A feldolgozó job **visszakérdez a PSP-hez** a hivatkozott objektum aktuális állapotáért,
    és azt tekinti igaznak. A webhook csak trigger, nem adatforrás.
@@ -633,7 +638,10 @@ terhel kétszer. A kulcs a `payment_attempts` sorban eltárolva.
 
 A dispute külön életciklus (`warning_needs_response` → `needs_response` → `under_review` →
 `won` / `lost`). Elveszített dispute: ledger ellentételezés + dispute-díj ráfordítás +
-entitlement-döntés (alap: azonnali visszavonás, felülbírálható).
+entitlement-döntés (alap: azonnali visszavonás, felülbírálható). **Token-rendelésen** (HUMAN-QUEUE #87,
+2026-10-28) a fel nem használt tokenek visszavonódnak, és pontosan az értékükre helyesbítő készül, ami
+a követelést csökkenti — visszajárót nem könyvel, mert a pénz a vevő bankján át már visszament
+(37-es aranyminta). A vita gazdája a tulajdonos (HUMAN-QUEUE #7).
 
 ---
 

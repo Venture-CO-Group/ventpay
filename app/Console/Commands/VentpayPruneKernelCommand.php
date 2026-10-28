@@ -88,6 +88,7 @@ final class VentpayPruneKernelCommand extends Command
         $apiLogBefore = Date::now()->subDays((int) Config::get('ventpay.retention.api_request_log_days'));
         $usageBefore = Date::now()->subDays((int) Config::get('ventpay.retention.usage_days'));
         $reasonsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.reason_days'));
+        $stepUpsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.step_up_days', 90));
         $viesDays = (int) Config::get('ventpay.retention.unused_vies_check_days');
         $viesBefore = Date::now()->subDays($viesDays);
         // A queued or failed export never gets an expiry of its own, so its
@@ -114,6 +115,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedApiLines = 0;
         $deletedReasons = 0;
         $deletedExports = 0;
+        $deletedStepUps = 0;
         $clearedUsage = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
@@ -282,6 +284,10 @@ final class VentpayPruneKernelCommand extends Command
             // `params` hold the filters somebody typed, free text included.
             // Without this the only sweep was the next export job of the same
             // tenant, so a tenant that stopped exporting kept its last file.
+            // Step-up challenges (ADR 0005): the fact is in the audit; the row,
+            // with the person's subject on it, ends here.
+            $stepUps = $connection->table('step_up_challenges')->where('tenant_id', (string) $tenantId)->where('created_at', '<', $stepUpsBefore);
+
             $exports = $connection->table('admin_exports')
                 ->where('tenant_id', (string) $tenantId)
                 ->where(fn (Builder $query) => $query
@@ -300,7 +306,7 @@ final class VentpayPruneKernelCommand extends Command
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
                     + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0)
-                    + $reasons->count() + $dunningReasons->count() + $apiLines->count();
+                    + $reasons->count() + $dunningReasons->count() + $apiLines->count() + $stepUps->count();
                 $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
@@ -315,8 +321,8 @@ final class VentpayPruneKernelCommand extends Command
             // not a mix the counts above no longer describe.
             $connection->transaction(function () use (
                 $connection, $dunning, $dunningReasons, $snapshots, $keys, $events, $runs, $deliveries,
-                $pruneChecks, $checks, $reasons, $usageReferences, $notes, $explanations, $apiLines,
-                &$deletedDunning, &$deletedReasons, &$deletedSnapshots, &$deletedKeys, &$deletedEvents,
+                $pruneChecks, $checks, $reasons, $usageReferences, $notes, $explanations, $apiLines, $stepUps,
+                &$deletedStepUps, &$deletedDunning, &$deletedReasons, &$deletedSnapshots, &$deletedKeys, &$deletedEvents,
                 &$deletedRuns, &$deletedDeliveries, &$deletedChecks, &$clearedUsage, &$clearedNotes,
                 &$clearedExplanations, &$deletedApiLines,
             ): void {
@@ -332,6 +338,7 @@ final class VentpayPruneKernelCommand extends Command
                 $deletedDeliveries += $deliveries->delete();
                 $deletedChecks += $pruneChecks ? $checks->delete() : 0;
                 $deletedApiLines += $apiLines->delete();
+                $deletedStepUps += $stepUps->delete();
                 $deletedReasons += $reasons->delete();
                 // The reference becomes its own id, so the row stays unique
                 // and stops carrying somebody else's string.
@@ -378,7 +385,7 @@ final class VentpayPruneKernelCommand extends Command
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
             ."{$deletedDeliveries} delivered webhook(s), {$deletedChecks} unused VIES check(s), "
             ."{$deletedRuns} finished billing run(s), {$deletedApiLines} developer-log line(s), {$deletedDunning} finished dunning process(es), "
-            ."{$deletedSnapshots} superseded entitlement snapshot(s), {$deletedExports} expired list export(s) and {$deletedReasons} expired reason(s); "
+            ."{$deletedSnapshots} superseded entitlement snapshot(s), {$deletedExports} expired list export(s), {$deletedStepUps} step-up challenge(s) and {$deletedReasons} expired reason(s); "
             ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'

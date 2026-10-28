@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Metering\Domain\Contracts;
 
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Metering\Domain\PaidWalletOverdraftRefused;
 use App\Modules\Metering\Domain\RevokedTokens;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
@@ -92,6 +93,10 @@ interface TokenWallets
      */
     public function expire(Carbon $asOf): int;
 
-    /** How deep this wallet may go below zero (specifikáció 16.4). */
+    /**
+     * How deep this wallet may go below zero (specifikáció 16.4).
+     *
+     * @throws PaidWalletOverdraftRefused for a non-zero limit on a wallet that holds a paid lot (#82 a)
+     */
     public function allowOverdraft(string $walletId, int $limit): void;
 }

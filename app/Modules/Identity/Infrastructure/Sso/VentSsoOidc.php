@@ -13,6 +13,7 @@ use App\Modules\Identity\Domain\Oidc\SignedIn;
 use App\Modules\Identity\Domain\RoleMapper;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Identity\Domain\SsoUnavailable;
+use App\Modules\Identity\Domain\StepUpEvidence;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
@@ -67,12 +68,83 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         return $request->url($this->endpoint('authorization_endpoint'));
     }
 
+    public function beginStepUp(string $redirectUri, ?string $loginHint): AuthorizationRequest
+    {
+        return AuthorizationRequest::stepUp(
+            $this->issuer(),
+            $this->clientId(),
+            $redirectUri,
+            (string) $this->config->get('ventpay.identity.step_up.acr_values', 'urn:venture:acr:mfa'),
+            $loginHint,
+        );
+    }
+
+    public function completeStepUp(string $code, string $codeVerifier, string $nonce, string $redirectUri): StepUpEvidence
+    {
+        $id = $this->decode($this->exchange($code, $codeVerifier, $redirectUri)['id_token'], requireIssuer: true);
+
+        if (! is_string($id['nonce'] ?? null) || ! hash_equals($nonce, $id['nonce'])) {
+            throw InvalidSsoToken::because('nonce mismatch');
+        }
+
+        $authTime = $id['auth_time'] ?? null;
+        $amr = $id['amr'] ?? [];
+
+        return new StepUpEvidence(
+            subject: (string) $id['sub'],
+            // Whole seconds at ventSSO; a fractional NumericDate is floored, never rounded up.
+            authTime: is_int($authTime) ? $authTime : (is_float($authTime) && is_finite($authTime) ? (int) floor($authTime) : null),
+            amr: is_array($amr) ? array_values(array_filter($amr, 'is_string')) : [],
+            acr: is_string($id['acr'] ?? null) ? $id['acr'] : null,
+        );
+    }
+
     public function logoutUrl(string $idToken, string $postLogoutRedirectUri): string
     {
         return AuthorizationRequest::logoutUrl($this->endpoint('end_session_endpoint'), $idToken, $postLogoutRedirectUri);
     }
 
     public function complete(string $code, string $codeVerifier, string $nonce, string $redirectUri): SignedIn
+    {
+        ['id_token' => $idToken, 'access_token' => $accessToken] = $this->exchange($code, $codeVerifier, $redirectUri);
+
+        if (! is_string($accessToken)) {
+            throw InvalidSsoToken::because('the token response lacks an id_token or an access_token');
+        }
+
+        $id = $this->decode($idToken, requireIssuer: true);
+
+        if (! is_string($id['nonce'] ?? null) || ! hash_equals($nonce, $id['nonce'])) {
+            throw InvalidSsoToken::because('nonce mismatch');
+        }
+
+        $access = $this->decode($accessToken, requireIssuer: false);
+
+        if (($access['sub'] ?? null) !== $id['sub']) {
+            throw InvalidSsoToken::because('the access token belongs to another subject');
+        }
+
+        return new SignedIn(
+            identity: new SsoIdentity(
+                subject: (string) $id['sub'],
+                email: is_string($id['email'] ?? null) ? $id['email'] : null,
+                name: is_string($id['name'] ?? null) ? $id['name'] : null,
+                roles: $this->roles->map($access),
+            ),
+            billing: BillingProfile::fromClaims($id),
+            idToken: $idToken,
+        );
+    }
+
+    /**
+     * The code exchange at the token endpoint (confidential client, PKCE).
+     *
+     * @return array{id_token: string, access_token: string|null}
+     *
+     * @throws InvalidSsoToken
+     * @throws SsoUnavailable
+     */
+    private function exchange(string $code, string $codeVerifier, string $redirectUri): array
     {
         $secret = $this->config->get('ventpay.identity.oidc.client_secret');
 
@@ -105,32 +177,11 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         $idToken = $response->json('id_token');
         $accessToken = $response->json('access_token');
 
-        if (! is_string($idToken) || ! is_string($accessToken)) {
+        if (! is_string($idToken)) {
             throw InvalidSsoToken::because('the token response lacks an id_token or an access_token');
         }
 
-        $id = $this->decode($idToken, requireIssuer: true);
-
-        if (! is_string($id['nonce'] ?? null) || ! hash_equals($nonce, $id['nonce'])) {
-            throw InvalidSsoToken::because('nonce mismatch');
-        }
-
-        $access = $this->decode($accessToken, requireIssuer: false);
-
-        if (($access['sub'] ?? null) !== $id['sub']) {
-            throw InvalidSsoToken::because('the access token belongs to another subject');
-        }
-
-        return new SignedIn(
-            identity: new SsoIdentity(
-                subject: (string) $id['sub'],
-                email: is_string($id['email'] ?? null) ? $id['email'] : null,
-                name: is_string($id['name'] ?? null) ? $id['name'] : null,
-                roles: $this->roles->map($access),
-            ),
-            billing: BillingProfile::fromClaims($id),
-            idToken: $idToken,
-        );
+        return ['id_token' => $idToken, 'access_token' => is_string($accessToken) ? $accessToken : null];
     }
 
     /**

@@ -21,6 +21,7 @@ use App\Modules\Platform\Domain\Contracts\NotificationCatalogue;
 use App\Modules\Platform\Domain\Contracts\NotificationSettings;
 use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\OutboxDeadLetters;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\OutboxMoments;
 use App\Modules\Platform\Domain\Contracts\Reasons;
@@ -46,6 +47,7 @@ use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Notifications\DatabaseNotificationSettings;
 use App\Modules\Platform\Infrastructure\Notifications\TaggedNotificationCatalogue;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
+use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxDeadLetters;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
@@ -90,6 +92,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditTrail::class => DatabaseAuditTrail::class,
             MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
+            OutboxDeadLetters::class => DatabaseOutboxDeadLetters::class,
             OutboxLookup::class => DatabaseOutboxLookup::class,
             OutboxMoments::class => DatabaseOutboxMoments::class,
             Reasons::class => DatabaseReasons::class,

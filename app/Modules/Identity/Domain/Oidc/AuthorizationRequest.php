@@ -27,6 +27,8 @@ final readonly class AuthorizationRequest
         public string $nonce,
         public string $codeChallengeMethod = 'S256',
         public string $scope = 'openid profile email',
+        /** @var array<string, string> OIDC parameters beyond the code flow's own (a step-up's `prompt`, `max_age`, `acr_values`, `login_hint`) */
+        public array $extra = [],
     ) {}
 
     /**
@@ -47,6 +49,35 @@ final readonly class AuthorizationRequest
             state: Str::random(40),
             nonce: Str::random(40),
             scope: implode(' ', array_values(array_unique([...self::BASE_SCOPES, ...$extraScopes]))),
+        );
+    }
+
+    /**
+     * A step-up (ADR 0005; ventSSO v1.6.1): the same code flow, with a NEW
+     * sign-in forced for this very request (`prompt=login`, `max_age=0`) and
+     * a second factor asked for (`acr_values`). `openid` only — nothing about
+     * the person is needed beyond who signed in, when and how.
+     */
+    public static function stepUp(string $issuer, string $clientId, string $redirectUri, string $acrValues, ?string $loginHint): self
+    {
+        $verifier = Str::random(64);
+        $extra = ['prompt' => 'login', 'max_age' => '0', 'acr_values' => $acrValues];
+
+        if ($loginHint !== null && $loginHint !== '') {
+            // ventSSO reads an e-mail address here and ignores anything else.
+            $extra['login_hint'] = $loginHint;
+        }
+
+        return new self(
+            issuer: rtrim($issuer, '/'),
+            clientId: $clientId,
+            redirectUri: $redirectUri,
+            codeVerifier: $verifier,
+            codeChallenge: self::challengeFor($verifier),
+            state: Str::random(40),
+            nonce: Str::random(40),
+            scope: 'openid',
+            extra: $extra,
         );
     }
 
@@ -73,7 +104,7 @@ final readonly class AuthorizationRequest
             'nonce' => $this->nonce,
             'code_challenge' => $this->codeChallenge,
             'code_challenge_method' => $this->codeChallengeMethod,
-        ], '', '&', PHP_QUERY_RFC3986);
+        ] + $this->extra, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**

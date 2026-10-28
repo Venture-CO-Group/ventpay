@@ -58,6 +58,17 @@ final class SignInController
 
     public function callback(Request $request): Response
     {
+        // A step-up comes back to the same registered redirect URI. Its state
+        // was put in the session by `StepUpController::start`; the code goes
+        // on to the step-up's own route, under the tenant binding — it never
+        // signs anybody in.
+        $stepUp = $request->session()->get(StepUpController::PENDING);
+        $state = $request->query('state');
+
+        if (is_array($stepUp) && is_string($stepUp['state'] ?? null) && is_string($state) && hash_equals($stepUp['state'], $state)) {
+            return redirect('/admin/step-up/complete?'.http_build_query($request->only(['code', 'state', 'error']), '', '&', PHP_QUERY_RFC3986));
+        }
+
         /** @var array{state: string, nonce: string, verifier: string, to: string}|null $pending */
         $pending = $request->session()->pull(self::PENDING);
         $state = $request->query('state');

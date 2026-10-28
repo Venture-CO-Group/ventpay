@@ -385,3 +385,34 @@ it('megáll, ha az éles kapcsoló mellett a módkezelés hiányos', function ()
         $owner->statement('alter table gateway_events rename column livemode_probe to livemode');
     }
 });
+
+it('#38: FX_LIVE mellett MNB-forrás és friss jegyzés kell — különben megáll', function () {
+    config()->set('ventpay.live.fx', true);
+    config()->set('ventpay.fx.provider', 'null');
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FX_PROVIDER is not mnb')->assertFailed();
+
+    config()->set('ventpay.fx.provider', 'mnb');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('no MNB quotation since')->assertFailed();
+
+    DB::connection('pgsql_owner')->table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
+        'quote_date' => now('Europe/Budapest')->subDay()->toDateString(), 'source' => 'mnb',
+        'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    FX_LIVE reads the MNB')->assertSuccessful();
+});
+
+it('#111: INVOICING_LIVE mellett a kibocsátó minden cégadata kitöltve — a hiányzó bankszámla megállít', function () {
+    config()->set('ventpay.live.invoicing', true);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('Venture CO Group Kft.: eu_vat_number, bank_account')
+        ->assertFailed();
+
+    config()->set('issuers.venture-co-group.bank_account', 'HU00 PELDA SZAMLA');
+    config()->set('issuers.venture-co-group.eu_vat_number', 'HU32687062');
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    INVOICING_LIVE has every issuer company fact')->assertSuccessful();
+});

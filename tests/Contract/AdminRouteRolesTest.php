@@ -95,6 +95,9 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // restore after a lost dispute are the owner's.
         'GET admin/members' => 'admin',
         'GET admin/settings/role-limits' => 'owner',
+        // The step-up round trip (ADR 0005, #125): `finance`, the floor of the money actions it serves.
+        'GET admin/step-up/complete' => 'finance',
+        'GET admin/step-up/{challenge}' => 'finance',
         'POST admin/settings/role-limits/{role}' => 'owner',
         'POST admin/payments/{payment}/refund' => 'finance',
         'POST admin/documents/{document}/credit' => 'finance',

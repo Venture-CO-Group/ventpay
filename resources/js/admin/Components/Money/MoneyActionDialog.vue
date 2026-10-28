@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { VtBanner, VtButton, VtField, VtInput, VtModal, VtSelect, VtTextarea } from '@venture-co-group/ui'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMoneyAction } from '../../Composables/useMoneyAction'
 
@@ -39,6 +39,47 @@ const offboarded = computed(() => (errors.value.tenant_offboarded ? t('moneyActi
 // Decimal TEXT ("12" or "12.50"), sent as typed: the server reads it with the
 // currency's exponent. The one check here is a shape check on what was typed,
 // not arithmetic on money — the screen never turns it into a number.
+// THE STEP-UP (ADR 0005): above the threshold the server answers with where
+// to prove a fresh second factor. It opens in its own window so this form —
+// its values and its Idempotency-Key — stays as it is; when that window says
+// "satisfied", the SAME request goes again, and the server lets exactly it
+// through once.
+const stepUpUrl = computed(() => (errors.value.action === 'step_up_required' ? (errors.value.step_up_url ?? null) : null))
+const waitingForStepUp = ref(false)
+const popupBlocked = ref(false)
+let stepUpWindow: Window | null = null
+
+const onStepUpMessage = (event: MessageEvent): void => {
+  if (event.origin !== window.location.origin || event.source !== stepUpWindow) return
+  const data = event.data as { type?: string; outcome?: string } | null
+  if (!data || data.type !== 'ventpay.step_up') return
+  waitingForStepUp.value = false
+  if (data.outcome === 'satisfied') send()
+}
+
+const confirmStepUp = (): void => {
+  // Only this site's own step-up page, whatever the error bag says.
+  if (!stepUpUrl.value || !stepUpUrl.value.startsWith('/admin/step-up/')) return
+  popupBlocked.value = false
+  const opened = window.open(stepUpUrl.value, 'ventpay-step-up', 'popup,width=520,height=720')
+  if (!opened) {
+    popupBlocked.value = true
+    return
+  }
+  stepUpWindow = opened
+  waitingForStepUp.value = true
+  window.addEventListener('message', onStepUpMessage)
+  // Closed without an answer: the button comes back.
+  const watch = window.setInterval(() => {
+    if (opened.closed) {
+      window.clearInterval(watch)
+      waitingForStepUp.value = false
+    }
+  }, 500)
+}
+
+onBeforeUnmount(() => window.removeEventListener('message', onStepUpMessage))
+
 const send = (): void => {
   amountInvalid.value = !/^\d{1,16}(?:[.,]\d+)?$/.test(amount.value.trim())
   if (amountInvalid.value) return
@@ -79,10 +120,13 @@ const send = (): void => {
 
       <VtBanner v-if="offboarded" tone="danger" role="alert">{{ offboarded }}</VtBanner>
       <VtBanner v-if="refusal" tone="danger" role="alert">{{ refusal }}</VtBanner>
+      <VtBanner v-if="popupBlocked" tone="danger" role="alert">{{ t('moneyAction.stepUpPopupBlocked') }}</VtBanner>
+      <p v-if="waitingForStepUp" class="mad__meta" role="status">{{ t('moneyAction.stepUpWaiting') }}</p>
 
       <div class="mad__actions">
         <VtButton variant="ghost" type="button" @click="emit('close')">{{ t('moneyAction.cancel') }}</VtButton>
-        <VtButton type="submit" :loading="busy" :disabled="busy">{{ t(`${kind}Dialog.submit`) }}</VtButton>
+        <VtButton v-if="stepUpUrl" type="button" :disabled="busy || waitingForStepUp" @click="confirmStepUp">{{ t('moneyAction.stepUpConfirm') }}</VtButton>
+        <VtButton v-else type="submit" :loading="busy" :disabled="busy">{{ t(`${kind}Dialog.submit`) }}</VtButton>
       </div>
     </form>
   </VtModal>

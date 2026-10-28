@@ -1,0 +1,35 @@
+{
+  "name": "Elvesztett chargeback részben elfogyasztott token-csomagon: a fel nem használt rész jóváírása a követelést csökkenti",
+  "source": "HUMAN-QUEUE #87, tulajdonosi döntés D8 (2026-10-28). 100 token 50 000 Ft nettóért (+13 500 ÁFA), 30 elfogyott (15 000 felszabadult a 4200-ra). A vita elveszett: a pénz a vevő bankján át visszament, a követelés újranyílik (mint a 07-es mintában). A ventPay a fel nem használt 70 tokent visszavonja, és pontosan az ő értékükre (nettó 35 000, ÁFA 9 450, bruttó 44 450 — mint a 25-ös mintában) helyesbítőt állít ki. Mivel a pénz már visszament, a helyesbítő a KÖVETELÉST csökkenti (receivable_relief), visszajárót (2400) nem könyvel — különben ugyanazt a pénzt kétszer adnánk vissza. Végállapot: a 2300 nulla, a bevétel a felhasznált 15 000, az ÁFA a felhasznált rész 4 050-je, és a vevő a felhasznált rész bruttójával (19 050) tartozik — ezt ember követeli vagy írja le. ÚJ fixture, a meglévők nem változtak.",
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-37", "billing_document_id": "bd-37", "total_minor": 63500, "tax_minor": 13500, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-37", "amount_minor": 63500, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-37", "amount_minor": 15000, "currency": "HUF"}},
+    {"name": "dispute.lost", "payload": {"dispute_id": "d-37", "amount_minor": 63500, "currency": "HUF"}},
+    {"name": "token_package.credited", "payload": {"package_id": "tp-37", "billing_document_id": "bd-37", "total_minor": 44450, "tax_minor": 9450, "receivable_relief_minor": 44450, "refund_due_minor": 0, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 63500, 63500],
+      ["2300", "C", 50000, 50000],
+      ["2100", "C", 13500, 13500]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 63500, 63500],
+      ["1200", "C", 63500, 63500]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 15000, 15000],
+      ["4200", "C", 15000, 15000]
+    ]},
+    {"description": "Dispute lost", "currency": "HUF", "lines": [
+      ["1200", "D", 63500, 63500],
+      ["1100", "C", 63500, 63500]
+    ]},
+    {"description": "Token package credited", "currency": "HUF", "lines": [
+      ["2300", "D", 35000, 35000],
+      ["2100", "D", 9450, 9450],
+      ["1200", "C", 44450, 44450]
+    ]}
+  ]
+}

@@ -2,6 +2,23 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
+## Élesítés után — nyitva a végleges élesítési döntések után (2026-10-28, `v1.20.0`)
+
+Nem blokkolnak kapcsolót (a Vemoa csak HUF):
+- **Az első devizás bizonylat előtt (#94):** (d) kumulatív átváltás devizás részhelyesbítésnél aranymintával; (h) a leírás
+  árfolyamkülönbözete; (j) utólag eltérő árfolyam-olvasat — átváltás a véglegesítés `fx_rate_id`-ján.
+- **#94 (b)(e):** listenerenkénti kézbesítési állapot a várakozó helyesbítőhöz; a `payment.succeeded` várjon a véglegesítés
+  lekönyvelésére.
+- **#76 (b)(d):** a csak `canceled` fizetésű bizonylat újraterhelése; a kör kötegelt lekérdezése.
+- **#119 (3):** a ki nem számlázható utolsó jóváírás riasztása (outbox).
+- **#87 teszt a valódi úton:** a vita lezárása a null gatewayen át → relay → `TakeBackTokensOfLostDispute` → helyesbítő
+  `receivable_relief`-fel (ma a lépések külön tesztelve; a Payments a vita elvesztésekor a bizonylat státuszát nem
+  váltja, a `Paid` marad — ezt a teszt rögzítené). Élesítés után, első token-eladás előtt.
+- **#87 maradék:** a vita alatt (megnyitás és elvesztés között) a tokenek még elkölthetők — a tétel befagyasztása a
+  `dispute.opened`-re, ha a tulajdonos kéri.
+- **Step-up:** a limitek módosítása kérjen-e step-upot (ADR 0005 nyitott kérdés 5); admin-képernyő a dead letterekhez (ma
+  `ventpay:replay-outbox`).
+
 ## Eldöntve 2026-10-15 — építendő (a tulajdonos két körben válaszolt)
 
 Ami megépült, a `v1.11.0` (A12) hozta: MNB `http` (#5), kártyaország csak megerősítő belföldön és az

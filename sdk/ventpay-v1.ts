@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 69234df35ce71f6041278fe4b12d921df5b0a568d0299a70f1f049b99aaf91f5
+// Source: 375063f148fd461d6fce3dac564c37f2d47f65a7cc41f875ee8c572f46d5a850
 
-export const VENTPAY_OPENAPI_SHA256 = '69234df35ce71f6041278fe4b12d921df5b0a568d0299a70f1f049b99aaf91f5'
+export const VENTPAY_OPENAPI_SHA256 = '375063f148fd461d6fce3dac564c37f2d47f65a7cc41f875ee8c572f46d5a850'
 
 export interface CheckoutSession {
   id: string
@@ -208,6 +208,8 @@ export interface JournalEntry {
   manual: boolean
   /** A tétel, amit ez ellentételez. A ledger sort SOHA nem módosítunk — javítás csak ellentételezéssel. */
   reverses_entry_id?: string | null
+  /** Ha egy lezárt hónapra eső esemény az első nyitott hónapba könyvelődött (HUMAN-QUEUE #70 a), az eredeti pillanata; egyébként null. Additív mező (HUMAN-QUEUE #94 f, 2026-10-28). */
+  booked_late_from?: string | null
   lines: {
     account: string
     debit_minor: number

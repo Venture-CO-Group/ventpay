@@ -27,7 +27,7 @@ final readonly class DatabaseFxSourceCheck implements FxSourceCheck
     public function current(): FxSourceStatus
     {
         $source = (string) Config::get('ventpay.fx.provider');
-        $maxStale = (int) Config::get('ventpay.fx.max_stale_days', 3);
+        $maxStale = (int) Config::get('ventpay.fx.max_stale_days', 5);
 
         if ($source === 'null') {
             // No publisher: its quotations are never stored, so there is

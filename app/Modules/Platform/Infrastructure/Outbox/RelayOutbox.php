@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Infrastructure\Outbox;
 
+use App\Modules\Platform\Domain\Alerts\OperatorAlert;
+use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -41,6 +43,7 @@ final class RelayOutbox
         private readonly DatabaseManager $database,
         private readonly Dispatcher $events,
         private readonly TenantContext $tenants,
+        private readonly OperatorAlerts $alerts,
     ) {}
 
     public function handle(?int $batch = null): int
@@ -127,7 +130,7 @@ final class RelayOutbox
 
                 $published++;
             } catch (Throwable $e) {
-                $this->scheduleRetry($id, (int) $row->attempts, $e);
+                $this->scheduleRetry($id, (string) $row->name, (int) $row->attempts, $e);
             }
         }
 
@@ -162,7 +165,7 @@ final class RelayOutbox
             ->update(['published_at' => Date::now(), 'updated_at' => Date::now()]) === 1;
     }
 
-    private function scheduleRetry(string $id, int $attempts, Throwable $e): void
+    private function scheduleRetry(string $id, string $name, int $attempts, Throwable $e): void
     {
         try {
             /** @var list<int> $schedule */
@@ -192,6 +195,19 @@ final class RelayOutbox
                 'exception' => $e::class,
                 'dead_lettered' => $delay === null,
             ]);
+
+            // Out of attempts: a person is told (HUMAN-QUEUE #94 c) — the
+            // event's name and row, nothing of its payload. The way back is
+            // `ventpay:replay-outbox`. The alerts never throw.
+            if ($delay === null) {
+                $this->alerts->raise(new OperatorAlert(
+                    OperatorAlert::OUTBOX_DEAD_LETTER,
+                    $name,
+                    $id,
+                    $this->tenants->has() ? $this->tenants->id() : null,
+                    $this->tenants->has() ? $this->tenants->mode()->value : null,
+                ));
+            }
         } catch (Throwable $failure) {
             // If recording the failure fails too, the loop still has to finish:
             // an exception escaping here used to stop delivery for every tenant.

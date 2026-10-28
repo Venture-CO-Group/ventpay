@@ -44,11 +44,13 @@ function preview_request(string $key = 'doc-1:issue', ?string $taxNumber = null,
     );
 }
 
-it('az alapértelmezett kibocsátó a Venture CO Scribers Kft.', function () {
+it('az alapértelmezett kibocsátó a Venture CO Group Kft. (D4, 2026-10-28) — a bankszámla még kitöltendő', function () {
     $issuer = app(Issuers::class)->forTenant('barki');
 
-    expect($issuer->key)->toBe('venture-co-scribers')
-        ->and($issuer->name)->toBe('Venture CO Scribers Kft.');
+    expect($issuer->key)->toBe('venture-co-group')
+        ->and($issuer->name)->toBe('Venture CO Group Kft.')
+        ->and($issuer->taxNumber)->toBe('32687062-1-41')
+        ->and($issuer->missing())->toBe(['eu_vat_number', 'bank_account']);
 });
 
 it('a kitöltetlen cégadatokat felsorolja, nem találja ki', function () {
@@ -72,7 +74,7 @@ it('a modell többcéges: egy bérlő saját kibocsátót kaphat', function () {
     $issuer = app(Issuers::class)->forTenant($this->tenant->id);
 
     expect($issuer->name)->toBe('Másik Cég Kft.')->and($issuer->missing())->toBe([])
-        ->and(app(Issuers::class)->forTenant('mas')->key)->toBe('venture-co-scribers');
+        ->and(app(Issuers::class)->forTenant('mas')->key)->toBe('venture-co-group');
 });
 
 it('nem létező kibocsátóra hivatkozó konfiguráció hangos hiba', function () {
@@ -88,9 +90,10 @@ it('a Null invoicer előnézetet tárol: kibocsátó, belföldi 27%, nem fiskál
 
     expect($result->isFiscal)->toBeFalse()
         ->and($preview['null_label'])->toBe($result->number)
-        ->and($preview['issuer']['name'])->toBe('Venture CO Scribers Kft.')
-        ->and($preview['issuer']['missing'])->toBe([])
-        ->and($preview['issuer']['tax_number'])->toBe('28973940-1-13')
+        ->and($preview['issuer']['name'])->toBe('Venture CO Group Kft.')
+        // A bankszámlaszám a tulajdonosé (D4): az előnézet felsorolja, nem találja ki.
+        ->and($preview['issuer']['missing'])->toBe(['eu_vat_number', 'bank_account'])
+        ->and($preview['issuer']['tax_number'])->toBe('32687062-1-41')
         ->and($preview['vat']['treatment'])->toBe('domestic')
         ->and($preview['vat']['rate'])->toBe('27')
         ->and($preview['amounts']['gross'])->toEqual(['amount_minor' => 12_700, 'currency' => 'HUF'])
@@ -137,8 +140,9 @@ it('az előnézet bérlőhöz kötött (RLS): más bérlő nem látja', function
     expect(app(TenantContext::class)->runFor($other->id, fn () => app(InvoicePreviews::class)->latest(10), Mode::Test))->toBe([]);
 });
 
-it('a Venture CO Scribers Kft. adatai ki vannak töltve (HUMAN-QUEUE #111)', function () {
-    $issuer = app(Issuers::class)->forTenant('barki');
+it('a Venture CO Scribers Kft. adatai megmaradtak, és bérlőhöz rendelhető (HUMAN-QUEUE #111)', function () {
+    config()->set('ventpay.invoicing.tenant_issuers', [$this->tenant->id => 'venture-co-scribers']);
+    $issuer = app(Issuers::class)->forTenant($this->tenant->id);
 
     expect($issuer->missing())->toBe([])
         ->and($issuer->euVatNumber)->toBe('HU28973940')

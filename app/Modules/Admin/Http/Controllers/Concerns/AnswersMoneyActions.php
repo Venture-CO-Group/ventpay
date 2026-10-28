@@ -31,7 +31,11 @@ trait AnswersMoneyActions
             return Problem::response($status, $code, str_replace('_', ' ', ucfirst($code)), $detail, $extensions);
         }
 
-        return redirect($back)->withErrors(['action' => $code], $bag);
+        // A step-up names where the person proves the second factor; the
+        // screen opens it, then sends the same request again (ADR 0005).
+        $stepUp = $extensions['step_up_url'] ?? null;
+
+        return redirect($back)->withErrors(['action' => $code] + (is_string($stepUp) ? ['step_up_url' => $stepUp] : []), $bag);
     }
 
     private function refused(Request $request, SensitiveOperationRefused $e, string $bag, string $back): JsonResponse|RedirectResponse

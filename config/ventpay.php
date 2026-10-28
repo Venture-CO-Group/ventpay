@@ -147,6 +147,7 @@ return [
             'invoice_previews',
             'gateway_customers',
             'checkout_sessions',
+            'step_up_challenges',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -187,6 +188,7 @@ return [
             'dunning_dispute_holds',
             'notification_settings',
             'role_limit_usages',
+            'step_up_challenges',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -270,25 +272,33 @@ return [
 
         /*
          * The step-up (ADR 0005): a fresh ventSSO second factor before an
-         * admin money action above the threshold. ventSSO does not offer it
-         * yet (`ventsso/docs/handoff/ventpay-step-up.md`, HUMAN-QUEUE #125):
-         * until then the verifier REFUSES, and an admin refund or credit
-         * above the threshold is impossible for everybody — no emergency path
-         * (owner decision D11). There is deliberately no switch here: a flag
-         * that opened the door without a verifier behind it would be a way to
-         * bypass the check, not a capability marker.
+         * admin money action above the threshold. ventSSO offers it since
+         * v1.6.1 (`prompt=login`, `max_age`, `acr_values=urn:venture:acr:mfa`;
+         * `ventsso/docs/integration/login-and-tokens.md` → Step-up), and the
+         * owner asked for it on 2026-10-28 (D8, HUMAN-QUEUE #125).
+         *
+         * `enabled` can only CLOSE the door: false binds the verifier that
+         * refuses everything above the threshold (no emergency path, D11). It
+         * never opens anything — the evidence is checked either way.
          */
         'step_up' => [
+            'enabled' => filter_var(env('VENTPAY_STEP_UP_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
             // Strictly above this many minor units of HUF (100 000 Ft; HUF has
             // no minor part) a fresh step-up is required — the owner included.
             'threshold_minor' => 100_000,
             'reference_currency' => 'HUF',
             // `auth_time` must be at most this old (seconds); one challenge, one request.
             'max_age_seconds' => 300,
-            // RFC 8176 values that count as a second factor.
-            'mfa_amr' => ['mfa', 'otp', 'hwk'],
-            // When set, the token's `acr` must match.
-            'acr' => env('VENTSSO_STEP_UP_ACR') ?: null,
+            // How long an opened challenge waits for the person to finish at ventSSO.
+            'challenge_minutes' => 10,
+            // RFC 8176: ventSSO puts `mfa` into `amr` after password + TOTP and
+            // after a passkey, and never for an e-mailed code — check `amr ∋ mfa`.
+            'mfa_amr' => ['mfa'],
+            // What the request asks for (`acr_values`)…
+            'acr_values' => env('VENTSSO_STEP_UP_ACR') ?: 'urn:venture:acr:mfa',
+            // …and what the token's `acr` may say: the step-up level, or `phr`
+            // after a passkey, which is stronger and satisfies it.
+            'accepted_acr' => ['urn:venture:acr:mfa', 'phr'],
         ],
 
         /*
@@ -737,7 +747,7 @@ return [
         // The issuing companies live in config/issuers/<key>.php (Laravel
         // loads them as `issuers.<key>`). The model is multi-company: a tenant
         // (by id) may name its own issuer; everyone else gets the default.
-        'default_issuer' => env('VENTPAY_DEFAULT_ISSUER') ?: 'venture-co-scribers',
+        'default_issuer' => env('VENTPAY_DEFAULT_ISSUER') ?: 'venture-co-group',
         'tenant_issuers' => [],
 
         // How many times a fiscal issuance may be attempted before it is given
@@ -981,7 +991,17 @@ return [
 
     'fx' => [
         'provider' => env('FX_PROVIDER') ?: 'null',
-        'max_stale_days' => (int) env('FX_MAX_STALE_DAYS', 3),
+        // The oldest quotation, in calendar days, a conversion may use; past it
+        // the conversion refuses (FxRateTooOld). Five, not three (HUMAN-QUEUE
+        // #5, 2026-10-28): the MNB publishes nothing on weekends and public
+        // holidays, and the longest Hungarian gap — Easter, Good Friday to
+        // Easter Monday, or Christmas Eve to the weekend after — leaves the
+        // Thursday or Wednesday quotation as the latest published one for five
+        // days. That IS the rate the VAT Act (80. §) prescribes then. Every
+        // conversion on a quotation older than the day asked for raises
+        // `fx.rate_stale` (once per pair and day), weekends included — so a
+        // feed outage is visible on its first working day, not after five.
+        'max_stale_days' => (int) env('FX_MAX_STALE_DAYS', 5),
         // The largest move, in percent, one quotation may make from the
         // previous day's before it is refused as more likely corrupt than real
         // (HUMAN-QUEUE #5: the MNB answers only over plain HTTP). Raised for a
@@ -1240,6 +1260,9 @@ return [
         // The Null invoicer's previews: pseudonymous test-mode data, not a
         // fiscal record (ventpay:prune-invoice-previews).
         'invoice_preview_days' => 90,
+        // Step-up challenges (ADR 0005): who proved a second factor for which
+        // request. The fact stays in the audit; the row ends here.
+        'step_up_days' => 90,
         // Read by `ventpay:prune-fiscal` (M6.6b): audit rows and archived
         // invoice PDFs go at the start of the ninth year after the fiscal year
         // they belong to. Never below eight — the command refuses.
@@ -1744,7 +1767,7 @@ return [
     'alerts' => [
         'email' => env('VENTPAY_ALERT_EMAIL', ''),
         'template' => 'ventpay.operator_alert',
-        // The five of HUMAN-QUEUE #26. The rest of `outbox.alarms` stays in
+        // The five of HUMAN-QUEUE #26 and #88's. The rest of `outbox.alarms` stays in
         // the bell and the log; adding one here is a review, not an env edit.
         'mail_alarms' => [
             'payment.outcome_unknown',
@@ -1752,6 +1775,9 @@ return [
             'payment.refund_contradicted',
             'dispute.exceeds_payment',
             'payment.money_after_close',
+            // Token sales go live (owner decision D8, 2026-10-28): money in,
+            // no tokens out is a customer waiting — mailed too (#88).
+            'token_order.paid_not_credited',
         ],
         // The test world's alarms are rehearsals: not mailed unless asked for.
         'test_world' => filter_var(env('VENTPAY_ALERT_TEST_WORLD', false), FILTER_VALIDATE_BOOLEAN),

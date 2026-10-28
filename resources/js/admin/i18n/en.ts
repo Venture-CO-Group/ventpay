@@ -1370,6 +1370,17 @@ export default {
         },
     },
     // UI v2 U9 (ADR 0005, 0006): admin money actions, role limits, members.
+    // The step-up confirmation window (ADR 0005).
+    stepUpDone: {
+        title: 'Second factor',
+        satisfied: 'Confirmed. You can close this window; the original window sends the action.',
+        failed: 'The confirmation did not succeed. Close this window and try again.',
+        declined: 'You cancelled the confirmation, or ventSSO refused it.',
+        no_second_factor: 'Your account has no second factor we accept (authenticator app or passkey). Set one up in ventSSO and try again.',
+        expired: 'This confirmation request has expired or was already used. Send the action again.',
+        unavailable: 'ventSSO cannot be reached now. Try again later.',
+        close: 'Close window',
+    },
     moneyAction: {
         amount: 'Amount ({currency})',
         amountHint: 'The amount as written, for example 12 or 12.50 — in the payment\'s currency. Never more than what is available.',
@@ -1377,7 +1388,10 @@ export default {
         reason: 'Reason',
         reasonHint: 'Required. It is filed by reference, never copied into the audit trail — write no personal data about the customer.',
         limits: 'Your limit is {perTransaction} per action; {remaining} left today.',
-        stepUp: 'Above {threshold} a fresh second factor from ventSSO is required. It is not available yet, so a larger amount is refused for everyone.',
+        stepUp: 'Above {threshold} a fresh second factor from ventSSO is required: you confirm it in a new window, then the action is sent again as it is.',
+        stepUpConfirm: 'Confirm in ventSSO',
+        stepUpPopupBlocked: 'The browser did not open the confirmation window. Allow pop-ups for this page and try again.',
+        stepUpWaiting: 'Waiting for the confirmation in the other window…',
         cancel: 'Cancel',
         reasonCodes: {
             requested_by_customer: 'Requested by the customer',
@@ -1394,7 +1408,7 @@ export default {
             limit_exceeded: 'This is above your limit for one action. A second factor cannot raise it — ask an owner.',
             daily_limit_exceeded: 'This would pass your daily limit. Try again tomorrow, or ask an owner.',
             step_up_required: 'A fresh second factor is required for this amount.',
-            step_up_unavailable: 'Above this amount a second factor from ventSSO is required, and it is not available yet. The action is refused.',
+            step_up_unavailable: 'Above this amount a second factor from ventSSO is required, and it is not available now. The action is refused.',
             fx_rate_unavailable: 'There is no current exchange rate to measure this amount against your limit.',
             refund_too_large: 'That is more than what is still refundable on this payment.',
             refund_refused: 'The refund was refused.',

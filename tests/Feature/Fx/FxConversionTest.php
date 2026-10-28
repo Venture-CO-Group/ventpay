@@ -209,8 +209,8 @@ it('hétvégére az előző munkanap jegyzését használja, EXPLICIT jelöléss
 });
 
 it('a küszöbnél régebbi jegyzésre LEÁLL, nem becsül', function () {
-    // A `max_stale_days` alapértéke 3. A jegyzés öt napos.
-    store_rate('EUR', '400.000000', '2026-03-11');
+    // A `max_stale_days` alapértéke 5 (#5, 2026-10-28). A jegyzés hat napos.
+    store_rate('EUR', '400.000000', '2026-03-10');
 
     expect(fn () => app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2026-03-16'))
         ->toThrow(FxRateTooOld::class);
@@ -223,6 +223,15 @@ it('a küszöbön belüli régi jegyzés viszont használható — stale jelöl�
 
     expect($conversion->stale)->toBeTrue()
         ->and($conversion->quoteDate())->toBe('2026-03-13');
+});
+
+it('#5: a leghosszabb hazai szünet (húsvét: nagypéntek–húsvéthétfő) után a csütörtöki jegyzés kedden is használható — stale jelöléssel', function () {
+    // 2027 húsvétja: márc. 25. csütörtök az utolsó jegyzés; 26. péntek, 29. hétfő ünnep.
+    store_rate('EUR', '400.000000', '2027-03-25');
+
+    $conversion = app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2027-03-30');
+
+    expect($conversion->stale)->toBeTrue()->and($conversion->quoteDate())->toBe('2027-03-25');
 });
 
 it('a JÖVŐBELI jegyzést nem használja a kérdezett napra', function () {

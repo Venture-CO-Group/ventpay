@@ -9,6 +9,7 @@ use App\Modules\Admin\Application\SensitiveOperationRefused;
 use App\Modules\Identity\Domain\Contracts\StepUpVerifier;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Identity\Domain\StepUpBinding;
+use App\Modules\Identity\Domain\StepUpChallenge;
 use App\Modules\Identity\Domain\StepUpEvidence;
 use App\Modules\Identity\Domain\StepUpUnavailable;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -71,6 +72,11 @@ beforeEach(function () {
                 return $this->evidence;
             }
 
+            public function challenge(StepUpBinding $binding): StepUpChallenge
+            {
+                return new StepUpChallenge('00000000-0000-4000-8000-000000000001', '2026-10-15T10:10:00Z');
+            }
+
             public function consume(StepUpBinding $binding): void
             {
                 $this->consumed++;
@@ -93,7 +99,10 @@ beforeEach(function () {
 
 afterEach(fn () => Carbon::setTestNow());
 
-it('az alapértelmezett verifier elutasít: step_up_unavailable, a művelet nem fut', function () {
+it('kikapcsolt step-uppal (VENTPAY_STEP_UP_ENABLED=false) a verifier elutasít: step_up_unavailable, a művelet nem fut', function () {
+    config()->set('ventpay.identity.step_up.enabled', false);
+    app()->forgetInstance(StepUpVerifier::class);
+
     $e = ($this->refusal)(fn () => ($this->run)());
 
     expect($e->problem)->toBe('step_up_unavailable')
@@ -121,6 +130,11 @@ it('verifier nélküli hiba, vagy hiányzó bizonyíték: step_up_unavailable / 
             throw new StepUpUnavailable('ventSSO does not offer step-up yet.');
         }
 
+        public function challenge(StepUpBinding $binding): StepUpChallenge
+        {
+            throw new StepUpUnavailable('ventSSO does not offer step-up now.');
+        }
+
         public function consume(StepUpBinding $binding): void {}
     });
     expect(($this->refusal)(fn () => ($this->run)())->problem)->toBe('step_up_unavailable')
@@ -129,7 +143,7 @@ it('verifier nélküli hiba, vagy hiányzó bizonyíték: step_up_unavailable / 
 
 it('friss, MFA-s, az alanyhoz kötött bizonyítékkal átmegy — és a verifier a művelethez kötött kötést kapja', function () {
     $seen = null;
-    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->subSeconds(120)->getTimestamp(), [AMR_KNOWLEDGE, 'otp'], null), $seen);
+    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->subSeconds(120)->getTimestamp(), ['mfa', 'otp', AMR_KNOWLEDGE], 'urn:venture:acr:mfa'), $seen);
 
     expect(($this->run)())->toBe('done')
         ->and($this->performed)->toBe(1)
@@ -138,7 +152,7 @@ it('friss, MFA-s, az alanyhoz kötött bizonyítékkal átmegy — és a verifie
         ->and($seen->idempotencyKey)->toBe('key-1')
         ->and($seen->tenantId)->toBe($this->tenant->id)
         ->and($seen->mode)->toBe('test')
-        ->and($seen->bodyHash)->toBe(CanonicalBody::hash(['amount_minor' => 150_000]))
+        ->and($seen->bodyHash)->toBe(hash('sha256', CanonicalBody::hash(['amount_minor' => 150_000]).'|payment:pay-1'))
         ->and(DB::table('audit_logs')->where('action', 'step_up.satisfied')->count())->toBe(1)
         ->and(DB::table('audit_logs')->where('action', 'step_up.consumed')->count())->toBe(1);
 });
@@ -160,18 +174,24 @@ it('a bizonyíték hibái elutasítanak és auditálódnak: lejárt auth_time, h
     'stale' => [301, ['mfa'], 'sso-anna', 'auth_time_stale'],
     'no amr' => [10, [], 'sso-anna', 'amr_missing'],
     'knowledge factor only' => [10, [AMR_KNOWLEDGE], 'sso-anna', 'amr_missing'],
+    // ventSSO v1.6.1: only `mfa` is the second factor's mark; `otp` alone is not enough.
+    'otp without mfa' => [10, [AMR_KNOWLEDGE, 'otp'], 'sso-anna', 'amr_missing'],
     'other subject' => [10, ['mfa'], 'sso-bela', 'subject_mismatch'],
     'no auth_time' => [null, ['mfa'], 'sso-anna', 'auth_time_stale'],
     'future auth_time' => [-3_600, ['mfa'], 'sso-anna', 'auth_time_stale'],
 ]);
 
-it('konfigurált acr esetén annak egyeznie kell', function () {
-    config()->set('ventpay.identity.step_up.acr', 'urn:venture:mfa');
+it('az acr a step-up szintje vagy a passkey (phr) — más acr elutasít', function () {
     ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], 'urn:other'));
-
     expect(($this->refusal)(fn () => ($this->run)())->problem)->toBe('step_up_required');
 
-    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], 'urn:venture:mfa'));
+    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], null));
+    expect(($this->refusal)(fn () => ($this->run)())->problem)->toBe('step_up_required');
+
+    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa', 'otp', AMR_KNOWLEDGE], 'urn:venture:acr:mfa'));
+    expect(($this->run)())->toBe('done');
+
+    ($this->verifierReturning)(new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['hwk', 'mfa'], 'phr'));
     expect(($this->run)())->toBe('done');
 });
 
@@ -208,7 +228,12 @@ describe('a step-up elköltése és a napi foglalás felszabadítása', function
 
             public function evidenceFor(StepUpBinding $binding): ?StepUpEvidence
             {
-                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], null);
+                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], 'urn:venture:acr:mfa');
+            }
+
+            public function challenge(StepUpBinding $binding): StepUpChallenge
+            {
+                return new StepUpChallenge('00000000-0000-4000-8000-000000000001', '2026-10-15T10:10:00Z');
             }
 
             public function consume(StepUpBinding $binding): void
@@ -232,7 +257,12 @@ describe('a step-up elköltése és a napi foglalás felszabadítása', function
         {
             public function evidenceFor(StepUpBinding $binding): ?StepUpEvidence
             {
-                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], null);
+                return new StepUpEvidence('sso-anna', Carbon::now()->getTimestamp(), ['mfa'], 'urn:venture:acr:mfa');
+            }
+
+            public function challenge(StepUpBinding $binding): StepUpChallenge
+            {
+                return new StepUpChallenge('00000000-0000-4000-8000-000000000001', '2026-10-15T10:10:00Z');
             }
 
             public function consume(StepUpBinding $binding): void

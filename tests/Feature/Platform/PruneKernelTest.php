@@ -53,6 +53,7 @@ afterEach(function () {
     $this->owner->table('idempotency_keys')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('outbox_events')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('reasons')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('step_up_challenges')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
 });
 
@@ -493,4 +494,21 @@ it('a --dry-run az indoklásokat sem törli', function () {
     $this->artisan('ventpay:prune-kernel', ['--dry-run' => true])->assertSuccessful();
 
     expect($this->owner->table('reasons')->where('id', $id)->exists())->toBeTrue();
+});
+
+it('a 90 napnál régebbi step-up challenge-et törli, a frisset nem — és a dry-run megszámolja (ADR 0005)', function () {
+    foreach ([['old', 91], ['recent', 10]] as [$label, $daysAgo]) {
+        $this->owner->table('step_up_challenges')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'livemode' => false, 'sso_sub' => 'sso-'.$label,
+            'operation' => 'payment.refund', 'idempotency_key_hash' => hash('sha256', $label), 'body_hash' => hash('sha256', 'b'),
+            'state' => 'expired', 'expires_at' => now()->subDays($daysAgo), 'created_at' => now()->subDays($daysAgo), 'updated_at' => now()->subDays($daysAgo),
+        ]);
+    }
+
+    $this->artisan('ventpay:prune-kernel', ['--dry-run' => true])->assertSuccessful();
+    expect($this->owner->table('step_up_challenges')->where('tenant_id', $this->tenant->id)->count())->toBe(2);
+
+    $this->artisan('ventpay:prune-kernel')->expectsOutputToContain('1 step-up challenge(s)')->assertSuccessful();
+
+    expect($this->owner->table('step_up_challenges')->where('tenant_id', $this->tenant->id)->pluck('sso_sub')->all())->toBe(['sso-recent']);
 });

@@ -380,7 +380,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the catalogue wizards (U7): four GET pages and nine POSTs.
     // + the lists' saved views (3) and exports (6 POSTs, 3 fetches) (U5).
     // + U9: the member mirror, the role limits (GET, POST), the refund, the credit note and the restore.
-    expect($routes)->toHaveCount(81);
+    // + the step-up round trip (ADR 0005, #125): start and complete.
+    expect($routes)->toHaveCount(83);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

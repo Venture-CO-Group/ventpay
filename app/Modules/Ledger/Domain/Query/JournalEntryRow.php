@@ -24,5 +24,7 @@ final readonly class JournalEntryRow
         public bool $manual,
         public ?string $reversesEntryId,
         public array $lines,
+        /** When a late event was booked into the first open month (#70 a), the moment it belonged to; null otherwise. */
+        public ?Carbon $bookedLateFrom = null,
     ) {}
 }

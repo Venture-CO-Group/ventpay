@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Providers;
 
 use App\Modules\Billing\Application\SubscriptionCheckouts;
+use App\Modules\Billing\Application\TakeBackTokensOfLostDispute;
 use App\Modules\Billing\Application\TokenPackageOrders;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
@@ -30,6 +31,7 @@ use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Billing module — Billing runs, billing documents, lines and discount application.
@@ -58,6 +60,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
         parent::boot();
 
         $this->creditPaidTokenOrders();
+        $this->takeBackTokensOfLostDisputes();
         $this->activateCheckedOutSubscriptions();
         $this->openCreditsForReturnedRefunds();
         $this->alarmOnRefundsOfRecoveries();
@@ -156,6 +159,49 @@ final class BillingServiceProvider extends ModuleServiceProvider
                 fn () => $this->app->make(SubscriptionCheckouts::class)->complete($checkoutId, $clientReference),
                 $event->mode ?? $this->app->make(TenantContext::class)->mode(),
             );
+        });
+    }
+
+    /**
+     * A lost chargeback on a token order (HUMAN-QUEUE #87; owner decision D8,
+     * 2026-10-28): the unspent tokens go back with the money — revoked and
+     * credited for exactly their value, the credit relieving the claim the
+     * dispute re-opened (golden fixture 37). Only for a WHOLE chargeback; a
+     * partial one is a person's call (`TokenPackageOrders::takeBackAfterLostDispute`).
+     *
+     * THIS LISTENER NEVER THROWS (reviews, 2026-10-28; the Dunning rule): it
+     * only queues `TakeBackTokensOfLostDispute`. Billing boots before the
+     * Ledger, Dunning, Entitlements and Webhooks, and a throw here would hold
+     * back the chargeback's own booking and every other consequence of it.
+     */
+    private function takeBackTokensOfLostDisputes(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'dispute.lost' || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            $documentId = $event->payload['billing_document_id'] ?? null;
+            $disputeId = $event->payload['dispute_id'] ?? null;
+
+            if (! is_string($documentId) || ! is_string($disputeId)) {
+                return;
+            }
+
+            try {
+                TakeBackTokensOfLostDispute::dispatch(
+                    $event->tenantId,
+                    $documentId,
+                    $disputeId,
+                    $event->mode ?? $this->app->make(TenantContext::class)->mode(),
+                );
+            } catch (Throwable $e) {
+                Log::error('A lost dispute\'s token consequence could not be queued.', [
+                    'billing_document_id' => $documentId,
+                    'dispute_id' => $disputeId,
+                    'exception' => $e::class,
+                ]);
+            }
         });
     }
 
