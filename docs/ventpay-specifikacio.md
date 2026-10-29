@@ -1206,6 +1206,26 @@ A CI titok-szkennere kártyaszám-mintára is illeszkedik, és a build bukik rá
 utolsó 4 számjeggyel együtt. A lejárat korábbi teljes tilalma ennek megfelelően szűkül;
 PAN és CVV tilalma változatlan, SAQ-A érintetlen. **A lejárat kizárólag a PSP visszakérdezett objektumából kerül be** (az adapter query-back hívásából), soha nem a bejövő webhook-payloadból. A bejövő `gateway_events` payloadból redaktált; a ventPay saját kimenő webhook-eseményeibe (`webhook_deliveries`) **nem** kerül; logba, hibaüzenetbe, auditba nem kerül. A `/v1` válasz additív mezőként tartalmazhatja.
 
+**Kiegészítés (2026-10-28, `v1.21.0`):** a SAQ A v4.0.1 (r1) mai követelménykészlete szerint a
+6.4.3 és a 11.6.1 kikerült; az új szkript-feltétel (FAQ 1588) átirányító kereskedőre nem vonatkozik
+— a ventPay és a Vemoa a Stripe Checkoutra és a Portalra átirányít, nem ágyaz be; a negyedéves
+ASV-vizsgálat (11.3.2, FAQ 1604) viszont vonatkozik az átirányító oldalakra. Kitöltött önértékelés:
+`docs/pci-saq-a-kitoltes.md`.
+
+### 21.1a Nyilvános ÁSZF-oldalak
+
+**Tulajdonosi döntés (2026-10-28, HUMAN-QUEUE #113):** a ventPay maga szolgálja ki az ÁSZF-et és a
+mellékleteit nyilvános, magyar, nyomtatható HTML-ként — szkript, süti és harmadik feles erőforrás
+nélkül, `default-src 'none'` CSP-vel: `/aszf` (hatályos), `/aszf/{verzió}` (állandó), `/aszf/vemoa`
+és `/aszf/vemoa/{verzió}` (a C. melléklet a teljes ÁSZF-fel). A közzétett szöveg forrása
+`resources/legal/<dokumentum>/<verzió>.md`, megváltoztathatatlan (a hash-et teszt rögzíti); javítás
+= új verzió. A checkout elfogadó mondata és mandátumszövege a verziót nevezi meg (globálisan `1.0`,
+`hosted-card-setup-2026-10d`; bérlőnként `ventpay:set-tenant-terms`). Az oldal stílusa a CLAUDE.md 11.
+(design-tokenek) alóli **kimondott kivétel**: a jogi szöveg CSP-je (`default-src 'none'`) külső
+stíluslapot nem enged, ezért egy rövid inline stílus áll rajta szín és márkafont nélkül — az olvasó
+rendszerszínei és generikus `system-ui` betűje, hogy világos/sötét módban és nyomtatva is olvasható
+legyen. A tulajdonos ezt felülírhatja (akkor a `@venture-co-group/design` tokenek inline változata).
+
 ### 21.2 Titkok
 
 Gateway és invoicer kulcsok kizárólag környezeti változóból, tenantonként a

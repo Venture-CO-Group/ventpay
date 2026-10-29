@@ -385,11 +385,14 @@ return [
             'text' => 'By saving this card the customer allows the merchant to charge it for future '
                 .'payments of the subscription in accordance with the merchant\'s terms, until the '
                 .'subscription ends or the card is removed.',
+            // `-10b` named the ÁSZF draft's version 2026-10-13; the published
+            // ÁSZF is version 1.0 (owner, 2026-10-28) — a new wording, so a
+            // new text version. Mandates already accepted keep `-10b`.
             'with_terms' => [
-                'text_version' => 'hosted-card-setup-2026-10b',
+                'text_version' => 'hosted-card-setup-2026-10d',
                 'text' => 'By saving this card you allow the merchant to charge it for the subscription\'s '
                     .'recurring fees, at the times and in the amounts set out in the merchant\'s Terms of '
-                    .'Service (version 2026-10-13), until the subscription ends or the card is removed.',
+                    .'Service (version 1.0), until the subscription ends or the card is removed.',
             ],
             // A tenant's OWN terms (owner decision D5, 2026-10-26): the same
             // consent in Hungarian, naming the tenant's version (`:version`,
@@ -403,13 +406,14 @@ return [
             ],
         ],
 
-        // The Terms of Service (ÁSZF, docs/jog/aszf.md) the customer accepts
-        // on the checkout page. Empty URL: no acceptance is asked for — the
-        // ÁSZF has to be published, and the same URL set in the Stripe
-        // account's public details, before this is filled in.
+        // The Terms of Service (ÁSZF) the customer accepts on the checkout
+        // page. Published by ventPay itself since 2026-10-28 (`ventpay.legal`
+        // below): https://pay.ventureco.app/aszf/1.0. Empty URL: no acceptance
+        // is asked for. `version` must be the published version the URL names
+        // (`ventpay.legal.documents.aszf.current`).
         'terms' => [
             'url' => env('VENTPAY_TERMS_URL', ''),
-            'version' => '2026-10-13',
+            'version' => '1.0',
             'acceptance_text' => 'I accept the [Terms of Service](:url) (version :version). I ask for the '
                 .'service to start now, and I acknowledge that if I withdraw within 14 days I pay for '
                 .'the part already provided.',
@@ -1859,6 +1863,39 @@ return [
         // process that dies between claiming and answering must not freeze the
         // operation for the whole replay window.
         'lock_seconds' => env('VENTPAY_IDEMPOTENCY_LOCK_SECONDS', 90),
+    ],
+
+    // The public legal pages ventPay serves itself (owner, 2026-10-28,
+    // HUMAN-QUEUE #113): `/aszf` (the current ÁSZF), `/aszf/{version}`
+    // (a permalink), `/aszf/vemoa` and `/aszf/vemoa/{version}` (the Vemoa
+    // annex, with the ÁSZF it belongs to). A published version's file never
+    // changes — a correction is a new file, a new version and a new `current`
+    // (tests/Feature/Platform/PublicTermsPagesTest pins the hashes). The
+    // working drafts with internal notes stay in docs/jog/.
+    'legal' => [
+        'base_url' => 'https://pay.ventureco.app',
+        'documents' => [
+            'aszf' => [
+                'path' => 'aszf',
+                'title' => 'Általános Szerződési Feltételek — fizetős előfizetések',
+                'current' => '1.0',
+                'versions' => [
+                    '1.0' => ['file' => 'resources/legal/aszf/1.0.md', 'effective' => '2026-10-28'],
+                ],
+            ],
+            'aszf-vemoa' => [
+                'path' => 'aszf/vemoa',
+                'title' => 'A Vemoa-előfizetés feltételei — ÁSZF és C. melléklet',
+                'current' => '1.0',
+                'versions' => [
+                    // The annex is part of the ÁSZF: each published version
+                    // carries the ÁSZF version it was published with, so one
+                    // address is the whole contract the customer accepted —
+                    // per version, never per document.
+                    '1.0' => ['file' => 'resources/legal/aszf-vemoa/1.0.md', 'effective' => '2026-10-28', 'includes' => ['aszf' => '1.0']],
+                ],
+            ],
+        ],
     ],
 
 ];

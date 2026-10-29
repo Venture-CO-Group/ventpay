@@ -44,13 +44,15 @@ function preview_request(string $key = 'doc-1:issue', ?string $taxNumber = null,
     );
 }
 
-it('az alapértelmezett kibocsátó a Venture CO Group Kft. (D4, 2026-10-28) — a bankszámla még kitöltendő', function () {
+it('az alapértelmezett kibocsátó a Venture CO Group Kft. (D4, 2026-10-28) — minden cégadat kitöltve (#111, 2026-10-28)', function () {
     $issuer = app(Issuers::class)->forTenant('barki');
 
     expect($issuer->key)->toBe('venture-co-group')
         ->and($issuer->name)->toBe('Venture CO Group Kft.')
         ->and($issuer->taxNumber)->toBe('32687062-1-41')
-        ->and($issuer->missing())->toBe(['eu_vat_number', 'bank_account']);
+        ->and(config('issuers.venture-co-group.eu_vat_number'))->toBe('HU32687062')
+        ->and(config('issuers.venture-co-group.bank_account'))->toBe('12072552-02017439-00100003')
+        ->and($issuer->missing())->toBe([]);
 });
 
 it('a kitöltetlen cégadatokat felsorolja, nem találja ki', function () {
@@ -91,8 +93,8 @@ it('a Null invoicer előnézetet tárol: kibocsátó, belföldi 27%, nem fiskál
     expect($result->isFiscal)->toBeFalse()
         ->and($preview['null_label'])->toBe($result->number)
         ->and($preview['issuer']['name'])->toBe('Venture CO Group Kft.')
-        // A bankszámlaszám a tulajdonosé (D4): az előnézet felsorolja, nem találja ki.
-        ->and($preview['issuer']['missing'])->toBe(['eu_vat_number', 'bank_account'])
+        // A bankszámlaszám és a közösségi adószám a tulajdonostól (2026-10-28, #111).
+        ->and($preview['issuer']['missing'])->toBe([])
         ->and($preview['issuer']['tax_number'])->toBe('32687062-1-41')
         ->and($preview['vat']['treatment'])->toBe('domestic')
         ->and($preview['vat']['rate'])->toBe('27')

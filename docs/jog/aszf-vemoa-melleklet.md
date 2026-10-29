@@ -1,9 +1,9 @@
 # C. melléklet — A Vemoa-előfizetés különös feltételei
 
-**Verzió:** `<KITÖLTENDŐ>` · **Hatályos:** `<KITÖLTENDŐ>` · **Állapot:** TERVEZET (2026-10-28)
+**Verzió:** 1.0 · **Hatályos:** 2026-10-28 · **Állapot:** KÖZZÉTÉVE — https://pay.ventureco.app/aszf/vemoa (hatályos), állandó cím: https://pay.ventureco.app/aszf/vemoa/1.0, az ÁSZF 1.0 teljes szövegével egy oldalon. A közzétett, megváltoztathatatlan szöveg: `resources/legal/aszf-vemoa/1.0.md`; ez a munkapéldány.
 
 Ez a melléklet az Általános Szerződési Feltételek — fizetős előfizetések (a továbbiakban: **ÁSZF**,
-`docs/jog/aszf.md`) része. Ahol ez a melléklet mást nem mond, az ÁSZF rendelkezései irányadók. Ha
+`docs/jog/aszf.md`; közzétéve: https://pay.ventureco.app/aszf/1.0) része. Ahol ez a melléklet mást nem mond, az ÁSZF rendelkezései irányadók. Ha
 a melléklet és az ÁSZF eltér, a Vemoa-előfizetésre ez a melléklet az irányadó.
 
 ---
@@ -12,7 +12,7 @@ a melléklet és az ÁSZF eltér, a Vemoa-előfizetésre ez a melléklet az irá
 
 C.1.1. **Szolgáltató:** Venture CO Group Kft. (székhely: 1036 Budapest, Pacsirtamező utca 65.
 VI. em. 4. ajtó; cégjegyzékszám: 01-09-437392; adószám: 32687062-1-41; közösségi adószám:
-HU32687062 `<ELLENŐRIZENDŐ>`; ügyfélszolgálat: `<KITÖLTENDŐ: e-mail-cím>`).
+HU32687062; ügyfélszolgálat: support@vemoa.app).
 
 C.1.2. A Venture CO Group Kft. egyszerre a **Vemoa** szolgáltatás üzemeltetője és a díjfizetést
 kezelő **ventPay** szolgáltatás nyújtója. A Vemoa-előfizetés díját tehát ugyanaz a társaság
@@ -20,6 +20,10 @@ számlázza és szedi be, amelyik a Vemoa szolgáltatást nyújtja.
 
 C.1.3. **Vevő:** az a szolgáltató (vállalkozás), aki a Vemoa szolgáltatói felületén (biz.vemoa.app,
 illetve a Vemoa szolgáltatói alkalmazása) díjcsomagot rendel a saját munkaterülete számára.
+
+C.1.4. A Vemoa-előfizetéssel kapcsolatos kérdést, panaszt és az elállási nyilatkozatot (C.8.2.
+pont) a support@vemoa.app címre lehet küldeni; ez az ÁSZF 1., 8.1. és 9.1. pontjában írt
+e-mail-címet a Vemoa-előfizetésre helyettesíti.
 
 ## C.2. A melléklet hatálya
 
@@ -34,8 +38,8 @@ rajta, és ezekről nem állít ki számlát. Ezekre a Vevő és a Stripe közö
 Vevő saját feltételei vonatkoznak.
 
 C.2.3. A Vemoa szolgáltatás tartalmát, használatának szabályait és a szolgáltatói fiók feltételeit
-a **Vemoa szolgáltatói felhasználási feltételei** írják le (`<KITÖLTENDŐ: a Vemoa szolgáltatói
-ÁSZF címe>`). Ez a melléklet csak a díjfizetést és a számlázást szabályozza. Ha egy kérdés a
+a **Vemoa szolgáltatói felhasználási feltételei** írják le
+(https://vemoa.app/aszf/szolgaltatoknak). Ez a melléklet csak a díjfizetést és a számlázást szabályozza. Ha egy kérdés a
 szolgáltatás tartalmát érinti (például mit tud egy funkció), a Vemoa feltételei az irányadók; ha a
 fizetést vagy a számlát, ez a melléklet és az ÁSZF.
 
@@ -50,7 +54,8 @@ C.3.1. A díjak **nettó** díjak, forintban; a számlán ehhez 27% általános 
 | Pro | 9 990 Ft | 12 687 Ft |
 | Studio | 9 990 Ft | 12 687 Ft |
 
-C.3.2. A csomagok közötti különbségek:
+C.3.2. A csomagok közötti különbségek (az egyes funkciók pontos tartalmát a Vemoa szolgáltatói
+felhasználási feltételei írják le):
 
 | | Start | Pro | Studio |
 |---|---|---|---|
@@ -65,10 +70,6 @@ C.3.2. A csomagok közötti különbségek:
 | Saját domain a foglalási oldalhoz | nem | nem | igen |
 | Platformdíj a vendégek fizetéseiből | nincs | nincs | nincs |
 
-`<ELLENŐRIZENDŐ>`: a „bérletek és tagságok kezelése” (`passes.enabled`) és „a vendég kártyájának
-mentése” (`card_on_file.enabled`) sor a ventPay-katalógus funkcióneveinek fordítása; a pontos
-tartalmukat a Vemoa szolgáltatói feltételei írják le, a közzététel előtt ott kell egyeztetni.
-
 C.3.3. A díjak változására az ÁSZF 4.3. pontja vonatkozik (legalább 30 nappal előtte értesítés).
 
 ## C.4. A mennyiség: a naptárak száma
@@ -82,9 +83,7 @@ számláján** számolja el (ÁSZF 6.1. pont).
 
 C.4.3. **Naptár megszüntetése** (a mennyiség csökkentése) után a következő periódustól a kisebb
 mennyiség díja fizetendő. Ha a csökkentés a periódus közben azonnal érvényesül, a különbözet
-jóváírása a következő periódus számláján jelenik meg (ÁSZF 6.2. pont). `<ELLENŐRIZENDŐ>`: a Vemoa a
-naptárszám csökkenését azonnal vagy a periódus végére jelzi-e a ventPay felé — ettől függ, hogy
-keletkezik-e jóváírás.
+jóváírása a következő periódus számláján jelenik meg (ÁSZF 6.2. pont).
 
 C.4.4. Ha az előfizetés a különbözet elszámolása előtt megszűnik, és nincs következő számla, a
 különbözetet a Szolgáltató külön számlával, illetve jóváírással rendezi (ÁSZF 7.4. pont).
@@ -108,9 +107,8 @@ C.5.4. **Sikertelen terhelés** (ÁSZF 5.5. pont): a Szolgáltató értesíti a 
 sikertelenséget követő **1., 3., 5. és 7. napon** újra megkísérli terhelni. A Vemoa ez alatt is
 elérhető. Ha a díj a **14. napig** nem fizethető meg, a Vemoa szolgáltatói felülete korlátozott
 (csak olvasható) módban érhető el; a **30. napon** az előfizetés megszűnik. A Vevő a
-kártyacserével bármikor rendezheti a tartozást. `<ELLENŐRIZENDŐ>`: hogy a korlátozott mód a
-Vemoában pontosan mit jelent (például a vendégek foglalhatnak-e közben), a Vemoa szolgáltatói
-feltételei mondják meg.
+kártyacserével bármikor rendezheti a tartozást. A korlátozott mód részleteit (például hogy a
+vendégek foglalhatnak-e közben) a Vemoa szolgáltatói felhasználási feltételei írják le.
 
 ## C.6. Csomagváltás
 
@@ -151,10 +149,12 @@ A melléklet közzététele után a ventPay a Vemoa-bérlő checkoutján ezt a f
 (bérlőnkénti ÁSZF, HUMAN-QUEUE #113, `v1.19.0`). Az üzemeltető a szerveren:
 
 ```
-ops ventpay:set-tenant-terms vemoa --url=<a közzétett ventPay ÁSZF + Vemoa-melléklet címe> --terms-version=<v>
+ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0 --terms-version=1.0
 ```
 
-A `--terms-version` értéke egyezzen a fenti **Verzió** sorral; verzióváltáskor a parancs újra fut.
-A Stripe Dashboard → Settings → Public details → Terms of service mezőbe ugyanez a cím kerül (ÁSZF
-B. melléklet). A Stripe saját mondata a gomb alatt a Stripe-fiók nyilvános cégnevét írja ki — annak
+A `--terms-version` értéke egyezzen a fenti **Verzió** sorral; verzióváltáskor új fájl
+(`resources/legal/aszf-vemoa/<v>.md`), új `current`, és a parancs újra fut az új állandó címmel.
+A Stripe Dashboard → Settings → Public details → Terms of service mezőbe a ventPay ÁSZF hatályos
+címe kerül: `https://pay.ventureco.app/aszf` (ÁSZF B. melléklet) — a Stripe-fiók egészére szól, a
+Vemoa checkoutja a bérlői mondatban a fenti állandó címre linkel. A Stripe saját mondata a gomb alatt a Stripe-fiók nyilvános cégnevét írja ki — annak
 a Venture CO Group Kft.-nek kell lennie.

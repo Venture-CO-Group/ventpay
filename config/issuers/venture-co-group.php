@@ -10,7 +10,8 @@ declare(strict_types=1);
  *
  * Company facts only — no secret belongs here. The data is the one Vemoa
  * already publishes as its operator (vemlo `config/vemoa.php` `operator`,
- * its ÁSZF and privacy notice). A field left as <KITÖLTENDŐ> is listed by the
+ * its ÁSZF and privacy notice); the bank account and the EU VAT number came
+ * from the owner on 2026-10-28. A field left as <KITÖLTENDŐ> is listed by the
  * Null invoicer's preview and fails `ventpay:verify-deployment` once
  * INVOICING_LIVE is on. The Számlázz.hu invoicer does NOT read this file: its
  * seller block comes from the account behind the agent key, so the two must
@@ -26,12 +27,10 @@ return [
     ],
     // Adószám
     'tax_number' => '32687062-1-41',
-    // Közösségi adószám — presumably HU32687062 (the tax number's first eight
-    // digits; the company has an OSS registration, #4), but no repository
-    // document states it: the owner confirms it against NAV/VIES and fills it in.
-    'eu_vat_number' => '<KITÖLTENDŐ>',
+    // Közösségi adószám — given by the owner, 2026-10-28 (HUMAN-QUEUE #111).
+    'eu_vat_number' => 'HU32687062',
     // Cégjegyzékszám
     'company_registration_number' => '01-09-437392',
-    // Bankszámlaszám — not in any repository document: the owner fills it in.
-    'bank_account' => '<KITÖLTENDŐ>',
+    // Bankszámlaszám — given by the owner, 2026-10-28 (HUMAN-QUEUE #111).
+    'bank_account' => '12072552-02017439-00100003',
 ];

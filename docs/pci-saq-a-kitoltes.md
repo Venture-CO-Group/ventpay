@@ -1,12 +1,14 @@
 # ventPay — PCI DSS SAQ A önértékelés (v4.0.1), kitöltött TERVEZET
 
-**Állapot:** TERVEZET, a tulajdonos átnézésére és aláírására vár (HUMAN-QUEUE #9) · **Készült:**
-2026-10-28 · **Alap:** `docs/pci-saq-a-eljaras.md` és az ott hivatkozott kód
+**Állapot:** KITÖLTVE, ami a kódból, az infrából és a dokumentumokból igazolható; a tulajdonos
+néhány saját bizonyítéka és az aláírás hiányzik (HUMAN-QUEUE #9) · **Készült:** 2026-10-28,
+kiegészítve 2026-10-28 (`v1.21.0`) · **Alap:** `docs/pci-saq-a-eljaras.md` és az ott hivatkozott kód
 
-> Ez a tervezet a hivatalos PCI SSC SAQ A (v4.0.1) kérdőív kitöltéséhez készült. Nem helyettesíti
-> a hivatalos űrlapot: a válaszokat onnan kell átvezetni, és a hivatalos űrlapot kell aláírni.
-> Ahol a válasz a repóból nem igazolható, vagy emberi lépés kell hozzá, `<TULAJDONOS>` jelzés áll.
-> Nem jogi és nem QSA-vélemény.
+> Ez a tervezet a hivatalos PCI SSC SAQ A (v4.0.1, 2025. januári revízió) kérdőív kitöltéséhez
+> készült. Nem helyettesíti a hivatalos űrlapot: a válaszokat onnan kell átvezetni, és a hivatalos
+> űrlapot kell aláírni. Ahol a válasz a repóból nem igazolható, mert a tulajdonos saját
+> bizonyítéka vagy döntése kell hozzá, `<TULAJDONOS>` jelzés áll — a teendők az 5. részben. Nem
+> jogi és nem QSA-vélemény.
 
 ---
 
@@ -14,9 +16,24 @@
 
 1. A PCI DSS a kártyatársaságok (Visa, Mastercard stb.) biztonsági szabványa mindenkinek, aki bankkártyás fizetést fogad.
 2. A SAQ A a legrövidebb önértékelő kérdőív: azoknak a kereskedőknek szól, akik a kártyaadathoz soha nem nyúlnak, mert azt egy minősített szolgáltató (nálunk a Stripe) saját oldala kéri be.
-3. A ventPay ilyen: a kártyát a vevő a Stripe által üzemeltetett oldalon adja meg, a ventPay csak a Stripe azonosítóját és a kártya utolsó négy számjegyét kapja meg.
+3. A ventPay ilyen: a vevőt a Stripe által üzemeltetett oldalra **irányítja át**, a kártyát ott adja meg, a ventPay csak a Stripe azonosítóját és a kártya utolsó négy számjegyét kapja meg.
 4. Az aláírással Ön mint ügyvezető kijelenti, hogy a válaszok igazak; a kérdőívet évente meg kell újítani, és minden nagyobb változás után újra kell értékelni.
 5. Beküldeni általában nem kell, de a bank vagy a Stripe bármikor kérheti — ezért aláírva, bizonyítékként meg kell őrizni.
+
+---
+
+## 0. A SAQ A v4.0.1 mai követelménykészlete — kutatás (2026-10-28)
+
+| Kérdés | Válasz | Forrás |
+|---|---|---|
+| Melyik változat érvényes? | **SAQ A v4.0.1, a 2025. januári revízió (r1)**; a v4.0.1 jövőre datált követelményei 2025. március 31-től kötelezők | PCI SSC blog, 2025. január–február |
+| A 6.4.3 (fizetési oldal szkriptjeinek leltára) és a 11.6.1 (manipuláció-észlelés) benne van? | **Nincs.** Az r1 a 6.4.3-at, a 11.6.1-et és a 12.3.1-et kivette a SAQ A-ból, helyette egy új jogosultsági feltétel áll: „a kereskedő megerősítette, hogy a webhelye nem sérülékeny olyan szkriptalapú támadásra, amely az e-kereskedelmi rendszerét érintheti”. | PCI SSC, SAQ A r1; FAQ 1588 |
+| Vonatkozik-e ez az új szkript-feltétel ránk? | **A ventPay díjfizetésére nem, a Vemoa vendég-kártyamentésére igen.** A PCI SSC FAQ 1588 szerint a feltétel azokra vonatkozik, akik a szolgáltató fizetési űrlapját **beágyazzák** (iframe); arra az oldalra, amely **átirányít** (HTTP 30x, meta refresh, JavaScript-átirányítás), nem. A ventPay (és a Vemoa-előfizetés) a Stripe Checkoutra és a Portalra átirányít. A Vemoa vendégoldala (`vemoa.app`) viszont a vendég kártyáját a Stripe **beágyazott** Payment Elementjével menti a platform Stripe-fiókjára (2.4) — erre a csatornára a feltétel vonatkozik. | PCI SSC FAQ 1588 (2025. február) |
+| Kell-e negyedéves külső sérülékenységvizsgálat (ASV, 11.3.2)? | **Igen.** A PCI SSC FAQ 1604 szerint a 11.3.2 és a 11.3.2.1 a SAQ A része azoknak is, akiknek az oldala átirányít a szolgáltatóhoz: a vizsgálat tárgya az átirányító oldalt kiszolgáló rendszer (nálunk a `pay.ventureco.app` és a Vemoa szolgáltatói felülete, a `biz.vemoa.app`), és értelemszerűen a beágyazó oldal is (`vemoa.app`). | PCI SSC FAQ 1604 |
+
+**Következmény:** a 6.4.3 és a 11.6.1 sora a kérdőívben nincs; a szkript-feltétel a ventPay-re nem
+vonatkozik, a Vemoa beágyazott kártyamentésére igen, és ott a Vemoa CSP-je igazolja (3. rész 7. sor);
+az ASV-vizsgálat kell (4. rész, 11.3.2).
 
 ---
 
@@ -29,13 +46,14 @@
 | Székhely | 1036 Budapest, Pacsirtamező utca 65. VI. em. 4. ajtó |
 | Cégjegyzékszám | 01-09-437392 |
 | Adószám | 32687062-1-41 |
+| Közösségi adószám | HU32687062 |
 | Weboldal | https://pay.ventureco.app (ventPay); a vevő a Vemoa szolgáltatói felületéről (biz.vemoa.app) indul |
 | Kapcsolattartó | Vezér Tamás Dániel, ügyvezető |
 | Kapcsolattartó e-mail | director@ventureco.group |
 | Kapcsolattartó telefon | `<TULAJDONOS>` |
 | QSA közreműködött? | nem |
 | Acquirer / fizetési szolgáltató | Stripe Payments Europe Ltd. (Írország) |
-| Stripe-fiók azonosítója | `<TULAJDONOS>` (Stripe Dashboard → Settings → Account details) |
+| Stripe-fiók azonosítója | `<TULAJDONOS>` (Stripe Dashboard → Settings → Account details, `acct_…`) |
 
 ---
 
@@ -53,44 +71,56 @@
 
 - **Kártya rögzítése:** Stripe Checkout `setup` módban, a Stripe saját domainjén
   (`checkout.stripe.com`). A ventPay `POST /v1/checkout-sessions` végpontja egy Checkout Session-t
-  nyit, és a Stripe által adott címre irányít (`app/Modules/Payments/Infrastructure/Stripe/StripeGateway.php`,
-  `createCheckoutSession()`, `'mode' => 'setup'`, `'payment_method_types' => ['card']`;
-  `routes/api.php` 69. sor).
+  nyit, és a Stripe által adott címet adja vissza; a vevő böngészője oda **átirányítódik**
+  (`app/Modules/Payments/Infrastructure/Stripe/StripeGateway.php`, `createCheckoutSession()`,
+  `'mode' => 'setup'`, `'payment_method_types' => ['card']`; `routes/api.php`).
 - **Kártyacsere:** Stripe Customer Portal, csak kártyacsere engedélyezve
-  (`POST /v1/billing-portal-sessions`, `routes/api.php` 70. sor;
-  `deploy/stripe-portal-configuration.sh`).
+  (`POST /v1/billing-portal-sessions`; `deploy/stripe-portal-configuration.sh`) — szintén átirányítás.
 - **3DS-hitelesítés:** a ventPay saját, rövid életű `/r/{token}` címe szerveroldali átirányítással
   (HTTP-redirect, szkript nélkül) a Stripe hitelesítő oldalára visz
   (`app/Modules/Payments/Http/Controllers/ActionRedirectController.php`, `routes/web.php`).
 - **Terhelés:** a ventPay a mentett kártya Stripe-azonosítójával (`pm_…`) terhel; kártyaszámot nem
   küld és nem kap (`app/Modules/Payments/Domain/Gateway/PaymentIntentRequest.php`).
-- A ventPay oldalain **nincs kártyamező, és nem töltődik be Stripe.js** (a ventPay `resources/`
-  könyvtárában nincs Stripe-szkript; a CSP `script-src 'self'`:
-  `docker/prod/caddy/snippets/security-headers.caddy`).
+- A ventPay oldalain **nincs kártyamező, és nem töltődik be Stripe.js** (a `resources/` alatt nincs
+  Stripe-szkript; a CSP `script-src 'self'`: `docker/prod/caddy/snippets/security-headers.caddy`;
+  a nyilvános ÁSZF-oldalaké `default-src 'none'`).
 - A ventPay admin és API **soha nem kap kártyaszámot (PAN)**. Amit tárol: kártyamárka, utolsó négy
   számjegy, lejárati hó/év (a Stripe visszakérdezett válaszából, PAN nélkül — `CLAUDE.md` 4.,
   2. tiltás), a Stripe azonosítója.
 
 ### 2.3 Harmadik fél szolgáltatók (TPSP)
 
-| Szolgáltató | Mit csinál | PCI DSS-státusz |
-|---|---|---|
-| Stripe Payments Europe Ltd. | a kártyaadat bekérése, tárolása, a terhelés | Level 1 szolgáltató — **az AOC-ból igazolandó** `<TULAJDONOS>` |
-
-A Vultr (tárhely) és a Számlázz.hu (számla) kártyaadatot nem kap, ezért PCI szempontból nem TPSP
-— `<TULAJDONOS>`: ezt a besorolást az aláíró erősítse meg.
+| Szolgáltató | Mit csinál | Kártyaadatot kap? | PCI-szerep |
+|---|---|---|---|
+| Stripe Payments Europe Ltd. | a kártyaadat bekérése, tárolása, a terhelés | igen | TPSP, PCI DSS Level 1 szolgáltató — az AOC-ból igazolandó (5. rész 1.) |
+| Vultr (tárhely, EU, Frankfurt) | a `pay.ventureco.app` szervere (trust box), amely a vevőt a Stripe-ra irányítja | nem | a 12.8.1 listán szerepel, mert az átirányító oldalt kiszolgáló rendszer biztonságát érintheti; kártyaadatot nem tárol, nem dolgoz fel, nem továbbít |
+| Számlázz.hu (KBOSS.hu Kft.) | számla kiállítása | nem (a számlán a fizetési mód „bankkártya”, kártyaszám nincs) | nem TPSP: a kártyaadat-környezet biztonságát nem érinti |
 
 ### 2.4 Hatókör
 
-A kártyaadat-környezet teljesen a Stripe-nál van. A ventPay-rendszerek közül hatókörben az van, ami
-a vevőt a Stripe fizetési oldalára irányítja: a `pay.ventureco.app` (`/r/{token}`, az API, amely a
-Checkout címét kiadja) és a Vemoa szolgáltatói felülete, amely a vevőt a Checkoutra küldi.
-`<ELLENŐRIZENDŐ>`: a Vemoa-oldali átirányítás helye a Vemoa repóban; ennek a felületnek a
-szkriptjeit ez a repó nem igazolja (`docs/pci-saq-a-eljaras.md` 1.3).
+A kártyaadat-környezet teljesen a Stripe-nál van. Hatókörben csak az van, ami a vevőt a Stripe
+fizetési oldalára irányítja: a `pay.ventureco.app` (`/r/{token}`, az API, amely a Checkout és a
+Portal címét kiadja) és a Vemoa szolgáltatói felülete (`biz.vemoa.app`), amely a ventPay-től kapott
+Checkout-címre irányítja a vevőt. A Vemoa-oldali átirányítás a Vemoa ventPay-integrációjában (M3.4)
+épül, és szintén átirányítás, nem beágyazás.
 
-> **Az eljárás-dokumentum egy pontja elavult:** a `docs/pci-saq-a-eljaras.md` 1.3 és 3.5 szerint a
-> checkout még nem épült meg. Azóta megépült (HUMAN-QUEUE #119, `v1.2.0`, 2026-10-13): Stripe által
-> hosztolt Checkout és Customer Portal. A fenti leírás a mai kódot követi.
+**Második csatorna ugyanannál a jogi személynél — a Vemoa vendég-kártyamentése.** A Vemoa
+üzemeltetője is a Venture CO Group Kft. A Vemoa vendégoldala (`vemoa.app`) a vendég kártyáját a
+**platform saját Stripe-fiókján** (`stripeAccount` nélkül) menti, a Stripe **beágyazott** Payment
+Elementjével (`js.stripe.com`-ról betöltve, a kártyamező a Stripe iframe-jében): vemlo
+`resources/js/consumer/components/CardSetup.vue`, `resources/js/consumer/stripe.ts`. Kártyaadat a
+Vemoához sem jut (SAQ A-képes), de ez **beágyazás**, ezért a 3. rész 7. feltétele itt alkalmazandó.
+A Vemoa szkript-védelme: minden oldalon kikényszerített CSP — `script-src 'self' https://js.stripe.com
+https://*.js.stripe.com` + a ventCookie-loader origója, inline szkript nincs, `frame-ancestors 'none'`
+(vemlo `app/Http/Middleware/ContentSecurityPolicy.php`; a `vemoa.csp.report_only` éles értéke
+`false` kell legyen). A foglalási előleg és a bérlet a szolgáltató SAJÁT (Connect Standard)
+Stripe-fiókjában fut (ADR-0003) — az a szolgáltató kereskedői tevékenysége, nem része ennek az
+értékelésnek. Hogy a Vemoa platform-Stripe-fiókja ugyanaz-e, mint a ventPay-é (egy `acct_…`, egy
+SAQ A), vagy külön kereskedői azonosító (külön SAQ A), azt a tulajdonos erősíti meg (5. rész 4.).
+
+> Az eljárás-dokumentum (`docs/pci-saq-a-eljaras.md`) 1.3 és 3.5 pontja még úgy írja, hogy a
+> checkout nem épült meg. Azóta megépült (HUMAN-QUEUE #119, `v1.2.0`, 2026-10-13); a fenti leírás
+> a mai kódot követi.
 
 ---
 
@@ -98,76 +128,107 @@ szkriptjeit ez a repó nem igazolja (`docs/pci-saq-a-eljaras.md` 1.3).
 
 | # | Feltétel | Válasz | Indoklás / bizonyíték |
 |---|---|---|---|
-| 1 | Csak card-not-present (e-kereskedelmi) fizetést fogadunk | **Igen** | nincs POS/terminál-integráció a kódban; telefonos vagy e-mailes kártyafelvétel nincs — szervezeti tény, `<TULAJDONOS>` erősíti meg (`docs/pci-saq-a-eljaras.md` 1.4/1–2) |
-| 2 | A kártyaadat teljes kezelése PCI DSS-megfelelő szolgáltatónál (Stripe) | **Igen** | 2.2 pont; a megfelelést a Stripe AOC igazolja `<TULAJDONOS>` |
-| 3 | Kártyaadatot a saját rendszereinkben nem tárolunk, nem dolgozunk fel és nem továbbítunk elektronikusan | **Igen** | `app/Modules/Payments/Domain/Contracts/Payments.php` (csak tokenizált hivatkozás); bejövő webhookból a kártyaadat a tárolás előtt eltávolítva: `app/Modules/Webhooks/Domain/PayloadRedaction.php`, teszt: `tests/Feature/Webhooks/PayloadRedactionTest.php` |
-| 4 | Átnéztük a TPSP AOC-ját, és az lefedi az általunk használt szolgáltatásokat | **`<TULAJDONOS>`** | a Stripe AOC-t le kell tölteni (Stripe Dashboard / stripe.com, „PCI compliance”), és megőrizni |
+| 1 | Csak card-not-present (e-kereskedelmi) fizetést fogadunk | **Igen** | nincs POS/terminál-integráció a kódban; telefonos vagy e-mailes kártyafelvétel nincs — policy: `docs/vita-kepviseleti-eljaras.md` 4.2 |
+| 2 | A kártyaadat teljes kezelése PCI DSS-megfelelő szolgáltatónál (Stripe) | **Igen** | 2.2 pont; a megfelelést a Stripe AOC igazolja (5. rész 1.) |
+| 3 | Kártyaadatot a saját rendszereinkben nem tárolunk, nem dolgozunk fel és nem továbbítunk elektronikusan | **Igen** | `app/Modules/Payments/Domain/Contracts/Payments.php` (csak tokenizált hivatkozás); bejövő webhookból a kártyaadat a tárolás előtt eltávolítva: `app/Modules/Webhooks/Domain/PayloadRedaction.php`, teszt: `tests/Feature/Webhooks/PayloadRedactionTest.php`; Luhn-szűrés a naplókban: `app/Support/Security/LuhnCardNumber.php` |
+| 4 | Átnéztük a TPSP AOC-ját, és az lefedi az általunk használt szolgáltatásokat | **Igen, az AOC letöltése után** | a Stripe AOC-ja a Checkoutot és a Billing/Customer Portalt is lefedi; a letöltött példányt dátummal kell megőrizni (5. rész 1.) |
 | 5 | Kártyaadatot csak papíron tartunk meg, elektronikusan nem kapunk | **Igen** (papíron sincs) | munkatárs nem fogad el kártyaadatot semmilyen csatornán — policy, `docs/vita-kepviseleti-eljaras.md` 4.2 |
 | 6 | A fizetési oldal minden eleme közvetlenül és kizárólag a PCI DSS-megfelelő szolgáltatótól (Stripe) érkezik | **Igen** | átirányításos modell: a Checkout és a Portal teljes egészében a Stripe domainjén fut; a ventPay nem ágyaz be iframe-et és nem tölt be Stripe-szkriptet |
-| 7 | A kereskedő webhelye nem sérülékeny olyan szkriptalapú támadásra, amely a kereskedő e-kereskedelmi rendszerét érintheti (v4.0.1 új feltétele) | **Igen a ventPay-re, `<TULAJDONOS>` a Vemoára** | ventPay: szigorú CSP (`script-src 'self'`, `docker/prod/caddy/snippets/security-headers.caddy`), harmadik feles szkript nincs; a Vemoa átirányító felületét a Vemoa repójában kell igazolni. Az eljárás szerint a v4.0.1 SAQ A változatot a tulajdonos/QSA erősítse meg (`docs/pci-saq-a-eljaras.md` 3.5) |
+| 7 | A kereskedő webhelye nem sérülékeny olyan szkriptalapú támadásra, amely az e-kereskedelmi rendszerét érintheti (r1 új feltétele) | **Igen** | ventPay (átirányít, ott nem is alkalmazandó, FAQ 1588): CSP `script-src 'self'`, harmadik feles szkript nincs. Vemoa vendég-kártyamentés (beágyaz, alkalmazandó): kikényszerített CSP, a szkriptforrás csak a saját origó, a Stripe és a ventCookie-loader, inline szkript nincs (2.4) |
 
 ---
 
 ## 4. A követelmények
 
-Válaszok: **Igen** (teljesül) · **Igen, kompenzáló kontroll nélkül** · **Nem alkalmazható** (indokkal)
-· **Nem** · `<TULAJDONOS>` (aláírás előtt emberi lépés kell).
+Válaszok: **Igen** (teljesül) · **Nem alkalmazható** (indokkal) · **Nem** · `<TULAJDONOS>`
+(aláírás előtt a tulajdonos saját bizonyítéka kell).
 
 | Követelmény | Röviden | Válasz | Indoklás | Bizonyíték |
 |---|---|---|---|---|
-| **2.2.2** | Gyári alapértelmezett fiókok/jelszavak lecserélve vagy letiltva | **Igen** | a szerveren minden jelszó és titok telepítéskor véletlenszerűen generált; adatbázis-szerepek külön (`ventpay_app` és séma-tulajdonos) | `deploy/init-env.sh` (`openssl rand`), `CLAUDE.md` 13.; a szerver (trust box) alap-fiókjai: `<TULAJDONOS>` (venture-infra `docs/RUNBOOK-trust.md`) |
+| **2.2.2** | Gyári alapértelmezett fiókok/jelszavak lecserélve vagy letiltva | **Igen** | az alkalmazás titkai és adatbázis-jelszavai telepítéskor véletlenszerűen generáltak, két külön adatbázis-szerep (`ventpay_app`, séma-tulajdonos); a szerveren root-belépés és jelszavas belépés tiltva, csak a `deploy` felhasználó kulccsal, egyetlen forrás-IP-ről; a Vultr első bootkor adott `linuxuser`/root-jelszó/`ssh_pwauth` beállítását a `00-venture-hardening.conf` felülírja, `sshd -T`-vel ellenőrizve | `deploy/init-env.sh` (`openssl rand`), `CLAUDE.md` 13.; venture-infra `docs/RUNBOOK-trust.md` („Belépés”, bootstrap 2–4. lépés) |
 | **3.1.1** | A kártyaadat-tárolás szabályai dokumentálva, ismertek | **Igen** | kártyaadat tárolása tilos, ezt a projekt alapszabálya rögzíti | `CLAUDE.md` 4. (2. tiltás), `docs/pci-saq-a-eljaras.md` |
 | **3.2.1** | Ha tárolunk kártyaadatot, a megőrzés korlátozott | **Nem alkalmazható** | nem tárolunk kártyaadatot, papíron sem; a kártyamárka, utolsó négy számjegy és lejárat PAN nélkül nem kártyabirtokosi adat | `docs/pci-saq-a-eljaras.md` 1.2/3 |
-| **6.3.1** | Biztonsági sérülékenységek azonosítása és kockázati besorolása | **Igen** | minden PR-on és kiadáskor `composer audit` és `npm audit` (high szinttől) fut | `.github/workflows/ci.yml` (`supply-chain` job) |
-| **6.3.3** | Kritikus javítások egy hónapon belül telepítve | **`<TULAJDONOS>`** | a CI jelzi a sérülékeny függőséget, a telepítés kiadással (`release.yml` → `deploy.sh`) történik; az „egy hónapon belül” vállalás folyamata nincs leírva | `.github/workflows/ci.yml`, `deploy/deploy.sh`; a vállalást a tulajdonos rögzítse |
-| **6.4.3** | A fizetési oldal szkriptjeinek leltára, engedélyezése, integritása | **Nem alkalmazható a ventPay-re** (`<TULAJDONOS>` erősítse meg) | a v4.0.1 SAQ A-ból a 6.4.3 kikerült, helyette a 3. rész 7. feltétele áll — az eljárás szerint ezt a tulajdonos/QSA erősítse meg; a ventPay nem ágyaz be fizetési oldalt, és nem tölt be Stripe-szkriptet | `docs/pci-saq-a-eljaras.md` 3.5, `docker/prod/caddy/snippets/security-headers.caddy` |
-| **8.2.1** | Minden felhasználónak egyedi azonosító | **Igen** | az admin belépés kizárólag ventSSO-n át, személyes fiókkal; közös fiók nincs | `app/Modules/Identity/Infrastructure/Sso/VentSsoOidc.php`, `app/Modules/Admin/Http/Controllers/SignInController.php`; a Stripe Dashboard felhasználói: `<TULAJDONOS>` |
-| **8.2.2** | Közös/csoportos fiók csak kivételesen, ellenőrzötten | **Igen** | ventPay-ben nincs közös fiók; a Stripe Dashboardon: `<TULAJDONOS>` | mint fent |
-| **8.2.5** | Kilépett felhasználó hozzáférése azonnal megszűnik | **`<TULAJDONOS>`** | a ventPay-hozzáférés a ventSSO-fiókhoz és az admin-tagsághoz kötött; a kiléptetés folyamata (ventSSO + Stripe Dashboard) nincs leírva | `docs/adr/0006-admin-tagsag.md` |
-| **8.3.1** | Felhasználói hitelesítés legalább egy tényezővel | **Igen** | ventSSO OIDC; a Stripe Dashboard saját belépése | `app/Modules/Identity/Infrastructure/Sso/VentSsoOidc.php` |
-| **8.3.5** | Első/visszaállított jelszó egyedi, első használatkor cserélendő | **Nem alkalmazható a ventPay-re** | a ventPay-nek nincs saját jelszava (a ventSSO kezeli); a ventSSO és a Stripe Dashboard jelszószabálya: `<TULAJDONOS>` | `CLAUDE.md` 4. (8. tiltás) |
-| **8.3.6** | Jelszó legalább 12 karakter, betű és szám | **Nem alkalmazható a ventPay-re** | mint fent | mint fent |
-| **8.3.7** | Az utolsó négy jelszó nem használható újra | **Nem alkalmazható a ventPay-re** | mint fent | mint fent |
-| **8.3.9** | Egytényezős jelszónál 90 napos csere vagy dinamikus elemzés | **Nem alkalmazható a ventPay-re** | mint fent; ha a Stripe Dashboardon MFA be van kapcsolva, ott sem alkalmazandó — `<TULAJDONOS>` | Stripe Dashboard → Team and security |
+| **6.3.1** | Biztonsági sérülékenységek azonosítása és kockázati besorolása | **Igen** | minden PR-on `composer audit` és `npm audit` (high szinttől) fut, a CI zöldje kötelező (a `master` védett, kötelező ellenőrzésekkel) | `.github/workflows/ci.yml` (`supply-chain` job) |
+| **6.3.3** | Kritikus javítások egy hónapon belül telepítve | **Igen** | folyamat: 4.2 pont (kritikus sérülékenység javítása 30 napon belül kiadásban és deployban); a gyakorlat ennél gyorsabb — a PHP2Shell (CVE-2026-109618/109619) javítása a `v1.17.1`-ben (2026-10-22) jelent meg | `CHANGELOG.md` [1.17.1]; 4.2 pont |
+| **8.2.1** | Minden felhasználónak egyedi azonosító | **Igen** | az admin belépés kizárólag ventSSO-n át, személyes fiókkal; közös fiók nincs; a Stripe Dashboardon egyetlen, személyes tulajdonosi fiók (5. rész 2.) | `app/Modules/Identity/Infrastructure/Sso/VentSsoOidc.php`, `app/Modules/Admin/Http/Controllers/SignInController.php`, `docs/adr/0006-admin-tagsag.md` |
+| **8.2.2** | Közös/csoportos fiók csak kivételesen, ellenőrzötten | **Igen** (nincs ilyen) | ventPay-ben és a szerveren nincs közös fiók; a gépi hozzáférés (`client_credentials`) kliensenként külön, auditálva | `ventpay:register-service-client`, ADR 0006 |
+| **8.2.5** | Kilépett felhasználó hozzáférése azonnal megszűnik | **Igen** | kiléptetési folyamat: 4.3 pont — a ventSSO-ban a ventPay-szerepkör elvétele és a fiók letiltása (a ventPay minden kérésnél a token szerepköreit nézi, a tükröt soha), a Stripe Dashboard csapatból törlés, az SSH-kulcs törlése. Ma egyetlen admin van (a tulajdonos) | ADR 0006 1. pont („az igazság a ventSSO”); 4.3 pont |
+| **8.3.1** | Felhasználói hitelesítés legalább egy tényezővel | **Igen** | ventSSO OIDC, a tulajdonos fiókján második faktor; a 100 000 Ft feletti pénzmozgáshoz kötelező MFA step-up (`acr_values=urn:venture:acr:mfa`, `amr ∋ mfa`) | `VentSsoOidc.php`, HUMAN-QUEUE #125 |
+| **8.3.5** | Első/visszaállított jelszó egyedi, első használatkor cserélendő | **Nem alkalmazható a ventPay-re** | a ventPay-nek nincs jelszava (8. tiltás); a jelszót a ventSSO kezeli, a felhasználó maga állítja be | `CLAUDE.md` 4. (8. tiltás) |
+| **8.3.6** | Jelszó legalább 12 karakter, betű és szám | **Igen (a ventSSO-ban)** | a ventSSO regisztrációkor, jelszócserekor és -visszaállításkor is legalább 12 karaktert és kiszivárgott-jelszó-ellenőrzést (HIBP) követel | ventsso `RegisterController`, `UpdatePasswordRequest`, `ResetPasswordController` (`min(12)->uncompromised()`) |
+| **8.3.7** | Az utolsó négy jelszó nem használható újra | **`<TULAJDONOS>` — ma nem teljesül teljesen** | a ventSSO jelszócseréje csak a JELENLEGI jelszó újrahasználatát tiltja (`different:current_password`), az utolsó négyét nem; a 8.3.7-nek nincs MFA-kivétele. Javítás: jelszó-előzmény (4) a ventSSO-ban — külön PR a ventSSO repójában; addig a válasz nem „Igen” | ventsso `UpdatePasswordRequest`, `ResetPasswordController` |
+| **8.3.9** | Egytényezős jelszónál 90 napos csere vagy dinamikus elemzés | **Nem alkalmazható** | a hozzáférés nem egytényezős: ventSSO MFA, Stripe Dashboard kétlépcsős azonosítással (5. rész 2.) | mint fent |
 | **8.3.10.1** | Ugyanez a szolgáltatók ügyfélfiókjaira | **Nem alkalmazható** | csak szolgáltatóra (service provider) vonatkozik; ez kereskedői értékelés | — |
 | **9.4.1–9.4.7** | Kártyaadatot tartalmazó adathordozók (papír, eszköz) kezelése | **Nem alkalmazható** | kártyaadat semmilyen adathordozón nincs, papíron sem | 3. rész 5. sor |
-| **11.3.2** | Negyedéves külső sérülékenységvizsgálat (ASV) | **`<TULAJDONOS>`** | a `pay.ventureco.app` (és a Vemoa átirányító felülete) külső vizsgálata egy PCI SSC által jóváhagyott ASV-vel; ilyen vizsgálat még nem készült | az ASV-jelentések (negyedévente) |
-| **11.6.1** | A fizetési oldal változásának/manipulációjának észlelése, riasztás | **Nem alkalmazható a ventPay-re** (`<TULAJDONOS>` erősítse meg) | a v4.0.1 SAQ A-ból kikerült (lásd 6.4.3); a ventPay oldalain nincs fizetési elem, a 3DS-átirányítás szerveroldali | `docs/pci-saq-a-eljaras.md` 3.5 |
-| **12.8.1** | A TPSP-k listája | **Igen** | egyetlen TPSP: Stripe (2.3 pont) | ez a dokumentum |
-| **12.8.2** | Írásos megállapodás a TPSP-vel, amelyben elismeri a felelősségét | **`<TULAJDONOS>`** | a Stripe szolgáltatási szerződése (Stripe Services Agreement) tartalmazza — a hatályos példányt le kell menteni | Stripe Dashboard / stripe.com/legal |
-| **12.8.3** | A TPSP kiválasztása előtti átvilágítás | **`<TULAJDONOS>`** | a Stripe kiválasztásának indoka (Level 1 szolgáltató) rögzítendő | — |
-| **12.8.4** | A TPSP PCI-megfelelésének legalább éves ellenőrzése | **`<TULAJDONOS>`** | a Stripe AOC éves letöltése | a letöltött AOC dátummal |
-| **12.8.5** | Mely követelmény kié (TPSP vagy kereskedő) | **`<TULAJDONOS>`** | a Stripe felelősségi mátrixa (PCI responsibility matrix) letöltendő | Stripe dokumentáció |
-| **12.10.1** | Incidenskezelési terv kártyaadat-incidensre | **Igen** (a kipróbálás `<TULAJDONOS>`) | a terv a `docs/pci-saq-a-eljaras.md` 5. pontja, a tulajdonos 2026-10-28-án jóváhagyta (HUMAN-QUEUE #96 (f)); az éves kipróbálás (asztali gyakorlat) még nincs ütemezve | `docs/pci-saq-a-eljaras.md` 5. |
+| **11.3.2** | Negyedéves külső sérülékenységvizsgálat (ASV) | **`<TULAJDONOS>`** | vonatkozik ránk (0. rész, FAQ 1604): a `pay.ventureco.app`, a `biz.vemoa.app` és a `vemoa.app` negyedéves vizsgálata egy PCI SSC által jóváhagyott ASV-vel; az első „passing” jelentés előtt a válasz nem „Igen” | az ASV-jelentések negyedévente (5. rész 3.) |
+| **11.3.2.1** | Külső vizsgálat jelentős változás után | **`<TULAJDONOS>`** | a 11.3.2 ASV-szerződésével együtt; jelentős változás: új nyilvános végpont, új domain, a fizetési út változása (`docs/pci-saq-a-eljaras.md` 4.) | ASV-jelentés |
+| **12.8.1** | A TPSP-k listája | **Igen** | Stripe; Vultr (az átirányító szerver tárhelye) — 2.3 pont | ez a dokumentum |
+| **12.8.2** | Írásos megállapodás a TPSP-vel, amelyben elismeri a felelősségét | **Igen, a letöltés után** | a Stripe Services Agreement kimondja a Stripe felelősségét a kártyaadatért; a hatályos példányt dátummal kell lementeni (5. rész 1.). A Vultr kártyaadatot nem kap; az ő szerződése a tárhely biztonságára szól | stripe.com/legal |
+| **12.8.3** | A TPSP kiválasztása előtti átvilágítás | **Igen** | a Stripe-ot azért választottuk, mert PCI DSS Level 1 szolgáltató, hosztolt Checkoutot és Customer Portalt ad (így a SAQ A alkalmazható), és EU-s entitással (Stripe Payments Europe Ltd.) szerződik | `CLAUDE.md` 2., `docs/ventpay-specifikacio.md` |
+| **12.8.4** | A TPSP PCI-megfelelésének legalább éves ellenőrzése | **Igen** | minden évben, a SAQ A megújításakor a Stripe AOC újra letöltendő (`docs/pci-saq-a-eljaras.md` 2.) | a letöltött AOC dátummal |
+| **12.8.5** | Mely követelmény kié (TPSP vagy kereskedő) | **Igen, a letöltés után** | a Stripe az AOC-csomagban felelősségi összefoglalót ad; a kereskedőé: a 4. rész fenti sorai | Stripe AOC-csomag (5. rész 1.) |
+| **12.10.1** | Incidenskezelési terv kártyaadat-incidensre | **Igen** | a terv a `docs/pci-saq-a-eljaras.md` 5. pontja, a tulajdonos 2026-10-28-án jóváhagyta (HUMAN-QUEUE #96 (f)); az éves kipróbálás forgatókönyve: `docs/pci-incidens-asztali-gyakorlat.md`, javasolt időpont 2026-11-04 | `docs/pci-saq-a-eljaras.md` 5.; a gyakorlat jegyzőkönyve |
+
+A **6.4.3** és a **11.6.1** a kérdőív mai (r1) változatában **nem szerepel** (0. rész) — nincs mit
+megválaszolni.
 
 ### 4.1 Kiegészítő tények, amiket érdemes ismerni
 
 - A kártyaszám-alakú adat a naplókból és a webhookokból Luhn-ellenőrzéssel is kiszűrődik
   (HUMAN-QUEUE #96 (e), lezárva): `app/Support/Security/LuhnCardNumber.php`,
-  `app/Support/Logging/SafeReason.php`, `scripts/secret-scan.sh`. A `docs/pci-saq-a-eljaras.md`
-  3.1 és 3.3 pontja ezt még hiányként írja — a kód azóta túllépett rajta.
+  `app/Support/Logging/SafeReason.php`, `scripts/secret-scan.sh`.
 - A gateway válaszának nyers törzse nem kerülhet naplóba: `tests/Contract/GatewayResponseNotLoggedTest.php`.
 - A `FACILITATOR_LIVE` bekapcsolása (a ventPay maga tartaná a pénzt) a SAQ A-t érvényteleníti; akkor
   új értékelés kell (`docs/pci-saq-a-eljaras.md` 4.).
+- Ha a Vemoa (vagy bármely fogyasztó app) a jövőben **beágyazná** a Stripe fizetési elemét
+  (Payment Element, embedded Checkout) a díjfizetéshez, a 3. rész 7. sora alkalmazandóvá válik, és a
+  beágyazó oldal szkript-védelmét igazolni kell — új értékelés.
+
+### 4.2 Folyamat: kritikus javítások (6.3.3)
+
+1. A CI minden PR-on és kiadáskor futtatja a `composer audit`-ot és az `npm audit`-ot; a piros
+   eredmény blokkolja a merge-et.
+2. A PHP-, Caddy- és alap-image-biztonsági kiadásokat (és a GitHub biztonsági értesítéseit) a
+   tulajdonos követi; kritikus (CVSS ≥ 9, vagy ismerten aktívan kihasznált) sérülékenységnél a
+   javítás **30 napon belül** kiadásba (patch verzió) és deployba kerül; magas súlyosságúnál a
+   következő rendes kiadással.
+3. A javítást a `CHANGELOG.md` „Security” szakasza rögzíti (minta: `v1.17.1`).
+
+### 4.3 Folyamat: kiléptetés (8.2.5)
+
+Ha valaki elveszíti a ventPay-hozzáférési jogát (kilép, szerepe megszűnik), **aznap**:
+
+1. ventSSO: a `ventpay` kliens szerepköreinek elvétele, szükség esetén a fiók letiltása — a ventPay
+   minden kérésnél a token szerepköreit nézi, a tükröt soha (ADR 0006).
+2. Stripe Dashboard → Settings → Team and security: a felhasználó eltávolítása.
+3. Szerver: az SSH-kulcsa törlése a `deploy` felhasználó `authorized_keys`-éből (ha volt).
+4. Ha az érintett titkot láthatott: a titok forgatása (`deploy/set-secret.sh`).
+5. Egy sor a tulajdonosi naplóba (ki, mikor, melyik lépés).
 
 ---
 
-## 5. Aláírás előtt — a tulajdonos teendői
+## 5. Aláírás előtt — a tulajdonos teendői (ami a repóból nem igazolható)
 
-- [ ] A hivatalos PCI SSC SAQ A v4.0.1 űrlap letöltése; megerősíteni, hogy ez az alkalmazandó változat (6.4.3 és 11.6.1 helyett a szkript-feltétel).
-- [ ] A Stripe AOC letöltése és megőrzése (3. rész 4. sor; 12.8.4).
-- [ ] A Stripe szolgáltatási szerződés és a felelősségi mátrix lementése (12.8.2, 12.8.5); a Stripe kiválasztásának indoka egy mondatban (12.8.3).
-- [ ] A Stripe-fiók azonosítójának és a kapcsolattartó telefonszámának kitöltése (1. rész).
-- [ ] Megerősíteni: nincs telefonos/e-mailes kártyafelvétel, és a munkatársak ezt tudják (3. rész 1. és 5. sor).
-- [ ] Megerősíteni: a Vultr és a Számlázz.hu nem TPSP (2.3).
-- [ ] Stripe Dashboard: minden felhasználó egyedi, MFA bekapcsolva, kilépett tag eltávolítva (8.2.1, 8.2.2, 8.2.5, 8.3.9).
-- [ ] A kiléptetési folyamat leírása (ventSSO + ventPay admin-tagság + Stripe Dashboard) (8.2.5).
-- [ ] Vállalás a kritikus javítások egy hónapon belüli telepítésére (6.3.3).
-- [ ] A szerver (trust box) gyári fiókjainak ellenőrzése (2.2.2).
-- [ ] Negyedéves ASV-vizsgálat megrendelése a `pay.ventureco.app`-ra és a Vemoa átirányító felületére (11.3.2).
-- [ ] A Vemoa átirányító felületének szkript-ellenőrzése a Vemoa repójában (3. rész 7. sor).
-- [ ] Az incidensterv asztali gyakorlatának ütemezése és lefuttatása (12.10.1).
-- [ ] Az aláírt önértékelés helyének kijelölése (megőrzés; `docs/pci-saq-a-eljaras.md` 2./6.) és a megújítás dátuma (egy év).
+1. [ ] **Stripe-dokumentumok letöltése és megőrzése:** a Stripe PCI DSS AOC-ja a felelősségi
+   összefoglalóval (Stripe Dashboard, illetve stripe.com/docs/security → „PCI compliance”), és a
+   hatályos Stripe Services Agreement — dátummal (3. rész 4.; 12.8.2, 12.8.4, 12.8.5).
+2. [ ] **Stripe Dashboard → Settings → Team and security:** megerősíteni, hogy egyetlen, személyes
+   fiók van (a tulajdonosé), és rajta a kétlépcsős azonosítás be van kapcsolva (8.2.1, 8.3.9). *(A
+   ventSSO-n a második faktor már be van kapcsolva — az a ventPay-adminra vonatkozik; a Stripe
+   Dashboard belépése külön.)*
+3. [ ] **ASV-vizsgálat megrendelése** egy PCI SSC listáján szereplő ASV-nél, negyedévente, a
+   `pay.ventureco.app`, a `biz.vemoa.app` és a `vemoa.app` címre; az első „passing” jelentés után a 11.3.2 válasza
+   „Igen” (11.3.2, 11.3.2.1).
+4. [ ] **Az 1. rész két adata és egy döntés:** a kapcsolattartó telefonszáma, a Stripe-fiók
+   azonosítója (`acct_…`), és hogy a Vemoa platform-Stripe-fiókja ugyanez-e (egy SAQ A mindkét
+   csatornára) vagy külön fiók (külön SAQ A) — 2.4.
+5. [ ] **8.3.7:** a ventSSO jelszó-előzménye (az utolsó négy jelszó tiltása) — ventSSO-PR, vagy a
+   tulajdonos/QSA döntése a válaszról.
+6. [ ] **Aláírás** a hivatalos PCI SSC SAQ A v4.0.1 (r1) űrlapon, a válaszok átvezetése után; az
+   aláírt példány megőrzése és a megújítás dátuma (egy év) — 6. rész.
+
+Az asztali gyakorlat (12.10.1) lefuttatása nem feltétele az aláírásnak, de az első éves ciklusban
+meg kell történnie: `docs/pci-incidens-asztali-gyakorlat.md`.
 
 ---
 
@@ -186,3 +247,13 @@ Eredmény: ☐ Megfelel (Compliant) ☐ Nem felel meg (Non-Compliant) ☐ Megfel
 | Aláírás | ______________________________ |
 | Dátum | ______________________________ |
 | A következő önértékelés esedékes | ______________________________ |
+
+---
+
+### Források (0. rész)
+
+- PCI SSC: „FAQ Clarifies New SAQ A Eligibility Criteria for E-Commerce Merchants” (2025. február) —
+  https://blog.pcisecuritystandards.org/faq-clarifies-new-saq-a-eligibility-criteria-for-e-commerce-merchants
+- PCI SSC FAQ 1604 (ASV-vizsgálat átirányító és iframe-es kereskedőknél) — https://pcisecuritystandards.org/faqs/1604
+- PCI SSC: „Resource Guide: Vulnerability Scans and Approved Scanning Vendors” —
+  https://blog.pcisecuritystandards.org/resource-guide-vulnerability-scans-and-approved-scanning-vendors

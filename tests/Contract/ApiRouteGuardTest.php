@@ -236,6 +236,15 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // nem mennek ki.
         'GET admin/tokens',
         'GET admin/tokens/{wallet}',
+        // A nyilvános ÁSZF-oldalak (#113, 2026-10-28). MI VÉDI: csak olvasnak,
+        // a repó saját, verziónként rögzített szövegét; `throttle:120,1`; a
+        // `web` csoporton kívül — nincs munkamenet, nincs süti; a `version`
+        // regexes és a konfigurációban felsorolt kulcs, fájlnév nem jön a
+        // kérésből; CSP `default-src 'none'`.
+        'GET aszf',
+        'GET aszf/vemoa',
+        'GET aszf/vemoa/{version}',
+        'GET aszf/{version}',
         // A ventSSO-belépés (deploy-test-mode): a login a ventSSO-ra küld, a
         // callback csak ellenőrzött tokenből ír identitást (SignInController,
         // VentSsoOidc); `state` köti a böngészőhöz. `throttle:ventpay-admin`, `web`.

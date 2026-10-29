@@ -406,6 +406,8 @@ it('#38: FX_LIVE mellett MNB-forrás és friss jegyzés kell — különben meg�
 
 it('#111: INVOICING_LIVE mellett a kibocsátó minden cégadata kitöltve — a hiányzó bankszámla megállít', function () {
     config()->set('ventpay.live.invoicing', true);
+    config()->set('issuers.venture-co-group.bank_account', '<KITÖLTENDŐ>');
+    config()->set('issuers.venture-co-group.eu_vat_number', '<KITÖLTENDŐ>');
 
     $this->artisan('ventpay:verify-deployment')
         ->expectsOutputToContain('Venture CO Group Kft.: eu_vat_number, bank_account')
@@ -415,4 +417,24 @@ it('#111: INVOICING_LIVE mellett a kibocsátó minden cégadata kitöltve — a 
     config()->set('issuers.venture-co-group.eu_vat_number', 'HU32687062');
 
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    INVOICING_LIVE has every issuer company fact')->assertSuccessful();
+});
+
+it('#111: a Venture CO Group Kft. a repóban kitöltött adataival átmegy a kibocsátói kapun (2026-10-28)', function () {
+    config()->set('ventpay.live.invoicing', true);
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    INVOICING_LIVE has every issuer company fact')->assertSuccessful();
+});
+
+it('#113: a beállított VENTPAY_TERMS_URL a közzétett, a mandátumban nevezett ÁSZF-változatra mutat', function () {
+    config()->set('ventpay.payments.terms.url', '');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    VENTPAY_TERMS_URL names the published')->assertSuccessful();
+
+    config()->set('ventpay.payments.terms.url', 'https://pay.ventureco.app/aszf');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('must be the permalink of version 1.0')->assertFailed();
+
+    config()->set('ventpay.payments.terms.url', 'https://ventureco.app/aszf/1.0');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('must be the permalink of version 1.0')->assertFailed();
+
+    config()->set('ventpay.payments.terms.url', 'https://pay.ventureco.app/aszf/1.0');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    VENTPAY_TERMS_URL names the published')->assertSuccessful();
 });
