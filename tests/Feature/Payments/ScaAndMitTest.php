@@ -8,6 +8,8 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
+use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -1517,4 +1519,77 @@ it('a LEÍRT követelésre befutó pénz megtérülésként könyvelődik — eg
     // A megtérült adót visszafordítani alulbevallás lenne: nincs mit.
     expect(fn () => app(BillingDocuments::class)->reverseVat($this->documentId, 'próba', 'Könyvelő Kata'))
         ->toThrow(InvalidArgumentException::class, 'no VAT left to reverse');
+});
+
+it('gatewayváltás után a Stripe-on mentett kártya a Stripe-on terhelődik és ott térül vissza (tulajdonosi döntés, 2026-11-01)', function () {
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'elavon', 'active' => true,
+        'external_account_id' => 'merchantdemo0001', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Elavon sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_body('payment_intent_succeeded'))]);
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::Succeeded);
+
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response(stripe_body('refund_succeeded'))]);
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'requested_by_customer', 'ticket-elavon');
+
+    expect($refund->state->value)->toBe('succeeded');
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), 'api.stripe.com/v1/refunds'));
+});
+
+it('a leállító kapcsoló a TERHELŐ gateway fiókját nézi, nem az aktívat', function () {
+    $elavon = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $elavon, 'tenant_id' => $this->tenant->id, 'provider' => 'elavon', 'active' => true,
+        'external_account_id' => 'merchantdemo0001', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Elavon sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    // the active gateway stopped: a Stripe card still renews on Stripe
+    DB::table('gateway_accounts')->where('id', $elavon)->update(['new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid()]);
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_body('payment_intent_succeeded'))]);
+
+    expect($this->payments->payDocument($this->documentId, $this->method->id)->state)->toBe(PaymentState::Succeeded);
+});
+
+it('a Stripe leállítva, az Elavon aktív: a Stripe-kártya nem terhelődik', function () {
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'elavon', 'active' => true,
+        'external_account_id' => 'merchantdemo0001', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Elavon sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('gateway_accounts')->where('provider', 'stripe')->update(['new_charges_stopped_at' => now(), 'new_charges_stopped_reason_ref' => (string) Str::uuid()]);
+    Http::fake();
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))->toThrow(GatewayTakesNoNewCharges::class);
+    Http::assertNothingSent();
+});
+
+it('a dunning-létra tart, ha a bérlő BÁRMELY terhelő gatewayje le van állítva — a régi kártyák gatewayje is', function () {
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'elavon', 'active' => true,
+        'external_account_id' => 'merchantdemo0001', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Elavon sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    expect($this->payments->takesNewCharges())->toBeTrue();
+
+    // the old Stripe account, still holding this tenant's saved card, is switched off
+    app(GatewayAccountSwitch::class)->stopNewCharges(
+        (string) DB::table('gateway_accounts')->where('provider', 'stripe')->value('id'), 'kivezetés',
+    );
+
+    expect($this->payments->takesNewCharges())->toBeFalse()
+        ->and($this->payments->takesNewCharges('elavon'))->toBeTrue()
+        // a sale on the Stripe card is refused; one on an Elavon card would not be
+        ->and($this->payments->takesNewChargesOn($this->method->id))->toBeFalse()
+        ->and(app(GatewayStopHistory::class)->intervals())->toHaveCount(1);
+
+    // once no usable card is left there, a stop on it no longer holds anybody
+    DB::table('payment_methods')->update(['detached_at' => now(), 'detached_reason' => 'teszt']);
+    expect($this->payments->takesNewCharges())->toBeTrue()
+        ->and(app(GatewayStopHistory::class)->intervals())->toBe([]);
 });

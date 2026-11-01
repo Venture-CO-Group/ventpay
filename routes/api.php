@@ -183,5 +183,5 @@ Route::prefix('webhooks')
             // segment is what a caller CLAIMS to be, and an open pattern turns
             // every unknown name into an adapter lookup that raises from
             // inside the controller instead of a 404 at the edge.
-            ->whereIn('provider', ['stripe', 'simplepay']);
+            ->whereIn('provider', ['stripe', 'simplepay', 'elavon']);
     });

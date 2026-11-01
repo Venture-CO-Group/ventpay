@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -411,7 +412,7 @@ final class VentpayVerifyDeploymentCommand extends Command
      */
     private function gatewayEndpointIsNamed(): ?string
     {
-        if ((string) Config::get('ventpay.payments.driver') !== 'simplepay') {
+        if (app(GatewayProviders::class)->configured() !== 'simplepay') {
             return null;
         }
 

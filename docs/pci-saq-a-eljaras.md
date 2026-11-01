@@ -80,6 +80,8 @@ kérdések. Ezeket nem hallgatjuk el, még ha a repóból nem is dönthetők el 
    dashboard) hozzáférése is védett legyen: egyedi felhasználói fiókok, MFA (PCI DSS 8.x
    szellemében). **Ez a ventPay repóján kívül eső, a Stripe/SimplePay fiók
    beállításaiban élő kérdés** — a kód nem tudja sem bizonyítani, sem cáfolni.
+   **Kiegészítés (2026-11-01):** ugyanez vonatkozik az **Elavon EPG kereskedői portáljára**:
+   személyes fiókok, MFA bekapcsolva — tulajdonosi teendő (`docs/pci-saq-a-kitoltes.md` 5. rész 8.).
 5. **Ha a tenantok külön jogi entitások (önálló kereskedők), a ventPay TPSP** (Third-Party
    Service Provider) a kártyatársasági/acquirer szabályok szerint, és erre a PCI DSS 12.8/12.9
    vonatkozik: a TPSP-k listázása és az írásos elismerés (acknowledgement), hogy a TPSP felelős
@@ -90,6 +92,23 @@ kérdések. Ezeket nem hallgatjuk el, még ha a repóból nem is dönthetők el 
    **Frissítés (2026-10-28):** ma egyetlen bérlő él (a Vemoa), és a Vemoa üzemeltetője ugyanaz a
    jogi személy (Venture CO Group Kft.), mint a ventPay-é — a ventPay így ma nem TPSP más
    kereskedő felé. Ha egyszer külső jogi személy lesz bérlő, ez a pont újra nyílik.
+6. **Elavon mint második PSP (2026-11-01, tulajdonosi döntés).** A gateway bérlőnként
+   választható: Stripe vagy Elavon (Elavon Financial Services DAC, Elavon Payment Gateway, EPG);
+   elsőként a `vemoa` bérlő fizet Elavonon, a Venture CO Group Kft. saját Elavon-kereskedői
+   fiókjába. Az Elavon-út is SAQ-A-képes **átirányításos modell**: a kártyát az EPG hosztolt
+   fizetési oldala (és kártyacserénél a hosztolt kártyamentő oldal, payment-method session) kéri
+   be, **teljes oldalas átirányítással**, 3-D Secure 2-vel; a ventPay PAN-t és CVV-t soha nem lát,
+   csak az Elavon mentett-kártya-azonosítóját, a kártya típusát, utolsó négy számjegyét és
+   lejárati hó/évét tárolja. Az ismétlődő díjat a ventPay saját ütemezője terheli
+   kereskedő által kezdeményezett (merchant-initiated) terhelésként; Elavon-oldali előfizetés
+   nincs. Az API-hívások szerver–szerver, TLS-en, a kereskedői alias és a titkos kulcs
+   hitelesítésével mennek; a bejövő értesítés aláírását SHA-512-es, megosztott titkon alapuló
+   aláírással ellenőrizzük, és az eseményt az Elavon API-jából visszakérdezve (pull) dolgozzuk fel.
+   Az Elavon-bérlőkre az **acquirer az Elavon** (a Stripe-bérlőkre a Stripe). A **NOVOPAYMENT
+   Kft.** (az Elavon magyarországi viszonteladója) a mi ismereteink szerint kártyaadatot nem kezel,
+   így nem TPSP — **ezt az Elavonnak írásban, illetve a tulajdonosnak/QSA-nak kell megerősítenie**
+   (`docs/pci-saq-a-kitoltes.md` 2.3, 5. rész 7.). Az Elavon élesítése után a SAQ-A-t újra meg kell
+   erősíteni (4. szakasz).
 
 ---
 
@@ -106,6 +125,8 @@ lépések ezt a benyújtást készítik elő.
 2. **A kérdőív kitöltése.** A Stripe (és amennyiben él, a SimplePay) hosztolt oldal PCI DSS
    megfelelőségi igazolása (AOC — Attestation of Compliance) a szolgáltató irányából szükséges;
    ez **a repóból nem szerezhető meg**, a Stripe/SimplePay partnerfelületről kell letölteni.
+   **2026-11-01-től az Elavon AOC-ja is kell** (az EPG hosztolt fizetési és kártyamentő oldalára
+   és a mentett kártyás terhelésre), az Elavontól bekérve, dátummal megőrizve.
 3. **CI-bizonyíték csatolása.** A `secret-scan` job zöld futása (kártyaszám-minta, CVV/PAN
    mezőnév, kliens titok) az adott naptári év utolsó zöld futásával dokumentálható
    (`.github/workflows/ci.yml:248`).
@@ -128,10 +149,12 @@ lépések ezt a benyújtást készítik elő.
 
 | Szerep | Felelősség |
 |---|---|
-| **Tulajdonos (owner)** | a SAQ-A aláírása, a `PAYMENTS_LIVE` kapcsoló engedélyezése, a Stripe/SimplePay AOC begyűjtése |
+| **Tulajdonos (owner)** | a SAQ-A aláírása, a `PAYMENTS_LIVE` kapcsoló engedélyezése, a Stripe/SimplePay AOC és (2026-11-01-től) az Elavon AOC begyűjtése, az Elavon EPG kereskedői portál MFA-ja |
 | **ventPay engineering** | az 1.2 táblázat feltételeinek fenntartása, a `secret-scan` zöld tartása, a `venture-security` review-k lebonyolítása |
 | **Üzemeltetés (ops)** | a TLS/Caddy-konfiguráció és a dev-környezet Basic Auth-jának karbantartása |
 | **Stripe / SimplePay** | a saját PCI DSS megfelelőségük igazolása (jellemzően Level 1 szolgáltatói szint — **ezt magát az AOC-ból kell igazolni, nem a ventPay repójából**), amit a ventPay nem állít elő, csak begyűjt |
+| **Elavon (Elavon Financial Services DAC)** | 2026-11-01-től az Elavon-bérlők TPSP-je és acquirere: a saját PCI DSS-megfelelőségének igazolása (AOC, felelősségi mátrix) — a szintjét az AOC-ból kell igazolni, nem a ventPay repójából |
+| **NOVOPAYMENT Kft.** | az Elavon magyarországi viszonteladója (szerződéskötés, ügyfélkapcsolat); a mi ismereteink szerint kártyaadatot nem kezel, ezért nem TPSP — tulajdonosi/QSA-kérdés, az Elavontól megerősítendő |
 
 ---
 
@@ -307,6 +330,9 @@ a következő SAQ-A-t benyújtják:
 - Új fizetési gateway-adapter hozzáadása (`app/Modules/Payments/Infrastructure/<Provider>/`) —
   a `GatewayCapabilities`-nek nyilatkoznia kell, milyen képességeket support-ál, és az új
   adapternek is kizárólag tokent szabad átvennie.
+  **2026-11-01:** az Elavon-adapter (EPG) ilyen új gateway — az élesítése után az 1.2 táblázatot
+  az Elavon-útra is újra kell futtatni, és a SAQ-A-t újra meg kell erősíteni
+  (`docs/pci-saq-a-kitoltes.md` 5. rész 10.).
 - A `PaymentGateway` interfész (`app/Modules/Payments/Domain/Contracts/PaymentGateway.php`)
   bármilyen módosítása, ami PAN-szerű mezőt vezetne be — ez a 2. tiltás miatt PR-review-n
   buknia kell, de a SAQ-A szempontjából is újraértékelést kíván.
@@ -360,6 +386,11 @@ PFI) utólag kérne.
 3. **Értesítés.**
    - **Stripe:** a szerződés szerint, **késedelem nélkül** — a PSP-nek saját megfelelőségi
      kötelezettségei vannak, amiket egy be nem jelentett incidens sért.
+   - **Elavon (2026-11-01-től):** ha az incidens Elavon-bérlőt vagy Elavon-eseményt érint, az
+     Elavont is a kereskedői szerződés szerint, **késedelem nélkül** — az Elavon az Elavon-bérlők
+     acquirere. Kapcsolattartó (telefon, e-mail, a szerződés szerinti értesítési út):
+     `<TULAJDONOS>` — a kereskedői szerződésből, illetve a NOVOPAYMENT Kft.-től bekérve beírandó
+     (`docs/pci-saq-a-kitoltes.md` 5. rész 9.).
    - **Lehetséges PFI-vizsgálat:** a kártyatársaság/acquirer dönthet úgy, hogy formális
      vizsgálatot indít — ennek folyamata és költsége a Stripe-szerződés és a kártyatársasági
      szabályzat kérdése, nem ez a repó.
@@ -425,6 +456,9 @@ PFI) utólag kérne.
      korábbi pontatlanság volt. A kimenő kulcsra igaz, hogy „szivárgáskor a forgatás átfedés
      nélkül fut, a régi kulcs azonnal érvénytelen” (`rotateSecret(overlap: false)`) — ha a
      szivárgás ezt a kulcsot (is) érinti, ugyanez a minta alkalmazandó.
+   - **Az Elavon titkai (2026-11-01-től):** az EPG titkos kulcsa (secret key) és a webhook-aláírás
+     megosztott titka az EPG kereskedői portálon forgatandó, majd a szerveren cserélendő
+     (`deploy/set-secret.sh`); a régi érték azonnal érvénytelen.
    - **`PAYMENTS_LIVE` kikapcsolása vagy ideiglenesen tiltott állapotban tartása kizárólag a
      tulajdonos döntése** (9. tiltás, `CLAUDE.md` 4.) — ezt a lépést nem lehet automatizálni
      vagy egy incidens-válaszoló csapatra bízni anélkül, hogy a tulajdonos jóváhagyta volna.

@@ -1,0 +1,23 @@
+{
+    "construction": "base64(sha512(base64decode(sharedSecret) || raw request body)), sent in the signature-<SignerID> header",
+    "source": "Elavon EPG guides, webhook-notifications page: the documented example (shared secret, body, expected output). The documented output matches the COMPACT serialisation of the body shown; whether Elavon sends compact bodies is HUMAN-QUEUE #142 h.",
+    "why": "These are OUTPUTS, not secrets: Elavon's own published example. Fixed here so a change in the construction fails a test.",
+    "secret": "h/vw9kedkaXDZ2p/JCwi/VsHO4J3pBfJCQZkEPmfq0/PEYPKip/5uqsvY4LbdZxKdxE/Kp68LA5sMRhHJwRPvA==",
+    "vectors": [
+        {
+            "note": "Elavon's documented example, byte for byte",
+            "body": "{\"href\":\"http://localhost:8443/notifications/42gvd623v6gjwj9pprmxm93vvkvb\",\"id\":\"42gvd623v6gjwj9pprmxm93vvkvb\",\"merchant\":\"http://localhost:8443/merchants/kff2tbyqbmqycycqbt48ythm89yx\",\"createdAt\":\"2023-11-03T20:48:30.476Z\",\"eventType\":\"saleAuthorized\",\"resourceType\":\"transaction\",\"resource\":\"http://localhost:8443/transactions/7qkxtkjpb23fpmfckjfpw2fxqphr\"}",
+            "signature": "BYPhl69vk6S5A4lEc/asiPWZMz+gUiIsx7DopUWU79uXqqHhCBJ17u+I32iVdlmugEZxxv7kQbNXOVNkmYFHhQ=="
+        },
+        {
+            "note": "empty body: the digest is still defined",
+            "body": "",
+            "signature": "sI486BYi/6MAEA+VM9H0t3rx9v/pD5TI40cKmvCV/R5PkU4Zl6cdz6TqgKry4L77ONFZwO7frO1/EE4QvbngkQ=="
+        },
+        {
+            "note": "unicode: the digest is over UTF-8 bytes",
+            "body": "{\"href\":\"https://api.sandbox.elavonpayments.com/notifications/j8t32fd7p29twgyj2fcb6dd4fdpw\",\"id\":\"j8t32fd7p29twgyj2fcb6dd4fdpw\",\"eventType\":\"saleSettled\",\"resourceType\":\"transaction\",\"resource\":\"https://api.sandbox.elavonpayments.com/transactions/ch7g7gmmxfgyvq7thkrm3ccdk3gy\",\"createdAt\":\"2026-11-01T10:00:00.000Z\",\"note\":\"Kovács Béla\"}",
+            "signature": "lww3SNtbsN9RQ2vo1eDGBRuvtzh06p1iO4CYHRsHTbp1pu7Kr0H1VFFZ4FMntm/kFvnraPK2pu7MlfYS7hJm5Q=="
+        }
+    ]
+}

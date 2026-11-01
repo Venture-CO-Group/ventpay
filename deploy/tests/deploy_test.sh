@@ -222,6 +222,16 @@ MAIL_KEY="vm_$(openssl rand -hex 12)"
 out="$(printf '%s\n' "$MAIL_KEY" | "$SET" VENTMAIL_API_KEY 2>&1)" || true
 expect "stores the ventMail API key, never echoing it" 'grep -qx "VENTMAIL_API_KEY=$MAIL_KEY" "$APP_DIR/.env" && ! grep -qF "$MAIL_KEY" <<<"$out"'
 expect "a ventMail key leaves the live switches alone" 'grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env" && ! grep -q "^VENTMAIL_ENABLED=" "$APP_DIR/.env"'
+EL_KEY="sk_$(openssl rand -hex 12)"
+printf '%s\n' "$EL_KEY" | "$SET" ELAVON_SECRET_KEY >/dev/null 2>&1
+expect "stores the Elavon sandbox secret key, leaving the driver alone" 'grep -qx "ELAVON_SECRET_KEY=$EL_KEY" "$APP_DIR/.env" && grep -qx "PAYMENTS_DRIVER=stripe" "$APP_DIR/.env"'
+rc=0; printf 'pk_abc\n' | "$SET" ELAVON_SECRET_KEY >/dev/null 2>&1 || rc=$?
+expect "refuses an Elavon public key as the secret" '[ "$rc" -ne 0 ]'
+EL_SHARED="$(openssl rand -base64 48 | tr -d '\n')"
+printf '%s\n' "$EL_SHARED" | "$SET" ELAVON_WEBHOOK_SECRET >/dev/null 2>&1
+expect "stores a base64 Elavon push secret" 'grep -qxF "ELAVON_WEBHOOK_SECRET=$EL_SHARED" "$APP_DIR/.env"'
+rc=0; printf '%s\n' "$EL_KEY" | "$SET" ELAVON_LIVE_SECRET_KEY >/dev/null 2>&1 || rc=$?
+expect "refuses the Elavon production slot while PAYMENTS_LIVE=false" '[ "$rc" -ne 0 ] && ! grep -q "^ELAVON_LIVE_SECRET_KEY=" "$APP_DIR/.env"'
 teardown
 
 setup

@@ -180,6 +180,15 @@ Schedule::command('ventpay:prune-gateway-events')
     ->weeklyOn(1, '03:40')
     ->name('ventpay:prune-gateway-events');
 
+// Elavon's pull feed (owner decision, 2026-11-01): the primary notification
+// channel — a push endpoint disables itself after four failed deliveries.
+// Into the same pipeline as a pushed webhook; a no-op while no tenant has an
+// Elavon account.
+Schedule::command('ventpay:poll-gateway-notifications', ['elavon'])
+    ->everyFiveMinutes()
+    ->name('ventpay:poll-gateway-notifications')
+    ->withoutOverlapping(10);
+
 // Live events held while live payments were off (HUMAN-QUEUE #136 (b)),
 // queued within the hour of the switch coming back on. A no-op until then.
 Schedule::command('ventpay:process-held-live-events')

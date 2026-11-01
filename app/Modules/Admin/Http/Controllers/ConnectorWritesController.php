@@ -32,6 +32,11 @@ final class ConnectorWritesController
         return $this->attempt($request, 'gateway_resumed', fn () => $gateways->resumeNewCharges($account, $request->reason()));
     }
 
+    public function activateGateway(string $account, ConnectorWriteRequest $request, GatewayAccountSwitch $gateways): RedirectResponse
+    {
+        return $this->attempt($request, 'gateway_activated', fn () => $gateways->activate($account, $request->reason()));
+    }
+
     public function activateInvoicer(string $account, ConnectorWriteRequest $request, InvoicerAccountSwitch $invoicers): RedirectResponse
     {
         return $this->attempt($request, 'invoicer_activated', fn () => $invoicers->activate($account, $request->reason()));

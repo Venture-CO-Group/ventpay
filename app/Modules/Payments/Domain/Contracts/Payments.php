@@ -41,6 +41,9 @@ interface Payments
         // The expiry (UI v2 D1): from the provider's queried-back object only.
         ?int $expMonth = null,
         ?int $expYear = null,
+        // The gateway that tokenised it (owner decision, 2026-11-01); omitted,
+        // the bound tenant's active gateway.
+        ?string $provider = null,
     ): PaymentMethodRef;
 
     /**
@@ -190,7 +193,21 @@ interface Payments
      * b). Asked BEFORE a sale is raised — an invoice issued, its VAT owed, and
      * then a charge refused, is the outcome worse than no sale.
      */
-    public function takesNewCharges(): bool;
+    /**
+     * `$provider`: the gateway that would take the money (owner decision,
+     * 2026-11-01 — a card saved at another gateway is charged there).
+     * Omitted: whether EVERY gateway the tenant charges through takes new
+     * money — its active one and every one holding a usable card of it (the
+     * dunning ladder's hold).
+     */
+    public function takesNewCharges(?string $provider = null): bool;
+
+    /**
+     * Whether the gateway holding this stored card takes new money — the
+     * question a sale about to be charged on that card asks (owner decision,
+     * 2026-11-01: a stop on another gateway of the tenant does not refuse it).
+     */
+    public function takesNewChargesOn(string $paymentMethodId): bool;
 
     /**
      * Detaches every stored method of a customer who is being forgotten, and
@@ -264,7 +281,11 @@ interface Payments
      * both times. A tenant must be bound — the caller resolves it through
      * GatewayObjectOwners first.
      */
-    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void;
+    /**
+     * `$provider`: the gateway whose event asked (owner decision, 2026-11-01)
+     * — it answers for its own objects. Omitted, the owner register decides.
+     */
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind, ?string $provider = null): void;
 
     public function find(string $paymentId): PaymentRef;
 

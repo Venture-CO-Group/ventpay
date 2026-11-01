@@ -211,6 +211,7 @@ it('éles fizetésnél a rendelés a mandátumos kártyát terheli off-session, 
 
     $payments = Mockery::mock(Payments::class);
     $payments->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
+    $payments->shouldReceive('takesNewChargesOn')->andReturn(true)->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
     $payments->shouldReceive('mandateCountryFor')->andReturn(null);
     $payments->shouldReceive('paymentMethodCountryFor')->andReturn(null);
@@ -231,6 +232,7 @@ it('éles fizetésnél mandátumos kártya nélkül nincs rendelés', function (
 
     $payments = Mockery::mock(Payments::class);
     $payments->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
+    $payments->shouldReceive('takesNewChargesOn')->andReturn(true)->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn(null);
     $payments->shouldNotReceive('chargeOffSession');
     app()->instance(Payments::class, $payments);
@@ -256,6 +258,7 @@ function live_payments_mock(?string $method, ?Closure $onCharge = null, array $p
 
     $mock = Mockery::mock(Payments::class);
     $mock->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
+    $mock->shouldReceive('takesNewChargesOn')->andReturn(true)->byDefault();
     $mock->shouldReceive('usablePaymentMethodFor')->andReturn($method)->byDefault();
     $mock->shouldReceive('mandateCountryFor')->andReturn(null)->byDefault();
     $mock->shouldReceive('paymentMethodCountryFor')->andReturn(null)->byDefault();
@@ -581,7 +584,8 @@ it('leállított gateway-fióknál a rendelés NEM állít ki számlát — elut
     config()->set('ventpay.live.payments', true);
     $payments = Mockery::mock(Payments::class);
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
-    $payments->shouldReceive('takesNewCharges')->andReturn(false);
+    // the gateway of THIS customer's card (owner decision, 2026-11-01)
+    $payments->shouldReceive('takesNewChargesOn')->with('pm-1')->andReturn(false);
     app()->instance(Payments::class, $payments);
 
     place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, (string) Str::uuid())

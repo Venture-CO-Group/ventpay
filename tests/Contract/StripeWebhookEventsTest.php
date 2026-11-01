@@ -12,7 +12,7 @@ use App\Modules\Webhooks\Infrastructure\RoutingEventProcessor;
  */
 it('a deploy/stripe-webhook-endpoint.sh eseménylistája = a ventPay által irányított Stripe-típusok', function () {
     $handled = array_keys((new ReflectionClassConstant(RoutingEventProcessor::class, 'HANDLED'))->getValue());
-    $stripe = array_values(array_filter($handled, fn (string $type) => ! str_starts_with($type, 'simplepay.')));
+    $stripe = array_values(array_filter($handled, fn (string $type) => ! str_starts_with($type, 'simplepay.') && ! str_starts_with($type, 'elavon.')));
 
     $script = (string) file_get_contents(base_path('deploy/stripe-webhook-endpoint.sh'));
     preg_match('/^EVENTS=\(\n(.*?)\n\)/ms', $script, $m);

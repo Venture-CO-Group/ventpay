@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
+use App\Modules\Payments\Infrastructure\Elavon\ElavonAccountRegistration;
 use App\Modules\Payments\Infrastructure\Stripe\StripeAccountRegistration;
 use Illuminate\Contracts\Container\Container;
 use RuntimeException;
@@ -19,6 +20,7 @@ final class FactoryGatewayAccountRegistration implements GatewayAccountRegistrat
     /** @var array<string, class-string<GatewayAccountRegistration>> */
     public const REGISTRATIONS = [
         'stripe' => StripeAccountRegistration::class,
+        'elavon' => ElavonAccountRegistration::class,
     ];
 
     public function __construct(private readonly Container $container) {}

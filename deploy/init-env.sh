@@ -121,6 +121,18 @@ STRIPE_LIVE_WEBHOOK_SECRET=
 # stripe-portal-configuration.sh --live (the live world's card page).
 STRIPE_LIVE_PORTAL_CONFIGURATION=
 
+# Elavon (owner decision, 2026-11-01): a gateway a tenant may choose
+# (ventpay:activate-gateway). The SANDBOX slots, then the PRODUCTION ones —
+# only with PAYMENTS_LIVE=true. All set by set-secret.sh.
+ELAVON_MERCHANT_ALIAS=
+ELAVON_SECRET_KEY=
+ELAVON_WEBHOOK_SIGNER_ID=
+ELAVON_WEBHOOK_SECRET=
+ELAVON_LIVE_MERCHANT_ALIAS=
+ELAVON_LIVE_SECRET_KEY=
+ELAVON_LIVE_WEBHOOK_SIGNER_ID=
+ELAVON_LIVE_WEBHOOK_SECRET=
+
 # ventMail (HUMAN-QUEUE #99): the key via set-secret.sh VENTMAIL_API_KEY. Sending
 # is the owner's switch: VENTPAY_MAIL_DRIVER=ventmail + VENTMAIL_ENABLED=true.
 VENTMAIL_URL=

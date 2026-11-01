@@ -76,6 +76,26 @@ A két Stripe-szkript `--live` nélkül a TESZT világot állítja (a `STRIPE_SE
 `STRIPE_LIVE_PORTAL_CONFIGURATION`), és csak `PAYMENTS_LIVE=true` mellett. A két világ egymás mellett fut.
 A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
 
+### 0.3 Elavon a `vemoa` bérlőnek (`v1.22.0`, tulajdonosi döntés 2026-11-01, HUMAN-QUEUE #142–#144)
+
+A bérlő gatewayje választható; a `vemoa` az Elavonra vált. Telepítés NEM történt — a lépések a tulajdonoséi:
+
+| Lépés | Parancs |
+|---|---|
+| deploy (migráció: `gateway_accounts.active`, `elavon` a listán) | `./update-scripts.sh v1.22.0 && ./deploy.sh v1.22.0` |
+| sandbox-kulcsok | `./set-secret.sh ELAVON_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_SECRET_KEY` |
+| push (opcionális; a pull ötpercenként fut) | a `https://pay.ventureco.app/webhooks/elavon` címet az Elavon supportnak; utána `./set-secret.sh ELAVON_WEBHOOK_SIGNER_ID` · `./set-secret.sh ELAVON_WEBHOOK_SECRET` |
+| | `./deploy.sh v1.22.0` |
+| a fiók felvétele (a szolgáltatótól kérdezi: `GET /merchants` `isDemo`) | `ops ventpay:register-gateway-account vemoa elavon --mode=test` |
+| a váltás (tulajdonos, indokkal, auditálva) | `ops ventpay:activate-gateway vemoa elavon --mode=test --reason="A Vemoa-előfizetés az Elavonon megy."` |
+| sandbox-ellenőrzés | HUMAN-QUEUE #142 (a)–(j) — tesztkártyák: az Elavon „Testing” oldala |
+| éles kulcsok (csak `PAYMENTS_LIVE=true` mellett) | `./set-secret.sh ELAVON_LIVE_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_LIVE_SECRET_KEY` (+ `ELAVON_LIVE_WEBHOOK_SIGNER_ID`, `ELAVON_LIVE_WEBHOOK_SECRET`) → `./deploy.sh v1.22.0` |
+| éles fiók és váltás | `ops ventpay:register-gateway-account vemoa elavon --mode=live` → `ops ventpay:activate-gateway vemoa elavon --mode=live --reason="…"` |
+| ÁSZF 1.1 (tulajdonosi döntés, jogi átnézés után) | `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.1 --terms-version=1.1` |
+
+A váltás után a Stripe-on mentett kártyák megújítása a Stripe-on marad; a Stripe éles kulcsát addig ne vedd le, amíg
+van ilyen előfizető. Az Elavon-forgalomra nincs rekonciliáció és nincs vita-követés a ventPay-ben (#142 g).
+
 ## 1. `PAYMENTS_LIVE`
 
 **Kulcsok és ellenőrzés élő szolgáltató ellen**

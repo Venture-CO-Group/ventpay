@@ -77,6 +77,7 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/connectors/invoicers/{account}/test' => 'unguarded',
         'POST admin/connectors/fx/test' => 'unguarded',
         'POST admin/connectors/gateways/{account}/resume' => 'guarded',
+        'POST admin/connectors/gateways/{account}/activate' => 'guarded',
         'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
         'POST admin/developer/deliveries/{delivery}/replay' => 'guarded',
 

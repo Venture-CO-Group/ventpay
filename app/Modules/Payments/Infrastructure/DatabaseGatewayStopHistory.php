@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\StopInterval;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -23,9 +25,10 @@ use Illuminate\Support\Facades\Log;
  * opens an interval, the next `resumed` for THAT account closes it; one left
  * open at the end of the stream is still in effect.
  *
- * FILTERED to the account(s) of the provider this deployment actually
- * charges through (PR #101 review, BLOCKING B2) — the same predicate
- * `DatabasePayments::takesNewCharges()` uses (`provider = ventpay.payments.driver`).
+ * FILTERED to the accounts of the gateways this tenant actually charges
+ * through (PR #101 review, BLOCKING B2) — `ChargingGateways::scope()`, the
+ * same predicate `DatabasePayments::takesNewCharges()` uses without a
+ * provider: the active gateway and every gateway holding a usable card.
  * A stop on an account of a DIFFERENT provider never took this deployment's
  * money anywhere; counting it would extend (b)'s window and shorten (e)'s
  * ladder days for a stop that charging was never affected by.
@@ -34,13 +37,15 @@ final readonly class DatabaseGatewayStopHistory implements GatewayStopHistory
 {
     public function __construct(
         private DatabaseManager $database,
+        private GatewayProviders $providers,
+        private TenantContext $tenants,
     ) {}
 
     public function intervals(): array
     {
         $rows = $this->database->connection()->table('gateway_account_stops as s')
             ->join('gateway_accounts as a', 'a.id', '=', 's.gateway_account_id')
-            ->where('a.provider', $this->chargingProvider())
+            ->tap(fn (Builder $q) => ChargingGateways::scope($q, 'a', $this->tenants->mode()->isLive(), $this->providers->configured()))
             ->orderBy('s.gateway_account_id')
             ->orderBy('s.occurred_at')
             ->orderBy('s.seq')
@@ -85,16 +90,5 @@ final readonly class DatabaseGatewayStopHistory implements GatewayStopHistory
         }
 
         return $intervals;
-    }
-
-    /**
-     * The same predicate `DatabasePayments::takesNewCharges()` uses, kept in
-     * sync by hand rather than shared: the two read the same one `Config`
-     * value, and a shared private helper between two unrelated
-     * Infrastructure classes would be a coupling with nothing behind it.
-     */
-    private function chargingProvider(): string
-    {
-        return (string) Config::get('ventpay.payments.driver', 'null');
     }
 }

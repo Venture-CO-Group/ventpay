@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Config;
 
 /**
  * The provider's ledger for a window, fetched once.
@@ -113,7 +113,9 @@ final class ProviderLedger
      */
     private function provider(): string
     {
-        return (string) Config::get('ventpay.payments.driver');
+        // The deployment's configured gateway: the provider ledger is the
+        // deployment's, read once for the whole platform.
+        return app(GatewayProviders::class)->configured();
     }
 
     /**

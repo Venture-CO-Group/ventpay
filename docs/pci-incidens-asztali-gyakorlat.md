@@ -13,6 +13,11 @@ jó: bármely munkanap 30 perce 2026. november 30-ig. Ezután évente, a SAQ A m
 (csak megnézni, semmit nem kattintunk), egy óra/stopper, a jegyzőkönyv (lent). **Semmit nem
 módosítunk** a szerveren, a Stripe-ban vagy a repóban — ez beszélgetés, nem élesgyakorlat.
 
+**Elavon (2026-11-01-től):** a gateway bérlőnként választható (Stripe vagy Elavon, elsőként a
+`vemoa` bérlő Elavonon). A forgatókönyv a Stripe-ot nevezi meg; a 8. és a 12. kérdésnél **mindkét
+gatewayre** válaszolunk (16. kérdés). Ha a gyakorlat az Elavon élesítése után fut, a
+jegyzőkönyvbe az Elavon incidens-kapcsolattartója is bekerül (lent).
+
 > **Szabály a gyakorlat alatt is:** valódi vagy kitalált kártyaszámot sem írunk le sehova. A
 > forgatókönyv csak mezőnevet, sor-azonosítót és időablakot használ (eljárás 5. pont 0. lépés).
 
@@ -93,6 +98,13 @@ tennénk, ki teszi, honnan tudja, és mennyi idő alatt.” Elindul a stopper.
 14. Kell-e új SAQ A? *(Igen, az incidens után — eljárás 5./7.)*
 15. **Három javítandó**, amit a gyakorlat feltárt — felelőssel és határidővel a jegyzőkönyvbe;
     ami kódot érint, az HUMAN-QUEUE- vagy BACKLOG-tétel lesz.
+16. **Elavon-változat (2026-11-01-től):** mi más, ha ugyanez egy Elavon-webhookban érkezik?
+    *(Várt válasz: a kontain ugyanaz — `PayloadRedaction` bővítése; az Elavon webhook-fogadójának
+    ideiglenes leállítása az EPG kereskedői portálon vagy a ventPay oldalán, a pull-alapú
+    visszakérdezés utána pótol. Értesítés: az Elavon, a kereskedői szerződés szerinti úton,
+    késedelem nélkül — **írjuk le a jegyzőkönyvbe az Elavon incidens-kapcsolattartóját**; ha nem
+    tudjuk, ez javítandó. Titok: az EPG titkos kulcsa és a webhook-aláírás megosztott titka az EPG
+    portálon forgatandó. Új SAQ A: igen.)*
 
 ---
 
@@ -112,6 +124,14 @@ tennénk, ki teszi, honnan tudja, és mennyi idő alatt.” Elindul a stopper.
 | 7–9 | bizonyíték, értesítés | | |
 | 10–12 | törlés, titok | | |
 | 13–14 | gyökérok, SAQ A | | |
+| 16 | Elavon-változat | | |
+
+| Elavon incidens-kapcsolattartó (2026-11-01-től) | |
+|---|---|
+| Név / szervezeti egység | |
+| Telefon | |
+| E-mail | |
+| A szerződés szerinti értesítési út és határidő | |
 
 | Javítandó | Felelős | Határidő |
 |---|---|---|

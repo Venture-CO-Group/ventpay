@@ -86,6 +86,25 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         // #61 (g) asks whether those words exist, and they come back here with
         // a test when the answer does.
         'simplepay.inprogress' => GatewayObjectKind::PaymentIntent,
+
+        // The third provider (owner decision, 2026-11-01). Its notifications
+        // name a transaction and nothing else, pushed or pulled; each is a
+        // reason to GET it back. Voids are not here: a void is answered
+        // synchronously (Elavon authorises voids itself), and the one that
+        // gives a payment back is already final when it is written.
+        'elavon.saleAuthorized' => GatewayObjectKind::PaymentIntent,
+        'elavon.saleCaptured' => GatewayObjectKind::PaymentIntent,
+        'elavon.saleSettled' => GatewayObjectKind::PaymentIntent,
+        'elavon.saleDeclined' => GatewayObjectKind::PaymentIntent,
+        'elavon.saleHeldForReview' => GatewayObjectKind::PaymentIntent,
+        'elavon.refundAuthorized' => GatewayObjectKind::Refund,
+        'elavon.refundCaptured' => GatewayObjectKind::Refund,
+        'elavon.refundSettled' => GatewayObjectKind::Refund,
+        'elavon.refundDeclined' => GatewayObjectKind::Refund,
+        // A card page completing: no Elavon event of its own — the feed
+        // reports it (ElavonGateway::notificationsSince()).
+        'elavon.checkout.completed' => GatewayObjectKind::CheckoutSession,
+        'elavon.card.saved' => GatewayObjectKind::SetupIntent,
     ];
 
     public function __construct(
@@ -216,8 +235,8 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         $this->tenants->runFor(
             $owner->tenantId,
             fn () => in_array($owner->kind, [GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent], true)
-                ? $this->checkouts->syncFromProvider($reference, $owner->kind)
-                : $this->payments->syncFromProvider($reference, $owner->kind),
+                ? $this->checkouts->syncFromProvider($reference, $owner->kind, $event->provider)
+                : $this->payments->syncFromProvider($reference, $owner->kind, $event->provider),
             Mode::fromLivemode($event->livemode),
         );
 

@@ -381,7 +381,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the lists' saved views (3) and exports (6 POSTs, 3 fetches) (U5).
     // + U9: the member mirror, the role limits (GET, POST), the refund, the credit note and the restore.
     // + the step-up round trip (ADR 0005, #125): start and complete.
-    expect($routes)->toHaveCount(83);
+    // + the gateway choice per tenant (2026-11-01): activate.
+    expect($routes)->toHaveCount(84);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

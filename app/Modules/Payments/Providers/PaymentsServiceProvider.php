@@ -13,7 +13,9 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
+use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentDetails;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
@@ -30,6 +32,7 @@ use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
+use App\Modules\Payments\Infrastructure\DatabaseGatewayProviders;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
 use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
 use App\Modules\Payments\Infrastructure\DatabasePaymentDetails;
@@ -38,6 +41,7 @@ use App\Modules\Payments\Infrastructure\DatabasePayments;
 use App\Modules\Payments\Infrastructure\DatabaseSearchPayments;
 use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
 use App\Modules\Payments\Infrastructure\FactoryGatewayAccountRegistration;
+use App\Modules\Payments\Infrastructure\FactoryNotificationFeeds;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\NullPayouts;
@@ -61,6 +65,10 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
             PaymentGateway::class,
             fn ($app): PaymentGateway => $app->make(GatewayFactory::class)->make()
         );
+
+        // Which gateway answers, per tenant and world (owner decision,
+        // 2026-11-01) — the one reader of the driver setting.
+        $this->app->scoped(GatewayProviders::class, DatabaseGatewayProviders::class);
 
         $this->app->scoped(Payments::class, DatabasePayments::class);
         $this->app->bind(ChargingPolicy::class, ConfiguredChargingPolicy::class);
@@ -86,6 +94,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);
+        $this->app->scoped(NotificationFeeds::class, FactoryNotificationFeeds::class);
     }
 
     public function boot(): void

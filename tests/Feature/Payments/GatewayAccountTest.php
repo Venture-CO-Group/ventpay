@@ -57,6 +57,8 @@ it('a tábla EGYETLEN oszlopa sem tarthat titkot', function () {
     sort($columns);
 
     expect($columns)->toBe([
+        // The tenant's chosen gateway per world (owner decision, 2026-11-01).
+        'active',
         'created_at', 'credential_source', 'display_name', 'external_account_id',
         'id', 'last_check_outcome', 'last_checked_at', 'livemode', 'new_charges_stopped_at',
         // A `reasons` row's id (#108 (a)) — a reference, not a secret.

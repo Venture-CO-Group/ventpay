@@ -173,7 +173,12 @@ final class GatewayWebhookController
             ]);
         }
 
-        return response()->json(['received' => true]);
+        // The acknowledgement each provider counts as delivered: most take
+        // any 2xx, one (Elavon) retries — and finally disables the endpoint —
+        // unless it gets exactly 201. A setting, not a provider name here.
+        $ack = Config::get("ventpay.webhooks.acknowledge_with.{$provider}");
+
+        return response()->json(['received' => true], is_int($ack) ? $ack : 200);
     }
 
     /**

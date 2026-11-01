@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\GatewayAccountView;
 use App\Modules\Payments\Domain\StopInterval;
 use App\Modules\Platform\Domain\Contracts\Reasons;
-use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 
@@ -20,21 +20,21 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
 {
     public function __construct(
         private readonly DatabaseManager $database,
-        private readonly Repository $config,
+        private readonly GatewayProviders $providers,
         private readonly Reasons $reasons,
     ) {}
 
     public function configuredDriver(): string
     {
-        $driver = $this->config->get('ventpay.payments.driver');
+        $driver = $this->providers->configured();
 
-        return is_string($driver) && array_key_exists($driver, GatewayFactory::ADAPTERS) ? $driver : 'unknown';
+        return array_key_exists($driver, GatewayFactory::ADAPTERS) ? $driver : 'unknown';
     }
 
     public function all(): array
     {
         $rows = $this->database->connection()->table('gateway_accounts')
-            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'last_checked_at', 'last_check_outcome', 'new_charges_stopped_at', 'new_charges_stopped_reason_ref'])
+            ->select(['id', 'provider', 'active', 'display_name', 'livemode', 'credential_source', 'verified_at', 'last_checked_at', 'last_check_outcome', 'new_charges_stopped_at', 'new_charges_stopped_reason_ref'])
             ->selectRaw('webhook_endpoint_id is not null as webhook_configured')
             ->orderBy('provider')
             ->get();
@@ -50,6 +50,7 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
             ->map(fn (object $row): GatewayAccountView => new GatewayAccountView(
                 id: (string) $row->id,
                 provider: (string) $row->provider,
+                active: (bool) $row->active,
                 displayName: (string) $row->display_name,
                 livemode: (bool) $row->livemode,
                 credentialSource: (string) $row->credential_source,

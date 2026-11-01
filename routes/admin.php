@@ -309,6 +309,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 // A uuid, or no route: anything else reached Postgres as an
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
+                // The tenant's gateway for the bound world (owner decision,
+                // 2026-11-01): new charges and new cards go through it.
+                Route::post('/connectors/gateways/{account}/activate', [ConnectorWritesController::class, 'activateGateway'])->whereUuid('account')->name('connectors.gateway.activate');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
             });
             // The per-role money limits (UI v2 U9, ADR 0005): owner only,

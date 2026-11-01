@@ -4,6 +4,51 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.22.0] — 2026-11-01 — Gateway per tenant, Elavon adapter, ÁSZF 1.1
+
+Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is deployed.** Migrations:
+`2026_12_01_100000_a_tenant_chooses_its_gateway` (expand-only: `gateway_accounts.active` + partial unique index),
+`2026_12_01_100100_elavon_is_a_gateway_provider` (the closed provider CHECKs on `gateway_accounts` and
+`platform_accounts` gain `elavon`).
+
+### Added
+- **Per-tenant gateway** (specifikáció 2.4): a tenant activates one gateway account per world; new charges and new cards
+  go through its provider, existing objects stay with the gateway that made them (refunds, renewals of saved cards, the
+  provider named by an event). No active account = the configured `PAYMENTS_DRIVER`, i.e. unchanged behaviour.
+  `GatewayProviders` is the only reader of the driver setting (`tests/Contract/GatewayDriverIsReadInOnePlaceTest`).
+  Owner-only switch: `ventpay:activate-gateway <tenant> <provider> --mode= --reason=` and the connectors screen,
+  audited with the reason by reference. Webhooks are accepted from any adapter that is the driver or has an account
+  on record for some tenant.
+- **Elavon adapter** (`app/Modules/Payments/Infrastructure/Elavon/`): `PaymentGateway`, `HostedCheckoutGateway`
+  (hosted card page `payment-method-sessions`, full-page redirect, 3-D Secure; the same page for card changes),
+  `TestModeCapable` (sandbox vs production slot and closed host lists), `NotificationFeed`. Capabilities: recurring,
+  mit, three_ds, partial_refund, hosted_checkout. Merchant-initiated renewals on the stored card; refund vs void by
+  state; derived `customReference` with lookup-before-write instead of an idempotency header; Money ⇄ decimal string by
+  currency exponent; GET retries on 429/5xx, timeouts, no response body in logs. Push verifier (SHA-512 over the
+  decoded shared secret and the body, timing-safe, KAT vector from Elavon's documentation, 201 acknowledgement) and
+  pull poller `ventpay:poll-gateway-notifications` (scheduled every five minutes), one pipeline, deduplicated by
+  notification id, always synced from the provider. `ventpay:register-gateway-account <tenant> elavon` asks
+  `GET /merchants` and refuses a merchant whose `isDemo` disagrees with the slot.
+- `set-secret.sh` / `init-env.sh`: `ELAVON_MERCHANT_ALIAS`, `ELAVON_SECRET_KEY`, `ELAVON_WEBHOOK_SIGNER_ID`,
+  `ELAVON_WEBHOOK_SECRET` and their `ELAVON_LIVE_*` counterparts (production slots only with `PAYMENTS_LIVE=true`).
+- ÁSZF **1.1** and the Vemoa annex **1.1** published (`/aszf/1.1`, `/aszf/vemoa/1.1`) — payment partner per service:
+  Stripe Payments Europe Ltd. or Elavon Financial Services DAC (NOVOPAYMENT Kft. as Elavon's Hungarian reseller).
+  **Not current**: `/aszf` and `/aszf/vemoa` still serve 1.0; `ventpay:set-tenant-terms vemoa --url=…/aszf/vemoa/1.1
+  --terms-version=1.1` is the owner's act (HUMAN-QUEUE #144).
+
+### Changed
+- `docs/jog/aszf.md`, `docs/jog/aszf-vemoa-melleklet.md`, `docs/pci-saq-a-*.md`, `docs/pci-incidens-asztali-gyakorlat.md`:
+  Elavon as TPSP/acquirer for the tenants on it, the redirect model, owner to-dos (AOC, portal MFA, incident contact).
+- `PaymentMethodRef` carries the provider; `Payments::storePaymentMethod()`, `Payments/Checkouts::syncFromProvider()`
+  and `GatewayObjectOwners::claim()` take an optional provider (Domain contracts extended, not changed).
+
+### Security
+- `follow-redirects` 1.16.1 → 1.16.2 (GHSA-mrwp-f3q8-3g9p; transitive, lockfile only) — the scheduled `npm audit` gate
+  has failed on `master` since 2026-10-31.
+
+### Open (HUMAN-QUEUE)
+- #142 sandbox confirmation of the wire format; #143 consent and terms cannot be shown on Elavon's page; #144 go-live steps.
+
 ## [1.21.0] — 2026-10-28 — Public ÁSZF pages, issuer facts complete, SAQ A filled in
 
 Owner's answers of 2026-10-28 (HUMAN-QUEUE #111, #113, #87, #9, #96 (f)). **Every live switch stays `false`.**

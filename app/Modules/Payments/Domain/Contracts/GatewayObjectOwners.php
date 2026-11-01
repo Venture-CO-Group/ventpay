@@ -23,7 +23,13 @@ interface GatewayObjectOwners
      * object is created at the provider; a second call for the same reference
      * changes nothing.
      */
-    public function claim(string $reference, GatewayObjectKind $kind): void;
+    /**
+     * `$provider`: the gateway that made the object. Omitted, the bound
+     * tenant's active one — right for a new object, wrong for one that belongs
+     * to a payment made before the tenant moved gateways, so those callers
+     * name it (owner decision, 2026-11-01).
+     */
+    public function claim(string $reference, GatewayObjectKind $kind, ?string $provider = null): void;
 
     /**
      * Reads without a tenant bound — that is the whole point.

@@ -5,16 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
-use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
+use RuntimeException;
 
 final readonly class DatabaseGatewayConnectionTest implements GatewayConnectionTest
 {
@@ -24,7 +23,7 @@ final readonly class DatabaseGatewayConnectionTest implements GatewayConnectionT
         private AuditLog $audit,
         private CurrentActor $actors,
         private TenantContext $tenants,
-        private PaymentGateway $gateway,
+        private GatewayFactory $gateways,
     ) {}
 
     public function run(string $accountId): ConnectionOutcome
@@ -43,11 +42,15 @@ final readonly class DatabaseGatewayConnectionTest implements GatewayConnectionT
             throw new InvalidArgumentException("No gateway account {$accountId} in this tenant and world.");
         }
 
-        // The deployment talks to one provider; an account of another one has
-        // no credential here to test with.
-        $outcome = (string) $row->provider === (string) Config::get('ventpay.payments.driver')
-            ? $this->gateway->checkConnection()
-            : ConnectionOutcome::NotConfigured;
+        // The account's own provider (owner decision, 2026-11-01: a tenant may
+        // hold accounts of several). One whose adapter cannot be built here —
+        // no credential, or the live switch off for a live-only adapter — has
+        // nothing to test with, and says so rather than failing.
+        try {
+            $outcome = $this->gateways->make((string) $row->provider)->checkConnection();
+        } catch (RuntimeException) {
+            $outcome = ConnectionOutcome::NotConfigured;
+        }
 
         $now = Date::now();
 

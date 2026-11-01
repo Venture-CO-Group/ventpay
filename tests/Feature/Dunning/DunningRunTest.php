@@ -720,7 +720,10 @@ it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
     //
     // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
     // és akkor valaki elolvassa. Ez a szándék.
-    expect($queries)->toBeLessThanOrEqual(11, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
+    // +1 (2026-11-01): a bérlő aktív gatewayje egy lekérdezés passzonként
+    // (`GatewayProviders::active()`, a bérlőnként választható gateway) —
+    // passzonként, nem folyamatonként.
+    expect($queries)->toBeLessThanOrEqual(12, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {

@@ -13,6 +13,7 @@ use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
@@ -67,7 +68,8 @@ final readonly class DatabaseReconciliation implements Reconciliation
 
     public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationOutcome
     {
-        $provider = (string) Config::get('ventpay.payments.driver');
+        // The deployment's configured gateway, whose ledger this reconciles.
+        $provider = app(GatewayProviders::class)->configured();
 
         // To UTC before anything stores or compares them. A Carbon carrying a
         // tenant's offset is written to `timestamptz` through the connection's

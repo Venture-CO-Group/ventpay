@@ -6,6 +6,7 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Platform\Domain\Alerts\OperatorAlert;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
@@ -152,7 +153,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         self::$warnedAboutNullDrivers = true;
 
         $null = array_keys(array_filter([
-            'payments' => Config::get('ventpay.payments.driver') === 'null',
+            'payments' => $this->app->make(GatewayProviders::class)->configured() === 'null',
             'invoicing' => Config::get('ventpay.invoicing.driver') === 'null',
             'fx' => Config::get('ventpay.fx.provider') === 'null',
         ]));

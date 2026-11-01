@@ -8,6 +8,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Checkout\CheckoutRef;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -48,6 +49,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         private DatabaseManager $database,
         private TenantContext $tenants,
         private GatewayFactory $gateways,
+        private GatewayProviders $providers,
         private GatewayCustomerReferences $gatewayCustomers,
         private GatewayObjectOwners $owners,
         private Payments $payments,
@@ -80,13 +82,18 @@ final readonly class DatabaseCheckouts implements Checkouts
 
         $this->customers->assertWritable($customerId);
 
-        if (! $this->payments->takesNewCharges()) {
+        // A new card goes to the tenant's active gateway (owner decision,
+        // 2026-11-01) — a checkout row of an earlier attempt keeps the
+        // provider it started on, or the same page would be asked of another.
+        $provider = $existing !== null ? (string) $existing->provider : $this->providers->active();
+
+        if (! $this->payments->takesNewCharges($provider)) {
             // A card saved on an account the owner switched off would be the
             // first thing the next renewal refuses (HUMAN-QUEUE #71 b).
-            throw GatewayTakesNoNewCharges::for($this->provider());
+            throw GatewayTakesNoNewCharges::for($provider);
         }
 
-        $gateway = $this->hosted();
+        $gateway = $this->hosted($provider);
         $customerReference = $this->gatewayCustomers->for($customerId, $gateway);
 
         if ($existing !== null) {
@@ -108,7 +115,7 @@ final readonly class DatabaseCheckouts implements Checkouts
                 'customer_id' => $customerId,
                 'client_reference' => $clientReference,
                 'idempotency_key' => $idempotencyKey,
-                'provider' => $this->provider(),
+                'provider' => $provider,
                 'status' => CheckoutStatus::Open->value,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -133,7 +140,7 @@ final readonly class DatabaseCheckouts implements Checkouts
             throw GatewayContradiction::differentCustomer($session->reference, $customerReference, $session->customerReference);
         }
 
-        $this->database->connection()->transaction(function () use ($id, $session, $terms, $shown): void {
+        $this->database->connection()->transaction(function () use ($id, $session, $terms, $shown, $provider): void {
             $this->table()->where('id', $id)->update([
                 'gateway_reference' => $session->reference,
                 'expires_at' => $session->expiresAt,
@@ -146,7 +153,7 @@ final readonly class DatabaseCheckouts implements Checkouts
             ]);
             // Whose page this is, for the notification that will come back
             // naming nothing but the provider's reference.
-            $this->owners->claim($session->reference, GatewayObjectKind::CheckoutSession);
+            $this->owners->claim($session->reference, GatewayObjectKind::CheckoutSession, $provider);
         });
 
         $this->audit->record(
@@ -190,7 +197,10 @@ final readonly class DatabaseCheckouts implements Checkouts
     public function portal(string $customerId, string $returnUrl, string $idempotencyKey): string
     {
         $this->customers->assertWritable($customerId);
-        $gateway = $this->hosted();
+        // The card page of the tenant's ACTIVE gateway: a customer replacing
+        // a card after the tenant moved gateways saves the new one there, and
+        // the next renewal charges it there (owner decision, 2026-11-01).
+        $gateway = $this->hosted($this->providers->active());
 
         $url = $gateway->createPortalSession(
             $this->gatewayCustomers->for($customerId, $gateway),
@@ -208,18 +218,20 @@ final readonly class DatabaseCheckouts implements Checkouts
         return $url;
     }
 
-    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind, ?string $provider = null): void
     {
         match ($kind) {
-            GatewayObjectKind::CheckoutSession => $this->syncCheckout($gatewayReference),
-            GatewayObjectKind::SetupIntent => $this->syncSetup($gatewayReference),
+            GatewayObjectKind::CheckoutSession => $this->syncCheckout($gatewayReference, $provider),
+            GatewayObjectKind::SetupIntent => $this->syncSetup($gatewayReference, $provider),
             default => throw new InvalidArgumentException("A {$kind->value} is not a checkout's object."),
         };
     }
 
-    private function syncCheckout(string $reference): void
+    private function syncCheckout(string $reference, ?string $provider = null): void
     {
-        $row = $this->table()->where('provider', $this->provider())->where('gateway_reference', $reference)->first();
+        // The provider that made the page, from the owner register — not the
+        // tenant's active one, which may have changed since.
+        $row = $this->table()->where('provider', $provider ?? $this->providers->ofReference($reference))->where('gateway_reference', $reference)->first();
 
         if ($row === null) {
             throw UnknownGatewayObject::reference($reference);
@@ -231,7 +243,8 @@ final readonly class DatabaseCheckouts implements Checkouts
             return;
         }
 
-        $gateway = $this->hosted();
+        $provider = (string) $row->provider;
+        $gateway = $this->hosted($provider);
         $session = $gateway->findCheckoutSession($reference);
 
         if ($session === null) {
@@ -284,7 +297,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         }
 
         $mandate = $session->termsAccepted ? $this->mandateShownOn($row) : $this->mandate(null);
-        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference, $mandate);
+        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference, $provider, $mandate);
 
         $this->database->connection()->transaction(function () use ($row, $paymentMethodId, $customerId, $session): void {
             $completed = $this->table()->where('id', $row->id)->where('status', CheckoutStatus::Open->value)->update([
@@ -325,9 +338,10 @@ final readonly class DatabaseCheckouts implements Checkouts
     /**
      * A card saved outside a checkout of ours — the provider's card page.
      */
-    private function syncSetup(string $reference): void
+    private function syncSetup(string $reference, ?string $provider = null): void
     {
-        $gateway = $this->hosted();
+        $provider ??= $this->providers->ofReference($reference);
+        $gateway = $this->hosted($provider);
         $setup = $gateway->findSetup($reference);
 
         if ($setup === null) {
@@ -339,13 +353,13 @@ final readonly class DatabaseCheckouts implements Checkouts
             return;
         }
 
-        $customerId = $setup->customerReference === null ? null : $this->gatewayCustomers->customerOf($setup->customerReference);
+        $customerId = $setup->customerReference === null ? null : $this->gatewayCustomers->customerOf($setup->customerReference, $provider);
 
         if ($customerId === null) {
             throw UnknownGatewayObject::reference($reference);
         }
 
-        $this->storeConfirmed($setup, $customerId, (string) $setup->customerReference);
+        $this->storeConfirmed($setup, $customerId, (string) $setup->customerReference, $provider);
     }
 
     /**
@@ -356,7 +370,7 @@ final readonly class DatabaseCheckouts implements Checkouts
     /**
      * @param  array{text_version: string, text: string}|null  $mandate  the consent the page showed; null: the plain one
      */
-    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference, ?array $mandate = null): string
+    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference, string $provider, ?array $mandate = null): string
     {
         if ($setup->customerReference !== $customerReference) {
             throw GatewayContradiction::differentCustomer($setup->reference, $customerReference, $setup->customerReference);
@@ -367,7 +381,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         // was shown would claim a consent that was never given.
         $mandate ??= $this->mandate(null);
 
-        return $this->database->connection()->transaction(function () use ($setup, $customerId, $mandate): string {
+        return $this->database->connection()->transaction(function () use ($setup, $customerId, $mandate, $provider): string {
             $method = $this->payments->storePaymentMethod(
                 $customerId,
                 (string) $setup->paymentMethodToken,
@@ -376,6 +390,7 @@ final readonly class DatabaseCheckouts implements Checkouts
                 $setup->country,
                 $setup->expMonth,
                 $setup->expYear,
+                $provider,
             );
 
             if ($method->customerId !== $customerId) {
@@ -488,9 +503,9 @@ final readonly class DatabaseCheckouts implements Checkouts
         return $this->mandate($this->terms());
     }
 
-    private function hosted(): HostedCheckoutGateway&PaymentGateway
+    private function hosted(string $provider): HostedCheckoutGateway&PaymentGateway
     {
-        $gateway = $this->gateways->make();
+        $gateway = $this->gateways->make($provider);
         $gateway->capabilities()->require('hosted_checkout');
 
         if (! $gateway instanceof HostedCheckoutGateway) {
@@ -512,11 +527,6 @@ final readonly class DatabaseCheckouts implements Checkouts
             completedAt: $row->completed_at === null ? null : Carbon::parse((string) $row->completed_at),
             paymentMethodId: $row->payment_method_id === null ? null : (string) $row->payment_method_id,
         );
-    }
-
-    private function provider(): string
-    {
-        return (string) Config::get('ventpay.payments.driver', 'null');
     }
 
     private function table(): Builder

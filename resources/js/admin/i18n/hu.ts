@@ -1005,6 +1005,8 @@ export default {
         newChargesStopped: 'Új terhelést nem fogad ({date} óta) — a futó rendezések, visszatérítések és viták folytatódnak',
         stopNewCharges: 'Új terhelések leállítása',
         resumeNewCharges: 'Új terhelések visszaengedése',
+        activateGateway: 'Új terhelések és új kártyák ezen a gatewayen',
+        gatewayActive: 'Aktív gateway',
         activateInvoicer: 'Új bizonylatok erre a fiókra',
         reason: 'Indoklás (az audit naplóba kerül)',
         refused: 'Elutasítva — ezt a fiókot ez a kapcsoló nem mozdíthatja (számlázónál másik szolgáltatóhoz konfigurációváltás kell).',
@@ -1048,6 +1050,7 @@ export default {
         done: {
             gateway_stopped: 'Az új terhelések leállítva.',
             gateway_resumed: 'Az új terhelések visszaengedve.',
+            gateway_activated: 'Az új terhelések és az új kártyák mostantól a kiválasztott gatewayen mennek.',
             invoicer_activated: 'Az új bizonylatok mostantól a kiválasztott számlázófiókon indulnak.',
         },
         lede: 'Fizetési átjárók, számlázók, az árfolyamforrás és az éles kapcsolók ehhez a bérlőhöz.',

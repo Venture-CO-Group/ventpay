@@ -78,6 +78,8 @@ it('a gateway-fiókokat mutatja, a szolgáltató azonosítói és titok nélkül
     expect($props['gateways'])->toBe([[
         'id' => $id,
         'provider' => 'stripe',
+        // The tenant's chosen gateway for this world (2026-11-01).
+        'active' => false,
         'displayName' => 'Alpha sandbox',
         'livemode' => false,
         // Where the credential comes from — the environment, until #22.
@@ -242,6 +244,7 @@ it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcs
     // each, `finance` and up — they write an outcome, never a switch.
     expect($writes)->toBe([
         'admin/connectors/fx/test',
+        'admin/connectors/gateways/{account}/activate',
         'admin/connectors/gateways/{account}/resume',
         'admin/connectors/gateways/{account}/stop',
         'admin/connectors/gateways/{account}/test',

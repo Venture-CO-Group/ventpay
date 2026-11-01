@@ -91,7 +91,11 @@ final readonly class TokenPackageOrders
             throw NoPaymentMethod::forCustomer();
         }
 
-        if ($this->documents->sale($id) === null && $this->live() && ! $this->payments->takesNewCharges()) {
+        // The gateway of the card this order would be charged on (owner
+        // decision, 2026-11-01): a stop on another gateway does not refuse it.
+        $card = $this->live() ? $this->payments->usablePaymentMethodFor($customerId) : null;
+
+        if ($this->documents->sale($id) === null && $card !== null && ! $this->payments->takesNewChargesOn($card)) {
             // The same, for an account the owner switched off (HUMAN-QUEUE #71
             // b): nothing is raised that could not be charged.
             throw GatewayTakesNoNewCharges::for('payments');
@@ -155,7 +159,9 @@ final readonly class TokenPackageOrders
                 return 'abandoned';
             }
 
-            if ($this->live() && ! $this->payments->takesNewCharges()) {
+            $card = $this->live() ? $this->payments->usablePaymentMethodFor($document->customerId) : null;
+
+            if ($card !== null && ! $this->payments->takesNewChargesOn($card)) {
                 // Not issued while the account takes no new money, and NOT
                 // abandoned either: the switch is the owner's and temporary,
                 // and the next pass completes the sale once it is back on —
