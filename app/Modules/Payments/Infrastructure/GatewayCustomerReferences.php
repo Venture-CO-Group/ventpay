@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\GatewayCustomerRequest;
@@ -15,7 +16,6 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -42,6 +42,7 @@ final readonly class GatewayCustomerReferences
         private GatewayObjectOwners $owners,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private GatewayProviders $providers,
     ) {}
 
     /**
@@ -58,8 +59,12 @@ final readonly class GatewayCustomerReferences
         // account on record, and without one there is nobody to create a
         // customer at.
         $gateway->assertUsable();
-        $livemode = $this->livemode();
-        $existing = $this->find($customerId, $livemode);
+        // The gateway's own provider, not the tenant's active one: a renewal
+        // on a card saved at another gateway quotes THAT gateway's customer
+        // (owner decision, 2026-11-01).
+        $provider = GatewayFactory::nameOf($gateway) ?? $this->providers->active();
+        $livemode = $this->livemode($provider);
+        $existing = $this->find($customerId, $livemode, $provider);
 
         if ($existing !== null) {
             return $existing;
@@ -78,21 +83,21 @@ final readonly class GatewayCustomerReferences
         // race here — the provider's idempotency hands both the same id. The
         // claim in the same transaction: a row without its claim is a card
         // saved on the provider's page that finds no tenant, for ever.
-        $stored = $this->database->connection()->transaction(function () use ($customerId, $livemode, $reference): ?string {
+        $stored = $this->database->connection()->transaction(function () use ($customerId, $livemode, $reference, $provider): ?string {
             $this->table()->insertOrIgnore([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
                 'customer_id' => $customerId,
-                'provider' => $this->provider(),
+                'provider' => $provider,
                 'livemode' => $livemode,
                 'gateway_reference' => $reference,
                 'created_at' => Date::now(),
             ]);
 
-            $stored = $this->find($customerId, $livemode);
+            $stored = $this->find($customerId, $livemode, $provider);
 
             if ($stored === $reference) {
-                $this->owners->claim($reference, GatewayObjectKind::Customer);
+                $this->owners->claim($reference, GatewayObjectKind::Customer, $provider);
             }
 
             return $stored;
@@ -116,7 +121,7 @@ final readonly class GatewayCustomerReferences
             resourceType: 'customer',
             resourceId: $customerId,
             actor: $this->actors->actor(),
-            changes: ['provider' => $this->provider(), 'livemode' => $livemode],
+            changes: ['provider' => $provider, 'livemode' => $livemode],
         );
 
         return $reference;
@@ -126,48 +131,44 @@ final readonly class GatewayCustomerReferences
      * Which of this tenant's customers a provider reference names, in the
      * current provider and mode. Null for a reference that is not ours.
      */
-    public function customerOf(string $reference): ?string
+    public function customerOf(string $reference, ?string $provider = null): ?string
     {
+        $provider ??= $this->providers->active();
         $id = $this->table()
-            ->where('provider', $this->provider())
-            ->where('livemode', $this->livemode())
+            ->where('provider', $provider)
+            ->where('livemode', $this->livemode($provider))
             ->where('gateway_reference', $reference)
             ->value('customer_id');
 
         return $id === null ? null : (string) $id;
     }
 
-    private function find(string $customerId, bool $livemode): ?string
+    private function find(string $customerId, bool $livemode, string $provider): ?string
     {
         $reference = $this->table()
             ->where('customer_id', $customerId)
-            ->where('provider', $this->provider())
+            ->where('provider', $provider)
             ->where('livemode', $livemode)
             ->value('gateway_reference');
 
         return $reference === null ? null : (string) $reference;
     }
 
-    private function livemode(): bool
+    private function livemode(string $provider): bool
     {
         // The bound world's account (ADR 0004 §11) — one per provider per world.
         $live = $this->tenants->mode()->isLive();
 
         $exists = $this->database->connection()->table('gateway_accounts')
-            ->where('provider', $this->provider())
+            ->where('provider', $provider)
             ->where('livemode', $live)
             ->exists();
 
         if (! $exists) {
-            throw new RuntimeException("Tenant {$this->tenants->id()} has no {$this->provider()} account on record for this world.");
+            throw new RuntimeException("Tenant {$this->tenants->id()} has no {$provider} account on record for this world.");
         }
 
         return $live;
-    }
-
-    private function provider(): string
-    {
-        return (string) Config::get('ventpay.payments.driver', 'null');
     }
 
     private function table(): Builder

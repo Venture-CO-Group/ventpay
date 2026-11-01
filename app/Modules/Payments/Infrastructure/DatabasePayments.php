@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
@@ -60,7 +61,6 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -83,10 +83,14 @@ use Throwable;
  */
 final class DatabasePayments implements Payments
 {
+    /** The provider of the event being synced, while one is (see syncFromProvider()). */
+    private ?string $syncProvider = null;
+
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
         private readonly GatewayFactory $gateways,
+        private readonly GatewayProviders $providers,
         private readonly BillingDocuments $documents,
         private readonly Currencies $currencies,
         private readonly AuditLog $audit,
@@ -112,20 +116,21 @@ final class DatabasePayments implements Payments
         ?string $cardCountry = null,
         ?int $expMonth = null,
         ?int $expYear = null,
+        ?string $provider = null,
     ): PaymentMethodRef {
         // One transaction, under the customer's share lock: a card stored for
         // somebody being forgotten would put a brand and last four back onto
         // the record the forget just emptied (M6.6a).
-        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear): PaymentMethodRef {
+        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear, $provider): PaymentMethodRef {
             $this->customers->assertWritable($customerId);
             // No new card on an account the owner switched off (HUMAN-QUEUE #71 b).
-            $this->assertTakesNewCharges();
+            $this->assertTakesNewCharges($provider);
 
-            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear);
+            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour, $cardCountry, $expMonth, $expYear, $provider);
         });
     }
 
-    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour, ?string $cardCountry = null, ?int $expMonth = null, ?int $expYear = null): PaymentMethodRef
+    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour, ?string $cardCountry = null, ?int $expMonth = null, ?int $expYear = null, ?string $provider = null): PaymentMethodRef
     {
         // The same token stored twice is the same method. The caller is a
         // hosted element's callback, which retries.
@@ -145,7 +150,9 @@ final class DatabasePayments implements Payments
             'tenant_id' => $this->tenants->id(),
             'customer_id' => $customerId,
             'gateway_token' => $gatewayToken,
-            'provider' => $this->providerName(),
+            // The gateway that tokenised it: renewals charge the card there,
+            // whatever the tenant's active gateway is by then.
+            'provider' => $provider ?? $this->providerName(),
             'brand' => $brand,
             'last_four' => $lastFour,
             'card_country' => $cardCountry !== null && preg_match('/^[A-Z]{2}$/', $cardCountry) === 1 ? $cardCountry : null,
@@ -250,8 +257,9 @@ final class DatabasePayments implements Payments
         $this->assertTenantActive();
 
         // A retry opens a new intent: new money, refused on a switched-off
-        // account before anything is claimed or cancelled (PR #87 review).
-        $this->assertTakesNewCharges();
+        // account before anything is claimed or cancelled (PR #87 review) —
+        // the account of the gateway that holds the card.
+        $this->assertTakesNewCharges($this->providerOfMethod($paymentMethodId));
 
         $payment = $this->find($paymentId);
 
@@ -375,7 +383,7 @@ final class DatabasePayments implements Payments
                 // The claim's own moment too: a cancel refused and given back
                 // leaves the attempt count unmoved, and the next retry must
                 // not be answered with the provider's cached refusal.
-                $cancelled = $this->gateway()->cancelPaymentIntent($oldReference, 'supersede:'.$oldReference.':'.$ordinal.':'.$now->getTimestamp());
+                $cancelled = $this->gatewayFor($oldReference)->cancelPaymentIntent($oldReference, 'supersede:'.$oldReference.':'.$ordinal.':'.$now->getTimestamp());
             } catch (Throwable $e) {
                 // Not answered — an account refused, a network gone. The claim
                 // is given back rather than left holding a payment nothing can
@@ -517,7 +525,7 @@ final class DatabasePayments implements Payments
             //
             // Derived from the payment, so a repeated job cancels the same
             // intent rather than asking twice.
-            $result = $this->gateway()->cancelPaymentIntent(
+            $result = $this->gatewayFor($payment->gatewayReference)->cancelPaymentIntent(
                 $payment->gatewayReference,
                 'cancel:'.$paymentId,
             );
@@ -742,7 +750,7 @@ final class DatabasePayments implements Payments
         }
 
         try {
-            $result = $this->gateway()->refund(new RefundRequest(
+            $result = $this->gatewayFor($paymentReference)->refund(new RefundRequest(
                 paymentReference: $paymentReference,
                 amount: $amount,
                 idempotencyKey: $key,
@@ -836,7 +844,7 @@ final class DatabasePayments implements Payments
                 'updated_at' => $now,
             ]);
 
-            $this->owners->claim($result->reference, GatewayObjectKind::Refund);
+            $this->owners->claim($result->reference, GatewayObjectKind::Refund, $this->providerOfPayment($paymentId));
 
             $this->audit->record(
                 action: 'payment.refund_'.$state->value,
@@ -935,7 +943,7 @@ final class DatabasePayments implements Payments
             return $refund;
         }
 
-        $found = $this->gateway()->findRefund($paymentReference, $this->refundKey($refund), $refund->amount);
+        $found = $this->gatewayFor($paymentReference)->findRefund($paymentReference, $this->refundKey($refund), $refund->amount);
 
         if ($found === null) {
             // Either it never reached the provider, or we could not ask. Both
@@ -1028,7 +1036,7 @@ final class DatabasePayments implements Payments
             // The reference may be the first one we have ever seen for this
             // refund: a timeout leaves us with our own id only, and the answer
             // to the question is where the provider's finally arrives.
-            $this->owners->claim($found->reference, GatewayObjectKind::Refund);
+            $this->owners->claim($found->reference, GatewayObjectKind::Refund, $this->providerOfPayment($refund->paymentId));
 
             if ($state->isSettled()) {
                 $this->outbox->recordOnce(
@@ -1412,7 +1420,7 @@ final class DatabasePayments implements Payments
 
         // Then the provider, whose failure is worth reporting and worth
         // retrying — but not worth un-detaching for.
-        $this->gateway()->detachPaymentMethod($method->gatewayToken);
+        $this->gatewayOf($this->cardProvider($method->provider))->detachPaymentMethod($method->gatewayToken);
     }
 
     /**
@@ -1578,7 +1586,7 @@ final class DatabasePayments implements Payments
             // for. One provider account serves every tenant, so the provider's
             // own ledger is the whole platform's — and without this the
             // reconciliation cannot tell whose a `dp_…` movement is.
-            $this->owners->claim($gatewayReference, GatewayObjectKind::Dispute);
+            $this->owners->claim($gatewayReference, GatewayObjectKind::Dispute, $this->syncProvider ?? $this->providers->ofReference($gatewayReference));
 
             if ($exceedsPayment) {
                 $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
@@ -1835,7 +1843,21 @@ final class DatabasePayments implements Payments
         return $this->rows->disputeFrom($row);
     }
 
-    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind, ?string $provider = null): void
+    {
+        // The provider whose event this is answers for its own objects — a
+        // dispute's first word names an object nobody claimed yet.
+        $previous = $this->syncProvider;
+        $this->syncProvider = $provider;
+
+        try {
+            $this->syncKind($gatewayReference, $kind);
+        } finally {
+            $this->syncProvider = $previous;
+        }
+    }
+
+    private function syncKind(string $gatewayReference, GatewayObjectKind $kind): void
     {
         match ($kind) {
             GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
@@ -1886,7 +1908,7 @@ final class DatabasePayments implements Payments
         // answer about a different amount. Reading the response's amount and
         // believing it is how a payment for 31 000 Ft gets recorded as
         // 310,00 EUR.
-        $observed = $this->gateway()->findPaymentIntent($gatewayReference, $payment->amount);
+        $observed = $this->gatewayFor($gatewayReference)->findPaymentIntent($gatewayReference, $payment->amount);
 
         if ($observed === null) {
             // We could not ask. Not an outcome — the caller retries, and an
@@ -1940,7 +1962,7 @@ final class DatabasePayments implements Payments
      */
     private function syncDispute(string $gatewayReference): void
     {
-        $gateway = $this->gateway();
+        $gateway = $this->gatewayFor($gatewayReference);
         $gateway->capabilities()->require('disputes');
 
         $found = $gateway->findDispute($gatewayReference);
@@ -2447,7 +2469,7 @@ final class DatabasePayments implements Payments
                 //
                 // Refused BEFORE the customer's own payment is cancelled at the
                 // provider: on a switched-off account nothing would replace it.
-                $this->assertTakesNewCharges();
+                $this->assertTakesNewCharges($this->providerOfMethod($paymentMethodId));
 
                 $superseded = $this->cancel($payment->id, 'superseded by a merchant-initiated charge');
 
@@ -2473,7 +2495,7 @@ final class DatabasePayments implements Payments
 
         // After the healing branch above, before any new intent: a switched-
         // off account finishes what is in flight and starts nothing new.
-        $this->assertTakesNewCharges();
+        $this->assertTakesNewCharges($this->providerOfMethod($paymentMethodId));
 
         // WHAT IS STILL OWED, not the frozen total. The freeze exists so that
         // what is collected is what was issued — but a credit note issued
@@ -2573,7 +2595,15 @@ final class DatabasePayments implements Payments
         // The provider's own customer, not ours (HUMAN-QUEUE #119): the card
         // hangs from it, and our id in its place is a refused charge. Before
         // the attempt row, so a refusal to find or make one writes nothing.
-        $customerReference = $this->gatewayCustomers->for($customerId, $this->gateway());
+        // The gateway that holds this card (owner decision, 2026-11-01): a
+        // tenant that moved gateways still renews the cards saved before the
+        // move where they were saved.
+        $provider = $this->cardProvider($method->provider);
+        // The choke point: the account that would take the money must take
+        // new money (HUMAN-QUEUE #71 b) — the card's gateway, not the active.
+        $this->assertTakesNewCharges($provider);
+        $gateway = $this->gatewayOf($provider);
+        $customerReference = $this->gatewayCustomers->for($customerId, $gateway);
         $ordinal = (int) $this->table('payment_attempts')->where('payment_id', $paymentId)->max('ordinal') + 1;
         // From the internal operation, never a random number (specifikáció
         // 12.4): a repeated job sends the same key, and the provider answers
@@ -2596,7 +2626,7 @@ final class DatabasePayments implements Payments
         ]);
 
         $result = $offSession && $mandate !== null
-            ? $this->gateway()->confirmOffSession(new OffSessionRequest(
+            ? $gateway->confirmOffSession(new OffSessionRequest(
                 amount: $amount,
                 customerReference: $customerReference,
                 paymentMethodToken: $method->gatewayToken,
@@ -2606,14 +2636,14 @@ final class DatabasePayments implements Payments
                 mandateReference: (string) ($mandate->gatewayReference ?? $mandate->id),
                 idempotencyKey: $key,
             ))
-            : $this->gateway()->createPaymentIntent(new PaymentIntentRequest(
+            : $gateway->createPaymentIntent(new PaymentIntentRequest(
                 amount: $amount,
                 customerReference: $customerReference,
                 idempotencyKey: $key,
                 paymentMethodToken: $method->gatewayToken,
             ));
 
-        return $this->settle($paymentId, $attemptId, $result, $offSession);
+        return $this->settle($paymentId, $attemptId, $result, $offSession, $provider);
     }
 
     private function settle(
@@ -2621,12 +2651,16 @@ final class DatabasePayments implements Payments
         string $attemptId,
         PaymentIntentResult $result,
         bool $offSession,
+        ?string $provider = null,
     ): PaymentRef {
         $state = $this->stateFrom($result->status);
+        // Who made the intent: the caller says when it knows (a new charge);
+        // otherwise the register, which knows every intent we claimed.
+        $provider ??= $this->providers->ofReference($result->reference);
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use (
-            $paymentId, $attemptId, $result, $state, $offSession, $now
+            $paymentId, $attemptId, $result, $state, $offSession, $now, $provider
         ): void {
             $from = PaymentState::from(
                 (string) $this->table('payments')->where('id', $paymentId)->value('state')
@@ -2662,7 +2696,7 @@ final class DatabasePayments implements Payments
             // about this intent can arrive before the commit, and an owners
             // row written afterwards would leave the processor unable to find
             // the tenant for a payment that already exists.
-            $this->owners->claim($result->reference, GatewayObjectKind::PaymentIntent);
+            $this->owners->claim($result->reference, GatewayObjectKind::PaymentIntent, $provider);
 
             $this->audit->record(
                 action: 'payment.'.$state->value,
@@ -3086,6 +3120,7 @@ final class DatabasePayments implements Payments
             detachedAt: $row->detached_at === null ? null : Carbon::parse((string) $row->detached_at),
             expMonth: $row->exp_month === null ? null : (int) $row->exp_month,
             expYear: $row->exp_year === null ? null : (int) $row->exp_year,
+            provider: isset($row->provider) && is_string($row->provider) && $row->provider !== '' ? $row->provider : null,
         );
     }
 
@@ -3112,9 +3147,48 @@ final class DatabasePayments implements Payments
         return $this->rows->refundFrom($row);
     }
 
-    private function gateway(): PaymentGateway
+    /**
+     * The gateway that owns an existing provider object (owner decision,
+     * 2026-11-01): the one an event named while syncing, otherwise the owner
+     * register's, otherwise the tenant's active one. Asking the active
+     * gateway about a payment another gateway made is asking a stranger.
+     */
+    private function gatewayFor(string $reference): PaymentGateway
     {
-        return $this->gateways->make();
+        return $this->gateways->make($this->syncProvider ?? $this->providers->ofReference($reference));
+    }
+
+    /** The gateway that holds a stored card: its charges go there. */
+    private function providerOfMethod(string $paymentMethodId): string
+    {
+        $provider = $this->table('payment_methods')->where('id', $paymentMethodId)->value('provider');
+
+        return $this->cardProvider(is_string($provider) ? $provider : null);
+    }
+
+    /**
+     * A card's gateway — except the Null driver's: a row stored while the
+     * deployment ran on `null` names no real gateway, and such a card was
+     * always charged through whatever the deployment charges through. Read
+     * as "the active gateway", never as "charge it through the Null driver",
+     * which would report a payment that moved no money.
+     */
+    private function cardProvider(?string $provider): string
+    {
+        return $provider === null || $provider === '' || $provider === 'null' ? $this->providerName() : $provider;
+    }
+
+    /** The gateway that made a payment's current intent: a refund goes back through it. */
+    private function providerOfPayment(string $paymentId): string
+    {
+        $reference = $this->table('payments')->where('id', $paymentId)->value('gateway_reference');
+
+        return is_string($reference) && $reference !== '' ? $this->providers->ofReference($reference) : $this->providerName();
+    }
+
+    private function gatewayOf(?string $provider): PaymentGateway
+    {
+        return $this->gateways->make($provider ?? $this->providerName());
     }
 
     /**
@@ -3122,10 +3196,12 @@ final class DatabasePayments implements Payments
      * (HUMAN-QUEUE #71 b). No account on record is not this guard's business —
      * the gateway's own `assertUsable` refuses that.
      */
-    private function assertTakesNewCharges(): void
+    private function assertTakesNewCharges(?string $provider = null): void
     {
-        if (! $this->takesNewCharges()) {
-            throw GatewayTakesNoNewCharges::for($this->providerName());
+        $provider ??= $this->providerName();
+
+        if (! $this->takesNewCharges($provider)) {
+            throw GatewayTakesNoNewCharges::for($provider);
         }
     }
 
@@ -3140,19 +3216,44 @@ final class DatabasePayments implements Payments
         }
     }
 
-    public function takesNewCharges(): bool
+    public function takesNewChargesOn(string $paymentMethodId): bool
     {
+        return $this->takesNewCharges($this->providerOfMethod($paymentMethodId));
+    }
+
+    public function takesNewCharges(?string $provider = null): bool
+    {
+        // The gateway that would take the money: a card's own (a renewal of a
+        // card saved before the tenant moved gateways), else the active one —
+        // asked in the same statement (the active account, or the configured
+        // driver's while none is active), so the dunning pass keeps its count.
+        $live = $this->tenants->mode()->isLive();
+
+        if ($provider === 'null' || $provider === '') {
+            // A card stored under the Null driver is charged through the active gateway.
+            $provider = $this->providerName();
+        }
+
+        if ($provider === null) {
+            // Every gateway the tenant charges through (`ChargingGateways`):
+            // the dunning ladder holds when ANY of them is switched off.
+            return ! ChargingGateways::scope($this->database->connection()->table('gateway_accounts as a'), 'a', $live, $this->providers->configured())
+                ->whereNotNull('a.new_charges_stopped_at')
+                ->exists();
+        }
+
         return ! $this->table('gateway_accounts')
-            ->where('provider', $this->providerName())
+            ->where('provider', $provider)
             // The bound world's account: stopping live does not stop test.
             ->where('livemode', $this->tenants->mode()->isLive())
             ->whereNotNull('new_charges_stopped_at')
             ->exists();
     }
 
+    /** The bound tenant's active gateway: where new money goes. */
     private function providerName(): string
     {
-        return (string) Config::get('ventpay.payments.driver', 'null');
+        return $this->providers->active();
     }
 
     private function table(string $table): Builder

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
-use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
 /**
@@ -22,13 +22,17 @@ use RuntimeException;
  */
 final readonly class FactoryWebhookGateways implements WebhookGateways
 {
-    public function __construct(private GatewayFactory $factory) {}
+    public function __construct(
+        private GatewayFactory $factory,
+        private GatewayProviders $providers,
+    ) {}
 
     public function for(string $provider): PaymentGateway
     {
-        $configured = (string) Config::get('ventpay.payments.driver');
-
-        if ($provider !== $configured) {
+        // The configured driver, or a provider some tenant has an account
+        // with (owner decision, 2026-11-01: a gateway per tenant). Never
+        // merely a name off the URL.
+        if (! $this->providers->acceptsEventsFrom($provider)) {
             // The name comes off a URL, and building the adapter from it would
             // mean a deployment running on the null driver starts processing
             // real provider events the moment a stale STRIPE_WEBHOOK_SECRET is
@@ -36,7 +40,7 @@ final readonly class FactoryWebhookGateways implements WebhookGateways
             // configuration question with a human gate in front of it; a path
             // segment is not that.
             throw new RuntimeException(
-                "A webhook arrived for '{$provider}' while this deployment runs on '{$configured}'."
+                "A webhook arrived for '{$provider}', which is neither this deployment's driver nor any tenant's gateway."
             );
         }
 

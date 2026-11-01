@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**. *Előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,23 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Bérlőnként választható gateway, Elavon, ÁSZF 1.1 (`v1.22.0`, 2026-11-01)
+
+- Tulajdonosi döntés (Tamás, 2026-11-01): a gateway bérlőnként (szolgáltatásonként) választható; a Stripe megmarad; a
+  `vemoa` bérlő az Elavont használja (a Venture CO Group Kft. saját Elavon-kereskedői fiókja, kulcs telepítésenként
+  env-ből, mint a Stripe-é, a `@venture/kms`-ig).
+- Megépült: `GatewayProviders` (az egyetlen hely, ami a `PAYMENTS_DRIVER`-t olvassa; szerződéses teszt őrzi), a bérlő
+  világonként egy aktív fiókja (`gateway_accounts.active`), `ventpay:activate-gateway` és a connector-képernyő
+  „aktiválás” gombja (tulajdonos, indok, audit); a meglévő objektum a saját gatewayén marad (visszatérítés, megújítás);
+  webhookot minden olyan szolgáltatótól fogadunk, akinek valamely bérlőnél fiókja van. **Elavon adapter**
+  (`Payments/Infrastructure/Elavon/`): hosztolt kártyamentés 3DS-sel, MIT-megújítás, refund/void, visszakérdezés,
+  `customReference`-alapú idempotencia keresés-előbb mintával, push-aláírás (KAT) + pull-feed
+  (`ventpay:poll-gateway-notifications`, ötpercenként), regisztráció `isDemo`-ellenőrzéssel, kulcsrések
+  (`ELAVON_*`, `ELAVON_LIVE_*`) a `set-secret.sh`-ban. ÁSZF 1.1 és Vemoa-melléklet 1.1 közzétéve, nem hatályos; a
+  `docs/jog` tervezetek és a PCI-dokumentumok Elavonnal frissítve.
+- Ami emberi: a deploy és a lépések (`docs/elesitesi-lepesek.md` 0.3, #144), a sandbox-ellenőrzés (#142), a
+  hozzájárulás/ÁSZF-elfogadás az Elavon-oldal előtt (#143), az 1.1 hatályba léptetése.
 
 ## Nyilvános ÁSZF, kibocsátói adatok, SAQ A (`v1.21.0`, 2026-10-28)
 

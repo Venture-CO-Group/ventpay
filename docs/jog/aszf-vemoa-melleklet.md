@@ -1,9 +1,9 @@
 # C. melléklet — A Vemoa-előfizetés különös feltételei
 
-**Verzió:** 1.0 · **Hatályos:** 2026-10-28 · **Állapot:** KÖZZÉTÉVE — https://pay.ventureco.app/aszf/vemoa (hatályos), állandó cím: https://pay.ventureco.app/aszf/vemoa/1.0, az ÁSZF 1.0 teljes szövegével egy oldalon. A közzétett, megváltoztathatatlan szöveg: `resources/legal/aszf-vemoa/1.0.md`; ez a munkapéldány.
+**Verzió:** 1.1 · **Hatályos:** 2026-11-01 · **Állapot:** a közzétett, megváltoztathatatlan szöveg: `resources/legal/aszf-vemoa/1.1.md`, állandó cím: https://pay.ventureco.app/aszf/vemoa/1.1, az ÁSZF 1.1 teljes szövegével egy oldalon (hatályos: https://pay.ventureco.app/aszf/vemoa, amint az 1.1 lesz a `current`); ez a munkapéldány. Az előző változat: **1.0** (hatályos 2026-10-28-tól, KÖZZÉTÉVE — https://pay.ventureco.app/aszf/vemoa/1.0, `resources/legal/aszf-vemoa/1.0.md`), változatlanul elérhető. A változásokat lásd a végén.
 
 Ez a melléklet az Általános Szerződési Feltételek — fizetős előfizetések (a továbbiakban: **ÁSZF**,
-`docs/jog/aszf.md`; közzétéve: https://pay.ventureco.app/aszf/1.0) része. Ahol ez a melléklet mást nem mond, az ÁSZF rendelkezései irányadók. Ha
+`docs/jog/aszf.md`; közzétéve: https://pay.ventureco.app/aszf/1.1) része. Ahol ez a melléklet mást nem mond, az ÁSZF rendelkezései irányadók. Ha
 a melléklet és az ÁSZF eltér, a Vemoa-előfizetésre ez a melléklet az irányadó.
 
 ---
@@ -32,10 +32,14 @@ előfizetésére vonatkozik: a díjfizetésre, a számlázásra, a megújulásra
 mennyiségváltásra és a megszűnésre.
 
 C.2.2. **Nem tartozik ide** a Vevő saját vendégeinek (ügyfeleinek) fizetése — például foglalási
-előleg, szolgáltatási díj, bérlet. Ezek a fizetések a Vevő **saját Stripe-fiókjába** érkeznek, a
-Vevő és a vendége között jönnek létre; a Venture CO Group Kft. ezeknek nem fél, a pénz nem megy át
-rajta, és ezekről nem állít ki számlát. Ezekre a Vevő és a Stripe közötti szerződés, valamint a
-Vevő saját feltételei vonatkoznak.
+előleg, szolgáltatási díj, bérlet, a meg nem jelenés miatti (no-show) díj. Ezek a fizetések a
+Vevő **saját Elavon-kereskedői fiókjába** érkeznek, amelyet a Vevő az Elavon Financial Services
+DAC-val, annak magyarországi viszonteladóján, a NOVOPAYMENT Kft.-n (1034 Budapest, Tímár utca 20.
+IV. em.; cégjegyzékszám: 01 09 302898; adószám: 26118853-2-41) keresztül köt. A fizetések a Vevő és
+a vendége között jönnek létre; a Venture CO Group Kft. ezeknek nem fél, a pénz nem megy át rajta,
+és ezekről nem állít ki számlát. Ezekre a Vevő és az Elavon, illetve a NOVOPAYMENT Kft. közötti
+szerződés, valamint a Vevő saját feltételei vonatkoznak; ennek a jogviszonynak a Venture CO Group
+Kft. nem alanya.
 
 C.2.3. A Vemoa szolgáltatás tartalmát, használatának szabályait és a szolgáltatói fiók feltételeit
 a **Vemoa szolgáltatói felhasználási feltételei** írják le
@@ -64,7 +68,7 @@ felhasználási feltételei írják le):
 | Helyszínek száma | 1 | 1 | korlátlan |
 | Automatizmusok (pl. automatikus értesítések) száma | legfeljebb 3 | korlátlan | korlátlan |
 | Bérletek és tagságok kezelése | igen | igen | igen |
-| A vendég kártyájának mentése (a Vevő saját Stripe-fiókjában) | igen | igen | igen |
+| A vendég kártyájának mentése (a Vevő saját Elavon-kereskedői fiókjában) | igen | igen | igen |
 | Meta- (Facebook/Instagram) üzenetek fogadása a Vemoában | nem | igen | igen |
 | WhatsApp-üzenetek fogadása a Vemoában | nem | igen | igen |
 | Saját domain a foglalási oldalhoz | nem | nem | igen |
@@ -91,12 +95,17 @@ különbözetet a Szolgáltató külön számlával, illetve jóváírással ren
 ## C.5. Fizetés és számlázás
 
 C.5.1. **Havi periódus, előre fizetés.** Az előfizetés periódusa egy hónap. Az első periódus díját a
-kártya mentése (a Stripe fizetési oldalán) után **azonnal**, minden további periódus díját **a
+kártya mentése (az Elavon fizetési oldalán) után **azonnal**, minden további periódus díját **a
 periódus első napján** terheljük (ÁSZF 5.1. pont). Az előfizetés lemondásig automatikusan megújul.
 
-C.5.2. **Fizetési mód:** kizárólag **bankkártya**. A kártyát a Vevő a Stripe által működtetett
-oldalon adja meg és cseréli; a Szolgáltató a kártyaszámot és a biztonsági kódot nem látja és nem
-tárolja (ÁSZF 5.2–5.4. pont).
+C.5.2. **Fizetési mód és fizetési partner:** kizárólag **bankkártya**. A Vemoa-előfizetés
+fizetési partnere (ÁSZF 5.2. pont) az **Elavon Financial Services DAC** (székhely: Block F1,
+Cherrywood Business Park, Loughlinstown, Dublin 18, Írország; cégjegyzékszám: 418442 (Írország);
+közösségi adószám: IE9568650O); a díj a Venture CO Group Kft. saját Elavon-kereskedői fiókjába
+érkezik. A kártyát a Vevő az Elavon által működtetett fizetési oldalon adja meg (3-D Secure
+azonosítással), és ugyanígy, az Elavon kártyamentő oldalán cseréli; a Szolgáltató a kártyaszámot
+és a biztonsági kódot nem látja és nem tárolja (ÁSZF 5.2–5.4. pont). A további havi díjakat a
+Szolgáltató a mentett kártyáról, a Vevő hozzájárulása alapján (ÁSZF 5.3. pont) terheli.
 
 C.5.3. **Számla.** Minden terhelésről a **Venture CO Group Kft.** állít ki elektronikus számlát a
 Számlázz.hu rendszerében, és e-mailben küldi meg. A számla nyelve magyar, a fizetési mód
@@ -129,7 +138,7 @@ periódus végéig a lemondás visszavonható (ÁSZF 7.2. pont).
 C.7.2. A súlyos szerződésszegés miatti azonnali megszüntetésre az ÁSZF 7.3. pontja vonatkozik.
 
 C.7.3. Az előfizetés megszűnése a Vevő saját vendégeinek fizetéseit (C.2.2. pont) nem érinti: azok
-a Vevő saját Stripe-fiókjában maradnak.
+a Vevő saját Elavon-kereskedői fiókjában maradnak.
 
 ## C.8. Vállalkozás és fogyasztó
 
@@ -149,8 +158,11 @@ A melléklet közzététele után a ventPay a Vemoa-bérlő checkoutján ezt a f
 (bérlőnkénti ÁSZF, HUMAN-QUEUE #113, `v1.19.0`). Az üzemeltető a szerveren:
 
 ```
-ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0 --terms-version=1.0
+ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.1 --terms-version=1.1
 ```
+
+(Az 1.0-s változatra ugyanez `.../aszf/vemoa/1.0 --terms-version=1.0` volt; a már rögzített
+mandátumok az 1.0-s szövegükön maradnak.)
 
 A `--terms-version` értéke egyezzen a fenti **Verzió** sorral; verzióváltáskor új fájl
 (`resources/legal/aszf-vemoa/<v>.md`), új `current`, és a parancs újra fut az új állandó címmel.
@@ -158,3 +170,19 @@ A Stripe Dashboard → Settings → Public details → Terms of service mezőbe 
 címe kerül: `https://pay.ventureco.app/aszf` (ÁSZF B. melléklet) — a Stripe-fiók egészére szól, a
 Vemoa checkoutja a bérlői mondatban a fenti állandó címre linkel. A Stripe saját mondata a gomb alatt a Stripe-fiók nyilvános cégnevét írja ki — annak
 a Venture CO Group Kft.-nek kell lennie.
+
+1.1-től (2026-11-01) a Vemoa-bérlő fizetési partnere az **Elavon** (a Venture CO Group Kft. saját
+Elavon-kereskedői fiókja), így a fenti Stripe Dashboard-beállítás a Vemoa checkoutjára már nem hat
+(a többi, Stripe-on maradó bérlőre igen). Az Elavon fizetési oldalán kiírt kereskedőnév legyen
+**Venture CO Group Kft.** (ELLENŐRIZENDŐ az EPG kereskedői portálon). A vendégfizetések (C.2.2.)
+minden szolgáltatónál a saját, a NOVOPAYMENT Kft.-n keresztül szerződött Elavon-kereskedői fiókba
+mennek — ez a Vemoa (vemlo repó) oldalán valósul meg, nem a ventPay-ben.
+
+### Változások
+
+- 2026-10-28: 1.0 — első közzétett változat.
+- 2026-11-01: 1.1 — Elavon mint választható fizetési szolgáltató (tulajdonosi döntés). A
+  Vemoa-előfizetés díját az Elavon Financial Services DAC bonyolítja (a Venture CO Group Kft. saját
+  kereskedői fiókja); a vendégfizetések a Vevő saját, a NOVOPAYMENT Kft.-n keresztül szerződött
+  Elavon-kereskedői fiókjába érkeznek (a no-show díj is). Érintett pontok: bevezető (ÁSZF 1.1
+  hivatkozás), C.2.2., C.3.2. táblázat, C.5.1., C.5.2., C.7.3.

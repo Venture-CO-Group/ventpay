@@ -479,6 +479,41 @@ return [
             // tévedés.
             'endpoint' => env('SIMPLEPAY_ENDPOINT', 'https://sandbox.simplepay.hu/payment/v2'),
         ],
+
+        /*
+         * Elavon Payment Gateway (tulajdonosi döntés, 2026-11-01): bérlőnként
+         * választható gateway (`ventpay:activate-gateway`); a Vemoa-előfizetés
+         * ezen megy. A kulcs telepítésenként env-ből jön, mint a Stripe-é
+         * (HUMAN-QUEUE #22), két résben: a SANDBOX és a PRODUCTION világé.
+         * Az Elavon kulcsa nem hordozza a módját — a rés dönt, és a rés
+         * hosztja zárt listáról jön (`ElavonCredentials`).
+         */
+        'elavon' => [
+            'merchant_alias' => env('ELAVON_MERCHANT_ALIAS', ''),
+            'secret_key' => env('ELAVON_SECRET_KEY', ''),
+            'live_merchant_alias' => env('ELAVON_LIVE_MERCHANT_ALIAS', ''),
+            'live_secret_key' => env('ELAVON_LIVE_SECRET_KEY', ''),
+            // Not secrets; overridable only within the closed host lists.
+            'sandbox_base_url' => env('ELAVON_SANDBOX_BASE_URL') ?: 'https://api.sandbox.elavonpayments.com',
+            'live_base_url' => env('ELAVON_LIVE_BASE_URL') ?: 'https://api.eu.convergepay.com',
+            // Push notifications (set up by Elavon support): the signer id names
+            // the header (`signature-<id>`), the shared secret is base64.
+            'webhook_signer_id' => env('ELAVON_WEBHOOK_SIGNER_ID', ''),
+            'webhook_secret' => env('ELAVON_WEBHOOK_SECRET', ''),
+            'live_webhook_signer_id' => env('ELAVON_LIVE_WEBHOOK_SIGNER_ID', ''),
+            'live_webhook_secret' => env('ELAVON_LIVE_WEBHOOK_SECRET', ''),
+            // The credential-on-file type of a merchant-initiated renewal.
+            // `recurring` (variable amounts: proration, metered use) until
+            // Elavon confirms otherwise — HUMAN-QUEUE (Elavon sandbox).
+            'mit_credential_on_file_type' => env('ELAVON_MIT_COF_TYPE') ?: 'recurring',
+            // How long a hosted card page stays open: before the subscription
+            // stops waiting (24 h), as with Stripe.
+            'checkout_hours' => 23,
+            // The pull poller's first look back, and its overlap with the
+            // previous run (dedup is by notification id).
+            'poll_lookback_hours' => 48,
+            'poll_overlap_minutes' => 15,
+        ],
     ],
 
     'webhooks' => [
@@ -493,6 +528,16 @@ return [
          * A contract test holds the three to this number.
          */
         'max_payload_depth' => 16,
+
+        /*
+         * The HTTP status an inbound provider webhook is acknowledged with,
+         * per provider; 200 for any provider not named. Elavon counts only a
+         * 201 as delivered and disables the endpoint after four retries
+         * (owner decision, 2026-11-01).
+         */
+        'acknowledge_with' => [
+            'elavon' => 201,
+        ],
 
         /*
          * The one platform secret every outbound signing key is derived from.
@@ -1881,6 +1926,10 @@ return [
                 'current' => '1.0',
                 'versions' => [
                     '1.0' => ['file' => 'resources/legal/aszf/1.0.md', 'effective' => '2026-10-28'],
+                    // Elavon as a choosable payment partner (owner decision,
+                    // 2026-11-01). Published, NOT current: making it the
+                    // current version is the owner's act (HUMAN-QUEUE #144).
+                    '1.1' => ['file' => 'resources/legal/aszf/1.1.md', 'effective' => '2026-11-01'],
                 ],
             ],
             'aszf-vemoa' => [
@@ -1893,6 +1942,11 @@ return [
                     // address is the whole contract the customer accepted —
                     // per version, never per document.
                     '1.0' => ['file' => 'resources/legal/aszf-vemoa/1.0.md', 'effective' => '2026-10-28', 'includes' => ['aszf' => '1.0']],
+                    // The Vemoa subscription through Elavon (owner decision,
+                    // 2026-11-01). A tenant moves to it with
+                    // `ventpay:set-tenant-terms vemoa --url=…/aszf/vemoa/1.1
+                    // --terms-version=1.1` — the owner's act (#144).
+                    '1.1' => ['file' => 'resources/legal/aszf-vemoa/1.1.md', 'effective' => '2026-11-01', 'includes' => ['aszf' => '1.1']],
                 ],
             ],
         ],

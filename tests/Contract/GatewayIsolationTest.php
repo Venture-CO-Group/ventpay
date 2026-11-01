@@ -125,3 +125,41 @@ it('az adapter a domain devizakódjait adja vissza, nem a szolgáltatóét', fun
 
     expect($mapper->fromStripe(3_100_000, 'huf')->currency->code)->toBe('HUF');
 });
+
+it('Elavon-szó csak az Elavon adapterben van — a megnevezésen túl', function () {
+    // A harmadik gateway (2026-11-01) ugyanazt a határt kapja, mint a Stripe:
+    // a mag a nevét mondhatja ki (adapterlista, eseménytípus-előtag, a
+    // konfiguráció kulcsa), a szolgáltató mezőit, állapotszavait nem.
+    $offenders = [];
+
+    foreach (files_under('app') as $file) {
+        $path = $file->getRelativePathname();
+
+        if (str_contains($path, 'Modules/Payments/Infrastructure/Elavon/')) {
+            continue;
+        }
+
+        foreach (explode("\n", $file->getContents()) as $number => $line) {
+            if (stripos($line, 'elavon') === false) {
+                continue;
+            }
+
+            $trimmed = ltrim($line);
+            $isNaming = str_contains($line, "'elavon' =>")
+                || str_contains($line, 'ElavonGateway::class')
+                || str_contains($line, 'ElavonAccountRegistration::class')
+                || str_contains($line, 'Payments\\Infrastructure\\Elavon')
+                || str_contains($line, 'ventpay.payments.elavon')
+                || str_starts_with($trimmed, "'elavon.")
+                || str_contains($line, '{provider=elavon')
+                || str_starts_with($trimmed, '//')
+                || str_starts_with($trimmed, '*');
+
+            if (! $isNaming) {
+                $offenders[] = $path.':'.($number + 1).' — '.trim($line);
+            }
+        }
+    }
+
+    expect($offenders)->toBe([]);
+});

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Contracts\Foundation\Application;
 
@@ -13,11 +14,15 @@ final class ConfiguredChargingPolicy implements ChargingPolicy
     public function __construct(
         private readonly Config $config,
         private readonly Application $app,
+        private readonly GatewayProviders $providers,
     ) {}
 
     public function mayCharge(): bool
     {
-        $driver = (string) $this->config->get('ventpay.payments.driver', 'null');
+        // The bound tenant's gateway (its active account, or the configured
+        // driver): a tenant on a test-mode adapter may charge while another
+        // tenant's gateway still waits for the live switch.
+        $driver = $this->providers->active();
 
         // In production the Null driver never "charges": its success would
         // mark documents paid with no money behind them, live switch or not

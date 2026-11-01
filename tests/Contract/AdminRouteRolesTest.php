@@ -56,6 +56,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // a gateway új terheléseinek kapcsolója és a számlázófiók váltása.
         'POST admin/connectors/gateways/{account}/resume' => 'owner',
         'POST admin/connectors/gateways/{account}/stop' => 'owner',
+        'POST admin/connectors/gateways/{account}/activate' => 'owner',
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
         'POST admin/developer/deliveries/{delivery}/replay' => 'owner',
         'GET admin/ledger' => 'finance',

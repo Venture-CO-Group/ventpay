@@ -104,7 +104,9 @@ function files_scanned_for_signatures(): array
         $contents = (string) $file->getContents();
 
         // Csak ott, ahol egyáltalán van mit összehasonlítani.
-        if (str_contains($contents, 'hash_hmac')) {
+        // Elavon's push signature is a digest, not an HMAC (2026-11-01):
+        // a file that builds one is a file that compares one.
+        if (str_contains($contents, 'hash_hmac') || str_contains($contents, "hash('sha512'")) {
             $scanned[$file->getRelativePathname()] = $contents;
         }
     }
@@ -126,6 +128,7 @@ it('az őr a VALÓDI aláíró helyeket nézi, nem nulla fájlt', function () {
         'Modules/Payments/Infrastructure/SimplePay/SimplePayClient.php',
         'Modules/Payments/Infrastructure/SimplePay/SimplePayWebhookVerifier.php',
         'Modules/Payments/Infrastructure/Stripe/StripeWebhookVerifier.php',
+        'Modules/Payments/Infrastructure/Elavon/ElavonWebhookVerifier.php',
     );
 });
 

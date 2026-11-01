@@ -26,6 +26,8 @@ final readonly class PaymentMethodRef
         public ?Carbon $detachedAt = null,
         public ?int $expMonth = null,
         public ?int $expYear = null,
+        /** The gateway that tokenised it (owner decision, 2026-11-01); null on a row from before the column was read. */
+        public ?string $provider = null,
     ) {}
 
     public function isUsable(): bool

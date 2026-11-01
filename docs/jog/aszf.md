@@ -1,10 +1,19 @@
 # Általános Szerződési Feltételek — fizetős előfizetések
 
-**Verzió:** 1.0 · **Hatályos:** 2026-10-28 · **Állapot:** KÖZZÉTÉVE — https://pay.ventureco.app/aszf (hatályos), állandó cím: https://pay.ventureco.app/aszf/1.0 (a tulajdonos jóváhagyta 2026-10-28-án, HUMAN-QUEUE #113); a szolgáltató 2026-10-28-tól a Venture CO Group Kft. (korábban Venture CO Scribers Kft.). A korábbi munkaverzió-jelölés 2026-10-13 volt.
+**Verzió:** 1.1 · **Hatályos:** 2026-11-01 · **Állapot:** a közzétett, megváltoztathatatlan szöveg `resources/legal/aszf/1.1.md`, állandó cím: https://pay.ventureco.app/aszf/1.1 (hatályos: https://pay.ventureco.app/aszf, amint az 1.1 lesz a `current`). Az előző változat: **1.0**, hatályos 2026-10-28-tól, KÖZZÉTÉVE — https://pay.ventureco.app/aszf/1.0 (a tulajdonos jóváhagyta 2026-10-28-án, HUMAN-QUEUE #113), változatlanul elérhető; a szolgáltató 2026-10-28-tól a Venture CO Group Kft. (korábban Venture CO Scribers Kft.). A korábbi munkaverzió-jelölés 2026-10-13 volt.
+
+**Változások:**
+
+- 2026-11-01: 1.1 — Elavon mint választható fizetési szolgáltató (tulajdonosi döntés). A fizetési
+  partner bérlőnként (Venture-szolgáltatásonként) választható: Stripe Payments Europe Ltd. vagy
+  Elavon Financial Services DAC (magyarországi viszonteladó: NOVOPAYMENT Kft.). Érintett pontok:
+  3.1., 5.2., 5.4., 10. Az 5.2. pont azt is helyesbíti, hogy a Szolgáltató a kártya lejárati
+  hónapját és évét tárolja (az 1.0 szerint „a lejáratot nem látja és nem tárolja" — ez a Stripe
+  mellett sem volt pontos).
 
 > **Belső megjegyzés, nem része a közzéteendő szövegnek.** Ez a munkapéldány. A **közzétett,
-> megváltoztathatatlan** szöveg a `resources/legal/aszf/1.0.md` — a ventPay maga szolgálja ki
-> (`/aszf`, `/aszf/1.0`; `config/ventpay.php` `legal`); a hash-ét a
+> megváltoztathatatlan** szöveg a `resources/legal/aszf/1.1.md` (az előző: `1.0.md`) — a ventPay
+> maga szolgálja ki (`/aszf`, `/aszf/1.0`, `/aszf/1.1`; `config/ventpay.php` `legal`); a hash-ét a
 > `tests/Feature/Platform/PublicTermsPagesTest.php` rögzíti. Ez a szöveg a ventPay tényleges
 > működését írja le (előre fizetés, kártyás terhelés, dunning, lemondás), és összhangba hozza a
 > fizetési oldalon megjelenő három mondatot — lásd a **B. mellékletet**. Ha a ventPay működése
@@ -47,7 +56,7 @@ https://pay.ventureco.app/aszf címen, a korábbi és a hatályos változatok a 
 ## 3. Megrendelés
 
 3.1. A Vevő a szolgáltatás felületén díjcsomagot választ, majd a Szolgáltató fizetési
-partnerének (Stripe) oldalán megadja és elmenti a bankkártyáját.
+partnerének (5.2. pont) oldalán megadja és elmenti a bankkártyáját.
 
 3.2. A kártya mentése előtt a Vevő kifejezetten elfogadja ezeket a feltételeket, és hozzájárul
 a kártyája jövőbeli terheléséhez (5.3. pont). A szerződés a kártya sikeres mentésével jön
@@ -74,10 +83,21 @@ periódus végére díjmentesen lemondhat.
 további periódus díját **a periódus első napján**. Az előfizetés lemondásig automatikusan
 megújul.
 
-5.2. **Fizetési partner.** A kártyás fizetést a Stripe Payments Europe Ltd. (Írország) bonyolítja.
-A kártyaadatokat kizárólag a Stripe kezeli; a Szolgáltató a kártyaszámot, a lejáratot és a
-biztonsági kódot nem látja és nem tárolja — csak a kártya típusát, utolsó négy számjegyét és a
-Stripe által adott azonosítót.
+5.2. **Fizetési partner.** A kártyás fizetést az adott szolgáltatáshoz (Venture-szolgáltatáshoz)
+választott fizetési szolgáltató (a továbbiakban: **fizetési partner**) bonyolítja. Fizetési partner
+lehet:
+
+- a **Stripe Payments Europe Ltd.** (Írország), illetve
+- az **Elavon Financial Services DAC** (székhely: Block F1, Cherrywood Business Park, Loughlinstown,
+  Dublin 18, Írország; cégjegyzékszám: 418442 (Írország); közösségi adószám: IE9568650O), amelynek
+  magyarországi viszonteladója a **NOVOPAYMENT Kft.** (székhely: 1034 Budapest, Tímár utca 20.
+  IV. em.; cégjegyzékszám: 01 09 302898; adószám: 26118853-2-41).
+
+Hogy egy szolgáltatásnál melyikük a fizetési partner, azt a fizetési oldal és a szolgáltatás
+melléklete (ha van) tünteti fel. A kártyát a Vevő a fizetési partner által működtetett oldalon adja
+meg. A kártyaadatokat kizárólag a fizetési partner kezeli; a Szolgáltató a kártyaszámot és a
+biztonsági kódot nem látja és nem tárolja — csak a kártya típusát, utolsó négy számjegyét, lejárati
+hónapját és évét, valamint a fizetési partner által a mentett kártyához adott azonosítót.
 
 5.3. **Hozzájárulás a jövőbeli terhelésekhez.** A kártya mentésével a Vevő felhatalmazza a
 Szolgáltatót, hogy a kártyát az előfizetés díjaival, az e feltételekben meghatározott
@@ -85,8 +105,8 @@ időpontokban és összegben, külön jóváhagyás nélkül terhelje, amíg az 
 vagy a kártyát el nem távolítja. A hozzájárulás szövegét, idejét és a hozzájárulás helye szerinti
 országot a Szolgáltató a vita esetére megőrzi (IP-címet nem tárol, csak az országkódot).
 
-5.4. **Kártyacsere.** A Vevő a mentett kártyát a szolgáltatás felületéről elérhető, a Stripe által
-működtetett oldalon cserélheti le.
+5.4. **Kártyacsere.** A Vevő a mentett kártyát a szolgáltatás felületéről elérhető, a fizetési
+partner által működtetett oldalon cserélheti le.
 
 5.5. **Sikertelen terhelés.** Ha a terhelés nem sikerül, a Szolgáltató értesíti a Vevőt, és a
 kártyát a sikertelenséget követő **1., 3., 5. és 7. napon** újra megkísérli terhelni. A
@@ -150,9 +170,10 @@ cím: 1253 Budapest, Pf. 10.; e-mail: bekelteto.testulet@bkik.hu).
 A számlázási és fizetési adatok kezelését a Szolgáltató adatkezelési tájékoztatója írja le, amely
 az adott szolgáltatás felületén érhető el (a Vemoa-előfizetésnél: https://vemoa.app/adatvedelem).
 A számlázási adatokat a Szolgáltató a számviteli törvény szerinti ideig
-(8 év) őrzi meg. A Stripe-nál tárolt ügyféladat (e-mail-cím) az ügyfél adatainak törlésekor sem
-törlődik automatikusan a Stripe-nál (tulajdonosi döntés, 2026-10-13); a Stripe adatkezelése a
-Stripe saját tájékoztatója szerint történik.
+(8 év) őrzi meg. A fizetési partnernél (5.2. pont) tárolt ügyféladat (például az e-mail-cím) és a
+mentett kártya adatai az ügyfél adatainak törlésekor sem törlődnek automatikusan a fizetési
+partnernél (tulajdonosi döntés, 2026-10-13; 1.1-ben mindkét fizetési partnerre általánosítva); a
+fizetési partner adatkezelése a fizetési partner saját tájékoztatója szerint történik.
 
 ## 11. A feltételek módosítása
 
@@ -185,7 +206,11 @@ a feltételeire hivatkozik, így egy állítást tesznek:
 | 1 | a gomb előtt kipipálandó (ha a `VENTPAY_TERMS_URL` be van állítva) | „I accept the Terms of Service (version 1.0). I ask for the service to start now, and I acknowledge that if I withdraw within 14 days I pay for the part already provided." | 3.2., 8.2. |
 | 2 | a gomb fölött; **ezt rögzíti a ventPay mandátumként** (`hosted-card-setup-2026-10d`; a 2026-10-13-as munkaverziót nevező `-10b` a már rögzített mandátumokon marad) | „By saving this card you allow the merchant to charge it for the subscription's recurring fees, at the times and in the amounts set out in the merchant's Terms of Service (version 1.0), until the subscription ends or the card is removed." | 5.1., 5.3. |
 | 1–2 bérlői ÁSZF-fel (Vemoa) | a bérlő saját feltételeivel (`ventpay:set-tenant-terms`) a magyar mondat és a magyar mandátumszöveg (`hosted-card-setup-2026-10c`), a bérlő verziójával (`1.0`) | „Elfogadom az Általános Szerződési Feltételeket (1.0 verzió). …” | 3.2., 8.2., 5.3. |
-| 3 | a Stripe saját mondata a gomb alatt (nem a mi szövegünk) | „By saving your payment information, you allow Venture CO Group Kft. to charge you for future payments in accordance with their terms." | „their terms" = ez a dokumentum |
+| 3 | a Stripe saját mondata a gomb alatt (nem a mi szövegünk) — csak Stripe-bérlőnél | „By saving your payment information, you allow Venture CO Group Kft. to charge you for future payments in accordance with their terms." | „their terms" = ez a dokumentum |
+| 3 (Elavon) | Elavon-bérlőnél a kártyát az Elavon fizetési oldala (EPG hosted payment page, teljes oldalas átirányítás, 3-D Secure 2) kéri be; az 1–2. mondat a ventPay oldalán, az átirányítás **előtt** jelenik meg és rögzül. ELLENŐRIZENDŐ: tesz-e az Elavon oldala saját hozzájárulási mondatot, és ha igen, milyen kereskedőnevet ír ki (a bérlő Elavon-kereskedői fiókjának nevét — a Vemoa-bérlőnél **Venture CO Group Kft.**). | — | — |
+
+1.1-től (2026-11-01) a mondatokban szereplő verziószám a `config/ventpay.php` `terms.version`, illetve
+a bérlői ÁSZF verziója szerint **1.1**; a már rögzített mandátumok a saját (1.0-s) szövegükön maradnak.
 
 Ami a háromhoz még kell (tulajdonosi lépések):
 
@@ -198,5 +223,7 @@ Ami a háromhoz még kell (tulajdonosi lépések):
 3. A Vemoa-bérlőre: `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.0 --terms-version=1.0`.
    Más bérlőre (ha kell) a szerveren `VENTPAY_TERMS_URL=https://pay.ventureco.app/aszf/1.0`;
    ettől kezdve az 1. mondat megjelenik, és a Stripe a gombot csak elfogadás után engedi.
+   1.1-től (2026-11-01): `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.1 --terms-version=1.1`,
+   illetve `VENTPAY_TERMS_URL=https://pay.ventureco.app/aszf/1.1`.
 4. Angol nyelvű változat: a fizetési oldal szövegei angolok (a termék alapnyelve), az ÁSZF magyar
    — a jogász döntse el, kell-e angol ÁSZF a külföldi vevőknek.

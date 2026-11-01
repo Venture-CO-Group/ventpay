@@ -31,5 +31,11 @@ final readonly class GatewayAccountView
         /** Every stop and resume on this account, oldest first. */
         /** @var list<StopInterval> */
         public array $stops = [],
+        /**
+         * The tenant's activated gateway for this world (owner decision,
+         * 2026-11-01): new charges and new cards go through it. No active
+         * account in a world means the configured driver.
+         */
+        public bool $active = false,
     ) {}
 }

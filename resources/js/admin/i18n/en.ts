@@ -1028,6 +1028,8 @@ export default {
         newChargesStopped: 'Stopped for new charges since {date} — settlements, refunds and disputes under way continue',
         stopNewCharges: 'Stop new charges',
         resumeNewCharges: 'Resume new charges',
+        activateGateway: 'Charge new payments and save new cards through this gateway',
+        gatewayActive: 'Active gateway',
         activateInvoicer: 'Issue new documents on this account',
         reason: 'Reason (kept in the audit trail)',
         refused: 'Refused — the account is not one this switch can move (for an invoicer, another provider needs a configuration change).',
@@ -1071,6 +1073,7 @@ export default {
         done: {
             gateway_stopped: 'New charges stopped.',
             gateway_resumed: 'New charges resumed.',
+            gateway_activated: 'New charges and new cards now go through the selected gateway.',
             invoicer_activated: 'New documents now start on the selected invoicer account.',
         },
         lede: 'Payment gateways, invoicers, the FX source and the live switches for this tenant.',

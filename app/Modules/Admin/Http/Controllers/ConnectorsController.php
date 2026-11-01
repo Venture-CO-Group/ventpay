@@ -63,6 +63,8 @@ final class ConnectorsController
             'gateways' => array_map(fn (GatewayAccountView $g): array => [
                 'id' => $g->id,
                 'provider' => $g->provider,
+                // The tenant's chosen gateway for this account's world.
+                'active' => $g->active,
                 'displayName' => $g->displayName,
                 'livemode' => $g->livemode,
                 'credentialSource' => $g->credentialSource,

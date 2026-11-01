@@ -46,5 +46,9 @@ interface Checkouts
     /**
      * The webhook's query-back for the checkout's own objects.
      */
-    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void;
+    /**
+     * `$provider`: the gateway whose event asked (owner decision, 2026-11-01)
+     * — it answers for its own objects. Omitted, the owner register decides.
+     */
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind, ?string $provider = null): void;
 }

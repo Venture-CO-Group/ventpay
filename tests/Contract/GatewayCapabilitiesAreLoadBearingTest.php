@@ -45,7 +45,7 @@ it('minden adapter képességlistája felépíthető és megnevezett képessége
     foreach (GatewayCapabilities::NAMES as $name) {
         expect($capabilities->supports($name))->toBeBool();
     }
-})->with(['null', 'stripe', 'simplepay']);
+})->with(['null', 'stripe', 'simplepay', 'elavon']);
 
 it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $driver) {
     // A leképzés, ami ma létezik: a kiegyenlítési riport a `payout_reporting`-on
@@ -86,7 +86,7 @@ it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $dr
     // dologgal szállt el".
     expect($raised)->not->toBeNull()
         ->and($raised)->not->toBeInstanceOf(UnsupportedCapability::class);
-})->with(['null', 'stripe', 'simplepay']);
+})->with(['null', 'stripe', 'simplepay', 'elavon']);
 
 it('minden adapter TELJES képességhalmaza ki van mondva', function (string $driver, array $expected) {
     // Mindkét irányban fog: ami lekerül, és ami felkerül. A `supports()`-ot
@@ -115,6 +115,10 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
     // exportja, és ezt a magnak tudnia kell — ez az a különbség, amiért az
     // M6.0 a listát egyáltalán olvashatóvá tette.
     ['simplepay', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency']],
+    // A harmadik (2026-11-01): hosztolt kártyaoldal és kereskedő által
+    // kezdeményezett terhelés; nincs vita, nincs főkönyvi export, és nincs
+    // `delayed_capture` sem — a szerződésben nincs capture-művelet.
+    ['elavon', ['recurring', 'mit', 'three_ds', 'partial_refund', 'hosted_checkout']],
 ]);
 
 it('a képességlistát ÉLES KÓD olvassa, nem csak a tesztek', function () {
@@ -153,6 +157,8 @@ function gateway_for(string $driver): PaymentGateway
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
     config()->set('ventpay.payments.simplepay.merchant', 'TESZT');
     config()->set('ventpay.payments.simplepay.secret', 'ventpay-testing-simplepay-secret-0001');
+    config()->set('ventpay.payments.elavon.merchant_alias', 'sandboxalias');
+    config()->set('ventpay.payments.elavon.secret_key', 'sk_sandbox_placeholder');
 
     $context = app(TenantContext::class);
 
@@ -173,4 +179,4 @@ it('amit az adapter a vitáról TAGAD, azt a visszakérdezése is elutasítja �
 
     expect($gateway->capabilities()->supports('disputes'))->toBeFalse()
         ->and(fn () => $gateway->findDispute('dp_teszt'))->toThrow(UnsupportedCapability::class);
-})->with(['null', 'simplepay']);
+})->with(['null', 'simplepay', 'elavon']);

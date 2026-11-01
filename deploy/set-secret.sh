@@ -15,6 +15,16 @@
 #   VENTSSO_CLIENT_SECRET    the client secret ventSSO issued
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
 #   VENTMAIL_API_KEY         ventMail's API key (`messages:send`, transactional channel; HUMAN-QUEUE #99 (a))
+#   ELAVON_MERCHANT_ALIAS          the Elavon SANDBOX merchant alias (Basic auth user)
+#   ELAVON_SECRET_KEY              the Elavon SANDBOX secret key, sk_…
+#   ELAVON_WEBHOOK_SIGNER_ID       the sandbox push signer id (header signature-<id>)
+#   ELAVON_WEBHOOK_SECRET          the sandbox push shared secret, base64
+#   ELAVON_LIVE_MERCHANT_ALIAS     the Elavon PRODUCTION merchant alias — only when PAYMENTS_LIVE=true
+#   ELAVON_LIVE_SECRET_KEY         the Elavon PRODUCTION secret key, sk_… — only when PAYMENTS_LIVE=true
+#   ELAVON_LIVE_WEBHOOK_SIGNER_ID  the production push signer id
+#   ELAVON_LIVE_WEBHOOK_SECRET     the production push shared secret, base64
+# Elavon keys carry no mode in their shape: the SLOT says the world, and the
+# adapter calls the sandbox host with the first set, production with the second.
 # A running release reads .env at container start: redeploy (deploy.sh <tag>)
 # for the new value to take effect.
 set -euo pipefail
@@ -26,7 +36,9 @@ cd "$APP_DIR"
 
 case "$key" in
     STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY>" >&2; exit 2 ;;
+    ELAVON_MERCHANT_ALIAS | ELAVON_SECRET_KEY | ELAVON_WEBHOOK_SIGNER_ID | ELAVON_WEBHOOK_SECRET) ;;
+    ELAVON_LIVE_MERCHANT_ALIAS | ELAVON_LIVE_SECRET_KEY | ELAVON_LIVE_WEBHOOK_SIGNER_ID | ELAVON_LIVE_WEBHOOK_SECRET) ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then
@@ -44,7 +56,13 @@ value="${value%$'\r'}"
 value="${value#"${value%%[![:space:]]*}"}"
 value="${value%"${value##*[![:space:]]}"}"
 [ -n "$value" ] || { echo "empty value; nothing changed" >&2; exit 1; }
-[[ "$value" =~ ^[A-Za-z0-9_.:-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; }
+case "$key" in
+    # A base64 shared secret: + / = are its alphabet, nothing else is.
+    ELAVON_WEBHOOK_SECRET | ELAVON_LIVE_WEBHOOK_SECRET)
+        [[ "$value" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "not a base64 shared secret; nothing changed" >&2; exit 1; } ;;
+    *)
+        [[ "$value" =~ ^[A-Za-z0-9_.:-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; } ;;
+esac
 
 live="$(sed -n 's/^PAYMENTS_LIVE=//p' .env | tail -1)"
 case "$key" in
@@ -65,6 +83,16 @@ case "$key" in
         ;;
     STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_WEBHOOK_SECRET)
         [[ "$value" =~ ^whsec_ ]] || { echo "not a Stripe webhook signing secret (whsec_…); nothing changed" >&2; exit 1; }
+        ;;
+    ELAVON_SECRET_KEY | ELAVON_LIVE_SECRET_KEY)
+        # The secret key, never the public one: pk_… is for the browser only.
+        [[ "$value" =~ ^sk_ ]] || { echo "not an Elavon secret key (sk_…); nothing changed" >&2; exit 1; }
+        ;;
+esac
+case "$key" in
+    ELAVON_LIVE_*)
+        # The production slots move real money: the switch first, a person's decision.
+        [ "$live" = true ] || { echo "an Elavon production credential while PAYMENTS_LIVE=false: refused (switching to live is a human decision first)" >&2; exit 1; }
         ;;
 esac
 

@@ -15,4 +15,15 @@ interface GatewayAccountSwitch
     public function stopNewCharges(string $accountId, string $reason): void;
 
     public function resumeNewCharges(string $accountId, string $reason): void;
+
+    /**
+     * Makes this account the tenant's gateway for its world (owner decision,
+     * 2026-11-01): new charges and new cards go through its provider; objects
+     * made through another gateway stay with it (refunds, renewals of cards
+     * saved there). At most one active account per tenant and world; an
+     * owner write, audited, with the reason stated. Idempotent.
+     *
+     * @throws \InvalidArgumentException no such account in this tenant and world, or no reason
+     */
+    public function activate(string $accountId, string $reason): void;
 }

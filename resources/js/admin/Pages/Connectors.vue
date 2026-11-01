@@ -8,6 +8,8 @@ import AdminLayout from '../Layouts/AdminLayout.vue'
 type Gateway = {
   id: string
   provider: string
+  // The tenant's chosen gateway for this world (owner decision, 2026-11-01).
+  active: boolean
   displayName: string
   livemode: boolean
   // Where the credential comes from: 'env' until the KMS is live.
@@ -48,7 +50,7 @@ const props = defineProps<{
   hasActiveInvoicer: boolean
   drivers: { payments: string; invoicing: string }
   // The last owner write, confirmed on the screen (HUMAN-QUEUE #71).
-  written: 'gateway_stopped' | 'gateway_resumed' | 'invoicer_activated' | null
+  written: 'gateway_stopped' | 'gateway_resumed' | 'gateway_activated' | 'invoicer_activated' | null
   // HUMAN-QUEUE #80 review (PR #100), (4): disables RESUME and ACTIVATE —
   // STOP stays enabled, it is not a guarded write (it only ever stops).
   tenantOffboarded: boolean
@@ -166,6 +168,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </div>
               <div class="con__badges">
                 <VtBadge :tone="g.newChargesStoppedAt ? 'warning' : 'success'">{{ t('connectors.status.label') }}: {{ g.newChargesStoppedAt ? t('connectors.status.stopped') : t('connectors.status.ready') }}</VtBadge>
+                <VtBadge v-if="g.active" tone="success">{{ t('connectors.gatewayActive') }}</VtBadge>
                 <VtBadge :tone="g.livemode ? 'warning' : 'neutral'">{{ t('connectors.world.label') }}: {{ g.livemode ? t('connectors.world.live') : t('connectors.world.test') }}</VtBadge>
               </div>
             </div>
@@ -210,6 +213,17 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="errorFor('gateway', g.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
               <VtButton type="submit" :variant="g.newChargesStoppedAt ? 'secondary' : 'danger'" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
                 {{ g.newChargesStoppedAt ? t('connectors.resumeNewCharges') : t('connectors.stopNewCharges') }}
+              </VtButton>
+              <!-- The tenant's gateway for this world: new charges and new cards go through it. -->
+              <VtButton
+                v-if="!g.active && sameWorld(g.livemode)"
+                type="button"
+                variant="secondary"
+                :loading="busy === g.id"
+                :disabled="busy !== null || tenantOffboarded"
+                @click="write('gateway', g.id, `/admin/connectors/gateways/${g.id}/activate`)"
+              >
+                {{ t('connectors.activateGateway') }}
               </VtButton>
             </form>
           </li>

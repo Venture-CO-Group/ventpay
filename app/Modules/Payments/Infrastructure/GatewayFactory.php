@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Infrastructure\Elavon\ElavonGateway;
 use App\Modules\Payments\Infrastructure\SimplePay\SimplePayGateway;
 use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Support\Drivers\LiveSwitch;
 use Illuminate\Contracts\Container\Container;
-use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
 /**
@@ -29,13 +30,19 @@ final class GatewayFactory
         'null' => NullGateway::class,
         'stripe' => StripeGateway::class,
         'simplepay' => SimplePayGateway::class,
+        'elavon' => ElavonGateway::class,
     ];
 
     public function __construct(private readonly Container $container) {}
 
+    /**
+     * The adapter for a provider by name — or, without one, the bound
+     * tenant's active gateway (`GatewayProviders::active()`): its activated
+     * account's provider, or the configured driver.
+     */
     public function make(?string $driver = null): PaymentGateway
     {
-        $driver ??= (string) Config::get('ventpay.payments.driver', 'null');
+        $driver ??= $this->container->make(GatewayProviders::class)->active();
 
         // Test mode: an adapter whose credentials prove the provider's test
         // mode moves no real money, so it may run with the switch off. Every
@@ -58,5 +65,16 @@ final class GatewayFactory
         }
 
         return $this->container->make(self::ADAPTERS[$driver]);
+    }
+
+    /**
+     * Which provider an adapter instance speaks for — the inverse of
+     * `ADAPTERS`. Null for anything that is not one of ours (a test double).
+     */
+    public static function nameOf(PaymentGateway $gateway): ?string
+    {
+        $name = array_search($gateway::class, self::ADAPTERS, true);
+
+        return is_string($name) ? $name : null;
     }
 }

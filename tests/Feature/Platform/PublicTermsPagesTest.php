@@ -7,6 +7,11 @@ declare(strict_types=1);
 const PUBLISHED_ASZF_1_0 = '17828cf035e219a1bd3f5cf6721c52682a55eb1bb420c082a5c41c744f565cb9';
 const PUBLISHED_ASZF_VEMOA_1_0 = '004021f77dfd35d878bce81b5cd1a8b977f29c1ed0843a9467450e4affafe55d';
 
+// 1.1 (2026-11-01): Elavon as a choosable payment partner. Published, not
+// current — making it current is the owner's act (HUMAN-QUEUE #144).
+const PUBLISHED_ASZF_1_1 = '4a5ae3cd5ca8b329e6c56700241c2d6a43730d15e09e068dedb3a40349b177a5';
+const PUBLISHED_ASZF_VEMOA_1_1 = 'f0307a41e21c1105de9f4978ff5818c526d36205bb0ceb9e50c3bf57dd75b9bd';
+
 /**
  * A ventPay ÁSZF-je és a Vemoa-melléklet nyilvános oldalként (tulajdonosi
  * döntés, 2026-10-28, HUMAN-QUEUE #113): stabil cím a hatályos változatra,
@@ -60,7 +65,7 @@ it('a közzétett szövegben nincs belső megjegyzés és kitöltetlen hely', fu
         ->not->toContain('Belső megjegyzés')
         ->not->toContain('B. melléklet — a fizetési oldal szövegei')
         ->not->toContain('docs/jog/');
-})->with(['/aszf', '/aszf/1.0', '/aszf/vemoa', '/aszf/vemoa/1.0']);
+})->with(['/aszf', '/aszf/1.0', '/aszf/vemoa', '/aszf/vemoa/1.0', '/aszf/1.1', '/aszf/vemoa/1.1']);
 
 it('nincs süti, nincs szkript, nincs harmadik feles erőforrás', function (string $path) {
     $response = $this->get($path)->assertOk();
@@ -72,7 +77,7 @@ it('nincs süti, nincs szkript, nincs harmadik feles erőforrás', function (str
         ->and((string) $response->headers->get('Content-Security-Policy'))
         ->toContain("default-src 'none'")
         ->toContain("frame-ancestors 'none'");
-})->with(['/aszf', '/aszf/1.0', '/aszf/vemoa', '/aszf/vemoa/1.0']);
+})->with(['/aszf', '/aszf/1.0', '/aszf/vemoa', '/aszf/vemoa/1.0', '/aszf/1.1', '/aszf/vemoa/1.1']);
 
 it('ismeretlen verzió 404', function (string $path) {
     $this->get($path)->assertNotFound();
@@ -87,6 +92,8 @@ it('egy közzétett változat szövege soha nem változik — új szöveg új ve
     $pinned = [
         'resources/legal/aszf/1.0.md' => PUBLISHED_ASZF_1_0,
         'resources/legal/aszf-vemoa/1.0.md' => PUBLISHED_ASZF_VEMOA_1_0,
+        'resources/legal/aszf/1.1.md' => PUBLISHED_ASZF_1_1,
+        'resources/legal/aszf-vemoa/1.1.md' => PUBLISHED_ASZF_VEMOA_1_1,
     ];
 
     $published = [];
@@ -151,3 +158,19 @@ it('hibás beemelés hangos hiba, nem csendes 404 a mandátumban nevezett címen
     $this->withoutExceptionHandling();
     $this->get('/aszf/vemoa/1.0');
 })->throws(LogicException::class);
+
+it('az 1.1 közzétett, de nem hatályos: az Elavont nevezi meg, és a saját ÁSZF-változatát foglalja magában', function () {
+    $this->get('/aszf')->assertOk()->assertSee('1.0 verzió');
+
+    $this->get('/aszf/1.1')->assertOk()
+        ->assertSee('Elavon Financial Services DAC')
+        ->assertSee('IE9568650O')
+        ->assertSee('NOVOPAYMENT Kft.')
+        ->assertSee('Stripe Payments Europe Ltd.');
+
+    $this->get('/aszf/vemoa/1.1')->assertOk()
+        ->assertSee('C. melléklet — A Vemoa-előfizetés különös feltételei')
+        ->assertSee('Elavon-kereskedői fiókjába')
+        ->assertSee('https://pay.ventureco.app/aszf/1.1', false)
+        ->assertSee('(1.1 verzió)');
+});

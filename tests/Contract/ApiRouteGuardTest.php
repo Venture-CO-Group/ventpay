@@ -288,6 +288,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/catalog/token-packages/validate',
         'POST admin/catalog/token-packages/{package}/publish',
         'POST admin/connectors/fx/test',
+        'POST admin/connectors/gateways/{account}/activate',
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/gateways/{account}/test',

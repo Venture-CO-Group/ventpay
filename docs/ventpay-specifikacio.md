@@ -82,6 +82,14 @@ ne migráció legyen, hanem kapcsoló.
 **2.4 Szolgáltató-agnosztikus.** Egyszerre több gateway lehet aktív; **tenantonként pontosan egy
 invoicer**. Bővítés = új adapter. A connector képernyő ezt kényszeríti: gateway-ek kapcsolóval,
 invoicer rádiógombbal.
+*(Megépült, `v1.22.0`, tulajdonosi döntés 2026-11-01: a bérlő világonként EGY gateway-fiókot aktivál
+— `gateway_accounts.active`, részleges egyedi index —, és az új terhelések, új kártyák annak
+szolgáltatóján mennek; aktivált fiók nélkül a telepítés `PAYMENTS_DRIVER`-e. A már létező objektum
+(fizetés, visszatérítés, mentett kártya) a saját gatewayén marad: a visszatérítés és a megújítás oda
+megy, ahol a fizetés, illetve a kártya készült. A döntés egy helyen él: `GatewayProviders`. Váltás:
+`ventpay:activate-gateway` vagy a connector képernyő, csak tulajdonosnak, indokkal, auditálva. A
+hitelesítő továbbra is telepítésenként, szolgáltatónként és világonként egy készlet env-ből — HUMAN-QUEUE
+#22.)*
 
 **2.5 PCI scope minimalizálás.** Kártyaadat soha nem érinti a ventPay-t (SAQ-A). Tokenizálás a
 PSP-nél, a ventPay tokent és referenciát tárol, PAN-t soha. A fizetőoldal a PSP hosztolt eleme
@@ -633,6 +641,29 @@ terhel kétszer. A kulcs a `payment_attempts` sorban eltárolva.
    és azt tekinti igaznak. A webhook csak trigger, nem adatforrás.
 5. Sorrend-függetlenség: az események érkezhetnek fordítva. A feldolgozó a szolgáltatói
    objektum-verziót nézi, és régebbi állapotot nem ír felül.
+
+### 12.5a Az Elavon adapter (`v1.22.0`, tulajdonosi döntés 2026-11-01)
+
+Az Elavon Payment Gateway (EPG) a harmadik adapter; a Vemoa-előfizetés ezen megy. Képességek:
+`recurring`, `mit`, `three_ds`, `partial_refund`, `hosted_checkout` — **nincs** `disputes`,
+`payout_reporting` (az API-ban nincs olvasható vita és elszámolási riport), `delayed_capture` (a
+szerződésben nincs capture-művelet; minden terhelés azonnal capture-ölt) és `multi_currency`.
+
+- **Kártyamentés:** az Elavon hosztolt oldalán (`payment-method-sessions`, teljes oldalas átirányítás,
+  3-D Secure) — SAQ-A marad. A checkout hivatkozása a session, a token a mentett kártya.
+- **Megújítás:** kereskedő által kezdeményezett eladás a mentett kártyán (`merchantInitiated` +
+  credential-on-file típus); az Elavon saját plan/subscription objektumát nem használjuk.
+- **Idempotencia (12.4):** az Elavonnak nincs idempotencia-fejléce; minden írás a belső műveletből
+  származtatott `customReference`-et visz, és írás előtt, valamint meg nem hallott válasz után erre
+  keresünk — újraírás csak akkor, ha nincs ilyen objektum.
+- **Visszatérítés:** elszámolt eladásra `refund`; el nem számoltra a teljes összeg `void`-dal;
+  el nem számolt részleges visszatérítés később.
+- **Webhook (12.5):** push (`signature-<SignerID>` = Base64(SHA-512(base64decode(titok) ‖ törzs)),
+  időbélyeg nélkül, konstans idejű összehasonlítás, 201-es nyugta) ÉS pull (`ventpay:poll-gateway-
+  notifications`, ötpercenként, `GET /notifications`) — ugyanabba a csővezetékbe, az értesítés
+  azonosítójával deduplikálva, és mindig visszakérdezve.
+- A sandboxban megerősítendő feltevések: HUMAN-QUEUE #142; a hozzájárulás-szöveg és az ÁSZF-elfogadás
+  az Elavon oldalán nem jeleníthető meg: #143.
 
 ### 12.6 Dispute / chargeback
 

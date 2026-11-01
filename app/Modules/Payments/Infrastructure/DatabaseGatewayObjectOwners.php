@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectOwner;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 
@@ -27,20 +27,23 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
+        private GatewayProviders $providers,
     ) {}
 
-    public function claim(string $reference, GatewayObjectKind $kind): void
+    public function claim(string $reference, GatewayObjectKind $kind, ?string $provider = null): void
     {
         if ($reference === '') {
             return;
         }
+
+        $provider ??= $this->providers->active();
 
         try {
             // Through a transaction so a repeat rolls back to a savepoint
             // rather than aborting the caller's transaction — this is written
             // inside the one that settles a payment.
             $this->database->connection()->transaction(fn () => $this->table()->insert([
-                'provider' => $this->provider(),
+                'provider' => $provider,
                 'object_reference' => $reference,
                 'object_kind' => $kind->value,
                 'tenant_id' => $this->tenants->id(),
@@ -58,11 +61,11 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
             // which says the provider has no record of it — the exact opposite
             // of what happened. Loud, because no automatic repair is right:
             // the first claim may be the correct one.
-            $existing = $this->find($this->provider(), $reference);
+            $existing = $this->find($provider, $reference);
 
             if ($existing !== null && $existing->tenantId !== $this->tenants->id()) {
                 Log::error('A gateway reference is claimed by another tenant.', [
-                    'provider' => $this->provider(),
+                    'provider' => $provider,
                     'reference' => $reference,
                     'claimed_by' => $existing->tenantId,
                     'claimed_for' => $this->tenants->id(),
@@ -122,10 +125,5 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
     private function table(): Builder
     {
         return $this->database->connection()->table('gateway_object_owners');
-    }
-
-    private function provider(): string
-    {
-        return (string) Config::get('ventpay.payments.driver');
     }
 }

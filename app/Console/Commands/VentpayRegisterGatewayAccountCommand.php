@@ -6,11 +6,11 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
+use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
 /**
@@ -74,6 +74,6 @@ final class VentpayRegisterGatewayAccountCommand extends Command
     {
         $given = $this->argument('provider');
 
-        return is_string($given) && $given !== '' ? $given : (string) Config::get('ventpay.payments.driver', 'null');
+        return is_string($given) && $given !== '' ? $given : app(GatewayProviders::class)->configured();
     }
 }
