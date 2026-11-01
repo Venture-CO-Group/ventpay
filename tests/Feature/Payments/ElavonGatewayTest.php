@@ -13,8 +13,11 @@ use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Payments\Infrastructure\Elavon\ElavonAmounts;
 use App\Modules\Payments\Infrastructure\Elavon\ElavonCredentials;
+use App\Modules\Payments\Infrastructure\Elavon\ElavonErrors;
 use App\Modules\Payments\Infrastructure\Elavon\ElavonGateway;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\ConnectionOutcome;
@@ -422,4 +425,281 @@ it('el nem számolt, még nem végleges állapotú fizetés visszatérítése k�
     }
 
     expect($failure)->toBe(GatewayFailure::TemporarilyUnavailable);
+});
+
+it('lemondás: el nem számolt eladást voidol, elszámoltat nem, elutasítottat lemondottnak mond', function (string $state, PaymentIntentStatus $expected, bool $voids) {
+    Http::fake([
+        ELAVON_BASE.'/transactions/sale0001aaaabbbbcccc' => Http::response(elavon_sale(['state' => $state])),
+        ELAVON_BASE.'/transactions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/transactions' => Http::response(['id' => 'void0001', 'type' => 'void', 'state' => 'authorized', 'isAuthorized' => true], 201),
+    ]);
+
+    $result = elavon_gateway()->cancelPaymentIntent('sale0001aaaabbbbcccc', 'cancel:p1');
+
+    expect($result->status)->toBe($expected)
+        ->and($result->reference)->toBe('sale0001aaaabbbbcccc');
+
+    $voids
+        ? Http::assertSent(fn (Request $r): bool => $r->method() === 'POST' && $r->data()['type'] === 'void')
+        : Http::assertNotSent(fn (Request $r): bool => $r->method() === 'POST');
+})->with([
+    'captured → void' => ['captured', PaymentIntentStatus::Canceled, true],
+    'authorized → void' => ['authorized', PaymentIntentStatus::Canceled, true],
+    'settled → már fizetve' => ['settled', PaymentIntentStatus::Succeeded, false],
+    'voided → lemondva' => ['voided', PaymentIntentStatus::Canceled, false],
+    'declined → lemondva' => ['declined', PaymentIntentStatus::Canceled, false],
+]);
+
+it('lemondás: ismeretlen tranzakció és ismeretlen állapot nem találgatás', function () {
+    Http::fake([
+        ELAVON_BASE.'/transactions/missing0001' => Http::response([], 404),
+        ELAVON_BASE.'/transactions/sale0001aaaabbbbcccc' => Http::response(elavon_sale(['state' => 'unknown'])),
+    ]);
+
+    expect(fn () => elavon_gateway()->cancelPaymentIntent('missing0001', 'k'))->toThrow(GatewayCallFailed::class)
+        ->and(fn () => elavon_gateway()->cancelPaymentIntent('sale0001aaaabbbbcccc', 'k'))->toThrow(GatewayCallFailed::class);
+});
+
+it('a visszatérítés visszakérdezése: a saját hivatkozásunkra, a szülőhöz és az összeghez mérve', function () {
+    $refund = fn (array $o = []) => $o + [
+        'id' => 'refund0001', 'type' => 'refund', 'state' => 'settled',
+        'parentTransaction' => ELAVON_BASE.'/transactions/sale0001aaaabbbbcccc',
+        'total' => ['amount' => '10000', 'currencyCode' => 'HUF'], 'createdAt' => '2026-11-02T09:00:00.000Z',
+    ];
+    Http::fake(function (Request $request) use ($refund) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $reference = substr((string) ($query['filter'] ?? ''), strlen('customReference_eq_'));
+
+        return Http::response(['items' => [$refund(['customReference' => $reference])]]);
+    });
+
+    $gateway = elavon_gateway();
+
+    expect($gateway->findRefund('sale0001aaaabbbbcccc', 'refund:r1', elavon_money(10000))?->status)->toBe(PaymentIntentStatus::Succeeded)
+        // another amount, another parent: no evidence
+        ->and($gateway->findRefund('sale0001aaaabbbbcccc', 'refund:r1', elavon_money(9000)))->toBeNull()
+        ->and($gateway->findRefund('other0001', 'refund:r1', elavon_money(10000)))->toBeNull();
+});
+
+it('a visszakérdezés nem bizonyíték, ha nem tud kérdezni', function () {
+    Http::fake([ELAVON_BASE.'/transactions?*' => Http::response([], 500)]);
+
+    expect(elavon_gateway()->findRefund('sale0001aaaabbbbcccc', 'refund:r1', elavon_money(10000)))->toBeNull();
+});
+
+it('a kártyacsere-oldal az Elavon hosztolt oldala, 3DS-sel, a vevő saját oldalára tér vissza', function () {
+    Http::fake([
+        ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/payment-method-sessions' => Http::response(['id' => 'pms0009', 'url' => 'https://hpp.sandbox.elavonpayments.com/pms0009'], 201),
+    ]);
+
+    expect(elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toBe('https://hpp.sandbox.elavonpayments.com/pms0009');
+
+    Http::assertSent(fn (Request $r): bool => $r->method() === 'POST' && $r->data()['doThreeDSecure'] === true
+        && $r->data()['returnUrl'] === 'https://app.example/account' && str_starts_with((string) $r->data()['customReference'], 'vpportal'));
+});
+
+it('a kártyacsere-oldal nem https címét nem adja tovább', function () {
+    Http::fake([
+        ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/payment-method-sessions' => Http::response(['id' => 'pms0009', 'url' => 'http://evil.example/pms0009'], 201),
+    ]);
+
+    expect(fn () => elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toThrow(GatewayCallFailed::class);
+});
+
+it('az írás elutasítása, ütközése és meg nem hallott hibája a mag szavával jön vissza', function (int $status, array $body, GatewayFailure $failure) {
+    Http::fake([
+        ELAVON_BASE.'/transactions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/transactions' => Http::response($body, $status),
+    ]);
+
+    try {
+        elavon_gateway()->confirmOffSession(new OffSessionRequest(
+            amount: elavon_money(31000), customerReference: 'shopper0001', paymentMethodToken: 'card0001',
+            mandateReference: 'm', idempotencyKey: 'payment:p9:1',
+        ));
+        $raised = null;
+    } catch (GatewayCallFailed $e) {
+        $raised = $e->failure;
+    }
+
+    expect($raised)->toBe($failure);
+})->with([
+    'mezőhiba (400)' => [400, ['status' => 400, 'failures' => [['code' => 'badRequest'], ['code' => 'fieldValidationFailure', 'field' => 'total']]], GatewayFailure::RequestRejected],
+    'ütközés (409), és a keresés sem talál' => [409, ['status' => 409, 'failures' => [['code' => 'conflict']]], GatewayFailure::TemporarilyUnavailable],
+    'szerverhiba (502)' => [502, [], GatewayFailure::TemporarilyUnavailable],
+    'túl sok kérés (429)' => [429, ['status' => 429], GatewayFailure::TemporarilyUnavailable],
+]);
+
+it('a mentett kártya leválasztása: a már törölt is rendben, a hiba nem', function () {
+    Http::fake([
+        ELAVON_BASE.'/stored-cards/card0001' => Http::response([], 204),
+        ELAVON_BASE.'/stored-cards/card0002' => Http::response([], 404),
+        ELAVON_BASE.'/stored-cards/card0003' => Http::response(['failures' => [['code' => 'forbidden']]], 403),
+    ]);
+
+    elavon_gateway()->detachPaymentMethod('card0001');
+    elavon_gateway()->detachPaymentMethod('card0002');
+
+    expect(fn () => elavon_gateway()->detachPaymentMethod('card0003'))->toThrow(GatewayCallFailed::class)
+        ->and(fn () => elavon_gateway()->detachPaymentMethod('../merchants'))->toThrow(InvalidArgumentException::class);
+});
+
+it('olvashatatlan vagy hiányos értesítést nem fordít eseménnyé', function (string $payload) {
+    expect(fn () => elavon_gateway()->parseEvent($payload))->toThrow(InvalidArgumentException::class);
+})->with([
+    'nem JSON' => ['{nem json'],
+    'nem objektum' => ['"szöveg"'],
+    'nincs azonosító' => ['{"eventType":"saleSettled","resourceType":"transaction","resource":"x1"}'],
+    'útvonalat író azonosító' => ['{"id":"../x","eventType":"saleSettled","resourceType":"transaction","resource":"x1"}'],
+]);
+
+it('az ismeretlen erőforrás típusa előtaggal kerül a közös táblába, és dátum nélkül az epoch az ideje', function () {
+    $event = elavon_gateway()->parseEvent('{"id":"note0009","eventType":"expired","resourceType":"paymentLink","resource":"link0001"}');
+
+    expect($event->type)->toBe('elavon.paymentLink.expired')
+        ->and($event->occurredAt)->toBe('1970-01-01T00:00:00+00:00');
+});
+
+it('a kártya márkáját a mag szavával adja', function (string $scheme, string $brand) {
+    Http::fake([
+        ELAVON_BASE.'/payment-method-sessions/pms0001' => Http::response(['id' => 'pms0001', 'storedCard' => 'card0001', 'shopper' => 'shopper0001']),
+        ELAVON_BASE.'/stored-cards/card0001' => Http::response(['id' => 'card0001', 'card' => ['scheme' => $scheme, 'last4' => '0000', 'expirationMonth' => 1, 'expirationYear' => 2031]]),
+    ]);
+
+    expect(elavon_gateway()->findSetup('pms0001')?->brand)->toBe($brand);
+})->with([
+    ['MasterCard', 'mastercard'], ['Maestro', 'maestro'], ['American Express', 'amex'], ['Discover', 'discover'],
+    ['Diners Club', 'diners'], ['JCB', 'jcb'], ['UnionPay Credit', 'unionpay'], ['Other', 'unknown'],
+]);
+
+it('a kártya nélküli, a lejárt és az olvashatatlan kártyaoldal nem mentett kártya', function () {
+    Http::fake([
+        ELAVON_BASE.'/payment-method-sessions/pms0002' => Http::response(['id' => 'pms0002', 'shopper' => 'shopper0001', 'expiresAt' => '2020-01-01T00:00:00.000Z']),
+        ELAVON_BASE.'/payment-method-sessions/pms0003' => Http::response([], 404),
+        ELAVON_BASE.'/payment-method-sessions/pms0004' => Http::response(['id' => 'pms9999']),
+    ]);
+
+    expect(elavon_gateway()->findSetup('pms0002')?->usable())->toBeFalse()
+        ->and(elavon_gateway()->findCheckoutSession('pms0002')?->status)->toBe(CheckoutStatus::Expired)
+        ->and(elavon_gateway()->findSetup('pms0003'))->toBeNull()
+        ->and(elavon_gateway()->findCheckoutSession('pms0003'))->toBeNull()
+        ->and(fn () => elavon_gateway()->findCheckoutSession('pms0004'))->toThrow(GatewayContradiction::class);
+});
+
+it('a regisztráció újraellenőriz, és más kereskedőre csak --replace-szel mutat át', function () {
+    DB::table('gateway_accounts')->where('provider', 'elavon')->update(['external_account_id' => 'merchantdemo01']);
+    Http::fake([
+        ELAVON_BASE.'/merchants' => Http::sequence()
+            ->push(['items' => [['id' => 'merchantdemo01', 'legalName' => 'Venture CO Group Kft.', 'isDemo' => true]]])
+            ->push(['items' => [['id' => 'merchantdemo02', 'legalName' => 'Venture CO Group Kft.', 'isDemo' => true]]])
+            ->push(['items' => [['id' => 'merchantdemo02', 'legalName' => 'Venture CO Group Kft.', 'isDemo' => true]]])
+            ->push(['items' => [['id' => 'merchantdemo02']]]),
+        ELAVON_BASE.'/processor-accounts' => Http::response(['items' => [['settlementCurrencyCode' => 'HUF', 'isThreeDSecureEnabled' => false]]]),
+    ]);
+    $registration = app(GatewayAccountRegistration::class);
+
+    expect($registration->register('elavon'))->toBe('merchantdemo01');
+    expect(fn () => $registration->register('elavon'))->toThrow(RuntimeException::class, 'Refusing to re-point');
+    expect($registration->register('elavon', replace: true))->toBe('merchantdemo02')
+        ->and(DB::table('audit_logs')->where('action', 'gateway_account.re_registered')->count())->toBe(1);
+    // no demo flag stated: nothing recorded
+    expect(fn () => $registration->register('elavon'))->toThrow(RuntimeException::class, 'demo');
+    expect(fn () => $registration->register('stripe-ish'))->toThrow(RuntimeException::class);
+});
+
+it('a hibakódok közül az első konkrét dönt; kód nélkül ismeretlen, elutasításkor elutasítás', function () {
+    expect(ElavonErrors::map(null))->toBe(GatewayFailure::Unknown)
+        ->and(ElavonErrors::map(null, declined: true))->toBe(GatewayFailure::Declined)
+        ->and(ElavonErrors::map([['code' => 'declinedByIssuer'], ['code' => 'ismeretlen']]))->toBe(GatewayFailure::Declined)
+        ->and(ElavonErrors::map([['nem' => 'kód'], ['code' => 'insufficientFunds']]))->toBe(GatewayFailure::InsufficientFunds)
+        ->and(ElavonErrors::codes([['code' => 'a b'], ['code' => 'doNotHonor'], 'x']))->toBe(['doNotHonor'])
+        ->and(ElavonErrors::codes(null))->toBe([]);
+});
+
+it('ami nincs, azt elutasítja: vita, főkönyvi export, kártyamentés a hosztolt oldalon kívül', function () {
+    $gateway = elavon_gateway();
+
+    expect(fn () => $gateway->findDispute('d1'))->toThrow(UnsupportedCapability::class)
+        ->and(fn () => $gateway->balanceTransactions(now()->subDay(), now()))->toThrow(UnsupportedCapability::class)
+        ->and(fn () => $gateway->createSetupIntent(new SetupIntentRequest('shopper0001', 'k')))->toThrow(GatewayCallFailed::class);
+});
+
+it('a visszatérítés: a meglévő hivatkozás a válasz; ismeretlen vagy más devizájú fizetésre nem ír', function () {
+    $calls = 0;
+    Http::fake(function (Request $request) use (&$calls) {
+        $calls++;
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $reference = substr((string) ($query['filter'] ?? ''), strlen('customReference_eq_'));
+
+        return match (true) {
+            str_contains($request->url(), 'refund-existing') || $reference === '' => Http::response([], 404),
+            default => Http::response(['items' => [[
+                'id' => 'refund0001', 'type' => 'refund', 'state' => 'captured', 'customReference' => $reference,
+                'parentTransaction' => 'sale0001aaaabbbbcccc', 'total' => ['amount' => '1000', 'currencyCode' => 'HUF'],
+            ]]]),
+        };
+    });
+
+    expect(elavon_gateway()->refund(new RefundRequest('sale0001aaaabbbbcccc', elavon_money(1000), 'refund:again'))->reference)->toBe('refund0001');
+});
+
+it('ismeretlen vagy más devizájú fizetésre nem ír visszatérítést', function () {
+    Http::fake([
+        ELAVON_BASE.'/transactions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/transactions/missing0001' => Http::response([], 404),
+        ELAVON_BASE.'/transactions/sale0002' => Http::response(elavon_sale(['id' => 'sale0002', 'total' => ['amount' => '10.00', 'currencyCode' => 'EUR']])),
+        ELAVON_BASE.'/transactions/sale0003' => Http::response([], 500),
+    ]);
+
+    expect(fn () => elavon_gateway()->refund(new RefundRequest('missing0001', elavon_money(1000), 'refund:a')))->toThrow(GatewayCallFailed::class)
+        ->and(fn () => elavon_gateway()->refund(new RefundRequest('sale0002', elavon_money(1000), 'refund:b')))->toThrow(GatewayCallFailed::class)
+        ->and(fn () => elavon_gateway()->findPaymentIntent('sale0003', elavon_money(1000)))->toThrow(GatewayCallFailed::class);
+    Http::assertNotSent(fn (Request $r): bool => $r->method() === 'POST');
+});
+
+it('a meglévő shopper és a meglévő kártyaoldal a válasz — nincs második', function () {
+    Http::fake(function (Request $request) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $reference = substr((string) ($query['filter'] ?? ''), strlen('customReference_eq_'));
+
+        return Http::response(['items' => [[
+            'id' => str_contains($request->url(), 'shoppers') ? 'shopper0001' : 'pms0001', 'customReference' => $reference,
+            'url' => 'https://hpp.sandbox.elavonpayments.com/pms0001', 'shopper' => 'shopper0001',
+        ]]]);
+    });
+
+    $gateway = elavon_gateway();
+
+    expect($gateway->createCustomer(new GatewayCustomerRequest('customer-1', null, 'customer:customer-1:test')))->toBe('shopper0001')
+        ->and($gateway->createCheckoutSession(new CheckoutSessionRequest('shopper0001', 'https://a/ok', 'https://a/no', 'checkout-1', 'checkout:checkout-1', 'x'))->reference)->toBe('pms0001');
+    Http::assertNotSent(fn (Request $r): bool => $r->method() === 'POST');
+});
+
+it('a feed olvashatatlan tételt kihagy, a kötelező lista hibája pedig nem csendes', function () {
+    Http::fake([
+        ELAVON_BASE.'/notifications?*' => Http::sequence()
+            ->push(['items' => [['id' => 'bad id', 'eventType' => 'x'], [
+                'id' => 'note0003', 'eventType' => 'refundSettled', 'resourceType' => 'transaction',
+                'resource' => ELAVON_BASE.'/transactions/refund0001', 'createdAt' => '2026-11-01T10:00:00.000Z',
+            ]]])
+            ->whenEmpty(Http::response([], 500)),
+        ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => [['id' => 'pms0001', 'customReference' => 'vpcheckoutx', 'storedCard' => 'card0001']]]),
+    ]);
+
+    $batch = elavon_gateway()->notificationsSince(now()->subHour());
+
+    expect(array_map(fn ($n) => $n->event->id, $batch->notifications))->toBe(['pms'.'pms0001', 'note0003'])
+        ->and(fn () => elavon_gateway()->notificationsSince(now()->subHour()))->toThrow(GatewayCallFailed::class);
+});
+
+it('negatív és túl nagy összeget nem küld', function () {
+    $amounts = new ElavonAmounts;
+
+    expect(fn () => $amounts->toProvider(elavon_money(-1)))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $amounts->toProvider(elavon_money(1_000_000_000_000, 'EUR')))->toThrow(InvalidArgumentException::class)
+        ->and($amounts->fromProvider('17.50', elavon_money(1, 'EUR')->currency))->toBeNull()
+        ->and($amounts->fromProvider(['amount' => 'abc', 'currencyCode' => 'EUR'], elavon_money(1, 'EUR')->currency))->toBeNull()
+        ->and($amounts->fromProvider(['amount' => '99999999999999.00', 'currencyCode' => 'EUR'], elavon_money(1, 'EUR')->currency))->toBeNull();
 });

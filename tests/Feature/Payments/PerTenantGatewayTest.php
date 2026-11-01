@@ -32,7 +32,11 @@ uses(RefreshesSchema::class);
  */
 const PTG_ELAVON = 'https://api.sandbox.elavonpayments.com';
 
-const PTG_SECRET = 'h/vw9kedkaXDZ2p/JCwi/VsHO4J3pBfJCQZkEPmfq0/PEYPKip/5uqsvY4LbdZxKdxE/Kp68LA5sMRhHJwRPvA==';
+/** Elavon's own documented example secret, from the KAT vector file — not repeated here. */
+function ptg_secret(): string
+{
+    return (string) json_decode((string) file_get_contents(__DIR__.'/../../Golden/vectors/elavon-signature.json'), true, flags: JSON_THROW_ON_ERROR)['secret'];
+}
 
 function ptg_account(string $tenantId, string $provider, bool $live = false): string
 {
@@ -54,7 +58,7 @@ beforeEach(function () {
     config()->set('ventpay.payments.elavon.merchant_alias', 'sandboxalias');
     config()->set('ventpay.payments.elavon.secret_key', 'sk_sandbox_testing_000');
     config()->set('ventpay.payments.elavon.webhook_signer_id', 'signer01');
-    config()->set('ventpay.payments.elavon.webhook_secret', PTG_SECRET);
+    config()->set('ventpay.payments.elavon.webhook_secret', ptg_secret());
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'ptg-vemoa', 'name' => 'Vemoa', 'timezone' => 'Europe/Budapest']);
@@ -157,7 +161,7 @@ it('webhookot csak a drivertől, vagy olyan beállított szolgáltatótól fogad
 
     $this->call('POST', '/webhooks/elavon', [], [], [], [
         'CONTENT_TYPE' => 'application/json',
-        'HTTP_SIGNATURE_SIGNER01' => ElavonWebhookVerifier::sign($body, PTG_SECRET),
+        'HTTP_SIGNATURE_SIGNER01' => ElavonWebhookVerifier::sign($body, ptg_secret()),
     ], $body)->assertStatus(201);
 
     expect(DB::table('gateway_events')->where('provider', 'elavon')->value('external_event_id'))->toBe('note0001');
@@ -166,7 +170,7 @@ it('webhookot csak a drivertől, vagy olyan beállított szolgáltatótól fogad
     // the same body again: stored once
     $this->call('POST', '/webhooks/elavon', [], [], [], [
         'CONTENT_TYPE' => 'application/json',
-        'HTTP_SIGNATURE_SIGNER01' => ElavonWebhookVerifier::sign($body, PTG_SECRET),
+        'HTTP_SIGNATURE_SIGNER01' => ElavonWebhookVerifier::sign($body, ptg_secret()),
     ], $body)->assertStatus(201);
     expect(DB::table('gateway_events')->where('provider', 'elavon')->count())->toBe(1);
 
