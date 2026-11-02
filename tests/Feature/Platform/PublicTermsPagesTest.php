@@ -9,8 +9,12 @@ const PUBLISHED_ASZF_VEMOA_1_0 = '004021f77dfd35d878bce81b5cd1a8b977f29c1ed0843a
 
 // 1.1 (2026-11-01): Elavon as a choosable payment partner. Published, not
 // current — making it current is the owner's act (HUMAN-QUEUE #144).
-const PUBLISHED_ASZF_1_1 = '4a5ae3cd5ca8b329e6c56700241c2d6a43730d15e09e068dedb3a40349b177a5';
-const PUBLISHED_ASZF_VEMOA_1_1 = 'f0307a41e21c1105de9f4978ff5818c526d36205bb0ceb9e50c3bf57dd75b9bd';
+// Corrected 2026-11-02 (owner's answers to the lawyer's questions: NOVOPAYMENT
+// Kft. is Elavon's „értékesítő”, the Vemoa annex C.3.3 gives 15 days) BEFORE
+// its first release: v1.22.0 was never tagged, never deployed, so no one could
+// read or accept the earlier text. From its release on, it is fixed like 1.0.
+const PUBLISHED_ASZF_1_1 = 'be9d8cce791da8abd53a2070dadf94c89a42250cb94fc9b03929bd6f9989a3af';
+const PUBLISHED_ASZF_VEMOA_1_1 = '26dd94c50d1b9d6298374bf68793701ef1678b8ebde872da6171a0334e0d0d94';
 
 /**
  * A ventPay ÁSZF-je és a Vemoa-melléklet nyilvános oldalként (tulajdonosi
@@ -173,4 +177,20 @@ it('az 1.1 közzétett, de nem hatályos: az Elavont nevezi meg, és a saját Á
         ->assertSee('Elavon-kereskedői fiókjába')
         ->assertSee('https://pay.ventureco.app/aszf/1.1', false)
         ->assertSee('(1.1 verzió)');
+});
+
+it('az 1.1 a NOVOPAYMENT Kft.-t az Elavon értékesítőjének nevezi, és a Vemoa-előfizetés díjváltozására 15 napot ad (2026-11-02)', function () {
+    $aszf = (string) file_get_contents(base_path('resources/legal/aszf/1.1.md'));
+    $annex = (string) file_get_contents(base_path('resources/legal/aszf-vemoa/1.1.md'));
+
+    expect($aszf)->toContain('magyarországi értékesítője a **NOVOPAYMENT Kft.**')
+        ->and($annex)->toContain('az Elavon magyarországi értékesítője, a NOVOPAYMENT Kft.')
+        ->and($annex)->toContain('legalább **15 nappal** a hatálybalépés előtt')
+        ->and($annex)->not->toContain('legalább 30 nappal előtte értesítés');
+    foreach ([$aszf, $annex] as $text) {
+        expect(mb_stripos($text, 'viszontelad'))->toBeFalse();
+    }
+    // The general ÁSZF keeps its 30 days for every other service: only the annex differs, and the annex prevails.
+    expect($aszf)->toContain('legalább **30 nappal** a hatálybalépés előtt értesíti')
+        ->and($annex)->toContain('a Vemoa-előfizetésre ez a melléklet az irányadó');
 });

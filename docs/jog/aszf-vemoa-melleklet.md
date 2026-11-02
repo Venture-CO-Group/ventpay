@@ -1,6 +1,6 @@
 # C. melléklet — A Vemoa-előfizetés különös feltételei
 
-**Verzió:** 1.1 · **Hatályos:** 2026-11-01 · **Állapot:** a közzétett, megváltoztathatatlan szöveg: `resources/legal/aszf-vemoa/1.1.md`, állandó cím: https://pay.ventureco.app/aszf/vemoa/1.1, az ÁSZF 1.1 teljes szövegével egy oldalon (hatályos: https://pay.ventureco.app/aszf/vemoa, amint az 1.1 lesz a `current`); ez a munkapéldány. Az előző változat: **1.0** (hatályos 2026-10-28-tól, KÖZZÉTÉVE — https://pay.ventureco.app/aszf/vemoa/1.0, `resources/legal/aszf-vemoa/1.0.md`), változatlanul elérhető. A változásokat lásd a végén.
+**Verzió:** 1.1 · **Hatályos:** 2026-11-01 · **Állapot:** a közzétett, megváltoztathatatlan szöveg: `resources/legal/aszf-vemoa/1.1.md`, állandó cím: https://pay.ventureco.app/aszf/vemoa/1.1, az ÁSZF 1.1 teljes szövegével egy oldalon (hatályos: https://pay.ventureco.app/aszf/vemoa, amint az 1.1 lesz a `current`); ez a munkapéldány. Az előző változat: **1.0** (hatályos 2026-10-28-tól, KÖZZÉTÉVE — https://pay.ventureco.app/aszf/vemoa/1.0, `resources/legal/aszf-vemoa/1.0.md`), változatlanul elérhető. A változásokat lásd a végén. **2026-11-02 (a kiadás előtt, a tulajdonos döntése):** C.2.2. — a NOVOPAYMENT Kft. „az Elavon magyarországi értékesítője”; C.3.3. — a díjváltozásról 15 nappal előre értesítünk (az ÁSZF 4.3. pontjától eltérően, egyezően a Vemoa szolgáltatói ÁSZF-jével). Az 1.1 még nem volt kiadva (`v1.22.0` címke nélkül), ezért a szövege a kiadás előtt javítható volt.
 
 Ez a melléklet az Általános Szerződési Feltételek — fizetős előfizetések (a továbbiakban: **ÁSZF**,
 `docs/jog/aszf.md`; közzétéve: https://pay.ventureco.app/aszf/1.1) része. Ahol ez a melléklet mást nem mond, az ÁSZF rendelkezései irányadók. Ha
@@ -34,8 +34,8 @@ mennyiségváltásra és a megszűnésre.
 C.2.2. **Nem tartozik ide** a Vevő saját vendégeinek (ügyfeleinek) fizetése — például foglalási
 előleg, szolgáltatási díj, bérlet, a meg nem jelenés miatti (no-show) díj. Ezek a fizetések a
 Vevő **saját Elavon-kereskedői fiókjába** érkeznek, amelyet a Vevő az Elavon Financial Services
-DAC-val, annak magyarországi viszonteladóján, a NOVOPAYMENT Kft.-n (1034 Budapest, Tímár utca 20.
-IV. em.; cégjegyzékszám: 01 09 302898; adószám: 26118853-2-41) keresztül köt. A fizetések a Vevő és
+DAC-val, az Elavon magyarországi értékesítője, a NOVOPAYMENT Kft. (1034 Budapest, Tímár utca 20.
+IV. em.; cégjegyzékszám: 01 09 302898; adószám: 26118853-2-41) útján köt. A fizetések a Vevő és
 a vendége között jönnek létre; a Venture CO Group Kft. ezeknek nem fél, a pénz nem megy át rajta,
 és ezekről nem állít ki számlát. Ezekre a Vevő és az Elavon, illetve a NOVOPAYMENT Kft. közötti
 szerződés, valamint a Vevő saját feltételei vonatkoznak; ennek a jogviszonynak a Venture CO Group
@@ -74,7 +74,11 @@ felhasználási feltételei írják le):
 | Saját domain a foglalási oldalhoz | nem | nem | igen |
 | Platformdíj a vendégek fizetéseiből | nincs | nincs | nincs |
 
-C.3.3. A díjak változására az ÁSZF 4.3. pontja vonatkozik (legalább 30 nappal előtte értesítés).
+C.3.3. A díjak változásáról a Szolgáltató a Vemoa-előfizetésnél — az ÁSZF 4.3. pontjától eltérően —
+legalább **15 nappal** a hatálybalépés előtt értesíti a Vevőt (e-mailben és a Vemoa szolgáltatói
+felületén), egyezően a Vemoa szolgáltatói felhasználási feltételeivel. Az ÁSZF 4.3. pontjának többi
+rendelkezése (az új díj a hatálybalépés utáni első periódustól alkalmazandó; aki nem fogadja el, a
+periódus végére díjmentesen lemondhat) változatlanul irányadó.
 
 ## C.4. A mennyiség: a naptárak száma
 

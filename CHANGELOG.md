@@ -32,7 +32,7 @@ Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is depl
 - `set-secret.sh` / `init-env.sh`: `ELAVON_MERCHANT_ALIAS`, `ELAVON_SECRET_KEY`, `ELAVON_WEBHOOK_SIGNER_ID`,
   `ELAVON_WEBHOOK_SECRET` and their `ELAVON_LIVE_*` counterparts (production slots only with `PAYMENTS_LIVE=true`).
 - ÁSZF **1.1** and the Vemoa annex **1.1** published (`/aszf/1.1`, `/aszf/vemoa/1.1`) — payment partner per service:
-  Stripe Payments Europe Ltd. or Elavon Financial Services DAC (NOVOPAYMENT Kft. as Elavon's Hungarian reseller).
+  Stripe Payments Europe Ltd. or Elavon Financial Services DAC (NOVOPAYMENT Kft. as Elavon's sales agent in Hungary).
   **Not current**: `/aszf` and `/aszf/vemoa` still serve 1.0; `ventpay:set-tenant-terms vemoa --url=…/aszf/vemoa/1.1
   --terms-version=1.1` is the owner's act (HUMAN-QUEUE #144).
 
@@ -45,6 +45,13 @@ Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is depl
 ### Security
 - `follow-redirects` 1.16.1 → 1.16.2 (GHSA-mrwp-f3q8-3g9p; transitive, lockfile only) — the scheduled `npm audit` gate
   has failed on `master` since 2026-10-31.
+
+### Changed before release (2026-11-02)
+- ÁSZF 1.1 and the Vemoa annex 1.1 corrected **before their first release** (v1.22.0 was never tagged nor deployed, so
+  no one could read or accept the earlier text): NOVOPAYMENT Kft. is „az Elavon magyarországi értékesítője” (Elavon's
+  sales agent in Hungary), not its „viszonteladója”; annex C.3.3 — a fee change of the Vemoa subscription is announced
+  at least **15 days** ahead (it departs from ÁSZF 4.3, whose 30 days stay for every other service; the annex prevails),
+  matching Vemoa's provider terms. The pinned hashes moved with them; tag v1.22.0 at or after this change.
 
 ### Open (HUMAN-QUEUE)
 - #142 sandbox confirmation of the wire format; #143 consent and terms cannot be shown on Elavon's page; #144 go-live steps.

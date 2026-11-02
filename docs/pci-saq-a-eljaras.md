@@ -105,7 +105,7 @@ kérdések. Ezeket nem hallgatjuk el, még ha a repóból nem is dönthetők el 
    hitelesítésével mennek; a bejövő értesítés aláírását SHA-512-es, megosztott titkon alapuló
    aláírással ellenőrizzük, és az eseményt az Elavon API-jából visszakérdezve (pull) dolgozzuk fel.
    Az Elavon-bérlőkre az **acquirer az Elavon** (a Stripe-bérlőkre a Stripe). A **NOVOPAYMENT
-   Kft.** (az Elavon magyarországi viszonteladója) a mi ismereteink szerint kártyaadatot nem kezel,
+   Kft.** (az Elavon magyarországi értékesítője) a mi ismereteink szerint kártyaadatot nem kezel,
    így nem TPSP — **ezt az Elavonnak írásban, illetve a tulajdonosnak/QSA-nak kell megerősítenie**
    (`docs/pci-saq-a-kitoltes.md` 2.3, 5. rész 7.). Az Elavon élesítése után a SAQ-A-t újra meg kell
    erősíteni (4. szakasz).
@@ -154,7 +154,7 @@ lépések ezt a benyújtást készítik elő.
 | **Üzemeltetés (ops)** | a TLS/Caddy-konfiguráció és a dev-környezet Basic Auth-jának karbantartása |
 | **Stripe / SimplePay** | a saját PCI DSS megfelelőségük igazolása (jellemzően Level 1 szolgáltatói szint — **ezt magát az AOC-ból kell igazolni, nem a ventPay repójából**), amit a ventPay nem állít elő, csak begyűjt |
 | **Elavon (Elavon Financial Services DAC)** | 2026-11-01-től az Elavon-bérlők TPSP-je és acquirere: a saját PCI DSS-megfelelőségének igazolása (AOC, felelősségi mátrix) — a szintjét az AOC-ból kell igazolni, nem a ventPay repójából |
-| **NOVOPAYMENT Kft.** | az Elavon magyarországi viszonteladója (szerződéskötés, ügyfélkapcsolat); a mi ismereteink szerint kártyaadatot nem kezel, ezért nem TPSP — tulajdonosi/QSA-kérdés, az Elavontól megerősítendő |
+| **NOVOPAYMENT Kft.** | az Elavon magyarországi értékesítője (szerződéskötés, ügyfélkapcsolat); a mi ismereteink szerint kártyaadatot nem kezel, ezért nem TPSP — tulajdonosi/QSA-kérdés, az Elavontól megerősítendő |
 
 ---
 
