@@ -6,10 +6,14 @@
 
 - 2026-11-01: 1.1 — Elavon mint választható fizetési szolgáltató (tulajdonosi döntés). A fizetési
   partner bérlőnként (Venture-szolgáltatásonként) választható: Stripe Payments Europe Ltd. vagy
-  Elavon Financial Services DAC (magyarországi viszonteladó: NOVOPAYMENT Kft.). Érintett pontok:
+  Elavon Financial Services DAC (magyarországi értékesítője: NOVOPAYMENT Kft.). Érintett pontok:
   3.1., 5.2., 5.4., 10. Az 5.2. pont azt is helyesbíti, hogy a Szolgáltató a kártya lejárati
   hónapját és évét tárolja (az 1.0 szerint „a lejáratot nem látja és nem tárolja" — ez a Stripe
   mellett sem volt pontos).
+- 2026-11-02 (a kiadás előtt — a `v1.22.0` nem volt címkézve és élesítve, az 1.1-et senki nem láthatta és nem fogadhatta
+  el): a tulajdonos válaszai a jogász kérdéseire — a NOVOPAYMENT Kft. „az Elavon magyarországi értékesítője” (nem
+  „viszonteladója”). A 4.3. pont 30 napja minden szolgáltatásra marad; a Vemoa-előfizetésnél a C. melléklet C.3.3. pontja
+  15 napot ír (a melléklet az irányadó).
 
 > **Belső megjegyzés, nem része a közzéteendő szövegnek.** Ez a munkapéldány. A **közzétett,
 > megváltoztathatatlan** szöveg a `resources/legal/aszf/1.1.md` (az előző: `1.0.md`) — a ventPay
@@ -90,7 +94,7 @@ lehet:
 - a **Stripe Payments Europe Ltd.** (Írország), illetve
 - az **Elavon Financial Services DAC** (székhely: Block F1, Cherrywood Business Park, Loughlinstown,
   Dublin 18, Írország; cégjegyzékszám: 418442 (Írország); közösségi adószám: IE9568650O), amelynek
-  magyarországi viszonteladója a **NOVOPAYMENT Kft.** (székhely: 1034 Budapest, Tímár utca 20.
+  magyarországi értékesítője a **NOVOPAYMENT Kft.** (székhely: 1034 Budapest, Tímár utca 20.
   IV. em.; cégjegyzékszám: 01 09 302898; adószám: 26118853-2-41).
 
 Hogy egy szolgáltatásnál melyikük a fizetési partner, azt a fizetési oldal és a szolgáltatás

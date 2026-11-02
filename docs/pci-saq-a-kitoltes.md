@@ -65,7 +65,7 @@ az ASV-vizsgálat kell (4. rész, 11.3.2).
 | Acquirer / fizetési szolgáltató | bérlőnként: **Stripe Payments Europe Ltd.** (Írország) a Stripe-on lévő bérlőkre; **Elavon Financial Services DAC** (Block F1, Cherrywood Business Park, Loughlinstown, Dublin 18, Írország; cégjegyzékszám 418442; VAT IE9568650O) az Elavonon lévő bérlőkre — 2026-11-01-től elsőként a `vemoa` |
 | Stripe-fiók azonosítója | `<TULAJDONOS>` (Stripe Dashboard → Settings → Account details, `acct_…`) |
 | Elavon kereskedői azonosító (merchant ID / EPG merchant alias) | `<TULAJDONOS>` (az Elavon szerződéséből, illetve az EPG kereskedői portálról) |
-| Elavon magyarországi viszonteladója | NOVOPAYMENT Kft. (1034 Budapest, Tímár utca 20. IV. em.; adószám 26118853-2-41; cégjegyzékszám 01 09 302898) — szerződéskötés és értékesítés; PCI-szerepe: 2.3 |
+| Elavon magyarországi értékesítője | NOVOPAYMENT Kft. (1034 Budapest, Tímár utca 20. IV. em.; adószám 26118853-2-41; cégjegyzékszám 01 09 302898) — szerződéskötés és értékesítés; PCI-szerepe: 2.3 |
 
 ---
 
@@ -126,7 +126,7 @@ az ASV-vizsgálat kell (4. rész, 11.3.2).
 | Stripe Payments Europe Ltd. | a kártyaadat bekérése, tárolása, a terhelés | igen | TPSP, PCI DSS Level 1 szolgáltató — az AOC-ból igazolandó (5. rész 1.) |
 | Vultr (tárhely, EU, Frankfurt) | a `pay.ventureco.app` szervere (trust box), amely a vevőt a Stripe-ra irányítja | nem | a 12.8.1 listán szerepel, mert az átirányító oldalt kiszolgáló rendszer biztonságát érintheti; kártyaadatot nem tárol, nem dolgoz fel, nem továbbít |
 | Elavon Financial Services DAC (2026-11-01-től, az Elavon-bérlőkre) | az EPG hosztolt fizetési és kártyamentő oldala (teljes oldalas átirányítás, 3-D Secure 2), a kártyaadat tárolása, a terhelés; acquirer az Elavon-bérlőkre | igen | TPSP — a PCI DSS-megfelelés az Elavon AOC-jából igazolandó (5. rész 7.) |
-| NOVOPAYMENT Kft. (az Elavon magyarországi viszonteladója) | az Elavon-szerződés értékesítése, ügyfélkapcsolat | a mi ismereteink szerint nem | a mi ismereteink szerint **nem TPSP**, mert kártyaadatot nem kezel, és a fizetési oldalt nem ő üzemelteti — **tulajdonosi/QSA-kérdés**: az Elavontól írásban megerősíteni, hogy a NOVOPAYMENT a kártyaadat-környezethez nem fér hozzá (5. rész 7.); ha igen, TPSP-ként kell felvenni |
+| NOVOPAYMENT Kft. (az Elavon magyarországi értékesítője) | az Elavon-szerződés értékesítése, ügyfélkapcsolat | a mi ismereteink szerint nem | a mi ismereteink szerint **nem TPSP**, mert kártyaadatot nem kezel, és a fizetési oldalt nem ő üzemelteti — **tulajdonosi/QSA-kérdés**: az Elavontól írásban megerősíteni, hogy a NOVOPAYMENT a kártyaadat-környezethez nem fér hozzá (5. rész 7.); ha igen, TPSP-ként kell felvenni |
 | Számlázz.hu (KBOSS.hu Kft.) | számla kiállítása | nem (a számlán a fizetési mód „bankkártya”, kártyaszám nincs) | nem TPSP: a kártyaadat-környezet biztonságát nem érinti |
 
 ### 2.4 Hatókör
@@ -207,7 +207,7 @@ Válaszok: **Igen** (teljesül) · **Nem alkalmazható** (indokkal) · **Nem** �
 | **9.4.1–9.4.7** | Kártyaadatot tartalmazó adathordozók (papír, eszköz) kezelése | **Nem alkalmazható** | kártyaadat semmilyen adathordozón nincs, papíron sem | 3. rész 5. sor |
 | **11.3.2** | Negyedéves külső sérülékenységvizsgálat (ASV) | **`<TULAJDONOS>`** | vonatkozik ránk (0. rész, FAQ 1604): a `pay.ventureco.app`, a `biz.vemoa.app` és a `vemoa.app` negyedéves vizsgálata egy PCI SSC által jóváhagyott ASV-vel; az első „passing” jelentés előtt a válasz nem „Igen” | az ASV-jelentések negyedévente (5. rész 3.) |
 | **11.3.2.1** | Külső vizsgálat jelentős változás után | **`<TULAJDONOS>`** | a 11.3.2 ASV-szerződésével együtt; jelentős változás: új nyilvános végpont, új domain, a fizetési út változása (`docs/pci-saq-a-eljaras.md` 4.) | ASV-jelentés |
-| **12.8.1** | A TPSP-k listája | **Igen** | Stripe; Elavon (2026-11-01-től, az Elavon-bérlőkre); Vultr (az átirányító szerver tárhelye); a NOVOPAYMENT Kft. mint viszonteladó külön sorban, nyitott PCI-szereppel — 2.3 pont | ez a dokumentum |
+| **12.8.1** | A TPSP-k listája | **Igen** | Stripe; Elavon (2026-11-01-től, az Elavon-bérlőkre); Vultr (az átirányító szerver tárhelye); a NOVOPAYMENT Kft. mint az Elavon értékesítője külön sorban, nyitott PCI-szereppel — 2.3 pont | ez a dokumentum |
 | **12.8.2** | Írásos megállapodás a TPSP-vel, amelyben elismeri a felelősségét | **Igen, a letöltés után** (Elavon: **`<TULAJDONOS>`**) | a Stripe Services Agreement kimondja a Stripe felelősségét a kártyaadatért; a hatályos példányt dátummal kell lementeni (5. rész 1.). Elavon: a kereskedői szerződésben (a NOVOPAYMENT Kft.-n keresztül kötve) az Elavon felelősségvállalását a kártyaadatért meg kell keresni, és dátummal megőrizni (5. rész 7.). A Vultr kártyaadatot nem kap; az ő szerződése a tárhely biztonságára szól | stripe.com/legal; az Elavon kereskedői szerződése |
 | **12.8.3** | A TPSP kiválasztása előtti átvilágítás | **Igen** | a Stripe-ot azért választottuk, mert PCI DSS Level 1 szolgáltató, hosztolt Checkoutot és Customer Portalt ad (így a SAQ A alkalmazható), és EU-s entitással (Stripe Payments Europe Ltd.) szerződik. Az Elavont (tulajdonosi döntés, 2026-11-01) azért, mert hosztolt, átirányításos fizetési és kártyamentő oldalt ad 3-D Secure 2-vel (így a SAQ A alkalmazható), és EU-s entitással (Elavon Financial Services DAC, Írország) szerződik; a PCI DSS-szintjét az AOC-ból kell igazolni (5. rész 7.) | `CLAUDE.md` 2., `docs/ventpay-specifikacio.md` |
 | **12.8.4** | A TPSP PCI-megfelelésének legalább éves ellenőrzése | **Igen** | minden évben, a SAQ A megújításakor a Stripe AOC és az Elavon AOC újra letöltendő, illetve bekérendő (`docs/pci-saq-a-eljaras.md` 2.) | a letöltött AOC-k dátummal |
@@ -285,7 +285,7 @@ Ha valaki elveszíti a ventPay-hozzáférési jogát (kilép, szerepe megszűnik
    mátrix, és a kereskedői szerződés azon része, amelyben az Elavon a kártyaadatért felelősséget
    vállal — dátummal (3. rész 2., 4.; 12.8.2–12.8.5). Ugyanekkor írásban megerősíteni: (a) az EPG
    teljes oldalas átirányításos integrációja SAQ A-ra jogosít; (b) a NOVOPAYMENT Kft. mint
-   viszonteladó nem fér hozzá kártyaadathoz, így nem TPSP (2.3) — ha az Elavon mást mond, a QSA-val
+   az Elavon értékesítője nem fér hozzá kártyaadathoz, így nem TPSP (2.3) — ha az Elavon mást mond, a QSA-val
    egyeztetni.
 8. [ ] **Elavon EPG kereskedői portál:** személyes fiók(ok), közös fiók nélkül, és a kétlépcsős
    azonosítás (MFA) bekapcsolva; a kiléptetési folyamat (4.3) erre is vonatkozik (8.2.1, 8.3.9).
