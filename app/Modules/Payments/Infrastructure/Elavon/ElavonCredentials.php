@@ -25,10 +25,24 @@ use RuntimeException;
  */
 final class ElavonCredentials
 {
-    /** VERIFY IN SANDBOX (HUMAN-QUEUE #142 a): the hosts Elavon names for each world. */
-    public const SANDBOX_HOSTS = ['api.sandbox.elavonpayments.com'];
+    /**
+     * The hosts NovoPayment's integration notes name for each world (2026-11-03):
+     * SANDBOX (UAT) `uat.api.converge.eu.elavonaws.com`, PRODUCTION
+     * `api.eu.convergepay.com`. The earlier non-EU sandbox host is not the EU
+     * merchants' sandbox and is no longer on the list.
+     */
+    public const SANDBOX_HOSTS = ['uat.api.converge.eu.elavonaws.com'];
 
     public const LIVE_HOSTS = ['api.eu.convergepay.com', 'api.eu.elavonpayments.com'];
+
+    /**
+     * The hosted card page's hosts, per world — closed lists, as the API hosts
+     * are. VERIFY IN SANDBOX (HUMAN-QUEUE #142 a): NovoPayment's notes name the
+     * API hosts only; a page elsewhere needs a change here, not an env value.
+     */
+    public const HOSTED_SANDBOX_HOSTS = ['uat.hpp.converge.eu.elavonaws.com'];
+
+    public const HOSTED_LIVE_HOSTS = ['hpp.eu.convergepay.com', 'hpp.eu.elavonpayments.com'];
 
     /**
      * @return array{alias: string, secret: string, base: string}
@@ -72,6 +86,45 @@ final class ElavonCredentials
             throw new RuntimeException(
                 "The Elavon {$mode->value} base URL is not one of that world's hosts (".implode(', ', $allowed).').'
             );
+        }
+
+        return $url;
+    }
+
+    /**
+     * Elavon's hosted card page as the API answered it — only on one of its
+     * world's hosts (`HOSTED_SANDBOX_HOSTS` / `HOSTED_LIVE_HOSTS`, which the
+     * optional `ventpay.payments.elavon.hosted_hosts` can only narrow), over
+     * https, with no credentials, port or control character in it; in the
+     * production world never a sandbox or UAT host besides. Null: not a page
+     * a customer may be sent to.
+     */
+    public static function hostedPage(mixed $url, Mode $mode): ?string
+    {
+        if (! is_string($url) || strlen($url) > 2048 || preg_match('/[\x00-\x20\x7f]/', $url) === 1) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+
+        if (! is_array($parts) || ($parts['scheme'] ?? null) !== 'https' || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])) {
+            return null;
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $world = $mode->isLive() ? self::HOSTED_LIVE_HOSTS : self::HOSTED_SANDBOX_HOSTS;
+        $narrowed = array_values(array_filter(array_map(
+            fn (string $h): string => strtolower(trim($h)),
+            explode(',', (string) Config::get('ventpay.payments.elavon.hosted_hosts', '')),
+        )));
+        $allowed = $narrowed === [] ? $world : array_values(array_intersect($world, $narrowed));
+
+        if ($host === '' || ! in_array($host, $allowed, true)) {
+            return null;
+        }
+
+        if ($mode->isLive() && preg_match('/(^|[.-])(sandbox|uat|test|cert|demo)([.-]|$)/', $host) === 1) {
+            return null;
         }
 
         return $url;

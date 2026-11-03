@@ -15,14 +15,16 @@
 #   VENTSSO_CLIENT_SECRET    the client secret ventSSO issued
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
 #   VENTMAIL_API_KEY         ventMail's API key (`messages:send`, transactional channel; HUMAN-QUEUE #99 (a))
-#   ELAVON_MERCHANT_ALIAS          the Elavon SANDBOX merchant alias (Basic auth user)
-#   ELAVON_SECRET_KEY              the Elavon SANDBOX secret key, sk_…
+#   ELAVON_MERCHANT_ALIAS          the Elavon SANDBOX "Merchant Alias" (NovoPayment's name; Basic auth user)
+#   ELAVON_SECRET_KEY              the Elavon SANDBOX "Private Key" (NovoPayment's name), sk_…
 #   ELAVON_WEBHOOK_SIGNER_ID       the sandbox push signer id (header signature-<id>)
 #   ELAVON_WEBHOOK_SECRET          the sandbox push shared secret, base64
-#   ELAVON_LIVE_MERCHANT_ALIAS     the Elavon PRODUCTION merchant alias — only when PAYMENTS_LIVE=true
-#   ELAVON_LIVE_SECRET_KEY         the Elavon PRODUCTION secret key, sk_… — only when PAYMENTS_LIVE=true
+#   ELAVON_LIVE_MERCHANT_ALIAS     the Elavon PRODUCTION "Merchant Alias" — only when PAYMENTS_LIVE=true
+#   ELAVON_LIVE_SECRET_KEY         the Elavon PRODUCTION "Private Key", sk_… — only when PAYMENTS_LIVE=true
 #   ELAVON_LIVE_WEBHOOK_SIGNER_ID  the production push signer id
 #   ELAVON_LIVE_WEBHOOK_SECRET     the production push shared secret, base64
+# The Public Key and the Processor Id NovoPayment also issues are not used (no
+# hosted fields; the API authenticates with alias + private key only).
 # Elavon keys carry no mode in their shape: the SLOT says the world, and the
 # adapter calls the sandbox host with the first set, production with the second.
 # A running release reads .env at container start: redeploy (deploy.sh <tag>)

@@ -83,8 +83,8 @@ A bérlő gatewayje választható; a `vemoa` az Elavonra vált. Telepítés NEM 
 | Lépés | Parancs |
 |---|---|
 | deploy (migráció: `gateway_accounts.active`, `elavon` a listán) | `./update-scripts.sh v1.22.0 && ./deploy.sh v1.22.0` |
-| sandbox-kulcsok | `./set-secret.sh ELAVON_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_SECRET_KEY` |
-| push (opcionális; a pull ötpercenként fut) | a `https://pay.ventureco.app/webhooks/elavon` címet az Elavon supportnak; utána `./set-secret.sh ELAVON_WEBHOOK_SIGNER_ID` · `./set-secret.sh ELAVON_WEBHOOK_SECRET` |
+| sandbox-kulcsok (a NovoPayment nevén: *Merchant Alias* és *Private Key*; a *Public Key* és a *Processor Id* nem kell) | `./set-secret.sh ELAVON_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_SECRET_KEY` — a sandbox hosztja alapból `https://uat.api.converge.eu.elavonaws.com` (az éles `https://api.eu.convergepay.com`) |
+| push (opcionális, a NovoPayment ajánlja; a pull ötpercenként fut) | regisztráció a NovoPaymentnél (HUMAN-QUEUE #145): *Merchant alias* = a Venture CO Group Merchant Aliasa · *Company name* = Venture CO Group Kft. · *E-mail* = a tulajdonos kapcsolattartó címe · *Specific Endpoint Url* = `https://pay.ventureco.app/webhooks/elavon` · a domain (`pay.ventureco.app` / `ventureco.app`) igazolása a NovoPayment által megadott módon; utána `./set-secret.sh ELAVON_WEBHOOK_SIGNER_ID` · `./set-secret.sh ELAVON_WEBHOOK_SECRET` |
 | | `./deploy.sh v1.22.0` |
 | a fiók felvétele (a szolgáltatótól kérdezi: `GET /merchants` `isDemo`) | `ops ventpay:register-gateway-account vemoa elavon --mode=test` |
 | a váltás (tulajdonos, indokkal, auditálva) | `ops ventpay:activate-gateway vemoa elavon --mode=test --reason="A Vemoa-előfizetés az Elavonon megy."` |
@@ -92,6 +92,10 @@ A bérlő gatewayje választható; a `vemoa` az Elavonra vált. Telepítés NEM 
 | éles kulcsok (csak `PAYMENTS_LIVE=true` mellett) | `./set-secret.sh ELAVON_LIVE_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_LIVE_SECRET_KEY` (+ `ELAVON_LIVE_WEBHOOK_SIGNER_ID`, `ELAVON_LIVE_WEBHOOK_SECRET`) → `./deploy.sh v1.22.0` |
 | éles fiók és váltás | `ops ventpay:register-gateway-account vemoa elavon --mode=live` → `ops ventpay:activate-gateway vemoa elavon --mode=live --reason="…"` |
 | ÁSZF 1.1 (tulajdonosi döntés, jogi átnézés után) | `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.1 --terms-version=1.1` |
+
+**Back office:** `https://portal.eu.convergepay.com` (e-mail + jelszó + e-mailben kapott kód). Itt látszik a
+vita (chargeback) és itt állítható a **napi automatikus elszámolás időpontja** (auto-settle) — elszámolás előtt a
+ventPay voiddal, utána refunddal ad vissza; a portálon kézzel indított void/refund a ventPay-ben nem jelenik meg.
 
 A váltás után a Stripe-on mentett kártyák megújítása a Stripe-on marad; a Stripe éles kulcsát addig ne vedd le, amíg
 van ilyen előfizető. Az Elavon-forgalomra nincs rekonciliáció és nincs vita-követés a ventPay-ben (#142 g).
