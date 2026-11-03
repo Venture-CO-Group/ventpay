@@ -39,14 +39,24 @@ it('a rögzített vektorok aláírása bitre egyezik — az Elavon dokumentált 
     expect(elavon_vectors()['vectors'][0]['signature'])->toBe('BYPhl69vk6S5A4lEc/asiPWZMz+gUiIsx7DopUWU79uXqqHhCBJ17u+I32iVdlmugEZxxv7kQbNXOVNkmYFHhQ==');
 });
 
-it('egy helyesen aláírt sandbox-értesítést elfogad, a teszt világban', function () {
-    $vector = elavon_vectors()['vectors'][2];
+it('egy helyesen aláírt sandbox-értesítést elfogad, a teszt világban — a NovoPayment EU UAT hosztjáról', function () {
+    // The vector's body names the old (non-EU) sandbox host: with the shared
+    // secret it is re-signed here on the EU UAT host the NovoPayment notes name
+    // (2026-11-03). The golden file itself is unchanged.
+    $body = str_replace('api.sandbox.elavonpayments.com', 'uat.api.converge.eu.elavonaws.com', elavon_vectors()['vectors'][2]['body']);
+    $signature = ElavonWebhookVerifier::sign($body, elavon_vectors()['secret']);
 
-    $verification = (new ElavonWebhookVerifier)->verify($vector['body'], ['signature-'.ELAVON_SIGNER => $vector['signature']]);
+    $verification = (new ElavonWebhookVerifier)->verify($body, ['signature-'.ELAVON_SIGNER => $signature]);
 
     expect($verification->verified)->toBeTrue()
         ->and($verification->eventId)->toBe('j8t32fd7p29twgyj2fcb6dd4fdpw')
         ->and($verification->livemode)->toBeFalse();
+
+    // the vector as it is: signed right, but its host is no longer the sandbox world's
+    $vector = elavon_vectors()['vectors'][2];
+    $old = (new ElavonWebhookVerifier)->verify($vector['body'], ['signature-'.ELAVON_SIGNER => $vector['signature']]);
+    expect($old->verified)->toBeFalse()
+        ->and($old->reason)->toContain('host');
 });
 
 it('elutasítja a megváltoztatott törzset, a hiányzó fejlécet és a más világ hosztját', function () {
@@ -94,6 +104,6 @@ it('az éles aláíró az éles világba sorol — akkor is, ha a két világ al
         ->and($verification->livemode)->toBeTrue();
 
     // signed with the live secret but naming the sandbox host: refused
-    $sandbox = str_replace('api.eu.convergepay.com', 'api.sandbox.elavonpayments.com', $body);
+    $sandbox = str_replace('api.eu.convergepay.com', 'uat.api.converge.eu.elavonaws.com', $body);
     expect((new ElavonWebhookVerifier)->verify($sandbox, ['signature-'.ELAVON_SIGNER => ElavonWebhookVerifier::sign($sandbox, $secret)])->verified)->toBeFalse();
 });

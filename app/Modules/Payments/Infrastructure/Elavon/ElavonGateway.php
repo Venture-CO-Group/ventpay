@@ -980,12 +980,13 @@ final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, Pa
     }
 
     /**
-     * Elavon's hosted page, https only. VERIFY IN SANDBOX (#142 a) which host
-     * the page lives on; until then anything but https is refused.
+     * Elavon's hosted page, only on its configured hosts and never a
+     * sandbox/UAT one in the production world. VERIFY IN SANDBOX (#142 a)
+     * which host the page lives on (`ELAVON_HOSTED_HOSTS`).
      */
     private function pageUrl(mixed $url): ?string
     {
-        return is_string($url) && str_starts_with($url, 'https://') && parse_url($url, PHP_URL_HOST) !== null ? $url : null;
+        return ElavonCredentials::hostedPage($url, $this->client->world());
     }
 
     /**

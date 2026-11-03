@@ -665,6 +665,42 @@ szerződésben nincs capture-művelet; minden terhelés azonnal capture-ölt) é
 - A sandboxban megerősítendő feltevések: HUMAN-QUEUE #142; a hozzájárulás-szöveg és az ÁSZF-elfogadás
   az Elavon oldalán nem jeleníthető meg: #143.
 
+**A NovoPayment integrációs jegyzetei (a kereskedői szerződéssel, 2026-11-03)** — mind az EPG v1-re
+mutatnak, amire az adapter épült; az összevetés eredménye:
+
+- **Hosztok (EU):** sandbox (UAT) `https://uat.api.converge.eu.elavonaws.com/`, éles
+  `https://api.eu.convergepay.com/`. A sandbox-rés zárt listáján csak az UAT-hoszt van
+  (`ElavonCredentials::SANDBOX_HOSTS`); a korábbi `api.sandbox.elavonpayments.com` nem az EU-kereskedők
+  sandboxa, lekerült. A hosztolt kártyaoldal csak a világa zárt kódbeli listáján lévő hosztra visz
+  (sandbox: `uat.hpp.converge.eu.elavonaws.com`; éles: `hpp.eu.convergepay.com`, `hpp.eu.elavonpayments.com`; az
+  `ELAVON_HOSTED_HOSTS` csak szűkíthet; éles világban sandbox/UAT hoszt soha) — a valódi oldalhoszt a sandboxban
+  ellenőrizendő, élesítési kapu (#142 a).
+- **Hitelesítő adatok:** a NovoPayment négyet ad: *Processor Id, Public Key, Private Key, Merchant Alias*.
+  A ventPay a **Merchant Alias**-t és a **Private Key**-t (`sk_…`) használja (HTTP Basic); a Public Key
+  csak beágyazott mezőkhöz (hosted fields) kellene, a Processor Id-t az API egyik általunk használt hívása
+  sem kéri — egyiket sem tároljuk.
+- **Fizetőoldal (payment session) és a 3DS „N” szabály:** a ventPay nem nyit payment sessiont (nincs
+  vevő jelenlétében induló eladás, a `createPaymentIntent` elutasít), így a NovoPayment payment-page
+  folyamata (order → payment session → visszatérés → visszakérdezés) és a „10 EUR fölött
+  `threeDSecure.transactionStatus = "N"` → eldobni” ajánlás itt nem alkalmazható. A payment sessiont és a
+  payment-method sessiont nem keverjük: kártyát csak `payment-method-sessions` ment, `doThreeDSecure: true`.
+- **Kártyamentés értesítés nélkül:** a NovoPayment szerint mentett kártya létrehozásakor *nem* keletkezik
+  értesítés. A ventPay nem is vár rá: a pull-feed ötpercenként a `payment-method-sessions` listát olvassa
+  (`modifiedAt`), és a kész oldalt visszakérdezi (`findCheckoutSession` → `findSetup`). Visszatéréskor a
+  ventPay nem olvas azonnal (a visszatérési cím a hívó appé) — a késés legfeljebb egy pull-ciklus.
+- **Előfizetés:** az Elavon Plans/Subscriptions terméke terhelésenként értesít, de *„in Subscriptions there
+  is no ThreeDSecureV2 on transactions, hence Liability is always on Merchants”*. Döntésünk marad: saját
+  ütemező, kereskedő által kezdeményezett (MIT) terhelés a mentett kártyán — ennek is a kereskedőé a
+  felelőssége (liability shift nincs); az első, kártyamentő oldal 3DS-sel fut.
+- **Webhook:** a NovoPayment ajánlása a push a polling helyett. Kereskedőnként a NovoPayment regisztrálja:
+  *Merchant alias, Company name, E-mail, Specific Endpoint Url* + a domain tulajdonjogának igazolása
+  (a módját a NovoPayment adja meg). A ventPay végpontja `https://pay.ventureco.app/webhooks/elavon`
+  (201-gyel nyugtáz); a pull marad, a push nélkül is minden működik.
+- **Payment links:** elérhető lehetőség (link küldése a vevőnek), most nem használjuk.
+- **Back office:** `https://portal.eu.convergepay.com` (e-mail + jelszó + e-mailes egyszer használatos
+  kód). Elszámolás előtt void, utána refund — egyezik az adapter logikájával; a napi automatikus
+  elszámolás (auto-settle) időpontja a portálon állítható.
+
 ### 12.6 Dispute / chargeback
 
 A dispute külön életciklus (`warning_needs_response` → `needs_response` → `under_review` →

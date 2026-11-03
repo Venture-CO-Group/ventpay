@@ -40,7 +40,7 @@ uses(RefreshesSchema::class);
  * hamis HTTP-n megy — sandbox-hozzáférés még nincs; amit a sandboxnak kell
  * megerősítenie, az a HUMAN-QUEUE #142-ben áll.
  */
-const ELAVON_BASE = 'https://api.sandbox.elavonpayments.com';
+const ELAVON_BASE = 'https://uat.api.converge.eu.elavonaws.com';
 
 function elavon_gateway(): ElavonGateway
 {
@@ -272,7 +272,7 @@ it('a kártyát az Elavon hosztolt oldalán menti, 3DS-sel, és a mentett kárty
         ELAVON_BASE.'/shoppers' => Http::response(['id' => 'shopper0001'], 201),
         ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => []]),
         ELAVON_BASE.'/payment-method-sessions' => Http::response([
-            'id' => 'pms0001', 'url' => 'https://hpp.sandbox.elavonpayments.com/pms0001',
+            'id' => 'pms0001', 'url' => 'https://uat.hpp.converge.eu.elavonaws.com/pms0001',
             'shopper' => ELAVON_BASE.'/shoppers/shopper0001', 'expiresAt' => now()->addHours(23)->utc()->format('Y-m-d\TH:i:s.v\Z'),
         ], 201),
         ELAVON_BASE.'/payment-method-sessions/pms0001' => Http::response([
@@ -294,7 +294,7 @@ it('a kártyát az Elavon hosztolt oldalán menti, 3DS-sel, és a mentett kárty
 
     expect($shopper)->toBe('shopper0001')
         ->and($session->status)->toBe(CheckoutStatus::Open)
-        ->and($session->url)->toBe('https://hpp.sandbox.elavonpayments.com/pms0001');
+        ->and($session->url)->toBe('https://uat.hpp.converge.eu.elavonaws.com/pms0001');
 
     Http::assertSent(fn (Request $r): bool => $r->method() === 'POST' && str_ends_with($r->url(), '/payment-method-sessions')
         && $r->data()['hppType'] === 'fullPageRedirect' && $r->data()['doThreeDSecure'] === true
@@ -490,10 +490,10 @@ it('a visszakérdezés nem bizonyíték, ha nem tud kérdezni', function () {
 it('a kártyacsere-oldal az Elavon hosztolt oldala, 3DS-sel, a vevő saját oldalára tér vissza', function () {
     Http::fake([
         ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => []]),
-        ELAVON_BASE.'/payment-method-sessions' => Http::response(['id' => 'pms0009', 'url' => 'https://hpp.sandbox.elavonpayments.com/pms0009'], 201),
+        ELAVON_BASE.'/payment-method-sessions' => Http::response(['id' => 'pms0009', 'url' => 'https://uat.hpp.converge.eu.elavonaws.com/pms0009'], 201),
     ]);
 
-    expect(elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toBe('https://hpp.sandbox.elavonpayments.com/pms0009');
+    expect(elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toBe('https://uat.hpp.converge.eu.elavonaws.com/pms0009');
 
     Http::assertSent(fn (Request $r): bool => $r->method() === 'POST' && $r->data()['doThreeDSecure'] === true
         && $r->data()['returnUrl'] === 'https://app.example/account' && str_starts_with((string) $r->data()['customReference'], 'vpportal'));
@@ -506,6 +506,42 @@ it('a kártyacsere-oldal nem https címét nem adja tovább', function () {
     ]);
 
     expect(fn () => elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toThrow(GatewayCallFailed::class);
+});
+
+it('a kártyaoldalra csak az Elavon zárt hosztlistáján lévő címet ad tovább — éles világban sandbox/UAT hosztot soha', function () {
+    Http::fake([
+        ELAVON_BASE.'/payment-method-sessions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/payment-method-sessions' => Http::response(['id' => 'pms0009', 'url' => 'https://pay.evil.example/pms0009'], 201),
+    ]);
+
+    expect(fn () => elavon_gateway()->createPortalSession('shopper0001', 'https://app.example/account', 'k1'))->toThrow(GatewayCallFailed::class)
+        ->and(ElavonCredentials::hostedPage('https://uat.hpp.converge.eu.elavonaws.com/p/1', Mode::Test))->toBe('https://uat.hpp.converge.eu.elavonaws.com/p/1')
+        ->and(ElavonCredentials::hostedPage('https://uat.hpp.converge.eu.elavonaws.com/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.convergepay.com/p/1', Mode::Live))->toBe('https://hpp.eu.convergepay.com/p/1')
+        ->and(ElavonCredentials::hostedPage('https://user:pw@hpp.eu.convergepay.com/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.convergepay.com:8443/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('http://hpp.eu.convergepay.com/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.convergepay.com.evil.example/p/1', Mode::Live))->toBeNull()
+        // per world: the sandbox never follows the production page either
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.convergepay.com/p/1', Mode::Test))->toBeNull()
+        ->and(ElavonCredentials::hostedPage("https://hpp.eu.convergepay.com/\n//evil.example", Mode::Live))->toBeNull();
+
+    // the env value can only narrow a world's list, never add to it
+    config()->set('ventpay.payments.elavon.hosted_hosts', 'pay.evil.example,hpp.eu.elavonpayments.com');
+    expect(ElavonCredentials::hostedPage('https://pay.evil.example/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.convergepay.com/p/1', Mode::Live))->toBeNull()
+        ->and(ElavonCredentials::hostedPage('https://hpp.eu.elavonpayments.com/p/1', Mode::Live))->toBe('https://hpp.eu.elavonpayments.com/p/1');
+});
+
+it('a sandbox a NovoPayment EU UAT hosztja: a régi (nem EU) sandbox-hoszt már nem a sandbox világé', function () {
+    expect(ElavonCredentials::SANDBOX_HOSTS)->toBe(['uat.api.converge.eu.elavonaws.com'])
+        ->and(ElavonCredentials::LIVE_HOSTS)->toContain('api.eu.convergepay.com');
+
+    config()->set('ventpay.payments.elavon.sandbox_base_url', 'https://api.sandbox.elavonpayments.com');
+    expect(fn () => ElavonCredentials::baseUrl(Mode::Test))->toThrow(RuntimeException::class);
+
+    // the shipped default, whatever this environment sets
+    expect((string) file_get_contents(config_path('ventpay.php')))->toContain("env('ELAVON_SANDBOX_BASE_URL') ?: 'https://uat.api.converge.eu.elavonaws.com'");
 });
 
 it('az írás elutasítása, ütközése és meg nem hallott hibája a mag szavával jön vissza', function (int $status, array $body, GatewayFailure $failure) {
@@ -666,7 +702,7 @@ it('a meglévő shopper és a meglévő kártyaoldal a válasz — nincs másodi
 
         return Http::response(['items' => [[
             'id' => str_contains($request->url(), 'shoppers') ? 'shopper0001' : 'pms0001', 'customReference' => $reference,
-            'url' => 'https://hpp.sandbox.elavonpayments.com/pms0001', 'shopper' => 'shopper0001',
+            'url' => 'https://uat.hpp.converge.eu.elavonaws.com/pms0001', 'shopper' => 'shopper0001',
         ]]]);
     });
 

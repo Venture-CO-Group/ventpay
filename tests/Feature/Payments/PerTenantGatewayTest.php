@@ -30,7 +30,7 @@ uses(RefreshesSchema::class);
  * több gateway egyszerre aktív). Választás nélkül a telepítés drivere marad —
  * a mai viselkedés —; a tulajdonos egy regisztrált fiókot aktivál, világonként.
  */
-const PTG_ELAVON = 'https://api.sandbox.elavonpayments.com';
+const PTG_ELAVON = 'https://uat.api.converge.eu.elavonaws.com';
 
 /** Elavon's own documented example secret, from the KAT vector file — not repeated here. */
 function ptg_secret(): string

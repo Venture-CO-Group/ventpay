@@ -53,8 +53,23 @@ Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is depl
   at least **15 days** ahead (it departs from ÁSZF 4.3, whose 30 days stay for every other service; the annex prevails),
   matching Vemoa's provider terms. The pinned hashes moved with them; tag v1.22.0 at or after this change.
 
+### Changed before release (2026-11-03) — NovoPayment's integration notes
+- The Elavon **sandbox host is NovoPayment's EU UAT host** `https://uat.api.converge.eu.elavonaws.com` (default of
+  `ELAVON_SANDBOX_BASE_URL`, and the only entry of the sandbox slot's closed host list); the earlier non-EU
+  `api.sandbox.elavonpayments.com` is no longer accepted for the sandbox world — neither as base URL nor as the host a
+  signed notification names. Production stays `https://api.eu.convergepay.com`.
+- The hosted card page is followed only on its world's closed host list (`ElavonCredentials::HOSTED_SANDBOX_HOSTS` =
+  `uat.hpp.converge.eu.elavonaws.com`, `HOSTED_LIVE_HOSTS` = `hpp.eu.convergepay.com`, `hpp.eu.elavonpayments.com`;
+  the optional `ELAVON_HOSTED_HOSTS` can only narrow them), over https, without credentials, port or control
+  characters, and never on a sandbox/UAT-looking host in the production world (it was https-only before).
+- Docs: credential names as NovoPayment issues them (Merchant Alias + Private Key used; Public Key and Processor Id
+  not), stored-card creation raises no notification (the pull feed reads the card pages), merchant liability on
+  merchant-initiated renewals (as on Elavon's own subscriptions), payment links noted, back office and auto-settle,
+  webhook registration (HUMAN-QUEUE #145). No migration.
+
 ### Open (HUMAN-QUEUE)
-- #142 sandbox confirmation of the wire format; #143 consent and terms cannot be shown on Elavon's page; #144 go-live steps.
+- #142 sandbox confirmation of the wire format; #143 consent and terms cannot be shown on Elavon's page; #144 go-live
+  steps; #145 push registration with NovoPayment and the domain verification.
 
 ## [1.21.0] — 2026-10-28 — Public ÁSZF pages, issuer facts complete, SAQ A filled in
 

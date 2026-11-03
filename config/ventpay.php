@@ -494,9 +494,16 @@ return [
             'live_merchant_alias' => env('ELAVON_LIVE_MERCHANT_ALIAS', ''),
             'live_secret_key' => env('ELAVON_LIVE_SECRET_KEY', ''),
             // Not secrets; overridable only within the closed host lists.
-            'sandbox_base_url' => env('ELAVON_SANDBOX_BASE_URL') ?: 'https://api.sandbox.elavonpayments.com',
+            // The EU hosts NovoPayment's integration notes name (2026-11-03):
+            // SANDBOX (UAT) and PRODUCTION.
+            'sandbox_base_url' => env('ELAVON_SANDBOX_BASE_URL') ?: 'https://uat.api.converge.eu.elavonaws.com',
             'live_base_url' => env('ELAVON_LIVE_BASE_URL') ?: 'https://api.eu.convergepay.com',
-            // Push notifications (set up by Elavon support): the signer id names
+            // Optional: narrows the hosted card page's closed per-world host
+            // lists (`ElavonCredentials::HOSTED_*_HOSTS`; comma-separated). It
+            // cannot add a host — a page elsewhere is a code change (#142 a).
+            'hosted_hosts' => env('ELAVON_HOSTED_HOSTS', ''),
+            // Push notifications (registered through NovoPayment, HUMAN-QUEUE
+            // #145; Elavon issues the signer): the signer id names
             // the header (`signature-<id>`), the shared secret is base64.
             'webhook_signer_id' => env('ELAVON_WEBHOOK_SIGNER_ID', ''),
             'webhook_secret' => env('ELAVON_WEBHOOK_SECRET', ''),
