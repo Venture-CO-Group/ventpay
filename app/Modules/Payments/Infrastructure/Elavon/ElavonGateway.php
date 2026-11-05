@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Elavon;
 
+use App\Modules\Payments\Domain\Contracts\CaptureReadback;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\NotificationFeed;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\CaptureReading;
 use App\Modules\Payments\Domain\Gateway\CheckoutSessionRequest;
 use App\Modules\Payments\Domain\Gateway\CheckoutSessionResult;
 use App\Modules\Payments\Domain\Gateway\CheckoutStatus;
@@ -81,7 +83,7 @@ use RuntimeException;
  * (2026-07-21), not a sandbox. Every assumption that a sandbox has to confirm
  * is listed in HUMAN-QUEUE #142, and the live switch waits for it.
  */
-final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, PaymentGateway, TestModeCapable
+final class ElavonGateway implements CaptureReadback, HostedCheckoutGateway, NotificationFeed, PaymentGateway, TestModeCapable
 {
     use ReadsPayloadDepth;
 
@@ -324,6 +326,43 @@ final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, Pa
             // A different amount or currency is not the payment we asked about.
             return null;
         }
+    }
+
+    /**
+     * The capture watchdog's read (owner decision, Tamás 2026-11-05, option A)
+     * of a merchant-initiated sale this adapter took as paid: taken (captured,
+     * settled), uncaptured (still authorized, or a word not final), lost
+     * (voided, expired, declined, rejected), or contradicted (no such sale, not
+     * a sale, another amount). Elavon's own state word goes with it, for the
+     * operator's alarm. Only a GET.
+     */
+    public function captureReading(string $reference, Money $expected): CaptureReading
+    {
+        $this->assertUsable();
+
+        $sale = $this->transaction($reference);
+
+        if ($sale === null) {
+            return new CaptureReading(CaptureReading::CONTRADICTED, 'not_found');
+        }
+
+        if (($sale['type'] ?? null) !== 'sale') {
+            return new CaptureReading(CaptureReading::CONTRADICTED, 'not_a_sale');
+        }
+
+        $answered = $this->amounts->fromProvider($sale['total'] ?? null, $expected->currency);
+
+        if ($answered === null || ! $answered->equals($expected)) {
+            return new CaptureReading(CaptureReading::CONTRADICTED, 'amount_mismatch');
+        }
+
+        $state = is_string($sale['state'] ?? null) && preg_match('/^[A-Za-z]{1,32}$/', $sale['state']) === 1 ? $sale['state'] : 'unknown';
+
+        return new CaptureReading(match (true) {
+            in_array($state, self::SETTLED, true) => CaptureReading::TAKEN,
+            $state === 'voided' || in_array($state, self::REFUSED, true) => CaptureReading::LOST,
+            default => CaptureReading::UNCAPTURED,
+        }, $state);
     }
 
     public function findDispute(string $reference): ?DisputeResult
@@ -919,7 +958,8 @@ final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, Pa
             // answers it `authorized` + `isAuthorized: true` (issuer `00`) — never `captured` at once, for unscheduled,
             // recurring and subscription alike. The issuer approved it and the merchant's auto-settle captures it (a
             // `saleCaptured` is expected, not yet observed): paid. Without `isAuthorized` it stays in progress. An
-            // authorization that is never captured and expires is not seen here (HUMAN-QUEUE #142: accepted risk).
+            // authorization never captured is caught by the daily watchdog (owner decision 2026-11-05, option A:
+            // `ventpay:check-captures` → `payment.mit_uncaptured` / `payment.mit_charge_lost`).
             // cancelPaymentIntent still voids such a sale on purpose: it is only asked for a payment not final on our
             // side, and a void releases the hold — never a second charge.
             $state === 'authorized' && ($sale['isAuthorized'] ?? null) === true => PaymentIntentStatus::Succeeded,

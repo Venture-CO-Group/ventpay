@@ -106,6 +106,8 @@ export default {
             reconciliation_items_open: { title: 'Nyitott egyeztetési tételek', body: 'A szolgáltató könyvei és a mieink eltérnek.' },
             payment_stuck_unconfirmed: { title: 'Meg nem erősített terhelés', body: 'Egy terhelést lefoglaltunk, de sosem erősítették meg.' },
             token_order_paid_not_credited: { title: 'Kifizetett, jóvá nem írt tokenrendelés', body: 'Bejött a pénz, kimentek a tokenek nélkül.' },
+            payment_mit_uncaptured: { title: 'Nem capture-ölt megújítás', body: 'Egy fizetettnek vett Elavon-megújítás három nap után sincs capture-ölve.' },
+            payment_mit_charge_lost: { title: 'Elveszett megújítás', body: 'Egy fizetettnek vett Elavon-megújítást voidoltak, vagy lejárt az engedélye.' },
             usage_late_for_closed_period: { title: 'Használat lezárt időszakra', body: 'A használat az időszak elszámolása után érkezett.' },
             fx_rate_stale: { title: 'Elavult árfolyam', body: 'A legfrissebb árfolyam régebbi a megengedettnél.' },
         },
