@@ -67,6 +67,17 @@ Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is depl
   merchant-initiated renewals (as on Elavon's own subscriptions), payment links noted, back office and auto-settle,
   webhook registration (HUMAN-QUEUE #145). No migration.
 
+### Changed before release (2026-11-05) — sandbox findings
+- A merchant-initiated sale on the stored card (`doCapture: true`) is answered `authorized` + `isAuthorized: true`
+  (issuer `00`) in the sandbox — never `captured` at once, for `unscheduled`, `recurring` and `subscription` alike. The
+  adapter now reads that as **succeeded** (it was `processing` until a `saleCaptured`); `authorized` without
+  `isAuthorized` stays in progress. A void's own `authorized` + `isAuthorized` already read as done. Accepted risk
+  (owner): an authorization never captured expires unseen — auto-settle must be on (HUMAN-QUEUE #142/#144).
+- Confirmed, no code change: HUF goes as `"31000"` and comes back as `"31000.00"` (read correctly); the hosted card page
+  host `uat.hpp.converge.eu.elavonaws.com` (return address gets `&methodSessionId=…` appended); notifications carry
+  `customReference: null` and `merchant` as a URL — routing is by the resource read back, as before; the merchant takes
+  only its settlement currency (the `vemoa` tenant charges HUF on a HUF merchant). HUMAN-QUEUE #142 updated. No migration.
+
 ### Open (HUMAN-QUEUE)
 - #142 sandbox confirmation of the wire format; #143 consent and terms cannot be shown on Elavon's page; #144 go-live
   steps; #145 push registration with NovoPayment and the domain verification.
