@@ -106,6 +106,8 @@ export default {
             reconciliation_items_open: { title: 'Reconciliation items open', body: 'The provider’s books and ours differ.' },
             payment_stuck_unconfirmed: { title: 'Charge never confirmed', body: 'A charge was claimed and never confirmed.' },
             token_order_paid_not_credited: { title: 'Token order paid, not credited', body: 'Money in, no tokens out.' },
+            payment_mit_uncaptured: { title: 'Renewal not captured', body: 'An Elavon renewal taken as paid is still not captured after three days.' },
+            payment_mit_charge_lost: { title: 'Renewal money lost', body: 'An Elavon renewal taken as paid was voided or its authorization lapsed.' },
             usage_late_for_closed_period: { title: 'Usage for a closed period', body: 'Usage arrived after its period was billed.' },
             fx_rate_stale: { title: 'Exchange rate is stale', body: 'The latest rate is older than allowed.' },
         },

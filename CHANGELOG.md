@@ -4,6 +4,27 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.23.0] — unreleased — Elavon capture watchdog
+
+Owner decision of 2026-11-05 (Tamás, option A). **Every live switch stays `false`; nothing is deployed.** No migration.
+
+### Added
+- **Capture watchdog** `ventpay:check-captures elavon` (scheduled daily at 05:45): a merchant-initiated Elavon renewal
+  answered `authorized` + `isAuthorized` stays paid (1.22.0), and every payment of that provider recorded succeeded 3–14
+  days ago is read back (a GET only, through the new provider-neutral Domain contract `CaptureReadback`, which the Elavon
+  adapter implements; held to the payment's amount). Still `authorized` (or a state not final) → outbox alarm
+  **`payment.mit_uncaptured`**; `voided`, `expired`, `declined`, `rejected`, or a contradiction (unknown to Elavon,
+  another amount) → **`payment.mit_charge_lost`** — unless our own succeeded refunds gave the whole payment back. Both
+  alarms are on the mailed list (`ventpay.alerts.mail_alarms`: ventMail `ventpay.operator_alert`), once per payment and
+  alarm, and not deliverable to tenants' webhooks; the payment stays succeeded (its invoice exists — a credit note or a
+  new charge is a person's decision). The whole window is read, oldest first. A charge that cannot be read, a window
+  above the 5 000 ceiling, or live renewals in the window while live payments are off fail the run (the scheduled-job
+  alert); the rest goes on. Admin bell texts (en, hu).
+
+### Changed
+- HUMAN-QUEUE #142: the accepted risk „an authorization never captured expires unseen — monthly manual check in the
+  Elavon portal” is replaced by the watchdog; `docs/elesitesi-lepesek.md` 0.3 names it.
+
 ## [1.22.0] — 2026-11-01 — Gateway per tenant, Elavon adapter, ÁSZF 1.1
 
 Owner decision of 2026-11-01. **Every live switch stays `false`; nothing is deployed.** Migrations:

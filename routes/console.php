@@ -174,6 +174,16 @@ Schedule::command('ventpay:check-fiscal')
     // line for no new information.
     ->withoutOverlapping(30);
 
+// The capture watchdog (owner decision, Tamás 2026-11-05, option A): an
+// Elavon merchant-initiated renewal answered `authorized` + `isAuthorized` is
+// paid, and once a day every one recorded 3–14 days ago is read back — not
+// captured, voided or lapsed is an alarm. Before the working day, after the
+// nightly settlement; a no-op while no tenant has such a payment in the window.
+Schedule::command('ventpay:check-captures', ['elavon'])
+    ->dailyAt('05:45')
+    ->name('ventpay:check-captures')
+    ->withoutOverlapping(60);
+
 // The raw provider events have a retention period too, and the application
 // role cannot enforce it — no DELETE grant, deliberately.
 Schedule::command('ventpay:prune-gateway-events')

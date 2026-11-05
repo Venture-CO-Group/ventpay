@@ -365,6 +365,9 @@ return [
         // How long a payment may sit in `requires_confirmation` before it is
         // no longer a confirmation in progress but a stuck claim (#86).
         'stuck_confirmation_minutes' => (int) env('PAYMENTS_STUCK_CONFIRMATION_MINUTES', 30),
+        // The capture watchdog (owner decision 2026-11-05, option A): at most
+        // this many payments per tenant and world a run; past it the run fails.
+        'capture_watch_ceiling' => 5000,
         // How long ventPay's own challenge link (/r/{token}) leads to the
         // provider's challenge (HUMAN-QUEUE #25/#90 a). A day: an off-session
         // renewal's customer reads the email the next morning.
@@ -1796,6 +1799,11 @@ return [
             // A charge claimed and never confirmed — a worker died between the
             // claim and the provider (HUMAN-QUEUE #86).
             'payment.stuck_unconfirmed',
+            // An Elavon renewal taken as paid (`authorized` + `isAuthorized`)
+            // and still not captured three days on, or voided / lapsed: the
+            // money may never come (owner decision 2026-11-05, option A).
+            'payment.mit_uncaptured',
+            'payment.mit_charge_lost',
             // A token order paid and still not credited after the self-healing
             // look-back: money in, no tokens out (HUMAN-QUEUE #88).
             'token_order.paid_not_credited',
@@ -1834,6 +1842,10 @@ return [
             // Token sales go live (owner decision D8, 2026-10-28): money in,
             // no tokens out is a customer waiting — mailed too (#88).
             'token_order.paid_not_credited',
+            // The Elavon capture watchdog (owner decision 2026-11-05, option A):
+            // a renewal on the books as paid whose money may never come.
+            'payment.mit_uncaptured',
+            'payment.mit_charge_lost',
         ],
         // The test world's alarms are rehearsals: not mailed unless asked for.
         'test_world' => filter_var(env('VENTPAY_ALERT_TEST_WORLD', false), FILTER_VALIDATE_BOOLEAN),
