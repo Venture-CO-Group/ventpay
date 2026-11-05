@@ -168,7 +168,7 @@ final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, Pa
             'shopper' => $this->assertId($request->customerReference),
             // Merchant-initiated on a credential on file: the customer is not
             // here, and saying so is what the issuer's exemption needs.
-            // VERIFY IN SANDBOX (#142 d): the exact MIT combination.
+            // Sandbox-verified (2026-11-05, #142 d): merchantInitiated with unscheduled, recurring or subscription → 201.
             'shopperInteraction' => 'merchantInitiated',
             'credentialOnFileType' => (string) Config::get('ventpay.payments.elavon.mit_credential_on_file_type', 'recurring'),
             'doCapture' => true,
@@ -915,6 +915,14 @@ final class ElavonGateway implements HostedCheckoutGateway, NotificationFeed, Pa
 
         return match (true) {
             in_array($state, self::SETTLED, true) => PaymentIntentStatus::Succeeded,
+            // Sandbox (2026-11-05): every sale of this adapter is merchant-initiated with `doCapture: true`, and Elavon
+            // answers it `authorized` + `isAuthorized: true` (issuer `00`) — never `captured` at once, for unscheduled,
+            // recurring and subscription alike. The issuer approved it and the merchant's auto-settle captures it (a
+            // `saleCaptured` is expected, not yet observed): paid. Without `isAuthorized` it stays in progress. An
+            // authorization that is never captured and expires is not seen here (HUMAN-QUEUE #142: accepted risk).
+            // cancelPaymentIntent still voids such a sale on purpose: it is only asked for a payment not final on our
+            // side, and a void releases the hold — never a second charge.
+            $state === 'authorized' && ($sale['isAuthorized'] ?? null) === true => PaymentIntentStatus::Succeeded,
             in_array($state, self::PENDING, true) => PaymentIntentStatus::Processing,
             in_array($state, self::REFUSED, true) => PaymentIntentStatus::Failed,
             $state === 'voided' => PaymentIntentStatus::Canceled,

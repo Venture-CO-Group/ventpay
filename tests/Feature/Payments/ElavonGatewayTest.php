@@ -147,6 +147,26 @@ it('a terhelés kereskedő által kezdeményezett, a mentett kártyán, a művel
     });
 });
 
+it('a sandbox válasza: a MIT eladás `authorized` + isAuthorized — fizetett; isAuthorized nélkül folyamatban', function (array $sale, PaymentIntentStatus $expected) {
+    Http::fake([
+        ELAVON_BASE.'/transactions?*' => Http::response(['items' => []]),
+        ELAVON_BASE.'/transactions' => Http::response(elavon_sale($sale), 201),
+    ]);
+
+    $result = elavon_gateway()->confirmOffSession(new OffSessionRequest(
+        amount: elavon_money(31000), customerReference: 'shopper0001', paymentMethodToken: 'card0001',
+        mandateReference: 'mandate-ours', idempotencyKey: 'payment:p9:1',
+    ));
+
+    expect($result->status)->toBe($expected);
+})->with([
+    // As seen on 2026-11-05: HUF normalised to two decimals, issuer 00, doCapture true and still `authorized`.
+    'authorized + isAuthorized (sandbox)' => [['state' => 'authorized', 'isAuthorized' => true, 'issuerResponseCode' => '00',
+        'shopperInteraction' => 'merchantInitiated', 'total' => ['amount' => '31000.00', 'currencyCode' => 'HUF']], PaymentIntentStatus::Succeeded],
+    'authorized, not isAuthorized' => [['state' => 'authorized', 'isAuthorized' => false], PaymentIntentStatus::Processing],
+    'authorizationPending' => [['state' => 'authorizationPending', 'isAuthorized' => false], PaymentIntentStatus::Processing],
+]);
+
 it('ha a keresés nem tud dönteni, nem ír — sem hibára, sem szűrőt figyelmen kívül hagyó listára', function (int $status, array $body) {
     Http::fake([
         ELAVON_BASE.'/transactions?*' => Http::response($body, $status),

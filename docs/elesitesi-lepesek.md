@@ -88,7 +88,7 @@ A bérlő gatewayje választható; a `vemoa` az Elavonra vált. Telepítés NEM 
 | | `./deploy.sh v1.22.0` |
 | a fiók felvétele (a szolgáltatótól kérdezi: `GET /merchants` `isDemo`) | `ops ventpay:register-gateway-account vemoa elavon --mode=test` |
 | a váltás (tulajdonos, indokkal, auditálva) | `ops ventpay:activate-gateway vemoa elavon --mode=test --reason="A Vemoa-előfizetés az Elavonon megy."` |
-| sandbox-ellenőrzés | HUMAN-QUEUE #142 (a)–(j) — tesztkártyák: az Elavon „Testing” oldala |
+| sandbox-ellenőrzés | HUMAN-QUEUE #142 (a)–(j) — tesztkártyák: az Elavon „Testing” oldala. 2026-11-05: (a), (b), (d), (i) és a pénznem-szabály igazolva (részletek a #142-ben); nyitott: (c), (h), a `customReference_eq_` szűrők. **Kötelező:** auto-settle bekapcsolva a back office-ban (sandbox és éles), mert a megújítás `authorized`-ban jön |
 | éles kulcsok (csak `PAYMENTS_LIVE=true` mellett) | `./set-secret.sh ELAVON_LIVE_MERCHANT_ALIAS` · `./set-secret.sh ELAVON_LIVE_SECRET_KEY` (+ `ELAVON_LIVE_WEBHOOK_SIGNER_ID`, `ELAVON_LIVE_WEBHOOK_SECRET`) → `./deploy.sh v1.22.0` |
 | éles fiók és váltás | `ops ventpay:register-gateway-account vemoa elavon --mode=live` → `ops ventpay:activate-gateway vemoa elavon --mode=live --reason="…"` |
 | ÁSZF 1.1 (tulajdonosi döntés, jogi átnézés után) | `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.1 --terms-version=1.1` |
