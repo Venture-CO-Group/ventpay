@@ -20,7 +20,9 @@ use Illuminate\Support\Facades\DB;
  * - SECURITY DEFINER with a fixed search_path, so a caller cannot redirect
  *   what it resolves;
  * - no argument reaches SQL but a boolean, and it returns only the time of
- *   the refresh — no row, count or tenant crosses back to the caller;
+ *   the refresh (null when another refresh holds the lock) — no row, count or
+ *   tenant crosses back to the caller;
+ * - a blocking refresh (ACCESS EXCLUSIVE) only for the owner itself;
  * - EXECUTE is revoked from PUBLIC and granted to the application role only;
  * - it refuses to refresh when the owner itself cannot see every tenant's
  *   lines (the `ledger_snapshot_refresh` policy is missing or narrowed): an
@@ -42,14 +44,37 @@ return new class extends Migration
             throw new RuntimeException('Refusing to create an owner-run function as the application role. Use --database=pgsql_owner.');
         }
 
+        // The function must belong to the snapshot's owner — the one role that
+        // may refresh it and that the refresh policy names. A third role
+        // (a superuser, say) would make a more powerful definer than needed.
+        /** @var object{owner: string}|null $snapshot */
+        $snapshot = DB::selectOne("select pg_get_userbyid(relowner) as owner from pg_class where oid = 'public.ledger_balances_snapshot'::regclass");
+
+        if ($snapshot === null || $snapshot->owner !== $role->me) {
+            throw new RuntimeException('Refusing to create the refresh function as a role that does not own ledger_balances_snapshot. Run as its owner.');
+        }
+
         DB::unprepared(<<<'SQL'
             create or replace function public.refresh_ledger_balances_snapshot(blocking boolean default false)
             returns timestamptz
             language plpgsql
             security definer
-            set search_path = pg_catalog, public
+            set search_path = pg_catalog, public, pg_temp
+            set lock_timeout = '10s'
             as $fn$
             begin
+                -- A blocking refresh takes ACCESS EXCLUSIVE and shuts every
+                -- report out: only the owner itself (ops) may ask for one.
+                if blocking and session_user::text <> current_user::text then
+                    raise exception 'ledger_balances_snapshot: only the owner may run a blocking refresh';
+                end if;
+
+                -- One refresh at a time; a second caller does not queue up
+                -- behind the first to rebuild the same rows.
+                if not pg_try_advisory_xact_lock(pg_catalog.hashtext('ventpay.ledger_balances_snapshot')) then
+                    return null;
+                end if;
+
                 if row_security_active('public.journal_lines') and not exists (
                     select 1 from pg_catalog.pg_policies
                      where schemaname = 'public'

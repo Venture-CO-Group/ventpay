@@ -64,10 +64,12 @@ php artisan ventpay:refresh-ledger-balances   # a riportok egyenleg-snapshotja (
 php artisan ventpay:human-queue               # a Null driverek szakasza a HUMAN-QUEUE.md-ben
 ```
 
-Mindkettő **owner kapcsolaton** fut: az elsőnek `DELETE` kell olyan táblákon, amiken az
-alkalmazás role-jának szándékosan nincs, a másodiknak minden tenant tételét látnia kell.
-A `refresh-ledger-balances` ezért leáll, ha rossz kapcsolaton indítják — különben csendben
-kiürítené a nézetet.
+A `prune-kernel` **owner kapcsolaton** fut: `DELETE` kell olyan táblákon, amiken az alkalmazás
+role-jának szándékosan nincs. A `refresh-ledger-balances` az **alkalmazás kapcsolatán** hívja a
+tulajdonos birtokolta `refresh_ledger_balances_snapshot()` SECURITY DEFINER függvényt (HUMAN-QUEUE
+#11): a frissítés így tulajdonosként fut, a scheduler mégsem kapja meg a tulajdonos jelszavát. A
+függvény leáll, ha a tulajdonos nem lát minden tenantot — különben csendben kiürítené a nézetet. A
+blokkoló frissítés (`--blocking`) csak a tulajdonosé: `--connection=pgsql_owner`.
 
 ## Tenancy és identitás
 

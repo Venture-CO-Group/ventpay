@@ -37,10 +37,14 @@ snapshotot írna, amiben minden egyenleg nulla. Nem hiba, nem üres nézet: ross
 tulajdonos a séma birtokosa, tehát a policyt bármikor át tudná írni — ezért itt nem jogot adunk,
 hanem **determinisztikussá** tesszük a frissítést menedzselt adatbázison is.
 
-**A frissítő parancs a frissítés előtt ellenőrzi, hogy a kapcsolat minden tenantot lát** (a role
-superuser vagy BYPASSRLS, vagy a táblán nincs FORCE, vagy a fenti policy erre a role-ra érvényes).
-Ha nem, leáll, és nem frissít. Ez az a hiba, ami különben néma: rossz kapcsolaton futó
-`ventpay:refresh-ledger-balances` kiürítené a riportokat.
+**A frissítés a tulajdonos birtokolta SECURITY DEFINER függvényen át fut** (`refresh_ledger_balances_snapshot(boolean)`,
+2026-12-11, HUMAN-QUEUE #11). Az eredeti döntés a parancsot a tulajdonos kapcsolatára tette; élesben viszont a
+scheduler az alkalmazás role-jaként fut, a tulajdonos jelszava csak az ops konténerben van, így 2026-10-14 óta minden
+ütemezett frissítés elbukott. A függvény: rögzített `search_path` (`pg_catalog, public, pg_temp`), csak egy boolean
+argumentum, válaszként csak a frissítés ideje (sor, darabszám, tenant nem jut vissza), `EXECUTE` csak az alkalmazás
+role-jának, blokkoló frissítés csak a tulajdonosnak, egyszerre egy frissítés (advisory lock), `lock_timeout`.
+**A függvény a frissítés előtt ellenőrzi, hogy a tulajdonos minden tenantot lát** (az RLS rá nem vonatkozik, vagy a
+fenti policy `using (true)`-val érvényes rá); ha nem, kivételt dob, és nem frissít — különben a riportok kiürülnének.
 
 **A hivatalos egyenleg továbbra is a tételek összegzése.** `Ledger::balance()` a `journal_lines`-t
 összegzi, és ez nem változik; a snapshot a riportok másolata. Minden sor viszi a saját
@@ -71,7 +75,9 @@ akkor is igazat ad, ha a snapshot még nem épült fel.
 
 Dev és CI környezetben az owner (`ventpay`) **superuser és BYPASSRLS**, tehát a frissítés mindig
 az „RLS rám nem vonatkozik" ágon megy át, és a `ledger_snapshot_refresh` policy ága — vagyis épp
-az a helyzet, amiért ez a policy létezik — **futásidőben nincs tesztelve**. A parancs
+az a helyzet, amiért ez a policy létezik — **futásidőben nincs tesztelve**. *(2026-12-11: a CI „migrate with data as a non-superuser
+owner" jobja mostantól két tenant tételével lefuttatja a frissítést az alkalmazás role-jával, és negatív kontrollként
+szűkített policy mellett elvárja az elutasítást.)* A parancs
 `row_security_active('journal_lines')`-t kérdez, tehát a viselkedés helyes lesz, de az éles
 role-topológiát telepítéskor ellenőrizni kell: ki futtatja a migrációt, ki a frissítést, és
 superuser-e ott az owner. `HUMAN-QUEUE.md` hordozza.

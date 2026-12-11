@@ -19,7 +19,8 @@ use Illuminate\Database\DatabaseManager;
  * only the time of the refresh.
  *
  * Concurrently by default: a plain refresh takes an ACCESS EXCLUSIVE lock and
- * blocks every reporting query for its duration.
+ * blocks every reporting query for its duration, so `--blocking` is for the
+ * owner (ops, `--connection=pgsql_owner`) only.
  */
 final class VentpayRefreshLedgerBalancesCommand extends Command
 {
@@ -36,11 +37,17 @@ final class VentpayRefreshLedgerBalancesCommand extends Command
         /** @var string $connectionName */
         $connectionName = $this->option('connection');
 
-        /** @var object{refreshed_at: string} $result */
+        /** @var object{refreshed_at: string|null} $result */
         $result = $database->connection($connectionName)->selectOne(
-            'select refresh_ledger_balances_snapshot(?) as refreshed_at',
-            [(bool) $this->option('blocking')]
+            'select refresh_ledger_balances_snapshot(?::boolean) as refreshed_at',
+            [$this->option('blocking') ? 'true' : 'false']
         );
+
+        if ($result->refreshed_at === null) {
+            $this->components->info('Another refresh of the ledger balances is running; this one was skipped.');
+
+            return self::SUCCESS;
+        }
 
         $this->components->info('Refreshed the ledger balances at '.$result->refreshed_at.'.');
 
