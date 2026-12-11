@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Middleware;
 
-<<<<<<< HEAD
-use App\Modules\Platform\Domain\Contracts\CurrentActor;
-=======
 use App\Http\Problem\Problem;
->>>>>>> 300ab584 (refactor: RFC 7807 Problem outside the modules; boundaries cover Http (#158))
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Idempotency\IdempotencyRecord;
