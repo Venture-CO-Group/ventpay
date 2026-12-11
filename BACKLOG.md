@@ -12,7 +12,7 @@
 ## Connect-orchestráció (ADR 0012, terv: `docs/plans/connect-orchestration.md`) — V0 jóváhagyásra vár (2026-12-11)
 
 - ✅ **V2a** merchant-domain, `merchant_gateway_accounts`, állapotgép, `CONNECT_LIVE`, `connect` képesség, Null Connect driver, `/merchants` (`v1.25.0`; a hosztolt mód és a `tenant_return_urls` a V5-ben).
-- ⬜ **V2b** merchant-fizetés/-visszatérítés/-vita/-ügyfél/-kártya/-mandátum táblák, property-tesztek, aranyminta: nulla főkönyvi tétel.
+- ✅ **V2b** a merchant-pénz tükre (hat tábla), platformdíj és díj-visszatérítés property-tesztekkel, `MerchantPayments` szerződés, aranyminta 38: nulla főkönyvi tétel (`v1.25.2`; a `/v1`-végpontok és a kimenő események a V4-ben).
 - 🔒 **V3a** Stripe Connect adapter (fiók, Account Session, követelmény-leképzés) — #147, #148, #150.
 - ⬜ **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés `Stripe-Account`-tal.
 - ⬜ **V4a–c** Checkout direct charge + mandátum, off-session + `requires_action`, refund, fizetési link, vita.

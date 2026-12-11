@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
+use App\Modules\Payments\Domain\MerchantPayment\DisputeReasonCode;
+use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeDraft;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotRefundable;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantReferenceReused;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundExceedsPayment;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeExceedsCharge;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeSchedule;
+use App\Modules\Payments\Domain\MerchantPayment\RefundOrigin;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * A merchant-forgalom tükre (ADR 0012 V2b): a szolgáltató visszakérdezett
+ * állapotát követi, a platformdíjat egy kerekítéssel számolja, a visszatérített
+ * díjat largest remainderrel osztja, és a főkönyvbe SEMMIT nem ír.
+ */
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'salon', 'name' => 'Salon Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $this->huf = new Currency('HUF', 0);
+
+    [$this->merchant, $this->customer] = mirror_parents();
+    $this->payments = app(MerchantPayments::class);
+});
+
+/**
+ * @return array{0: string, 1: string}
+ */
+function mirror_parents(): array
+{
+    $tenantId = app(TenantContext::class)->id();
+    $merchant = (string) Str::uuid();
+    $customer = (string) Str::uuid();
+
+    DB::table('merchants')->insert([
+        'id' => $merchant, 'tenant_id' => $tenantId, 'external_ref' => 'vemoa:m-'.Str::random(6), 'display_name' => 'Szalon',
+        'country' => 'HU', 'currency' => 'HUF', 'business_category' => 'hair_salon', 'status' => 'active',
+        'charges_enabled' => true, 'payouts_enabled' => true, 'requirements' => '{}', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('customers')->insert(['id' => $customer, 'tenant_id' => $tenantId, 'name' => 'Vendég', 'created_at' => now(), 'updated_at' => now()]);
+
+    return [$merchant, $customer];
+}
+
+function mirror_payment(int $amount = 30_000, ?PlatformFeeSchedule $fee = null, ?string $intent = null): string
+{
+    $huf = new Currency('HUF', 0);
+
+    return app(MerchantPayments::class)->record(new MerchantPaymentDraft(
+        merchantId: test()->merchant,
+        customerId: test()->customer,
+        purpose: MerchantPaymentPurpose::Deposit,
+        amount: Money::of($amount, $huf),
+        feeSchedule: $fee ?? PlatformFeeSchedule::none($huf),
+        provider: 'null',
+        intentReference: $intent ?? 'null_pi_'.Str::random(10),
+    ));
+}
+
+function mirror_succeeded(int $amount = 30_000, ?PlatformFeeSchedule $fee = null): string
+{
+    $id = mirror_payment($amount, $fee);
+    app(MerchantPayments::class)->moveTo($id, MerchantPaymentStatus::Succeeded);
+
+    return $id;
+}
+
+function mirror_refund(string $paymentId, int $amount, ?string $reference = null, MerchantRefundStatus $status = MerchantRefundStatus::Succeeded): string
+{
+    return app(MerchantPayments::class)->recordRefund($paymentId, new MerchantRefundDraft(
+        amount: Money::of($amount, new Currency('HUF', 0)),
+        origin: RefundOrigin::Api,
+        status: $status,
+        providerReference: $reference ?? 'null_re_'.Str::random(10),
+    ));
+}
+
+it('rögzíti a fizetést a tenant díjbeállításával, egy kerekítéssel lefelé, és auditál', function () {
+    $id = mirror_payment(10_039, PlatformFeeSchedule::of(250, Money::zero($this->huf)));
+
+    $payment = $this->payments->find($id);
+
+    expect($payment->status)->toBe(MerchantPaymentStatus::RequiresPaymentMethod)
+        ->and($payment->amount->amountMinor)->toBe(10_039)
+        ->and($payment->platformFee->amountMinor)->toBe(250)
+        ->and($payment->amountRefunded->isZero())->toBeTrue()
+        ->and($payment->disputed)->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'merchant_payment.recorded')->where('resource_id', $id)->count())->toBe(1);
+});
+
+it('a terhelésnél nem kisebb díj elutasítva, és semmi nem íródik', function () {
+    expect(fn () => mirror_payment(500, PlatformFeeSchedule::of(0, Money::of(500, $this->huf))))
+        ->toThrow(PlatformFeeExceedsCharge::class);
+
+    expect(DB::table('merchant_payments')->count())->toBe(0);
+});
+
+it('az állapotgép: a sikeres fizetés idővel rögzül, a hibakód a sikertelenre kerül, tiltott átmenet hiba', function () {
+    $ok = mirror_succeeded();
+    expect($this->payments->find($ok)->succeededAt)->not->toBeNull();
+
+    $failed = mirror_payment();
+    $this->payments->moveTo($failed, MerchantPaymentStatus::Failed, MerchantPaymentFailureCode::InsufficientFunds);
+    expect($this->payments->find($failed)->failureCode)->toBe(MerchantPaymentFailureCode::InsufficientFunds);
+
+    expect(fn () => $this->payments->moveTo($ok, MerchantPaymentStatus::Failed))->toThrow(ForbiddenMerchantTransition::class)
+        ->and(fn () => $this->payments->moveTo($ok, MerchantPaymentStatus::Refunded))->toThrow(ForbiddenMerchantTransition::class)
+        ->and(fn () => $this->payments->moveTo($ok, MerchantPaymentStatus::Succeeded))->not->toThrow(Throwable::class);
+});
+
+it('három részleges visszatérítés: a díjrészek 33 + 34 + 33 = 100, az állapot részlegesből teljes', function () {
+    $id = mirror_succeeded(30_000, PlatformFeeSchedule::of(0, Money::of(100, $this->huf)));
+
+    mirror_refund($id, 10_000);
+    expect($this->payments->find($id)->status)->toBe(MerchantPaymentStatus::PartiallyRefunded);
+
+    mirror_refund($id, 10_000);
+    mirror_refund($id, 10_000);
+
+    $payment = $this->payments->find($id);
+
+    expect($payment->status)->toBe(MerchantPaymentStatus::Refunded)
+        ->and($payment->amountRefunded->amountMinor)->toBe(30_000)
+        ->and($payment->platformFeeRefunded->amountMinor)->toBe(100)
+        ->and(DB::table('merchant_refunds')->orderBy('created_at')->orderBy('id')->pluck('platform_fee_refunded_minor')->map(fn ($v): int => (int) $v)->sort()->values()->all())
+        ->toBe([33, 33, 34]);
+});
+
+it('a terhelésnél több nem téríthető vissza; nem beérkezett pénz sem', function () {
+    $id = mirror_succeeded(1_000);
+    mirror_refund($id, 600);
+
+    expect(fn () => mirror_refund($id, 401))->toThrow(MerchantRefundExceedsPayment::class)
+        ->and(fn () => mirror_refund(mirror_payment(), 1))->toThrow(MerchantPaymentNotRefundable::class);
+
+    expect(DB::table('merchant_refunds')->count())->toBe(1);
+});
+
+it('ugyanaz a szolgáltatói visszatérítés kétszer: egy sor (a webhook többször jöhet); másik fizetésen ugyanaz a hivatkozás hiba', function () {
+    $id = mirror_succeeded(1_000);
+
+    $first = mirror_refund($id, 300, 'null_re_same0001');
+    $again = mirror_refund($id, 300, 'null_re_same0001');
+
+    expect($again)->toBe($first)
+        ->and(DB::table('merchant_refunds')->count())->toBe(1)
+        ->and($this->payments->find($id)->amountRefunded->amountMinor)->toBe(300);
+
+    $other = mirror_succeeded(1_000);
+    expect(fn () => mirror_refund($other, 300, 'null_re_same0001'))->toThrow(MerchantReferenceReused::class)
+        ->and(fn () => mirror_refund($id, 299, 'null_re_same0001'))->toThrow(MerchantReferenceReused::class);
+});
+
+it('a visszajött (failed) visszatérítés visszanyitja a fizetést, és a díjrészét is visszaveszi', function () {
+    $id = mirror_succeeded(1_000, PlatformFeeSchedule::of(0, Money::of(10, $this->huf)));
+    $refund = mirror_refund($id, 1_000);
+
+    expect($this->payments->find($id)->status)->toBe(MerchantPaymentStatus::Refunded);
+
+    $this->payments->moveRefundTo($refund, MerchantRefundStatus::Failed);
+
+    $payment = $this->payments->find($id);
+    expect($payment->status)->toBe(MerchantPaymentStatus::Succeeded)
+        ->and($payment->amountRefunded->isZero())->toBeTrue()
+        ->and($payment->platformFeeRefunded->isZero())->toBeTrue()
+        ->and(fn () => $this->payments->moveRefundTo($refund, MerchantRefundStatus::Succeeded))->toThrow(ForbiddenMerchantTransition::class);
+});
+
+it('a vita: rögzül, hivatkozás szerint frissül, elveszítve lezárul; tiltott átmenet hiba', function () {
+    $id = mirror_succeeded(12_700);
+    $draft = fn (MerchantDisputeStatus $status): MerchantDisputeDraft => new MerchantDisputeDraft(
+        amount: Money::of(12_700, $this->huf),
+        reason: DisputeReasonCode::Fraudulent,
+        status: $status,
+        providerReference: 'null_dp_0000001',
+    );
+
+    $dispute = $this->payments->recordDispute($id, $draft(MerchantDisputeStatus::NeedsResponse));
+    expect($this->payments->find($id)->disputed)->toBeTrue();
+
+    expect($this->payments->recordDispute($id, $draft(MerchantDisputeStatus::Lost)))->toBe($dispute);
+    expect(DB::table('merchant_disputes')->where('id', $dispute)->value('closed_at'))->not->toBeNull()
+        ->and(DB::table('merchant_disputes')->count())->toBe(1)
+        ->and(fn () => $this->payments->recordDispute($id, $draft(MerchantDisputeStatus::Won)))->toThrow(ForbiddenMerchantTransition::class);
+});
+
+it('fizetés, visszatérítés és elvesztett vita után a főkönyv ÉRINTETLEN, és a kimenő eseménysorba sem kerül főkönyvi esemény (ADR 0012 6.)', function () {
+    $entries = DB::table('journal_entries')->count();
+    $outbox = DB::table('outbox_events')->count();
+
+    $id = mirror_succeeded(12_700, PlatformFeeSchedule::of(0, Money::of(100, $this->huf)));
+    mirror_refund($id, 2_700);
+    $this->payments->recordDispute($id, new MerchantDisputeDraft(
+        amount: Money::of(10_000, $this->huf), reason: DisputeReasonCode::Fraudulent,
+        status: MerchantDisputeStatus::Lost, providerReference: 'null_dp_0000002',
+    ));
+
+    expect(DB::table('journal_entries')->count())->toBe($entries)
+        ->and(DB::table('journal_lines')->count())->toBe(0)
+        ->and(DB::table('outbox_events')->count())->toBe($outbox);
+});
+
+it('az éles világban CONNECT_LIVE nélkül futásidőben 409 connect-not-live, és semmi nem íródik', function () {
+    $this->context->bind($this->tenant->id, Mode::Live);
+    [$this->merchant, $this->customer] = mirror_parents();
+
+    expect(fn () => mirror_payment())->toThrow(ConnectNotLive::class)
+        ->and(DB::table('merchant_payments')->count())->toBe(0);
+});
+
+it('a teszt világ sora nem mutathat élő merchantra — az összetett kulcs akkor is fog, ha az RLS nem', function () {
+    $this->context->bind($this->tenant->id, Mode::Live);
+    [$liveMerchant] = mirror_parents();
+    $this->context->bind($this->tenant->id, Mode::Test);
+
+    expect(fn () => DB::table('merchant_payments')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'merchant_id' => $liveMerchant, 'customer_id' => $this->customer,
+        'purpose' => 'deposit', 'status' => 'processing', 'currency' => 'HUF', 'amount_minor' => 1_000, 'provider' => 'null',
+        'created_at' => now(), 'updated_at' => now(),
+    ]))->toThrow(QueryException::class);
+});
+
+it('az adatbázis is őrzi a pénz-invariánsokat: díj < összeg, visszatérített ≤ összeg, nincs nulla vagy negatív összeg', function (array $override) {
+    expect(fn () => DB::table('merchant_payments')->insert(array_merge([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'merchant_id' => $this->merchant, 'customer_id' => $this->customer,
+        'purpose' => 'deposit', 'status' => 'processing', 'currency' => 'HUF', 'amount_minor' => 1_000, 'provider' => 'null',
+        'created_at' => now(), 'updated_at' => now(),
+    ], $override)))->toThrow(QueryException::class);
+})->with([
+    'díj = összeg' => [['platform_fee_minor' => 1_000]],
+    'visszatérített > összeg' => [['amount_refunded_minor' => 1_001]],
+    'nulla összeg' => [['amount_minor' => 0]],
+    'ismeretlen állapot' => [['status' => 'paid']],
+    'ismeretlen cél' => [['purpose' => 'tip']],
+]);
+
+it('másik bérlő a tükröt nem látja', function () {
+    $id = mirror_succeeded();
+
+    $other = Tenant::create(['slug' => 'other', 'name' => 'Other', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($other->id, Mode::Test);
+
+    expect(app(MerchantPayments::class)->find($id))->toBeNull()
+        ->and(DB::table('merchant_payments')->count())->toBe(0);
+});

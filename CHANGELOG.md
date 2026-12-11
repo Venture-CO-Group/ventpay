@@ -4,7 +4,23 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
-## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
+## [1.25.2] — unreleased — Connect V2b: the merchant-money mirror, no ledger
+
+ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (six new tables).
+
+### Added
+- Tables `merchant_customers`, `merchant_mandates`, `merchant_payment_methods`, `merchant_payments`, `merchant_refunds`,
+  `merchant_disputes`: tenant + world RLS, every child keyed to its parent WITH the world, money as BIGINT minor units +
+  CHAR(3), check constraints for the closed lists and the money invariants (fee < amount, refunded ≤ amount). No card data
+  (brand, last four, expiry only); the mandate keeps the accepted text and the request's country, never an IP.
+- `PlatformFeeSchedule` (fixed + `percent_bps`, one rounding, down, strictly less than the charge) and `PlatformFeeRefund`
+  (the fee not yet refunded, split by largest remainder between this refund and what is left; the shares sum to the fee bit
+  for bit on a full refund, and a recorded share never changes). Property-based tests for both.
+- `MerchantPayments` contract and its database mirror: record, state machine moves, refunds idempotent on the provider
+  reference (a refund that comes back reopens the payment and takes its fee share with it), disputes upserted by reference.
+  Every write audited; in the live world every write needs `CONNECT_LIVE` (409 `connect-not-live`).
+- Golden fixture 38: a merchant payment, a partial refund and a lost dispute book **zero** ledger entries.
+ — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 
 ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
 

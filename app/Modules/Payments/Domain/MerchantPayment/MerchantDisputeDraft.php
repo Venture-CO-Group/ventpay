@@ -1,0 +1,21 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\MerchantPayment;
+
+use App\Modules\Platform\Domain\Money\Money;
+
+/**
+ * A dispute on a merchant payment, as the provider reports it on read-back;
+ * recorded again with a later status, it moves the same dispute.
+ */
+final readonly class MerchantDisputeDraft
+{
+    public function __construct(
+        public Money $amount,
+        public DisputeReasonCode $reason,
+        public MerchantDisputeStatus $status,
+        public string $providerReference,
+    ) {}
+}
