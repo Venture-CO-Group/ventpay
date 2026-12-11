@@ -6,9 +6,99 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 375063f148fd461d6fce3dac564c37f2d47f65a7cc41f875ee8c572f46d5a850
+// Source: 720dec7b474c9161170eec460697dd5e6d0fb332368ddc917dfb7d237dac2f1a
 
-export const VENTPAY_OPENAPI_SHA256 = '375063f148fd461d6fce3dac564c37f2d47f65a7cc41f875ee8c572f46d5a850'
+export const VENTPAY_OPENAPI_SHA256 = '720dec7b474c9161170eec460697dd5e6d0fb332368ddc917dfb7d237dac2f1a'
+
+/** `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a fióknál). */
+export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verification' | 'active' | 'restricted' | 'rejected' | 'disconnected'
+
+/** A ventPay saját, zárt kódlistája; a szolgáltató kódjainak leképzése az adapterben. Új kód felvétele bővítés: a fogyasztó az ismeretlen kódot `other`-ként kezelje. */
+export type RequirementCode = 'business_details' | 'business_address' | 'business_tax_id' | 'business_registration' | 'representative_identity' | 'representative_identity_document' | 'representative_address' | 'representative_contact' | 'owners' | 'directors' | 'executives' | 'bank_account' | 'terms_acceptance' | 'industry' | 'website_or_description' | 'support_contact' | 'verification_document' | 'other'
+
+/** A ventPay saját kódja arra, miért nem terhelhető vagy fizethető ki a merchant. */
+export type MerchantDisabledReason = 'requirements_overdue' | 'verification_pending' | 'under_review' | 'rejected' | 'other' | null | null
+
+export type BusinessCategory = 'hair_salon' | 'beauty_salon' | 'barber' | 'nail_salon' | 'massage' | 'spa' | 'fitness' | 'health_practitioner' | 'other_personal_service'
+
+export type OnboardingComponent = 'onboarding' | 'management' | 'notifications'
+
+export interface MerchantAddress {
+  line1: string
+  line2?: string | null
+  city: string
+  postal_code: string
+  country: string
+}
+
+export interface MerchantCreate {
+  /** `<app-előtag>:<opak-azonosító>`, a service client előtagjával (a `customer_ref` szabálya). Személyes adat nem lehet benne. */
+  external_ref: string
+  /** `sole_proprietor` = egyéni vállalkozó; a szolgáltató cégformájára az adapter képez le. */
+  legal_form: 'individual' | 'sole_proprietor' | 'company' | 'non_profit'
+  legal_name: string
+  display_name?: string | null
+  /** Magyar adószám `12345678-1-12` alakban (magyar országnál ellenőrizve). Előtöltés, a ventPay nem tárolja. */
+  tax_number?: string | null
+  eu_vat_number?: string | null
+  registered_address?: MerchantAddress
+  /** Előtöltés; a szolgáltató felülete ellenőrzi és egészíti ki. A ventPay nem tárolja. */
+  representative?: {
+    first_name?: string
+    last_name?: string
+    email?: string
+    phone?: string
+  } | null
+  email: string
+  phone?: string | null
+  url?: string | null
+  business_category: BusinessCategory
+  country: string
+  currency: string
+}
+
+export interface Merchant {
+  id: string
+  external_ref: string
+  display_name: string
+  status: MerchantStatus
+  charges_enabled: boolean
+  payouts_enabled: boolean
+  requirements: {
+    currently_due: RequirementCode[]
+    past_due: RequirementCode[]
+    eventually_due: RequirementCode[]
+    pending_verification: RequirementCode[]
+    disabled_reason: MerchantDisabledReason
+    current_deadline: string | null
+  }
+  country: string
+  currency: string
+  /** A bérlő beállítása (merchantra nem írható felül); a HUMAN-QUEUE */
+  platform_fee: {
+    percent_bps: number
+    fixed: Money
+  }
+  invoicing: MerchantInvoicing
+  created_at: string
+  updated_at: string
+}
+
+/** A merchant saját számlázója (V7); addig `not_configured`. */
+export interface MerchantInvoicing {
+  status: 'not_configured' | 'configured' | 'verified' | 'failing'
+  last_success_at: string | null
+  last_error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | null | null
+  key_set_at: string | null
+}
+
+export interface OnboardingSession {
+  mode: 'embedded'
+  components: OnboardingComponent[]
+  /** Csak az első válaszban (idempotens ismétlésen null). Átlátszatlan, verziózott base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa, NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet). */
+  client_bootstrap: string | null
+  expires_at: string
+}
 
 export interface CheckoutSession {
   id: string
@@ -768,6 +858,77 @@ export type LedgerReportResponse = {
   provisional: Provisional
 }
 
+/** Request body of `createMerchant`. */
+export type CreateMerchantRequest = MerchantCreate
+
+/** Successful response body of `createMerchant`. */
+export type CreateMerchantResponse = {
+  data: Merchant
+}
+
+/** Path and query parameters of `listMerchants`. */
+export interface ListMerchantsParams {
+  external_ref?: string
+  status?: MerchantStatus
+  limit?: number
+  /** Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422. */
+  cursor?: string
+}
+
+/** Successful response body of `listMerchants`. */
+export type ListMerchantsResponse = {
+  data: Merchant[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
+}
+
+/** Path and query parameters of `getMerchant`. */
+export interface GetMerchantParams {
+  merchant: string
+}
+
+/** Successful response body of `getMerchant`. */
+export type GetMerchantResponse = {
+  data: Merchant
+}
+
+/** Path and query parameters of `updateMerchant`. */
+export interface UpdateMerchantParams {
+  merchant: string
+}
+
+/** Request body of `updateMerchant`. */
+export type UpdateMerchantRequest = {
+  display_name?: string
+  email?: string
+  phone?: string
+  url?: string | null
+}
+
+/** Successful response body of `updateMerchant`. */
+export type UpdateMerchantResponse = {
+  data: Merchant
+}
+
+/** Path and query parameters of `createMerchantOnboardingSession`. */
+export interface CreateMerchantOnboardingSessionParams {
+  merchant: string
+}
+
+/** Request body of `createMerchantOnboardingSession`. */
+export type CreateMerchantOnboardingSessionRequest = {
+  mode: 'embedded'
+  components: OnboardingComponent[]
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru'
+}
+
+/** Successful response body of `createMerchantOnboardingSession`. */
+export type CreateMerchantOnboardingSessionResponse = {
+  data: OnboardingSession
+}
+
 /** Every /v1 operation, by its operationId. */
 export const operations = {
   getEntitlements: { method: 'GET', path: '/entitlements' },
@@ -803,6 +964,11 @@ export const operations = {
   revenueReport: { method: 'GET', path: '/reporting/revenue' },
   subscriptionsReport: { method: 'GET', path: '/reporting/subscriptions' },
   ledgerReport: { method: 'GET', path: '/reporting/ledger' },
+  createMerchant: { method: 'POST', path: '/merchants' },
+  listMerchants: { method: 'GET', path: '/merchants' },
+  getMerchant: { method: 'GET', path: '/merchants/{merchant}' },
+  updateMerchant: { method: 'PATCH', path: '/merchants/{merchant}' },
+  createMerchantOnboardingSession: { method: 'POST', path: '/merchants/{merchant}/onboarding-sessions' },
 } as const
 
 export type OperationId = keyof typeof operations

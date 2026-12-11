@@ -124,12 +124,13 @@ it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a n
         'VENTVAULT_ENABLED' => false,
         'VENTMAIL_ENABLED' => false,
         'FACILITATOR_LIVE' => false,
+        'CONNECT_LIVE' => false,
         'WIZARD_ENABLED' => false,
     ]);
 });
 
 it('minden kapcsoló a SAJÁT beállítását olvassa — egyet bekapcsolva csak az az egy „be”', function (string $env, string $key) {
-    foreach (['payments', 'invoicing', 'fx', 'ledger_authoritative', 'facilitator', 'wizard'] as $live) {
+    foreach (['payments', 'invoicing', 'fx', 'ledger_authoritative', 'facilitator', 'connect', 'wizard'] as $live) {
         config()->set("ventpay.live.{$live}", false);
     }
     config()->set('ventpay.family.ventvault_enabled', false);
@@ -147,6 +148,7 @@ it('minden kapcsoló a SAJÁT beállítását olvassa — egyet bekapcsolva csak
     ['VENTVAULT_ENABLED', 'ventpay.family.ventvault_enabled'],
     ['VENTMAIL_ENABLED', 'ventpay.family.ventmail_enabled'],
     ['FACILITATOR_LIVE', 'ventpay.live.facilitator'],
+    ['CONNECT_LIVE', 'ventpay.live.connect'],
     ['WIZARD_ENABLED', 'ventpay.live.wizard'],
 ]);
 
@@ -263,7 +265,7 @@ it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
 
     expect($props['tenant'])->toBeNull()
         ->and($props['gateways'])->toBe([])
-        ->and($props['switches'])->toHaveCount(8);
+        ->and($props['switches'])->toHaveCount(9);
 });
 
 it('ha a bérlőnek csak inaktív invoicere van, azt jelzi: nincs aktív', function () {

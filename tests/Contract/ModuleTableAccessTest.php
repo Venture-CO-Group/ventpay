@@ -34,7 +34,7 @@ $ownership = [
     'Payments' => [
         'gateway_accounts', 'payment_methods', 'mandates', 'payments',
         'payment_attempts', 'refunds', 'disputes', 'gateway_object_owners',
-        'gateway_customers', 'checkout_sessions',
+        'gateway_customers', 'checkout_sessions', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions',
         // RLS-free like `gateway_object_owners`: a capability store (#25/#90).
         'payment_action_links',
     ],

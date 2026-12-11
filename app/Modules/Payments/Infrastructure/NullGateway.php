@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
+use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
@@ -19,6 +25,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Payments\Domain\Merchant\RequirementCode;
 use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
@@ -39,7 +46,7 @@ use JsonException;
  * scheme here, so saying "verified" would teach the system to trust an
  * unsigned payload — which is the fourth prohibition.
  */
-final class NullGateway implements PaymentGateway
+final class NullGateway implements ConnectGateway, PaymentGateway
 {
     use ReadsPayloadDepth;
 
@@ -49,7 +56,9 @@ final class NullGateway implements PaymentGateway
     {
         // Enough to exercise the subscription path, and honestly missing the
         // things a fake cannot do.
-        return new GatewayCapabilities(['recurring', 'mit', 'partial_refund', 'multi_currency']);
+        // `connect` (ADR 0012 10.): the whole merchant path runs with zero
+        // credentials (V2a: the account and its onboarding session).
+        return new GatewayCapabilities(['recurring', 'mit', 'partial_refund', 'multi_currency', 'connect']);
     }
 
     public function checkConnection(): ConnectionOutcome
@@ -196,6 +205,54 @@ final class NullGateway implements PaymentGateway
      * A gateway call outside a tenant context is a bug rather than an edge
      * case, so the missing binding raises here instead of being papered over.
      */
+    /**
+     * A fresh account with everything still to hand in: what a real provider
+     * answers before the merchant has opened onboarding.
+     */
+    public function createConnectedAccount(ConnectedAccountRequest $request): ConnectedAccountState
+    {
+        return $this->freshAccount($this->reference('acct', $request->idempotencyKey));
+    }
+
+    public function updateConnectedAccount(ConnectedAccountUpdate $update): ConnectedAccountState
+    {
+        return $this->freshAccount($update->accountReference);
+    }
+
+    public function retrieveConnectedAccount(string $reference): ConnectedAccountState
+    {
+        return $this->freshAccount($reference);
+    }
+
+    public function createAccountSession(AccountSessionRequest $request): AccountSessionResult
+    {
+        return new AccountSessionResult(
+            component: 'null',
+            secret: $this->reference('session', $request->idempotencyKey),
+            publicKey: null,
+            expiresAt: Carbon::now()->addMinutes(30),
+        );
+    }
+
+    private function freshAccount(string $reference): ConnectedAccountState
+    {
+        return new ConnectedAccountState(
+            reference: $reference,
+            chargesEnabled: false,
+            payoutsEnabled: false,
+            started: false,
+            submitted: false,
+            rejected: false,
+            disconnected: false,
+            currentlyDue: [RequirementCode::BusinessDetails, RequirementCode::RepresentativeIdentity, RequirementCode::BankAccount, RequirementCode::TermsAcceptance],
+            pastDue: [],
+            eventuallyDue: [RequirementCode::BusinessDetails, RequirementCode::RepresentativeIdentity, RequirementCode::BankAccount, RequirementCode::TermsAcceptance],
+            pendingVerification: [],
+            disabledReason: null,
+            currentDeadline: null,
+        );
+    }
+
     private function reference(string $kind, string $idempotencyKey): string
     {
         $digest = hash('sha256', $this->tenants->id().':'.$kind.':'.$idempotencyKey);

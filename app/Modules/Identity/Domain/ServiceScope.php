@@ -28,6 +28,9 @@ enum ServiceScope: string
     case CheckoutWrite = 'checkout.write';
     // Vemoa M3.4 (2026-10-23): a customer's issued invoices and their PDFs.
     case InvoicesRead = 'invoices.read';
+    // Connect V2a (ADR 0012, 2026-12-11): the tenant's merchants.
+    case MerchantsRead = 'merchants.read';
+    case MerchantsWrite = 'merchants.write';
 
     public static function isKnown(string $scope): bool
     {

@@ -24,6 +24,9 @@ final readonly class GatewayCapabilities
         // The provider hosts the card form and keeps customers (HUMAN-QUEUE
         // #119): `HostedCheckoutGateway`.
         'hosted_checkout',
+        // Merchants' own provider accounts, direct charges (ADR 0012 10.):
+        // `ConnectGateway`.
+        'connect',
     ];
 
     /**

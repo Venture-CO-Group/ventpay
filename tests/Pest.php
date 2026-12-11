@@ -121,4 +121,43 @@ function active_service_client(array $attributes): ServiceClient
  * by that one's frozen list. Read by the two contract tests that compare the
  * frozen list with `ventpay.tenancy.mode_scoped_tables`.
  */
-const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges'];
+const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions'];
+
+/*
+ * The 7th prohibition, measured (ADR 0012 5.): no PSP name and no provider-
+ * shaped id. Used by `tests/Contract/PspNamesDoNotLeakTest.php` on the
+ * contract and by the feature tests on their responses.
+ */
+const PSP_NAMES = ['stripe', 'elavon', 'converge', 'simplepay', 'otp simple', 'novopayment', 'barion', 'adyen', 'braintree', 'paypal'];
+
+/**
+ * Provider object-id shapes: a known prefix, an underscore, and a random tail
+ * with at least one digit — `in_progress` or `price_list` are words, not ids.
+ */
+const PSP_ID_PATTERN = '/\b(acct|pk_test|pk_live|sk_test|sk_live|rk_test|rk_live|cs_test|cs_live|pi|seti|cus|pm|ch|evt|whsec|py|po|re|dp|txn|in|sub|price|prod)_(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{8,}/';
+
+/**
+ * Every PSP name or provider-shaped id in a text, with its line.
+ *
+ * @return list<string>
+ */
+function psp_leaks(string $text): array
+{
+    $found = [];
+
+    foreach (preg_split('/\R/', $text) ?: [] as $i => $line) {
+        $lower = strtolower($line);
+
+        foreach (PSP_NAMES as $name) {
+            if (str_contains($lower, $name)) {
+                $found[] = ($i + 1).": {$name}";
+            }
+        }
+
+        if (preg_match(PSP_ID_PATTERN, $line, $m) === 1) {
+            $found[] = ($i + 1).": {$m[0]}";
+        }
+    }
+
+    return $found;
+}

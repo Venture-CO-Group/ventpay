@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\Contracts;
+
+use App\Modules\Payments\Domain\Merchant\Merchant;
+use App\Modules\Payments\Domain\Merchant\MerchantContactChange;
+use App\Modules\Payments\Domain\Merchant\MerchantDraft;
+use App\Modules\Payments\Domain\Merchant\MerchantPage;
+use App\Modules\Payments\Domain\Merchant\MerchantStatus;
+use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
+use App\Modules\Payments\Domain\Merchant\OnboardingSession;
+
+/**
+ * The bound tenant's merchants in the bound world (ADR 0012 1.).
+ *
+ * Every read and write is filtered by the caller's reference prefix, as
+ * customers are (ADR 0012 14. (b)): a service client sees and touches only
+ * merchants under its own prefix, and a foreign one is indistinguishable from
+ * one that does not exist. In the live world every operation that reaches the
+ * provider needs CONNECT_LIVE (`ConnectNotLive`).
+ */
+interface Merchants
+{
+    public function create(MerchantDraft $draft): Merchant;
+
+    public function find(string $id): ?Merchant;
+
+    public function page(?string $externalRef = null, ?MerchantStatus $status = null, ?string $cursor = null, int $limit = 50): MerchantPage;
+
+    public function changeContact(string $id, MerchantContactChange $change): ?Merchant;
+
+    /**
+     * @param  list<OnboardingComponent>  $components
+     */
+    public function openOnboardingSession(string $id, array $components, string $idempotencyKey): ?OnboardingSession;
+}

@@ -27,6 +27,8 @@ final class LiveSwitches
         'VENTVAULT_ENABLED' => 'ventpay.family.ventvault_enabled',
         'VENTMAIL_ENABLED' => 'ventpay.family.ventmail_enabled',
         'FACILITATOR_LIVE' => 'ventpay.live.facilitator',
+        // ADR 0012 10. (owner decisions, 2026-12-11): Connect.
+        'CONNECT_LIVE' => 'ventpay.live.connect',
         'WIZARD_ENABLED' => 'ventpay.live.wizard',
     ];
 
