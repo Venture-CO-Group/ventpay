@@ -244,12 +244,12 @@ rögzítettek, a packetek teljes értékűek.
 |---|---|---|---|
 | M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ⬜ |
 | M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
-| M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | 🔒 adótanácsadó (D9) |
-| M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | 🔒 adótanácsadó (D9) |
-| M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | 🔒 jogi szöveg (HUMAN-QUEUE) |
+| M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
+| M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
+| M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | ⬜ a szöveget Claude írja (2026-12-12, #129) |
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ⬜ |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m7-public-invoice` | ⬜ |
-| M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | 🔒 HUMAN-QUEUE #22 |
+| M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | ⬜ a `@venture-co-group/kms` elkészítése jóváhagyva (2026-12-12) |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🔒 ventSSO API (D10) |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
