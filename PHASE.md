@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Connect-orchestráció — V0: ADR 0012, OpenAPI-tervezet, PLAN (2026-12-11, jóváhagyásra vár; HUMAN-QUEUE #147–#156)**. *Előtte:* **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,19 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Connect-orchestráció a Vemoa szolgáltatóinak — V0 (2026-12-11, jóváhagyásra vár)
+
+- Tulajdonosi döntések (Tamás, 2026-12-11): a Vemoa szolgáltatóinak vendégfizetése a szolgáltató saját Stripe Connect
+  fiókjába folyik, direct charge-dzsal; a ventPay technikai proxy marad (`FACILITATOR_LIVE` `false`), KYC-t a Stripe
+  beágyazott onboardingja végez; a merchant kap Dashboardot, a veszteség nem a platformé; a vendégszámlát a ventPay
+  állítja ki merchantonkénti Számlázz.hu-kulccsal; a `vemoa` bérlő előfizetése vissza Stripe-ra (V1, külön PR).
+- V0, csak dokumentum: `docs/adr/0012-connect-orchestracio.md`, `docs/openapi/drafts/ventpay-v1-connect.yaml` (a
+  `ventpay-v1.yaml` érintetlen), `docs/plans/connect-orchestration.md` (Stripe-ellenőrzési tábla linkekkel, PR-bontás
+  V1–V7b, elfogadási feltételek), HUMAN-QUEUE #147–#156, #140 kiegészítve.
+- Javaslatok a tulajdonosnak: full Dashboard (nem Express) és Accounts v1 `controller` (#147); átlátszatlan
+  `client_bootstrap` (#149); Stripe Checkout a merchant fiókján, nem beágyazott Payment Element (#154).
+- Következik: jóváhagyás → V2a (merchant-domain, Null Connect driver, `CONNECT_LIVE`).
 
 ## Bérlőnként választható gateway, Elavon, ÁSZF 1.1 (`v1.22.0`, 2026-11-01)
 
