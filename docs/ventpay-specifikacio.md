@@ -644,7 +644,7 @@ terhel kétszer. A kulcs a `payment_attempts` sorban eltárolva.
 
 ### 12.5a Az Elavon adapter (`v1.22.0`, tulajdonosi döntés 2026-11-01)
 
-Az Elavon Payment Gateway (EPG) a harmadik adapter; a Vemoa-előfizetés ezen megy. Képességek:
+Az Elavon Payment Gateway (EPG) a harmadik adapter; a Vemoa-előfizetés 2026-11-01 és 2026-12-11 között erre volt tervezve (lásd lent). Képességek:
 `recurring`, `mit`, `three_ds`, `partial_refund`, `hosted_checkout` — **nincs** `disputes`,
 `payout_reporting` (az API-ban nincs olvasható vita és elszámolási riport), `delayed_capture` (a
 szerződésben nincs capture-művelet; minden terhelés azonnal capture-ölt) és `multi_currency`.
@@ -661,7 +661,13 @@ szerződésben nincs capture-művelet; minden terhelés azonnal capture-ölt) é
 - **Webhook (12.5):** push (`signature-<SignerID>` = Base64(SHA-512(base64decode(titok) ‖ törzs)),
   időbélyeg nélkül, konstans idejű összehasonlítás, 201-es nyugta) ÉS pull (`ventpay:poll-gateway-
   notifications`, ötpercenként, `GET /notifications`) — ugyanabba a csővezetékbe, az értesítés
-  azonosítójával deduplikálva, és mindig visszakérdezve.
+  azonosítójával deduplikálva, és mindig visszakérdezve. *(`v1.24.0`, tulajdonosi döntés 2026-12-11: a pull csak
+  akkor olvas, ha valamely bérlőnek az adott világban AKTÍV Elavon-fiókja van, vagy egy nem aktív fiókján még élő
+  objektum: le nem választott kártya, nyitott kártyaoldal, le nem zárt fizetés vagy visszatérítés (bármilyen korú),
+  illetve `poll_object_horizon_days` (180, padló 120) napon belüli fizetés. Üres, nem aktív
+  fiókra nem hív és nem riaszt.)*
+- **A `vemoa` bérlő 2026-12-11 óta ismét Stripe-on** (Connect-prompt 0.3); az adapter él, a bérlőnél nem aktív,
+  `ventpay:activate-gateway`-jel visszakapcsolható (`docs/elesitesi-lepesek.md` 0.4).
 - A sandboxban megerősítendő feltevések: HUMAN-QUEUE #142; a hozzájárulás-szöveg és az ÁSZF-elfogadás
   az Elavon oldalán nem jeleníthető meg: #143.
 

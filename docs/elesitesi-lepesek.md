@@ -78,6 +78,8 @@ A Vemoa-oldal sorrendje: Vemoa `docs/runbooks/ventpay-golive.md`.
 
 ### 0.3 Elavon a `vemoa` bérlőnek (`v1.22.0`, tulajdonosi döntés 2026-11-01, HUMAN-QUEUE #142–#144)
 
+> **2026-12-11: a `vemoa` bérlőnél felfüggesztve** — a bérlő visszaáll Stripe-ra (0.4); a lépések akkor érvényesek, ha a tulajdonos az Elavont (a NovoPayment-tárgyalás függvényében) újra bekapcsolja.
+
 A bérlő gatewayje választható; a `vemoa` az Elavonra vált. Telepítés NEM történt — a lépések a tulajdonoséi:
 
 | Lépés | Parancs |
@@ -99,6 +101,51 @@ ventPay voiddal, utána refunddal ad vissza; a portálon kézzel indított void/
 
 A váltás után a Stripe-on mentett kártyák megújítása a Stripe-on marad; a Stripe éles kulcsát addig ne vedd le, amíg
 van ilyen előfizető. Az Elavon-forgalomra nincs rekonciliáció és nincs vita-követés a ventPay-ben (#142 g).
+
+### 0.4 A `vemoa` bérlő vissza Stripe-ra (`v1.24.0`, tulajdonosi döntés 2026-12-11, HUMAN-QUEUE #146)
+
+A `vemoa` bérlő előfizetés-gatewaye a Stripe; az Elavon adapter, az `ELAVON_*` kulcsrések, a pull-feed és a
+`check-captures elavon` watchdog megmaradnak, a `vemoa` bérlőnél csak nem aktívak (a NovoPayment-együttműködés miatt a kód
+élő; `ops ventpay:activate-gateway vemoa elavon …`-val visszakapcsolható). A 0.3 élesítése a `vemoa` bérlőnél
+**felfüggesztve** (#142–#145). Telepítés NEM történt — a lépések a tulajdonoséi:
+
+| Lépés | Parancs |
+|---|---|
+| 0. állapotfelmérés (csak olvas) | a lent álló **állapotfelmérő parancs**: van-e a `vemoa` bérlőnek Elavon-fiókja, aktív-e, van-e Elavonon mentett kártyája, le nem zárt fizetése vagy visszatérítése, nyitott kártyaoldala, előfizetése — teszt és éles világban. Ettől függ, mi marad Elavonon, és hogy az `ELAVON_*` kulcsok levehetők-e |
+| 1. deploy | `./update-scripts.sh v1.24.0 && ./deploy.sh v1.24.0` (nincs migráció) |
+| 2. Stripe teszt kulcs megvan? | `grep -c '^STRIPE_SECRET=' .env` → `1`; ha nincs: `./set-secret.sh STRIPE_SECRET` (csak `sk_test_…`/`rk_test_…`). **Kulcs nélkül az aktiválás megáll** („cannot charge in this world”) |
+| 3. Stripe webhook és portál (teszt) | `./stripe-webhook-endpoint.sh` (a titkot maga írja a `.env`-be; idempotens — meglévő endpointnál titok nélkül: titok-forgatás a Dashboardon + `./set-secret.sh STRIPE_WEBHOOK_SECRET`), `grep -c '^STRIPE_PORTAL_CONFIGURATION=' .env` → ha `0`: `./stripe-portal-configuration.sh` → `./deploy.sh v1.24.0` |
+| 4. Stripe-fiók a bérlőn (teszt) | ha az aktiválás „No stripe account is on record”-ot mond: `ops ventpay:register-gateway-account vemoa stripe --mode=test` |
+| 5. váltás (teszt) | `ops ventpay:activate-gateway vemoa stripe --mode=test --reason="A Vemoa-előfizetés vissza Stripe-ra (tulajdonosi döntés, 2026-12-11)."` |
+| 6. éles: kulcs, webhook, portál (csak `PAYMENTS_LIVE=true` mellett) | `./set-secret.sh STRIPE_LIVE_SECRET` · `./stripe-webhook-endpoint.sh --live` · `./stripe-portal-configuration.sh --live` → `./deploy.sh v1.24.0` (ha a #141 szerint már megvannak, kihagyható) |
+| 7. éles fiók és váltás | ha kell: `ops ventpay:register-gateway-account vemoa stripe --mode=live` → `ops ventpay:activate-gateway vemoa stripe --mode=live --reason="…"` |
+| 8. ÁSZF (tulajdonosi döntés, jogi átnézés után) | a Vemoa-melléklet **1.2** (`docs/jog/aszf-vemoa-melleklet-1.2-tervezet.md`) közzététele → `ops ventpay:set-tenant-terms vemoa --url=https://pay.ventureco.app/aszf/vemoa/1.2 --terms-version=1.2`; addig a hatályos az **1.0** (Stripe) — az 1.1 soha nem lett hatályos |
+
+**Az állapotfelmérő parancs** (csak olvas; a szerveren, `/srv/apps/ventpay`-ben, a `deploy.sh` `ops` függvényével —
+`ops tinker --execute='…'`; az alkalmazás-szerepkörrel fut, ezért a bérlő- és világ-kontextust maga köti — RLS alatt
+kontextus nélkül egy sort sem látna):
+
+```
+ops tinker --execute='$t = collect(app(App\Modules\Platform\Domain\Contracts\TenantDirectory::class)->all())->firstWhere("slug", "vemoa"); foreach ([App\Modules\Platform\Domain\Tenancy\Mode::Test, App\Modules\Platform\Domain\Tenancy\Mode::Live] as $m) { echo $m->value, ": ", app(App\Modules\Platform\Domain\Contracts\TenantContext::class)->runFor($t->id, fn () => json_encode([ "accounts" => DB::table("gateway_accounts")->get(["provider", "active"])->map(fn ($a) => $a->provider.($a->active ? " (active)" : ""))->all(), "cards" => DB::table("payment_methods")->whereNull("detached_at")->groupBy("provider")->selectRaw("provider, count(*) n")->pluck("n", "provider")->all(), "elavon_payments" => DB::table("payments as p")->join("payment_methods as pm", "pm.id", "=", "p.payment_method_id")->where("pm.provider", "elavon")->selectRaw("count(*) n, max(p.created_at) last")->first(), "elavon_payments_not_final" => DB::table("payments as p")->join("payment_methods as pm", "pm.id", "=", "p.payment_method_id")->where("pm.provider", "elavon")->whereNotIn("p.state", ["succeeded", "failed", "canceled"])->count(), "elavon_open_refunds" => DB::table("refunds as r")->join("payments as p", "p.id", "=", "r.payment_id")->join("payment_methods as pm", "pm.id", "=", "p.payment_method_id")->where("pm.provider", "elavon")->whereNotIn("r.state", ["succeeded", "failed", "canceled"])->count(), "elavon_open_card_pages" => DB::table("checkout_sessions")->where("provider", "elavon")->where("status", "open")->count(), "subscriptions" => DB::table("subscriptions")->groupBy("state")->selectRaw("state, count(*) n")->pluck("n", "state")->all() ]), $m), PHP_EOL; }'
+```
+
+Világonként egy JSON-sor (`test: {…}`, `live: {…}`): `accounts` (a fiókok, `(active)` jelöléssel), `cards` (le nem
+választott kártyák szolgáltatónként), `elavon_payments` (darab és az utolsó dátuma), `elavon_payments_not_final`,
+`elavon_open_refunds`, `elavon_open_card_pages`, `subscriptions` (állapotonként). Az eredményt a #146 alá kell
+bemásolni.
+
+**Mit jelent ez a már Elavonon lévő előfizetőkre** (spec 2.4: a meglévő objektum a saját gatewayén marad):
+
+- A váltás csak az **új** terheléseket és az **új** kártyákat viszi a Stripe-ra. Az Elavonon mentett kártya megújítása
+  **az Elavonon marad**, a visszatérítés pedig oda megy, ahol a fizetés készült. Kártyacsere után az új kártya már
+  Stripe-on van, és onnantól a megújítás is.
+- Amíg van Elavonon le nem választott kártya, le nem zárt Elavon-fizetés vagy -visszatérítés (bármilyen korú), nyitott
+  Elavon-kártyaoldal, vagy 180 napon belüli Elavon-fizetés, **az Elavon-kulcsoknak (`ELAVON_MERCHANT_ALIAS`,
+  `ELAVON_SECRET_KEY`; élesben `ELAVON_LIVE_*`) fent kell maradniuk**, a pull-feed és a watchdog fut. Ha egyik sincs
+  (a 0. lépés szerint), a feed nem hív semmit és nem riaszt (`v1.24.0`; a kimenetben „skipped”), a kulcsok levehetők —
+  de a visszakapcsolhatóság miatt nem kötelező.
+- Ha valaki Elavonról Stripe-ra „költöztetendő”, az csak kártyacserével megy (a kártyaadat nem vihető át gatewayek
+  között) — a Vemoa felületén a kártyacsere a Stripe-oldalt nyitja.
 
 ## 1. `PAYMENTS_LIVE`
 

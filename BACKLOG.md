@@ -2,6 +2,13 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
+## A `vemoa` bérlő vissza Stripe-ra (`v1.24.0`, 2026-12-11)
+
+- ✅ A pull-feed csak aktív vagy élő objektummal rendelkező Elavon-fiókra fut (`ElavonStandbyTest`).
+- ⬜ Az állapotfelmérés, a deploy és a váltás teszt, majd éles világban — a tulajdonos lépései (#146, `docs/elesitesi-lepesek.md` 0.4).
+- ⬜ A Vemoa-melléklet 1.2 jogi átnézése és közzététele, `set-tenant-terms` (#146).
+- ⏸ Az Elavon élesítése a `vemoa` bérlőnél (#142–#145) — felfüggesztve a NovoPayment-tárgyalásig; a kód él.
+
 ## Élesítés után — nyitva a végleges élesítési döntések után (2026-10-28, `v1.20.0`)
 
 Nem blokkolnak kapcsolót (a Vemoa csak HUF):
