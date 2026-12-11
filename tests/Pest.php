@@ -134,7 +134,7 @@ const PSP_NAMES = ['stripe', 'elavon', 'converge', 'simplepay', 'otp simple', 'n
  * Provider object-id shapes: a known prefix, an underscore, and a random tail
  * with at least one digit — `in_progress` or `price_list` are words, not ids.
  */
-const PSP_ID_PATTERN = '/(?<![A-Za-z0-9])(acct|accs|pk_test|pk_live|sk_test|sk_live|rk_test|rk_live|cs_test|cs_live|pi|seti|cus|pm|pmc|ch|evt|whsec|py|po|re|dp|txn|in|sub|price|prod|card|src|tok|ba|tr)_(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{8,}|_secret_[A-Za-z0-9]{8,}/';
+const PSP_ID_PATTERN = '/(?<![A-Za-z0-9])(acct|accs|pk_test|pk_live|sk_test|sk_live|rk_test|rk_live|cs_test|cs_live|pi|seti|cus|pm|pmc|ch|evt|whsec|py|po|re|dp|txn|in|sub|price|prod|card|src|tok|ba|tr)_(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{8,}|_secret_+[A-Za-z0-9]{8,}/';
 
 /**
  * Every PSP name or provider-shaped id in a text, with its line.
