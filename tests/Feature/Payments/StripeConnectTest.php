@@ -260,7 +260,7 @@ it('az Account Session a kért komponensekkel, a titkot és a publikus kulcsot a
         idempotencyKey: 'session:1',
     ));
 
-    expect($session->secret)->toBe('accs_secret__PLACEHOLDER')
+    expect($session->secret)->toBe('example-client-secret-placeholder')
         ->and($session->publicKey)->toBe('pk_'.'test_placeholder')
         ->and($session->component)->toBe('stripe-connect')
         ->and($session->expiresAt->getTimestamp())->toBe(1765500000);
