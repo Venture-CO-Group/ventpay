@@ -194,3 +194,48 @@ it('property: ugyanaz a bemenet mindig ugyanazt a részt adja (determinisztikus)
         expect(PlatformFeeRefund::share(...$args)->amountMinor)->toBe(PlatformFeeRefund::share(...$args)->amountMinor);
     }
 });
+
+it('property: ha részleges visszatérítések visszajönnek (failed), a díjrészük kiesik, és a végén a teljes visszatérítés díjrészei mégis BITRE a díjat adják', function () {
+    mt_srand(20261213);
+
+    foreach (range(1, 500) as $case) {
+        $amountMinor = mt_rand(2, 2_000_000);
+        $feeMinor = mt_rand(0, $amountMinor - 1);
+        $fee = Money::of($feeMinor, fee_huf());
+        $amount = Money::of($amountMinor, fee_huf());
+
+        /** @var list<array{int, int}> $counting [amount, fee share] of the refunds that count */
+        $counting = [];
+
+        for ($step = 0; $step < 12; $step++) {
+            $refunded = array_sum(array_column($counting, 0));
+            $feeRefunded = array_sum(array_column($counting, 1));
+            $left = $amountMinor - $refunded;
+
+            if ($left === 0) {
+                break;
+            }
+
+            $refund = $step === 11 ? $left : mt_rand(1, $left);
+            $part = PlatformFeeRefund::share($fee, $amount, Money::of($refunded, fee_huf()), Money::of($feeRefunded, fee_huf()), Money::of($refund, fee_huf()))->amountMinor;
+            $counting[] = [$refund, $part];
+
+            // Egy korábbi visszatérítés visszajön: a sorban marad, de nem számít.
+            if (count($counting) > 1 && mt_rand(0, 3) === 0) {
+                array_splice($counting, mt_rand(0, count($counting) - 1), 1);
+            }
+
+            expect(array_sum(array_column($counting, 1)))->toBeLessThanOrEqual($feeMinor, "eset {$case}/{$step}");
+        }
+
+        // A maradék visszatérítése: a díjrészek összege bitre a díj.
+        $refunded = array_sum(array_column($counting, 0));
+        $feeRefunded = array_sum(array_column($counting, 1));
+
+        if ($refunded < $amountMinor) {
+            $feeRefunded += PlatformFeeRefund::share($fee, $amount, Money::of($refunded, fee_huf()), Money::of($feeRefunded, fee_huf()), Money::of($amountMinor - $refunded, fee_huf()))->amountMinor;
+        }
+
+        expect($feeRefunded)->toBe($feeMinor, "eset {$case}: teljes visszatérítés után nem bitre a díj");
+    }
+});

@@ -20,7 +20,10 @@ ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (s
   reference (a refund that comes back reopens the payment and takes its fee share with it), disputes upserted by reference.
   Every write audited; in the live world every write needs `CONNECT_LIVE` (409 `connect-not-live`).
 - Golden fixture 38: a merchant payment, a partial refund and a lost dispute book **zero** ledger entries.
- — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
+- API-origin refunds are opened pending, without a provider reference, BEFORE the provider call (`openRefund`, then
+  `attachRefundReference`), so the refund id is the provider idempotency key and the ceiling is checked before money
+  moves. A card belongs to its payment's merchant and guest, and so does its mandate (composite foreign keys).
+## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 
 ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
 

@@ -47,6 +47,11 @@ enum MerchantPaymentStatus: string
         return in_array($to->value, self::ALLOWED[$this->value], true);
     }
 
+    public function isRefundState(): bool
+    {
+        return $this === self::PartiallyRefunded || $this === self::Refunded;
+    }
+
     public function isRefundable(): bool
     {
         return $this === self::Succeeded || $this === self::PartiallyRefunded;

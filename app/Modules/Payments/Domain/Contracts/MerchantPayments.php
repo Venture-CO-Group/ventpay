@@ -11,6 +11,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
+use App\Modules\Platform\Domain\Money\Money;
 
 /**
  * The mirror of a merchant's guest money (ADR 0012 V2b), on the bound tenant
@@ -20,6 +21,12 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
  * rows follow the provider's read-back state (4th prohibition: never a
  * webhook payload's word). Nothing here reaches the ledger — the merchant's
  * takings are not Venture CO's revenue (ADR 0012 6.).
+ *
+ * Provider references come from the provider's answer or read-back ONLY —
+ * never from a tenant, a `/v1` body or metadata (ADR 0012 11.); they are
+ * unique across tenants, and a collision is `MerchantReferenceReused`.
+ * `record()` itself is not idempotent: its caller (the V4 `/v1` path)
+ * carries the Idempotency-Key.
  *
  * In the live world every write needs CONNECT_LIVE (`ConnectNotLive`, 409),
  * at run time, here in the domain's implementation rather than in HTTP, so the
@@ -42,6 +49,26 @@ interface MerchantPayments
     public function moveTo(string $id, MerchantPaymentStatus $to, ?MerchantPaymentFailureCode $failure = null): void;
 
     /**
+     * A refund ventPay starts (`origin: api`): recorded pending and WITHOUT a
+     * provider reference, before the provider is called, so its id can be the
+     * provider idempotency key (`merchant-refund:<id>`, ADR 0012 12.) and the
+     * ceiling is checked before the money moves.
+     *
+     * @return string the refund's id
+     */
+    public function openRefund(string $paymentId, Money $amount): string;
+
+    /**
+     * The provider's refund id, once it answered. The same one again is a
+     * no-op; a different one is refused.
+     */
+    public function attachRefundReference(string $refundId, string $providerReference): void;
+
+    /**
+     * A refund as the provider reports it on read-back — one ventPay opened
+     * (found by its attached reference) or one started out of band on the
+     * provider's dashboard (`origin: provider`, ADR 0012 3.4 (b)).
+     *
      * Idempotent on the provider reference: the same refund again returns the
      * same id; the same reference with other facts is refused.
      *

@@ -83,6 +83,9 @@ return new class extends Migration
             $table->timestampsTz();
 
             $table->unique(['tenant_id', 'livemode', 'id']);
+            // What a card's foreign key names: the mandate of THIS merchant
+            // and THIS guest (ADR 0012 14. (a)), not merely one of the tenant's.
+            $table->unique(['tenant_id', 'livemode', 'merchant_id', 'customer_id', 'id'], 'merchant_mandates_owner_unique');
         });
 
         Schema::create('merchant_payment_methods', function (Blueprint $table): void {
@@ -106,6 +109,7 @@ return new class extends Migration
 
             $table->unique(['tenant_id', 'livemode', 'merchant_id', 'provider_reference']);
             $table->unique(['tenant_id', 'livemode', 'id']);
+            $table->unique(['tenant_id', 'livemode', 'merchant_id', 'customer_id', 'id'], 'merchant_payment_methods_owner_unique');
         });
 
         Schema::create('merchant_payments', function (Blueprint $table): void {
@@ -159,12 +163,18 @@ return new class extends Migration
             // `api`: through ventPay; `provider`: out of band, on the provider's dashboard (3.4 (b)).
             $table->string('origin', 16);
             $table->string('provider', 32);
-            $table->string('provider_reference', 128);
+            // Null while a refund ventPay opened is on its way to the
+            // provider: the row (and its id, the provider idempotency key
+            // `merchant-refund:<id>`, ADR 0012 12.) exists BEFORE the call, so
+            // a crash between the two cannot become a second refund.
+            $table->string('provider_reference', 128)->nullable();
             $table->timestampsTz();
 
-            $table->unique(['provider', 'livemode', 'provider_reference']);
             $table->unique(['tenant_id', 'livemode', 'id']);
+            $table->index(['tenant_id', 'livemode', 'merchant_payment_id'], 'merchant_refunds_payment_index');
         });
+
+        DB::statement('create unique index merchant_refunds_provider_reference_unique on merchant_refunds (provider, livemode, provider_reference) where provider_reference is not null');
 
         // The provider's dispute on the merchant's account, mirrored. No ledger
         // entry and no entitlement decision on it (ADR 0012 3.4 (c)).
@@ -185,6 +195,7 @@ return new class extends Migration
 
             $table->unique(['provider', 'livemode', 'provider_reference']);
             $table->unique(['tenant_id', 'livemode', 'id']);
+            $table->index(['tenant_id', 'livemode', 'merchant_payment_id'], 'merchant_disputes_payment_index');
         });
 
         $this->sameMode('merchant_customers', 'merchant_id', 'merchants');
@@ -193,10 +204,17 @@ return new class extends Migration
         $this->sameMode('merchant_mandates', 'customer_id', 'customers');
         $this->sameMode('merchant_payment_methods', 'merchant_id', 'merchants');
         $this->sameMode('merchant_payment_methods', 'customer_id', 'customers');
-        $this->sameMode('merchant_payment_methods', 'mandate_id', 'merchant_mandates');
+        // The card's mandate is this merchant's and this guest's.
+        DB::statement('alter table merchant_payment_methods add constraint merchant_payment_methods_mandate_owner
+            foreign key (tenant_id, livemode, merchant_id, customer_id, mandate_id)
+            references merchant_mandates (tenant_id, livemode, merchant_id, customer_id, id) on delete restrict');
         $this->sameMode('merchant_payments', 'merchant_id', 'merchants');
         $this->sameMode('merchant_payments', 'customer_id', 'customers');
-        $this->sameMode('merchant_payments', 'payment_method_id', 'merchant_payment_methods');
+        // A payment charges a card of ITS merchant and ITS guest, never another
+        // guest's (ADR 0012 14. (a)); with no card the key is not checked.
+        DB::statement('alter table merchant_payments add constraint merchant_payments_payment_method_owner
+            foreign key (tenant_id, livemode, merchant_id, customer_id, payment_method_id)
+            references merchant_payment_methods (tenant_id, livemode, merchant_id, customer_id, id) on delete restrict');
         $this->sameMode('merchant_refunds', 'merchant_payment_id', 'merchant_payments');
         $this->sameMode('merchant_disputes', 'merchant_payment_id', 'merchant_payments');
 
@@ -211,6 +229,11 @@ return new class extends Migration
         $this->check('merchant_payment_methods', 'last4', "last4 ~ '^[0-9]{4}$'");
         $this->check('merchant_payment_methods', 'exp_month', 'exp_month between 1 and 12');
         $this->check('merchant_payment_methods', 'exp_year', 'exp_year between 2000 and 2200');
+
+        foreach (['merchant_payments', 'merchant_refunds', 'merchant_disputes'] as $table) {
+            // A gateway driver's name, never free text.
+            $this->check($table, 'provider', "provider ~ '^[a-z][a-z0-9_]{1,31}$'");
+        }
 
         $this->check('merchant_payments', 'purpose', $this->in('purpose', self::PURPOSES));
         $this->check('merchant_payments', 'status', $this->in('status', self::PAYMENT_STATUSES));

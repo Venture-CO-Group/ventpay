@@ -21,6 +21,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundExceedsPayment;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeRefund;
+use App\Modules\Payments\Domain\MerchantPayment\RefundOrigin;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -31,7 +32,9 @@ use DateTimeImmutable;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -69,7 +72,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
         $id = (string) Str::uuid();
         $now = Carbon::now();
 
-        $this->database->connection()->transaction(function () use ($id, $draft, $fee, $now): void {
+        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($id, $draft, $fee, $now): void {
             $this->table('merchant_payments')->insert([
                 'id' => $id,
                 'tenant_id' => $this->tenants->id(),
@@ -104,7 +107,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     'platform_fee' => $fee->toArray(),
                 ],
             );
-        });
+        }));
 
         return $id;
     }
@@ -128,7 +131,10 @@ final class DatabaseMerchantPayments implements MerchantPayments
             $row = $this->lockedPayment($id);
             $from = MerchantPaymentStatus::from((string) $row->status);
 
-            if ($from === $to) {
+            // A redelivered read-back: the same state, or "succeeded" for a
+            // payment whose refunds have moved it on (a provider's intent
+            // stays succeeded after a refund).
+            if ($from === $to || ($to === MerchantPaymentStatus::Succeeded && $from->isRefundState())) {
                 return;
             }
 
@@ -155,25 +161,61 @@ final class DatabaseMerchantPayments implements MerchantPayments
         });
     }
 
+    public function openRefund(string $paymentId, Money $amount): string
+    {
+        $this->assertConnectAllowed('refund');
+
+        // The row first, pending and without a provider reference: its id is
+        // the provider idempotency key (ADR 0012 12.), and the "not more than
+        // the charge" check runs BEFORE the money moves, under the lock.
+        return $this->database->connection()->transaction(function () use ($paymentId, $amount): string {
+            $payment = $this->lockedPayment($paymentId);
+
+            return $this->insertRefund($payment, $amount, RefundOrigin::Api, MerchantRefundStatus::Pending, null);
+        });
+    }
+
+    public function attachRefundReference(string $refundId, string $providerReference): void
+    {
+        $this->assertConnectAllowed('refund update');
+
+        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($refundId, $providerReference): void {
+            $refund = $this->lockedRefund($refundId);
+
+            if ($refund->provider_reference !== null) {
+                if ($refund->provider_reference !== $providerReference) {
+                    throw MerchantReferenceReused::for('refund');
+                }
+
+                return;
+            }
+
+            $this->table('merchant_refunds')->where('id', $refund->id)->update([
+                'provider_reference' => $providerReference,
+                'updated_at' => Carbon::now(),
+            ]);
+        }));
+    }
+
     public function recordRefund(string $paymentId, MerchantRefundDraft $draft): string
     {
         $this->assertConnectAllowed('refund');
 
-        return $this->database->connection()->transaction(function () use ($paymentId, $draft): string {
+        return $this->guarded(fn (): string => $this->database->connection()->transaction(function () use ($paymentId, $draft): string {
             $payment = $this->lockedPayment($paymentId);
-            $amount = $this->money((int) $payment->amount_minor, (string) $payment->currency);
 
-            if ($draft->amount->currency->code !== $amount->currency->code) {
-                throw CurrencyMismatch::between($amount->currency, $draft->amount->currency);
+            if ($draft->amount->currency->code !== (string) $payment->currency) {
+                throw CurrencyMismatch::between($this->currencies->get((string) $payment->currency), $draft->amount->currency);
             }
 
             $existing = $this->table('merchant_refunds')
                 ->where('provider', $payment->provider)
                 ->where('provider_reference', $draft->providerReference)
+                ->lockForUpdate()
                 ->first();
 
             if ($existing !== null) {
-                if ($existing->merchant_payment_id !== $paymentId || (int) $existing->amount_minor !== $draft->amount->amountMinor) {
+                if (! $this->sameId((string) $existing->merchant_payment_id, $paymentId) || (int) $existing->amount_minor !== $draft->amount->amountMinor) {
                     throw MerchantReferenceReused::for('refund');
                 }
 
@@ -183,80 +225,18 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 return (string) $existing->id;
             }
 
-            $status = MerchantPaymentStatus::from((string) $payment->status);
-
-            if (! $status->isRefundable()) {
-                throw MerchantPaymentNotRefundable::in($status);
-            }
-
-            $refunded = $this->money((int) $payment->amount_refunded_minor, (string) $payment->currency);
-
-            if ($refunded->plus($draft->amount)->isGreaterThan($amount)) {
-                throw MerchantRefundExceedsPayment::forPayment();
-            }
-
-            $feeShare = PlatformFeeRefund::share(
-                fee: $this->money((int) $payment->platform_fee_minor, (string) $payment->currency),
-                amount: $amount,
-                refundedSoFar: $refunded,
-                feeRefundedSoFar: $this->money((int) $payment->platform_fee_refunded_minor, (string) $payment->currency),
-                refund: $draft->amount,
-            );
-
-            $id = (string) Str::uuid();
-            $now = Carbon::now();
-
-            $this->table('merchant_refunds')->insert([
-                'id' => $id,
-                'tenant_id' => $this->tenants->id(),
-                'merchant_payment_id' => $paymentId,
-                'currency' => $draft->amount->currency->code,
-                'amount_minor' => $draft->amount->amountMinor,
-                'platform_fee_refunded_minor' => $feeShare->amountMinor,
-                'status' => $draft->status->value,
-                'origin' => $draft->origin->value,
-                'provider' => $payment->provider,
-                'provider_reference' => $draft->providerReference,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-
-            $this->audit->record(
-                action: 'merchant_refund.recorded',
-                resourceType: 'merchant_refund',
-                resourceId: $id,
-                actor: $this->actors->actor(),
-                changes: [
-                    'merchant_payment_id' => $paymentId,
-                    'amount' => $draft->amount->toArray(),
-                    'platform_fee_refunded' => $feeShare->toArray(),
-                    'origin' => $draft->origin->value,
-                    'status' => $draft->status->value,
-                ],
-            );
-
-            $this->recomputeTotals($paymentId);
-
-            return $id;
-        });
+            return $this->insertRefund($payment, $draft->amount, $draft->origin, $draft->status, $draft->providerReference);
+        }));
     }
 
     public function moveRefundTo(string $refundId, MerchantRefundStatus $to): void
     {
         $this->assertConnectAllowed('refund update');
 
-        if (! Str::isUuid($refundId)) {
-            throw MerchantPaymentNotFound::for('refund');
-        }
-
         $this->database->connection()->transaction(function () use ($refundId, $to): void {
-            $refund = $this->table('merchant_refunds')->where('id', $refundId)->first()
-                ?? throw MerchantPaymentNotFound::for('refund');
-
-            // The payment first, as every other writer locks it: one order, no deadlock.
-            $this->lockedPayment((string) $refund->merchant_payment_id);
-
-            $this->moveRefund($refund, $to);
+            // Locked, and read again under the lock: a status read before
+            // another writer committed would let a forbidden move through.
+            $this->moveRefund($this->lockedRefund($refundId), $to);
         });
     }
 
@@ -264,7 +244,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
     {
         $this->assertConnectAllowed('dispute');
 
-        return $this->database->connection()->transaction(function () use ($paymentId, $draft): string {
+        return $this->guarded(fn (): string => $this->database->connection()->transaction(function () use ($paymentId, $draft): string {
             $payment = $this->lockedPayment($paymentId);
 
             if ($draft->amount->currency->code !== (string) $payment->currency) {
@@ -278,38 +258,59 @@ final class DatabaseMerchantPayments implements MerchantPayments
             $existing = $this->table('merchant_disputes')
                 ->where('provider', $payment->provider)
                 ->where('provider_reference', $draft->providerReference)
+                ->lockForUpdate()
                 ->first();
 
             $now = Carbon::now();
 
             if ($existing !== null) {
-                if ($existing->merchant_payment_id !== $paymentId) {
+                if (! $this->sameId((string) $existing->merchant_payment_id, $paymentId)) {
                     throw MerchantReferenceReused::for('dispute');
                 }
 
                 $from = MerchantDisputeStatus::from((string) $existing->status);
 
-                if ($from !== $draft->status) {
-                    if (! $from->canMoveTo($draft->status)) {
-                        throw ForbiddenMerchantTransition::between('dispute', $from->value, $draft->status->value);
-                    }
-
-                    $this->table('merchant_disputes')->where('id', $existing->id)->update([
-                        'status' => $draft->status->value,
-                        // The provider may move the disputed amount (a partial dispute settled).
-                        'amount_minor' => $draft->amount->amountMinor,
-                        'closed_at' => $draft->status->isClosed() ? $now : null,
-                        'updated_at' => $now,
-                    ]);
-
-                    $this->audit->record(
-                        action: 'merchant_dispute.status_changed',
-                        resourceType: 'merchant_dispute',
-                        resourceId: (string) $existing->id,
-                        actor: $this->actors->actor(),
-                        changes: ['from' => $from->value, 'to' => $draft->status->value],
-                    );
+                if ($from !== $draft->status && ! $from->canMoveTo($draft->status)) {
+                    throw ForbiddenMerchantTransition::between('dispute', $from->value, $draft->status->value);
                 }
+
+                // The read-back's word on all three — and every difference in
+                // the trail, the amount and the reason included: the provider
+                // may settle part of a dispute, and a silent overwrite would
+                // leave nobody able to say what it was before.
+                $changes = [];
+
+                if ($from !== $draft->status) {
+                    $changes['status'] = ['from' => $from->value, 'to' => $draft->status->value];
+                }
+
+                if ((int) $existing->amount_minor !== $draft->amount->amountMinor) {
+                    $changes['amount_minor'] = ['from' => (int) $existing->amount_minor, 'to' => $draft->amount->amountMinor];
+                }
+
+                if ((string) $existing->reason_code !== $draft->reason->value) {
+                    $changes['reason_code'] = ['from' => (string) $existing->reason_code, 'to' => $draft->reason->value];
+                }
+
+                if ($changes === []) {
+                    return (string) $existing->id;
+                }
+
+                $this->table('merchant_disputes')->where('id', $existing->id)->update([
+                    'status' => $draft->status->value,
+                    'amount_minor' => $draft->amount->amountMinor,
+                    'reason_code' => $draft->reason->value,
+                    'closed_at' => $draft->status->isClosed() ? ($existing->closed_at ?? $now) : null,
+                    'updated_at' => $now,
+                ]);
+
+                $this->audit->record(
+                    action: 'merchant_dispute.changed',
+                    resourceType: 'merchant_dispute',
+                    resourceId: (string) $existing->id,
+                    actor: $this->actors->actor(),
+                    changes: $changes,
+                );
 
                 return (string) $existing->id;
             }
@@ -347,7 +348,128 @@ final class DatabaseMerchantPayments implements MerchantPayments
             );
 
             return $id;
-        });
+        }));
+    }
+
+    /**
+     * Inside a transaction that holds the payment's lock.
+     *
+     * A refund that does not count (it arrives already failed or canceled) is
+     * a provider fact, recorded as it is: no refundable-state or ceiling
+     * check, and no fee share — it gave nothing back.
+     */
+    private function insertRefund(object $payment, Money $amount, RefundOrigin $origin, MerchantRefundStatus $status, ?string $providerReference): string
+    {
+        $currency = (string) $payment->currency;
+
+        if ($amount->currency->code !== $currency) {
+            throw CurrencyMismatch::between($this->currencies->get($currency), $amount->currency);
+        }
+
+        $feeShare = Money::zero($amount->currency);
+
+        if ($status->counts()) {
+            $paymentStatus = MerchantPaymentStatus::from((string) $payment->status);
+
+            if (! $paymentStatus->isRefundable()) {
+                throw MerchantPaymentNotRefundable::in($paymentStatus);
+            }
+
+            $charge = $this->money((int) $payment->amount_minor, $currency);
+            $refunded = $this->money((int) $payment->amount_refunded_minor, $currency);
+
+            if ($refunded->plus($amount)->isGreaterThan($charge)) {
+                throw MerchantRefundExceedsPayment::forPayment();
+            }
+
+            $feeShare = PlatformFeeRefund::share(
+                fee: $this->money((int) $payment->platform_fee_minor, $currency),
+                amount: $charge,
+                refundedSoFar: $refunded,
+                feeRefundedSoFar: $this->money((int) $payment->platform_fee_refunded_minor, $currency),
+                refund: $amount,
+            );
+        }
+
+        $id = (string) Str::uuid();
+        $now = Carbon::now();
+
+        $this->table('merchant_refunds')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'merchant_payment_id' => $payment->id,
+            'currency' => $currency,
+            'amount_minor' => $amount->amountMinor,
+            'platform_fee_refunded_minor' => $feeShare->amountMinor,
+            'status' => $status->value,
+            'origin' => $origin->value,
+            'provider' => $payment->provider,
+            'provider_reference' => $providerReference,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'merchant_refund.recorded',
+            resourceType: 'merchant_refund',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            changes: [
+                'merchant_payment_id' => (string) $payment->id,
+                'amount' => $amount->toArray(),
+                'platform_fee_refunded' => $feeShare->toArray(),
+                'origin' => $origin->value,
+                'status' => $status->value,
+            ],
+        );
+
+        $this->recomputeTotals((string) $payment->id);
+
+        return $id;
+    }
+
+    /**
+     * The refund, locked — after its payment, the order every writer takes.
+     */
+    private function lockedRefund(string $refundId): object
+    {
+        if (! Str::isUuid($refundId)) {
+            throw MerchantPaymentNotFound::for('refund');
+        }
+
+        $paymentId = $this->table('merchant_refunds')->where('id', $refundId)->value('merchant_payment_id')
+            ?? throw MerchantPaymentNotFound::for('refund');
+
+        $this->lockedPayment((string) $paymentId);
+
+        return $this->table('merchant_refunds')->where('id', $refundId)->lockForUpdate()->first()
+            ?? throw MerchantPaymentNotFound::for('refund');
+    }
+
+    /**
+     * A provider reference already mirrored — possibly by another tenant,
+     * whose row RLS hides — is a resolution bug or a forged event, never a
+     * merge and never a 500 that says where the other row lives.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $write
+     * @return T
+     */
+    private function guarded(callable $write): mixed
+    {
+        try {
+            return $write();
+        } catch (UniqueConstraintViolationException) {
+            Log::warning('A merchant-mirror write collided with an existing provider reference.');
+
+            throw MerchantReferenceReused::for('object');
+        }
+    }
+
+    private function sameId(string $left, string $right): bool
+    {
+        return strtolower($left) === strtolower($right);
     }
 
     /**
@@ -417,6 +539,18 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'status' => $status->value,
             'updated_at' => Carbon::now(),
         ]);
+
+        $before = (string) $payment->status;
+
+        if ($before !== $status->value) {
+            $this->audit->record(
+                action: 'merchant_payment.status_changed',
+                resourceType: 'merchant_payment',
+                resourceId: $paymentId,
+                actor: $this->actors->actor(),
+                changes: ['from' => $before, 'to' => $status->value, 'amount_refunded_minor' => $refunded],
+            );
+        }
     }
 
     private function lockedPayment(string $id): object

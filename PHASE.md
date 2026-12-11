@@ -39,7 +39,11 @@
 - `MerchantPayments` tükör: állapotgép, idempotens visszatérítés és vita a szolgáltatói hivatkozásra, a visszajött
   visszatérítés visszanyit; minden írás auditált, élesben `CONNECT_LIVE` nélkül 409.
 - Aranyminta 38: merchant-fizetés, -visszatérítés és elvesztett vita → **nulla** `journal_entries`.
-- `/v1`-végpont és kimenő esemény nincs: azok a V4-é.
+- `/v1`-végpont és kimenő esemény nincs: azok a V4-é. A verzió `1.25.2`, mert az `1.25.1` a #157 javítása (külön PR).
+- A review-k nyomán: a kártya a fizetés merchantjáé és vendégéé, a mandátuma is (összetett FK); az API-eredetű
+  visszatérítés a szolgáltatói hívás előtt rögzül (`openRefund`); a visszatérítés állapotgépe a zár alatt olvasott
+  sorból dönt; a szolgáltatói hivatkozás-ütközés `MerchantReferenceReused`; a `CONNECT_LIVE` billentésének új
+  feltétele a vendéghez kötött sorok törlési útja (#151).
 
 ## Connect-orchestráció a Vemoa szolgáltatóinak — V0 (2026-12-11, jóváhagyva)
 
