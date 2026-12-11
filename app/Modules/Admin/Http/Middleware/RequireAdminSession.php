@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Domain\AdminRole;
+use App\Modules\Admin\Domain\AdminSessionKey;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -47,7 +48,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class RequireAdminSession
 {
-    public const SESSION_KEY = 'ventpay.admin.identity';
+    public const SESSION_KEY = AdminSessionKey::IDENTITY;
 
     /** When the identity was written (unix time): the session's absolute end counts from here. */
     public const SIGNED_IN_AT = 'ventpay.admin.signed_in_at';

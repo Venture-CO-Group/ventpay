@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Controllers\Concerns;
 
+use App\Http\Problem\Problem;
 use App\Modules\Admin\Application\SensitiveOperationRefused;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;

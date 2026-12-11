@@ -4,6 +4,16 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+
+## [1.25.3] — unreleased — module boundaries: the HTTP layer too (HUMAN-QUEUE #158)
+
+Owner decision of 2026-12-11. No behaviour change, no migration, no `/v1` change.
+
+### Changed
+- `Problem` and `ProblemRenderer` moved out of the Platform module to `App\Http\Problem`: the RFC 7807 builder is the one
+  HTTP piece every module shares, and no module now imports another module's `Http` layer.
+- The admin session key moved to `App\Modules\Admin\Domain\AdminSessionKey` (Platform's rate limiters read it).
+- `ModuleBoundariesTest` measures the `Http` layer as well; CLAUDE.md 3. records the decision.
 ## [1.25.1] — unreleased — idempotency keys belong to the caller (HUMAN-QUEUE #157)
 
 Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.

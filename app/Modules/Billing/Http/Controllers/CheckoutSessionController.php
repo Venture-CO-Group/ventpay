@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Billing\Application\SubscriptionCheckouts;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Domain\Contracts\CustomerInvoices;
 use App\Modules\Invoicing\Domain\Invoicing\CustomerInvoice;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
