@@ -1,0 +1,195 @@
+# PLAN — Connect-orchestráció a Vemoa szolgáltatóinak + a `vemoa` bérlő vissza Stripe-ra
+
+**Állapot:** V0, jóváhagyásra vár (2026-12-11) · **Döntés-dokumentum:** `docs/adr/0012-connect-orchestracio.md` ·
+**Szerződés-tervezet:** `docs/openapi/drafts/ventpay-v1-connect.yaml` · **Kiindulás:** `v1.23.1` (`origin/master`
+`a52722ff`) · **Ágak:** `feat/m6-connect-<packet>`
+
+## 1. Cél egy mondatban
+
+A Vemoa szolgáltatói (fodrász, kozmetikus) a saját Stripe-fiókjukba kapják a vendégeik pénzét, direct charge-dzsal.
+A ventPay a fiókot, az onboarding-sessiont, a terhelést, a webhookot, az állapotot és a vendégnek szóló számlát
+orchestrálja, pénz nélkül, KYC nélkül és kártyaadat nélkül. Mellette a `vemoa` bérlő saját előfizetése visszatér
+Stripe-ra (V1).
+
+## 2. Döntési tábla
+
+| # | Kérdés | Állás | Hol |
+|---|---|---|---|
+| D1 | Proxy vagy fizetési intézmény | **eldöntve:** proxy, direct charge, `FACILITATOR_LIVE` marad `false` | prompt 0.1, ADR 0012 2. |
+| D2 | KYC | **eldöntve:** a Stripe embedded onboardingja végzi | prompt 0.2, ADR 0012 4. |
+| D3 | `vemoa` előfizetés-gateway | **eldöntve:** vissza Stripe-ra, az Elavon kód marad | prompt 0.3, V1 |
+| D4 | Felelősség | **eldöntve:** `requirement_collection=stripe`, `losses.payments=stripe`, `fees.payer=account` | prompt 0.5, ADR 0012 3.1 |
+| D5 | Express vagy full Dashboard | **eldöntve (2026-12-11): full** | ADR 0012 3.3, **HUMAN-QUEUE #147** |
+| D6 | Accounts v1 `controller` vagy v2 | **eldöntve (2026-12-11): v1** (a meglévő csővezeték, snapshot események) | ADR 0012 3.2, **#147** |
+| D7 | A 7. tiltás: Connect.js a böngészőben | **eldöntve (2026-12-11): (A)** átlátszatlan `client_bootstrap` (a szolgáltató a blob fejlécében, PSP-név a `/v1`-ben sehol — eltérés a prompt `provider_component` mezőjétől, contract-guard); alternatíva (B): csak hosztolt oldal | ADR 0012 5., **#149** |
+| D8 | Fizetőfelület | **eldöntve (2026-12-11):** Stripe Checkout a merchant fiókján (SAQ A marad); beágyazott Payment Element csak QSA-döntéssel | ADR 0012 7., **#154** |
+| D9 | Könyvvitel | **eldöntve (prompt):** a merchant forgalma nincs a főkönyvben; csak a platformdíj, jóváhagyott soron, addig 0 | ADR 0012 6., **#153** |
+| D10 | Vendégszámla | **eldöntve:** merchantonkénti Számlázz.hu-kulcs, `INVOICING_MERCHANT_LIVE`; életciklus a könyvelőig kapu | ADR 0012 8., **#152**, **#155** |
+| D11 | Kulcstárolás (V7) | **eldöntve (2026-12-11): (2), Laravel `Encrypter` külön kulccsal** — **saját kripto nincs** (gazda: `@venture/crypto-core`/`@venture/kms`). (1) várunk a kms-re, vagy (2) átmeneti kivétel: a repóban már használt Laravel `Encrypter` külön kulccsal (`VENTPAY_MERCHANT_SECRETS_KEY`) | ADR 0012 8., **#155 (a)** |
+| D12 | `refund_application_fee` | **javaslat:** `true` (a díj arányosan visszamegy) | ADR 0012 2., **#153 (d)** |
+| D13 | Új merchant-állapot | **javaslat:** `disconnected` (a full Dashboarddal a merchant leválaszthatja a fiókot) | ADR 0012 3.4 (b) |
+
+## 3. Stripe-ellenőrzés — minden állítás forrása
+
+A tények a hivatalos dokumentációból valók (lekérve 2026-12-11). A ✅ szó szerinti forrást jelent, a ⚠️ nem igazoltat:
+ezt a V3 sandbox-próbája rögzíti.
+
+### 3.1 Fiók-konfiguráció
+
+| Állítás | | Forrás |
+|---|---|---|
+| v1 `controller`: `requirement_collection`, `losses.payments`, `fees.payer`, `stripe_dashboard.type`; controller nélkül a default = Standard (full, stripe, stripe, account) | ✅ | [migrate-to-controller-properties](https://docs.stripe.com/connect/migrate-to-controller-properties), [api/accounts/create](https://docs.stripe.com/api/accounts/create) |
+| A `stripe_dashboard.type` utólag nem változtatható; a v2 `defaults.responsibilities` sem | ✅ | [migrate-to-controller-properties](https://docs.stripe.com/connect/migrate-to-controller-properties), [api/v2/core/accounts/create](https://docs.stripe.com/api/v2/core/accounts/create) |
+| Express + `losses.payments=stripe` + `fees.payer=account` csak a `2026-11-18.endive`-től | ✅ | [changelog v1](https://docs.stripe.com/changelog/endive/2026-11-18/express-accounts-v1-stripe-owned-pricing-negative-balance-liability), [changelog v2](https://docs.stripe.com/changelog/endive/2026-11-18/express-accounts-v2-stripe-owned-pricing-negative-balance-liability) |
+| A díjbeállítás csak direct charge-ra vonatkozik | ✅ | ugyanott |
+| Direct charge: Dashboard „Full, Custom/Embedded, Express”, negatív egyenleg: Stripe | ✅ | [integration-recommendations](https://docs.stripe.com/connect/integration-recommendations) |
+| Express + direct charge: „the fee behavior … varies between Stripe features”; full Dashboard nélkül nincs saját Radar-szabály | ✅ | ugyanott |
+| Managed Risk automatikus Stripe-felelősségnél; listaárnál díjmentes, egyedi árnál felár | ✅ | [managed-risk](https://docs.stripe.com/connect/risk-management/managed-risk) |
+| Stripe-felelős platform nem függesztheti fel a fizetést vagy a kifizetést; nincs Treasury és Issuing | ✅ | [risk-management](https://docs.stripe.com/connect/risk-management) |
+| Stripe-felelősségnél kötelező az onboarding-, a fiókkezelő és az értesítő-sáv komponens | ✅ | [design-an-integration](https://docs.stripe.com/connect/design-an-integration) |
+| Express: belépés platform-linkkel (`POST /v1/accounts/:id/login_links`) vagy `connect.stripe.com/express_login` SMS-/e-mail-kóddal; full: `dashboard.stripe.com` közvetlenül | ✅ | [express-dashboard](https://docs.stripe.com/connect/express-dashboard), [api/accounts/login_link](https://docs.stripe.com/api/accounts/login_link), [design-an-integration](https://docs.stripe.com/connect/design-an-integration) |
+| Express + Stripe-felelősség: a fizetések megtekintése, a visszatérítés és a vitakezelés nem kapcsolható ki | ✅ | [customize-express-dashboard](https://docs.stripe.com/connect/customize-express-dashboard) |
+| Accounts v2: `dashboard`, `defaults.responsibilities.fees_collector` / `losses_collector`, `configuration.merchant` | ✅ | [accounts-v2](https://docs.stripe.com/connect/accounts-v2), [connected-account-configuration](https://docs.stripe.com/connect/accounts-v2/connected-account-configuration) |
+| A v2 fiók-azonosító v1 végponton is használható | ✅ (általános állítás) / ⚠️ direct charge-példa nincs | [accounts-v2](https://docs.stripe.com/connect/accounts-v2) |
+| Accounts v2 GA-státusz; `accounts_v2_access_blocked` | ⚠️ státusz nem megállapítható | [account-creation](https://docs.stripe.com/connect/accounts-v2/account-creation), [api/v2/core/accounts/create](https://docs.stripe.com/api/v2/core/accounts/create) |
+| v1 előtöltő mezők: `country`, `email`, `business_type` (`company`, `individual`, `non_profit`, `government_entity`), `company[name/tax_id/vat_id/phone/address]`, `individual[…]`, `business_profile[url/mcc/name/product_description]`, `default_currency`, `capabilities[card_payments][requested]`, `metadata` | ✅ | [api/accounts/create](https://docs.stripe.com/api/accounts/create) |
+| A `transfers` képesség kell-e a `card_payments` mellé | ⚠️ a doksi nem követeli; sandbox dönt | ugyanott |
+| Magyarország mint connected-account ország, HUF-elszámolás | ⚠️ (a country-support 404) | [currencies](https://docs.stripe.com/currencies): HUF kifizetésnél nulla tizedes, minimum 175,00 HUF |
+
+### 3.2 Onboarding és beágyazott komponensek
+
+| Állítás | | Forrás |
+|---|---|---|
+| `POST /v1/account_sessions`: `account`, `components[account_onboarding\|account_management\|notification_banner][enabled]`, `features[external_account_collection]`, `features[disable_stripe_user_authentication]` | ✅ | [api/account_sessions/create](https://docs.stripe.com/api/account_sessions/create) |
+| A `client_secret` egyszer használható, hamar lejár; a Connect.js lejáratkor `fetchClientSecret`-tel kér újat | ✅ | [get-started-connect-embedded-components](https://docs.stripe.com/connect/get-started-connect-embedded-components?platform=web) |
+| `@stripe/connect-js`, `loadConnectAndInitialize({ publishableKey, fetchClientSecret, appearance, locale })`, `hu-HU` locale | ✅ | ugyanott |
+| Platformkulcs a `publishableKey`-ben | ⚠️ következtetés (a fiókot a `client_secret` jelöli ki) | ugyanott |
+| Az azonosítás kötelező Stripe-felelős követelménygyűjtésnél, a Stripe saját ablakában, nem szüntethető meg | ✅ | ugyanott, [account-management](https://docs.stripe.com/connect/supported-embedded-components/account-management) |
+| `disable_stripe_user_authentication` csak `requirement_collection=application`-nél lehet `true` | ✅ | [account-management](https://docs.stripe.com/connect/supported-embedded-components/account-management), [notification-banner](https://docs.stripe.com/connect/supported-embedded-components/notification-banner) |
+| Beágyazott komponens natív app WebView-jában nem használható | ✅ | [get-started-connect-embedded-components](https://docs.stripe.com/connect/get-started-connect-embedded-components?platform=web) |
+| Onboarding: `onExit`, `collectionOptions` (`currently_due` \| `eventually_due`, `futureRequirements`) | ✅ | [account-onboarding](https://docs.stripe.com/connect/supported-embedded-components/account-onboarding?platform=web) |
+| Van „Payments” beágyazott komponens (lista, visszatérítés, vita) | ✅ — nem része a tervnek, lehetséges V8 | [supported-embedded-components](https://docs.stripe.com/connect/supported-embedded-components?platform=web) |
+| Mit lát a merchant a felugró ablakban (új fiók vagy belépés, SMS-/e-mail-kód) | ⚠️ | sandbox-képernyőképek (#148) |
+| A platform nem fogadhatja el az ÁSZF-et a merchant nevében (`tos_acceptance_on_behalf_not_allowed`) | ✅ | [api/v2/core/accounts/create](https://docs.stripe.com/api/v2/core/accounts/create) |
+
+### 3.3 Terhelés, mentett kártya, visszatérítés, vita
+
+| Állítás | | Forrás |
+|---|---|---|
+| Direct charge: `Stripe-Account` fejléc, `application_fee_amount` (pozitív, a terhelésnél kisebb; részleges befogásnál is teljes) | ✅ | [direct-charges (elements)](https://docs.stripe.com/connect/direct-charges?platform=web&ui=elements), [authentication](https://docs.stripe.com/connect/authentication) |
+| Checkout Session a merchant fiókján: `Stripe-Account` + `payment_intent_data[application_fee_amount]`; `checkout.session.completed` / `async_payment_succeeded` / `async_payment_failed` | ✅ | [direct-charges (stripe-hosted)](https://docs.stripe.com/connect/direct-charges?platform=web&ui=stripe-hosted) |
+| Checkout `expires_at`: 30 perc – 24 óra | ✅ | [api/checkout/sessions/create](https://docs.stripe.com/api/checkout/sessions/create) |
+| Mentés: `setup_future_usage=off_session` (Checkoutban `payment_intent_data[setup_future_usage]`) | ✅ | [payment-intents](https://docs.stripe.com/payments/payment-intents) |
+| Off-session: `off_session=true`, `confirm=true`, `payment_method`, `customer` + `Stripe-Account` | ✅ | [direct-charges-multiple-accounts](https://docs.stripe.com/connect/direct-charges-multiple-accounts) |
+| `authentication_required`: „notify your customer to return to your application” | ✅ | [error-codes](https://docs.stripe.com/error-codes) |
+| A visszahozás `confirmPayment`-tel a régi PaymentIntenten; 402 válaszkód | ⚠️ csak összefoglalóból — a terv úgysem ezt használja (új Checkout) | [save-and-reuse](https://docs.stripe.com/payments/save-and-reuse?platform=web&ui=elements) |
+| PaymentMethod-klónozás: `POST /v1/payment_methods` + `Stripe-Account`, `customer` (platform-ügyfél) + `payment_method`; csak `card` és `us_bank_account`; csatolás nélkül egyszer használható; rendszeres terheléshez connected-account Customer kell; országhatáron át `on_behalf_of` | ✅ | [direct-charges-multiple-accounts](https://docs.stripe.com/connect/direct-charges-multiple-accounts) |
+| Visszatérítés: `POST /v1/refunds` + `Stripe-Account`, `refund_application_fee` (teljes → teljes díj, részleges → arányos) | ✅ | [direct-charges (elements)](https://docs.stripe.com/connect/direct-charges?platform=web&ui=elements) |
+| Vita: a Stripe a merchant egyenlegéből vonja le; a platformdíjat nem téríti vissza automatikusan | ✅ | [connect/disputes](https://docs.stripe.com/connect/disputes) |
+| A vitadíj `fees.payer=account`-nál a merchanté | ✅ | [direct-charges-fee-payer-behavior](https://docs.stripe.com/connect/direct-charges-fee-payer-behavior) |
+| Payment Link a merchant fiókján direct charge-ként | ⚠️ nem dokumentált — a terv ventPay-linket + Checkoutot használ | [api/payment-link/create](https://docs.stripe.com/api/payment-link/create) |
+| SAQ-típus a beágyazott Payment Elementhez | ⚠️ a Stripe útmutatója nem nyilatkozik — #154 | [security/guide](https://docs.stripe.com/security/guide#validating-pci-compliance) |
+
+### 3.4 Webhook és követelmények
+
+| Állítás | | Forrás |
+|---|---|---|
+| „Connected accounts” hatókörű endpoint (`connect=true`); az esemény felső szintű `account` mezője | ✅ | [connect/webhooks v1](https://docs.stripe.com/connect/webhooks?accounts-namespace=v1), [api/events/object](https://docs.stripe.com/api/events/object) |
+| Eseménynevek: `account.updated`, `account.application.deauthorized`, `capability.updated`, `payment_intent.succeeded` / `.payment_failed` / `.requires_action` / `.processing`, `charge.refunded`, `charge.refund.updated`, `refund.created` / `.updated` / `.failed`, `charge.dispute.created` / `.updated` / `.closed` / `.funds_withdrawn` / `.funds_reinstated`, `application_fee.created` / `.refunded` | ✅ | [connect/webhooks](https://docs.stripe.com/connect/webhooks?accounts-namespace=v2), [api/v2/core/events/event-types](https://docs.stripe.com/api/v2/core/events/event-types) |
+| A v2 thin eseményekhez külön event destination kell, külön titokkal, a teljes esemény a v2 events API-ból | ✅ | [event-destinations](https://docs.stripe.com/event-destinations) |
+| Az események sorrendje nem garantált; élesben 3 napig újrapróbál | ✅ | ugyanott |
+| v1 `requirements`: `currently_due`, `eventually_due`, `past_due`, `pending_verification`, `errors[]`, `current_deadline`, `disabled_reason`; `disabled_reason` értékei: `action_required.requested_capabilities`, `listed`, `rejected.fraud`, `rejected.incomplete_verification`, `rejected.listed`, `rejected.other`, `rejected.terms_of_service`, `requirements.past_due`, `requirements.pending_verification`, `under_review` | ✅ | [handling-api-verification v1](https://docs.stripe.com/connect/handling-api-verification?accounts-namespace=v1) |
+
+## 4. PR-bontás
+
+A packetek sorrendje kötött: V2 → V3 → V4 → (V5 ∥ V6) → V7. A V1 bármikor mehet. Minden PR: `make check` →
+venture-reviewer → pénzügyi modulnál pr-review-toolkit + **venture-security**. A `/v1`-et érintő PR-ban
+**venture-contract-guard** is. A PR végén frissül a `PHASE.md`, a `BACKLOG.md`, a `HUMAN-QUEUE.md` és a
+`CHANGELOG.md`.
+
+| PR | Tartalom | Kapu előtte | Verzió |
+|---|---|---|---|
+| **V0** | ez: ADR 0012, OpenAPI-tervezet, PLAN, HUMAN-QUEUE #147–#156 | — | nincs (csak dokumentum) |
+| **V1** | `vemoa` → Stripe: az Elavon-poller csak aktív vagy élő objektummal rendelkező fióknál fut, `docs/elesitesi-lepesek.md` 0.4, Vemoa-melléklet 1.2 tervezet, #142–#145 megjelölve, #146 | — | `v1.24.0` |
+| **V2a** | `merchants`, `merchant_gateway_accounts` (RLS, `livemode`, összetett FK-k), állapotgép, **ELŐSZÖR a PSP-szivárgás szerződéses tesztje** (ma nincs), `tenant_return_urls`, `CONNECT_LIVE` + `verify-deployment`, `connect` képesség, `ConnectGateway` szerződés, Null Connect driver; `POST/GET /merchants`, `/onboarding-sessions` (Null) | V0 jóváhagyva | `v1.25.0` |
+| **V2b** | `merchant_payments`, `merchant_refunds`, `merchant_disputes`, `merchant_customers`, `merchant_payment_methods`, `merchant_mandates`; property-based tesztek (összeg, platformdíj-allokáció largest remainder, egy kerekítés), **aranyminta: nulla főkönyvi tétel** | V2a | `v1.25.x` |
+| **V3a** | Stripe Connect adapter: fiók létrehozása/frissítése előtöltéssel, Account Session, követelmény- és állapotleképzés saját kódlistára, MCC-tábla; rögzített sandbox-fixture-ök (A4 minta) | #147, #148, #150 (teszt) | `v1.26.0` |
+| **V3b** | `POST /webhooks/stripe-connect`, `STRIPE_CONNECT_WEBHOOK_SECRET` (+ `_LIVE_`) a `set-secret.sh`-ban, visszakérdezés `Stripe-Account`-tal, visszakérdezett állapot szerinti sorrend-függetlenség, `merchant.updated`; Elavon/SimplePay `UnsupportedCapability` | V3a | `v1.26.x` |
+| **V4a** | Checkout a merchant fiókján (direct charge), kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed` | V3b | `v1.27.0` |
+| **V4b** | off-session terhelés, `requires_action` + `action_url`, refund (`origin: api/provider`), `merchant_payment.refunded`, napi egyeztető job | V4a | `v1.27.x` |
+| **V4c** | fizetési link (`/m/pay/{token}`; linkenként egy élő Checkout Session, a korábbi lejáratva; a második sikeres fizetés automatikus visszatérítése), vita-életciklus (12.6, főkönyvi tétel nélkül), `merchant_payment.disputed`, `merchant_dispute.closed` | V4b | `v1.27.x` |
+| **V5** | `@venture-co-group/sdk`: onboarding-, kezelő-, értesítő- és fizetőkomponens (a `client_bootstrap` fejléce alapján; CSP-domainlista a fogyasztóknak), Vue-wrapper a `venture-ui` repóban; hosztolt `/m/onboarding/{token}` és fizetőoldal (süti és követés nélkül, a bérlő tokenjeivel); `make sdk-types` | **#149** | `v1.28.0` + SDK + venture-ui |
+| **V6** | platform-szintű mentett kártya, klónozás a merchantra terheléskor; admin-nézet (lista, állapot, követelmények, fizetések; csak olvasható, `livemode`-szűrő); 100 000 Ft feletti admin-visszatérítés step-uppal; CSV | V4c | `v1.29.0` |
+| **V7a** | `merchant_invoicer_accounts`, kulcstárolás a #155 (a) döntése szerint (saját kripto nélkül), `PUT/DELETE /merchants/{id}/invoicer`, `/invoicer/test`, `invoicing` a merchant-válaszban, `INVOICING_MERCHANT_LIVE` | V2a | `v1.30.0` |
+| **V7b** | kiállítás a merchant-eseményekből (outbox + újrapróbálás), előleg-/végszámla, sztornó/helyesbítő, `DocumentArchive`, `/fiscal-documents`, PDF, `merchant_invoice.*`; aranyminták | **#152** | `v1.30.x` |
+
+A V7a a V2a után párhuzamosan mehet a V3–V4-gyel. A V7b az életciklus jóváhagyására vár.
+
+## 5. Elfogadási feltételek (packetenként a lényeg)
+
+- **V2:** nulla hitelesítővel végigmegy a teljes merchant-út a Null driveren. Idegen bérlő merchantjára 404. Test
+  sor nem hivatkozhat éles szülőre (összetett FK). `CONNECT_LIVE=false` mellett éles világban 409. Az aranyminta
+  szerint merchant-fizetés, -visszatérítés és elvesztett vita után a `journal_entries` változatlan. A
+  platformdíj-allokáció property-tesztje szerint a részek összege bitre egyenlő az egésszel.
+- **V3:** a fiók konfigurációja a rögzített fixture-ben pontosan a #147 döntése. Ismeretlen Stripe-követelménykód
+  → `other`, és riasztás a leképzés bővítéséért. Duplikált webhook: 200, feldolgozás nélkül. Fordított sorrendű
+  `account.updated`: a régebbi nem ír felül. A Connect-esemény a merchant fiókjából kérdez vissza. Éles világban
+  `CONNECT_LIVE=false` mellett minden Connect-művelet **futásidőben** 409 `connect-not-live` — **nem boot-hiba**: a
+  platform élő kulcsa az éles előfizetéseké is, a boot-hiba azokat állítaná le. Boot-hiba csak ellentmondó
+  konfigurációra (`CONNECT_LIVE=true`, de `PAYMENTS_LIVE=false` vagy élő kulcs nélkül).
+- **V4:** az off-session `authentication_required` → `requires_action`, egyetlen hívás, csendes újrapróbálás
+  nincs. Mandátum nélkül nincs mentés (422). Az idempotencia-kulcs a belső műveletből jön (megismételt job, egy
+  terhelés). A Dashboardon indított visszatérítés `origin: provider`-rel jelenik meg. A mandátumot a vendég a hosztolt oldalon
+  fogadja el, a ventPay a visszakérdezett megerősítésből rögzíti. Idegen `payment_method` vagy másik vendég kártyája
+  → 422 `unknown-reference` (ugyanaz, mint a nem létezőé). Fizetési link: új megnyitás a korábbi Checkout Sessiont
+  lejáratja; két sikeres fizetésből a második automatikusan visszatérül. Platformdíj-visszatérítés több részleges
+  refundnál: a részek összege bitre a díj (property-teszt). Lista-végpontok: `meta.next_cursor`, rossz cursor 422.
+- **V5:** a fogyasztó app kódjában nincs `stripe` szó (szerződéses teszt az SDK példáin). Az `SdkTypesInSyncTest`
+  zöld. A hosztolt oldalon nincs süti és nincs harmadik fél követése. WebView-ban az oldal a rendszerböngészőt
+  kéri.
+- **V7:** a kulcs nincs a válaszban, a logban, az auditban és a hibaüzenetben (szerződéses teszt). Másik sorba
+  másolt rejtjelszöveg nem fejthető vissza (a sor azonosítóihoz kötve). A PDF a `DocumentArchive`-on át. A Számlázz.hu kimaradása nem blokkolja a fizetést. Aranyminták: előleg + maradék →
+  előlegszámla + végszámla; refund → helyesbítő vagy sztornó; alanyi adómentes merchant → adó nélküli számla a
+  jóváhagyott szöveggel.
+
+**Minden packetre:** az ADR 0012 14. pontjának biztonsági követelményei (a `venture-security` V0-review-ja):
+feloldás csak a ventPay saját Stripe-azonosítójával, `account` + `livemode` + összeg egyezéssel, `metadata` soha
+kulcs (V3b/V4); mandátum merchantonként, céllal és plafonnal, platform-kártya off-session csak saját mandátummal
+(V4b, V6); előtag-szűrés olvasáskor is (V2a); session-kiadás audit, nonce a hosztolt frissítéshez (V3a, V5);
+`/m/pay` PII nélkül, sorzáras megnyitás (V4c); `gateway_events` redakció a fiók-pillanatképre (V3b); a
+`CONNECT_LIVE` tiltása a Domain/Application rétegben (V2a).
+
+### 5.1 A V0 review-k nyomán (2026-12-11)
+
+A V0 dokumentumait a `venture-contract-guard` és a `venture-reviewer` átnézte; a javítások beépültek: a PSP-név
+kikerült a tervezetből (`provider_component` helyett a blob fejléce; `application_fee` → `platform_fee`; zárt
+ventPay-listák: kártyamárka, vita oka/állapota, hibakód, `DisabledReason`), `oneOf` helyett `allOf` + `nullable`, a
+webhook-törzs lapos (`X-VentPay-Event`), lapozás `meta`-val, IDOR a törzsbeli hivatkozásra is, a mandátum a vendég
+oldalán, a tokenes oldalak ADR 0007 szerint (egy kimondott CSP-kivétellel), `merchant_ref` előtagszűrés, külön
+`merchants.invoicer.write` scope, a PDF a `DocumentArchive`-on át, saját kripto helyett döntés (#155 (a)), és a
+`CONNECT_LIVE` futásidejű 409, nem boot-hiba. A `venture-security` második review-ja két blokkolót (metadata-alapú
+feloldás; platform-kártya mandátuma) és kilenc SHOULD-ot adott — mind beépült az ADR 0012 14. pontjába.
+
+## 6. Tesztstratégia
+
+Pest, teszt előbb. Szerződéses tesztek: modulhatár; float-tilalom; **PSP-szivárgás a `/v1`-ben** (ma nincs ilyen teszt —
+a V2a első lépése; a `client_bootstrap` az egyetlen átlátszatlannak deklarált mező, PSP-név és -azonosító-minta
+sehol); az onboarding-session idempotens ismétlése titok nélkül tér vissza; OpenAPI ↔ SDK
+szinkron; a merchant-táblák a `mode_scoped_tables` listán. Stripe-fixture-ök a teszt sandboxból rögzítve,
+`Http::preventStrayRequests`. A `Payments` modul fedettsége ≥ 95% marad.
+
+## 7. Kockázatok
+
+1. **Magyarország Connect-támogatása nem igazolt** (#148). Ha a HU nem connected-account ország, a terv V3-tól
+   áll. A V2 ettől függetlenül értelmes.
+2. **A dashboard-típus fiókonként végleges.** Rossz döntés után csak új fiókkal lehet váltani: a merchantnak
+   újra végig kell mennie az onboardingon, és új mentett kártyák kellenek.
+3. **Az Express kombináció három hetes** (endive). Ha mégis Express lesz, a sandbox-fixture-öket a `endive`
+   verzióval kell rögzíteni, és a Connect-hívások verziója külön konfiguráció lesz.
+4. **Sávon kívüli változás** a full Dashboardon. A webhook kimaradását a napi egyeztető job fedezi (V4b).
+5. **Adóügyi bizonytalanság** az előleg/végszámla és a „pass” díj körül (#152). A V7b addig nem épül.
+6. **PCI:** a beágyazott fizetőkomponens SAQ A-EP-be vinné a ventPay-t (ADR 0007). Ezért marad a Checkout (#154).
+
+## 8. Emberi kapuk
+
+HUMAN-QUEUE #146 (V1), #147–#156, és a #140 kiegészítése (a Vemoa M2M kliens `tenant_id` claimje és a négy új scope).
