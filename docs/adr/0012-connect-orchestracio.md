@@ -1,6 +1,7 @@
 # ADR 0012 — Connect-orchestráció a bérlő merchantjainak (sub-merchant), facilitator nélkül
 
-**Állapot:** Javasolt (2026-12-11) — a tulajdonos jóváhagyására vár (V0, 1. megállási pont)
+**Állapot:** Elfogadva (2026-12-11, tulajdonos) — #147: full Dashboard + Accounts v1 `controller`; #149: (A) átlátszatlan
+`client_bootstrap`; #154: Stripe Checkout (nem beágyazott Payment Element); #155 (a): a (2) út, Laravel `Encrypter` külön kulccsal
 **Kapcsolódó:** ADR 0001 (orchestrátor, nem szolgáltató), ADR 0003 (wizard), ADR 0004 (`livemode`), ADR 0005 (step-up),
 ADR 0007 (publikus tokenes oldalak); specifikáció 1., 2.3, 2.4, 2.5, 12., 13., 21.1, 23.; terv:
 `docs/plans/connect-orchestration.md`; OpenAPI-tervezet: `docs/openapi/drafts/ventpay-v1-connect.yaml`;
@@ -124,7 +125,7 @@ A felelősség-kombinációt a v2 is ugyanígy tudja (`dashboard`, `defaults.res
 adapteren belül maradna, a domainhez és a `/v1`-hez nem kellene nyúlni. **Döntés: HUMAN-QUEUE #147.**
 
 **3.3 Express vagy full Dashboard — a javaslat: full.** A tulajdonos alapértéke az Express. A doksi alapján a fullt
-javaslom, a döntés a tulajdonosé (HUMAN-QUEUE #147):
+javaslom — **a tulajdonos döntése (2026-12-11, #147): full Dashboard, Accounts v1 `controller`**:
 
 | Szempont | Express | Full |
 |---|---|---|
@@ -236,7 +237,7 @@ ventPay-oldalt **nem** javaslok: a Stripe-azonosítás felugró ablakot nyit, a 
 ajánlja iframe-be („Avoid placing the Payment Element within another iframe”), és a harmadik féltől jövő sütik
 tiltása kiszámíthatatlanná tenné.
 
-**Döntés: HUMAN-QUEUE #149.** A V5 csak a döntés után épül. A V2–V4 a választástól függetlenül elkészülhet.
+**Döntés (tulajdonos, 2026-12-11, #149): (A).**
 
 ### 6. Könyvvitel: a merchant forgalma nem a Venture CO bevétele
 
@@ -301,7 +302,7 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
 - **A kulcs tárolása — saját kriptográfia NINCS.** A telepítésenkénti env-kulcs itt nem működik, mert
   merchantonként más. A kripto gazdája a `@venture/crypto-core` és a `@venture/kms` (egy képesség — egy gazda); a
   repó eddig következetesen nem épített helyettük semmit (HUMAN-QUEUE #22, `config/ventpay.php` connector-titok).
-  Két út, **a tulajdonos dönt (HUMAN-QUEUE #155 (a))**:
+  Két út volt; **a tulajdonos döntése (2026-12-11, #155 (a)): a (2) út.**
   - **(1) Várunk a `@venture/kms`-re.** A V7a sémája és `/v1`-e megépülhet, de a `PUT /invoicer` `agent_key`-t nem
     fogad (`409 invoicer-key-storage-unavailable`), és a V7b élesítése a kms-re vár.
   - **(2) Átmeneti, kimondott kivétel a meglévő mintával.** A repóban már használt keretrendszeri titkosító (a

@@ -19,13 +19,13 @@ Stripe-ra (V1).
 | D2 | KYC | **eldöntve:** a Stripe embedded onboardingja végzi | prompt 0.2, ADR 0012 4. |
 | D3 | `vemoa` előfizetés-gateway | **eldöntve:** vissza Stripe-ra, az Elavon kód marad | prompt 0.3, V1 |
 | D4 | Felelősség | **eldöntve:** `requirement_collection=stripe`, `losses.payments=stripe`, `fees.payer=account` | prompt 0.5, ADR 0012 3.1 |
-| D5 | Express vagy full Dashboard | **javaslat: full** (a tulajdonos alapértéke: Express) | ADR 0012 3.3, **HUMAN-QUEUE #147** |
-| D6 | Accounts v1 `controller` vagy v2 | **javaslat: v1** (a meglévő csővezeték, snapshot események) | ADR 0012 3.2, **#147** |
-| D7 | A 7. tiltás: Connect.js a böngészőben | **javaslat: (A)** átlátszatlan `client_bootstrap` (a szolgáltató a blob fejlécében, PSP-név a `/v1`-ben sehol — eltérés a prompt `provider_component` mezőjétől, contract-guard); alternatíva (B): csak hosztolt oldal | ADR 0012 5., **#149** |
-| D8 | Fizetőfelület | **javaslat:** Stripe Checkout a merchant fiókján (SAQ A marad); beágyazott Payment Element csak QSA-döntéssel | ADR 0012 7., **#154** |
+| D5 | Express vagy full Dashboard | **eldöntve (2026-12-11): full** | ADR 0012 3.3, **HUMAN-QUEUE #147** |
+| D6 | Accounts v1 `controller` vagy v2 | **eldöntve (2026-12-11): v1** (a meglévő csővezeték, snapshot események) | ADR 0012 3.2, **#147** |
+| D7 | A 7. tiltás: Connect.js a böngészőben | **eldöntve (2026-12-11): (A)** átlátszatlan `client_bootstrap` (a szolgáltató a blob fejlécében, PSP-név a `/v1`-ben sehol — eltérés a prompt `provider_component` mezőjétől, contract-guard); alternatíva (B): csak hosztolt oldal | ADR 0012 5., **#149** |
+| D8 | Fizetőfelület | **eldöntve (2026-12-11):** Stripe Checkout a merchant fiókján (SAQ A marad); beágyazott Payment Element csak QSA-döntéssel | ADR 0012 7., **#154** |
 | D9 | Könyvvitel | **eldöntve (prompt):** a merchant forgalma nincs a főkönyvben; csak a platformdíj, jóváhagyott soron, addig 0 | ADR 0012 6., **#153** |
 | D10 | Vendégszámla | **eldöntve:** merchantonkénti Számlázz.hu-kulcs, `INVOICING_MERCHANT_LIVE`; életciklus a könyvelőig kapu | ADR 0012 8., **#152**, **#155** |
-| D11 | Kulcstárolás (V7) | **saját kripto nincs** (gazda: `@venture/crypto-core`/`@venture/kms`). (1) várunk a kms-re, vagy (2) átmeneti kivétel: a repóban már használt Laravel `Encrypter` külön kulccsal (`VENTPAY_MERCHANT_SECRETS_KEY`) | ADR 0012 8., **#155 (a)** |
+| D11 | Kulcstárolás (V7) | **eldöntve (2026-12-11): (2), Laravel `Encrypter` külön kulccsal** — **saját kripto nincs** (gazda: `@venture/crypto-core`/`@venture/kms`). (1) várunk a kms-re, vagy (2) átmeneti kivétel: a repóban már használt Laravel `Encrypter` külön kulccsal (`VENTPAY_MERCHANT_SECRETS_KEY`) | ADR 0012 8., **#155 (a)** |
 | D12 | `refund_application_fee` | **javaslat:** `true` (a díj arányosan visszamegy) | ADR 0012 2., **#153 (d)** |
 | D13 | Új merchant-állapot | **javaslat:** `disconnected` (a full Dashboarddal a merchant leválaszthatja a fiókot) | ADR 0012 3.4 (b) |
 
