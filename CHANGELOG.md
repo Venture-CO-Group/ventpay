@@ -13,8 +13,19 @@ Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.
   request fingerprint. A stored answer was replayed per (tenant, key) BEFORE the handler's prefix check, so another client of
   the same tenant sending the exact key and body received the first caller's response. Now that is `422 idempotency-key-reused`
   and the handler does not run.
-- Deploy note: a retry whose first attempt was answered by the previous version, within the key's 24 hours, now gets
-  `422 idempotency-key-reused` instead of the replay (the fingerprint changed). Nothing runs twice.
+- `complete()` and `release()` act only on the claim with the request's own fingerprint (security review S1): a request
+  that outlived its lock no longer writes its answer under the request that took the key over, nor frees that request's
+  claim. Its own caller still gets its answer; the store logs the takeover.
+- Contract test: every route that runs `idempotency` runs `tenant.scope` or `admin.session` first, so the caller is bound.
+- `/v1` documentation: the key belongs to the calling client within the tenant (`info.description`, token orders).
+
+### Deploy note
+- A retry whose first attempt was answered — or is still running — on the previous version, within the key's 24 hours,
+  gets `422 idempotency-key-reused` instead of the replay (or the 409): the fingerprint changed. ventPay runs nothing twice,
+  but a consumer that treats that 422 as "failed" and retries with a NEW key would. On this 422 a consumer must look the
+  resource up, not mint a new key (`info.description` of the OpenAPI says so). Deploy outside a busy window.
+- Two admins (two ventSSO subjects) sending one key now get 422 instead of a replay; admin keys are per form, so
+  this is not expected in practice.
 
 ## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 

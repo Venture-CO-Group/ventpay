@@ -26,13 +26,17 @@ interface IdempotencyStore
     public function claim(string $key, string $operation, string $requestHash): ?IdempotencyRecord;
 
     /**
+     * Records the answer under the claim with this fingerprint — not under
+     * whichever request holds the key by now.
+     *
      * @param  array<string, string>  $headers
      */
-    public function complete(string $key, int $status, string $body, array $headers = []): void;
+    public function complete(string $key, string $requestHash, int $status, string $body, array $headers = []): void;
 
     /**
      * Give the key back, so a request that never produced an answer can be
-     * retried rather than being answered with a lock forever.
+     * retried rather than being answered with a lock forever. Only the claim
+     * with this fingerprint: never one another request has taken over.
      */
-    public function release(string $key): void;
+    public function release(string $key, string $requestHash): void;
 }

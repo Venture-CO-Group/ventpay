@@ -120,7 +120,7 @@ final class RequireIdempotencyKey
             // The operation may or may not have happened, and the caller has to
             // be able to try again — so the key goes back rather than being
             // remembered with a server error attached to it.
-            $this->store->release($key);
+            $this->store->release($key, $fingerprint);
 
             throw $e;
         }
@@ -135,7 +135,7 @@ final class RequireIdempotencyKey
             // ONLY on a path that wrote nothing. One that writes and then
             // flashes a warning into the error bag would make its request
             // repeatable — use another flash key for that.
-            $this->store->release($key);
+            $this->store->release($key, $fingerprint);
 
             return $response;
         }
@@ -146,19 +146,20 @@ final class RequireIdempotencyKey
             // charged, and remembering it would shut the retry path for a day.
             // "Same key, different request" is still 422 — the middleware
             // computes that, it is not a stored answer.
-            $this->store->release($key);
+            $this->store->release($key, $fingerprint);
 
             return $response;
         }
 
         if ($mode === 'no-store') {
-            $this->store->release($key);
+            $this->store->release($key, $fingerprint);
 
             return $response;
         }
 
         $this->store->complete(
             $key,
+            $fingerprint,
             $response->getStatusCode(),
             (string) $response->getContent(),
             $this->headersToStore($response),
