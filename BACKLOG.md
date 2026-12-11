@@ -2,6 +2,18 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
+## Connect-orchestráció (ADR 0012, terv: `docs/plans/connect-orchestration.md`) — V0 jóváhagyásra vár (2026-12-11)
+
+- ⬜ **V2a** merchant-domain, `merchant_gateway_accounts`, állapotgép, `CONNECT_LIVE`, `connect` képesség, Null Connect driver, `/merchants`.
+- ⬜ **V2b** merchant-fizetés/-visszatérítés/-vita/-ügyfél/-kártya/-mandátum táblák, property-tesztek, aranyminta: nulla főkönyvi tétel.
+- 🔒 **V3a** Stripe Connect adapter (fiók, Account Session, követelmény-leképzés) — #147, #148, #150.
+- ⬜ **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés `Stripe-Account`-tal.
+- ⬜ **V4a–c** Checkout direct charge + mandátum, off-session + `requires_action`, refund, fizetési link, vita.
+- 🔒 **V5** SDK + hosztolt oldalak — #149.
+- ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
+- ⬜ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer`.
+- 🔒 **V7b** merchant-számlák kiállítása — #152.
+
 ## Élesítés után — nyitva a végleges élesítési döntések után (2026-10-28, `v1.20.0`)
 
 Nem blokkolnak kapcsolót (a Vemoa csak HUF):

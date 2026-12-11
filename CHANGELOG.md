@@ -4,6 +4,19 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [Unreleased] — Connect-orchestration V0 (documents only)
+
+Owner decisions of 2026-12-11. No code, no migration, no switch.
+
+### Added
+- `docs/adr/0012-connect-orchestracio.md` (proposed): the tenant's merchants on their own Stripe Connect accounts with
+  direct charges; ventPay orchestrates accounts, onboarding sessions, charges, webhooks, state and the guest's invoice,
+  without holding money, doing KYC or seeing card data. New switches proposed: `CONNECT_LIVE`, `INVOICING_MERCHANT_LIVE`.
+- `docs/openapi/drafts/ventpay-v1-connect.yaml`: the `/v1` extension draft (`/merchants`, `/merchant-payments`,
+  `/merchant-payment-links`, merchant invoicer, nine outbound events). Not part of the contract yet.
+- `docs/plans/connect-orchestration.md`: decision table, every Stripe fact with its docs.stripe.com source, PR split.
+- HUMAN-QUEUE #147–#156; #140 extended with the four new scopes.
+
 ## [1.23.0] — unreleased — Elavon capture watchdog
 
 Owner decision of 2026-11-05 (Tamás, option A). **Every live switch stays `false`; nothing is deployed.** No migration.

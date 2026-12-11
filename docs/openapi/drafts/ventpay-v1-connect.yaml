@@ -1,0 +1,1096 @@
+openapi: 3.1.0
+info:
+  title: ventPay API — Connect-bővítés (TERVEZET, V0)
+  version: 1.0.0-connect-draft
+  description: >
+    TERVEZET jóváhagyásra (ADR 0012, docs/plans/connect-orchestration.md). NEM része a
+    szerződésnek és nem része a `docs/openapi/ventpay-v1.yaml`-nak: a V2–V7 packetek
+    emelik át, packetenként, azzal a packettel együtt, amelyik a route-ot is bejegyzi
+    (`OpenApiResponseShapeTest`), a `SdkTypesInSyncTest` és a `venture-contract-guard`
+    mellett. A `/v1` csak bővül: egyetlen meglévő útvonal, mező vagy érték sem változik.
+    A közös sémák (`Money`, `Problem`, `IdempotencyKey`) összeolvasztáskor a meglévőkkel
+    egyesülnek, nem duplikálódnak.
+
+
+    Konvenciók (a meglévő szerződésből): minden állapotváltoztató kérés `Idempotency-Key`-t
+    követel (400 nélküle, ugyanaz a kulcs más törzzsel 422, ismétlésre bitre azonos válasz +
+    `Idempotent-Replay: true` — kimondott kivétel: az egyszer látható titkok, lásd
+    `OnboardingSession`, `next_action.redirect_url`, `MerchantPaymentLink.url`, a
+    `checkout-sessions.url` precedense szerint); hiba RFC 7807 `trace_id`-vel; cursor alapú
+    lapozás `meta: {next_cursor, limit}`-tel, értelmezhetetlen cursor 422; pénz mindig
+    `amount_minor` (egész) + `currency` + `display`.
+
+
+    IDOR: minden útvonal-paraméteres végpont idegen bérlő vagy másik világ azonosítójára
+    404-et ad, és a TÖRZSBEN érkező idegen hivatkozás (`merchant`, `payment_method`) ugyanazt
+    a választ kapja, mint a nem létező (422 `unknown-reference`) — a létezés ténye nem
+    szivárog. PSP-specifikus mező, érték és leírás nincs: az egyetlen átengedett elem az
+    átlátszatlan `client_bootstrap` (ADR 0012 5., HUMAN-QUEUE #149).
+servers:
+  - url: https://pay.ventureco.app/v1
+
+paths:
+  /merchants:
+    post:
+      summary: Merchant létrehozása (a bérlő ügyfele, aki maga is kereskedő)
+      description: >
+        A ventPay előtöltve létrehozza a merchant fizetési fiókját a fizetési szolgáltatónál
+        (a merchant a kereskedő). KYC-t nem végez és KYC-adatot nem tárol: amit itt kap, az
+        előtöltés, és a szolgáltatóhoz megy tovább. A fiók konfigurációja utólag nem
+        változtatható (ADR 0012 3.1). Ugyanarra az `external_ref`-re 409. Az éles világban a
+        Connect éles kapcsolója nélkül 409 `connect-not-live`.
+      operationId: createMerchant
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MerchantCreate' }
+      responses:
+        '201':
+          description: Létrejött; `status` = `not_started`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Merchant' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    get:
+      summary: Merchantok listája, a fogyasztó hivatkozására szűrve
+      operationId: listMerchants
+      security:
+        - serviceToken: [merchants.read]
+      parameters:
+        - name: external_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/MerchantStatus' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Merchant' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /merchants/{merchant}:
+    get:
+      summary: Egy merchant állapota (a szolgáltatótól visszakérdezett utolsó állapot tükre)
+      operationId: getMerchant
+      security:
+        - serviceToken: [merchants.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Merchant' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      summary: A kapcsolattartási és megjelenítési adatok frissítése
+      description: >
+        Csak `display_name`, `email`, `phone`, `url`. A jogi adatokat (név, adószám,
+        cégforma) a merchant a szolgáltató beágyazott felületén módosítja — a szolgáltató
+        által gyűjtött követelményeknél a platform nem írhatja.
+      operationId: updateMerchant
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                display_name: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 255 }
+                phone: { type: string, maxLength: 32 }
+                url: { type: string, format: uri, maxLength: 2048, nullable: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Merchant' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /merchants/{merchant}/onboarding-sessions:
+    post:
+      summary: Rövid életű session a merchant onboarding-, fiókkezelő és értesítő felületéhez
+      description: >
+        Minden kérés ÚJ sessiont ad; a ventPay a titkát nem tárolja (az idempotencia-tárban
+        sem). KIMONDOTT KIVÉTEL a bitre azonos ismétlés alól (a `checkout-sessions.url`
+        precedense): ugyanazzal a kulccsal megismételt kérés ugyanazt a választ adja,
+        DE `client_bootstrap` és `hosted_url` nélkül (null) — új sessionhöz új kulcs kell. A
+        V2a tesztje rögzíti. A sessiont a fogyasztó app BACKENDJE kéri és az SDK-nak adja át;
+        az SDK a lejáratkor a fogyasztó backendjén át kér újat. A `hosted` mód a natív
+        appoknak egyszer használatos, 30 percig élő ventPay-oldalt ad, amit a
+        RENDSZERBÖNGÉSZŐBEN kell megnyitni, nem WebView-ban (ADR 0012 4.).
+      operationId: createMerchantOnboardingSession
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, components]
+              properties:
+                mode:
+                  type: string
+                  enum: [embedded, hosted]
+                components:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: { type: string, enum: [onboarding, management, notifications] }
+                return_url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                  description: >
+                    Csak `hosted` módban, ott kötelező. A bérlő engedélyezett visszatérési
+                    listáján kell lennie (deep link is), különben 422 `return-url-not-allowed`.
+                locale: { type: string, enum: [en, hu, de, fr, it, es, ru] }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/OnboardingSession' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /merchant-payments:
+    post:
+      summary: Vendégfizetés a merchant fiókjára (on-session hosztolt oldal vagy off-session mentett kártya)
+      description: >
+        A terhelés a merchant fizetési fiókján jön létre; a merchant a kereskedő. Két mód:
+        (1) on-session (`off_session` hiányzik vagy false): a `next_action.redirect_url` a
+        ventPay saját, rövid életű címe (`/r/{token}`), ami a szolgáltató hosztolt
+        fizetőoldalára visz (SAQ A — ADR 0012 7.). `save_payment_method_for: off_session`
+        esetén a kártya a merchant fiókjára mentődik, és a vendég a hozzájárulás szövegét
+        (`mandate`) a hosztolt oldalon látja és fogadja el; a ventPay a visszakérdezett
+        megerősítésből rögzíti. (2) off-session (`off_session: true`): azonnali terhelés a
+        vendég mentett kártyájára — a `payment_method` ugyanannak a vendégnek
+        (`customer_ref`) e merchantnál mentett kártyája kell legyen, különben 422
+        `unknown-reference`. Ha a bank hitelesítést kér: `status: requires_action` és
+        `next_action.action_url` (ventPay-link, 24 óráig él), és CSENDES ÚJRAPRÓBÁLÁS NINCS
+        (12.3). A platformdíj a bérlő beállításából jön, kérésben nem adható meg (ADR 0012 2.).
+      operationId: createMerchantPayment
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MerchantPaymentCreate' }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantPayment' }
+        '402':
+          description: >
+            Off-session terhelés elutasítva (`payment-declined`, a `failure_code` a fizetésen).
+            A fizetés `failed` állapotban létrejött; az azonosítója a `Problem.instance`-ben.
+            A hitelesítési igény NEM ide tartozik — az 201 `requires_action`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    get:
+      summary: Merchant-fizetések listája
+      operationId: listMerchantPayments
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - name: merchant
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: external_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: customer_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/MerchantPayment' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /merchant-payments/{payment}:
+    get:
+      summary: Egy merchant-fizetés
+      operationId: getMerchantPayment
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantPayment' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchant-payments/{payment}/refunds:
+    post:
+      summary: Teljes vagy részleges visszatérítés a merchant fiókjáról
+      description: >
+        `amount` nélkül a teljes visszatéríthető összeg. A platformdíj arányos része
+        visszamegy (ADR 0012 2., HUMAN-QUEUE #153 (d)); több részleges visszatérítésnél a
+        díj-részek összege bitre egyenlő a díjjal (largest remainder). A merchant a
+        szolgáltató felületén maga is visszatéríthet: az ilyen visszatérítés `origin:
+        provider`-rel jelenik meg a fizetésen. A `/v1` gépi visszatérítésére limit és
+        step-up nem vonatkozik (#133).
+      operationId: refundMerchantPayment
+      security:
+        - serviceToken: [merchant_refunds.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount: { $ref: '#/components/schemas/MoneyInput' }
+                reason: { type: string, enum: [customer_request, duplicate, suspected_fraud, appointment_canceled_by_merchant] }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantRefund' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /merchant-payments/{payment}/fiscal-documents:
+    get:
+      summary: A fizetéshez kiállított számlák (V7)
+      description: >
+        A merchant nevében, a merchant Számlázz.hu-fiókjából kiállított bizonylatok
+        (előlegszámla, végszámla, számla, sztornó, helyesbítő). A sorszámot a Számlázz.hu
+        adta, a ventPay nem oszt (6. tiltás).
+      operationId: listMerchantFiscalDocuments
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/MerchantFiscalDocument' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchant-fiscal-documents/{document}/pdf:
+    get:
+      summary: Egy merchant-számla PDF-je (V7, a meglévő `DocumentArchive` útról)
+      operationId: getMerchantFiscalDocumentPdf
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - name: document
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: A PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchant-payment-links:
+    post:
+      summary: Fizetési link (kézi vagy telefonos foglalás előlege), lejárattal
+      description: >
+        A link a ventPay saját címe (`/m/pay/{token}`), nem a szolgáltatóé: így élhet tovább,
+        mint a szolgáltató hosztolt oldala (ott legfeljebb 24 óra). Linkenként EGY élő
+        hosztolt fizetőoldal van: egy új megnyitás a korábbit lejáratja, mielőtt újat nyit
+        (kettős terhelés ellen); ha mégis két sikeres fizetés érkezik, a második
+        automatikusan visszatérül (V4c elfogadási feltétel). Az első sikeres fizetés
+        elhasználja a linket. Lejárat: legfeljebb 14 nap, alapból a bérlő beállítása. A
+        kártyamentés hozzájárulását (`mandate`) a vendég a `/m/pay` oldalon látja és fogadja
+        el — nem a linket létrehozó munkatárs.
+      operationId: createMerchantPaymentLink
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchant, amount, purpose, customer_ref]
+              properties:
+                merchant: { type: string, format: uuid }
+                amount: { $ref: '#/components/schemas/MoneyInput' }
+                purpose: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+                customer_ref: { type: string, maxLength: 255 }
+                description: { type: string, maxLength: 255 }
+                expires_at: { type: string, format: date-time }
+                save_payment_method_for: { type: string, enum: [off_session, none], default: none }
+                mandate: { $ref: '#/components/schemas/MandateInput' }
+                metadata:
+                  type: object
+                  properties:
+                    external_ref: { type: string, maxLength: 255 }
+      responses:
+        '201':
+          description: A link EGYSZER jön vissza (`url`); a ventPay csak a hash-ét tárolja (ADR 0007).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantPaymentLink' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /merchant-payment-links/{link}/revoke:
+    post:
+      summary: Fizetési link visszavonása (az élő hosztolt oldalt is lejáratja)
+      operationId: revokeMerchantPaymentLink
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - name: link
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantPaymentLink' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchants/{merchant}/customers/{customer}/payment-methods:
+    get:
+      summary: Egy vendég e merchantnál használható mentett kártyái
+      description: >
+        V4-ben a merchant fiókján mentett kártyák; V6-tól a platform-szinten mentett,
+        terheléskor a merchant fiókjára klónozott kártyák is (`scope: platform`). Kártyaadat
+        nincs: márka, utolsó négy számjegy, lejárat hó/év (2. tiltás, D1 kivétel).
+      operationId: listMerchantCustomerPaymentMethods
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: customer
+          in: path
+          required: true
+          description: A ventPay `customer_id`-ja (uuid).
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/MerchantPaymentMethod' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}:
+    delete:
+      summary: Mentett kártya törlése (a mandátum visszavonása)
+      operationId: deleteMerchantCustomerPaymentMethod
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: customer
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: payment_method
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Törölve; a szolgáltatónál leválasztva.
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchants/{merchant}/invoicer:
+    put:
+      summary: A merchant Számlázz.hu-kapcsolata (V7) — a kulcs CSAK ÍRHATÓ
+      description: >
+        Az agent-kulcs titkosítva tárolódik (ADR 0012 8., HUMAN-QUEUE #155 (a)), a `/v1`
+        soha nem adja vissza, logba, auditba, hibaüzenetbe nem kerül. `agent_key` nélkül a
+        meglévő kulcs marad (csak a beállítások változnak). Külön scope: aki a merchant
+        kapcsolattartási adatát írhatja, a számlázó kulcsát még nem.
+      operationId: putMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [settings, tax_profile]
+              properties:
+                agent_key: { type: string, minLength: 16, maxLength: 255, writeOnly: true }
+                settings:
+                  type: object
+                  required: [language, send_email]
+                  properties:
+                    invoice_prefix: { type: string, maxLength: 32, nullable: true }
+                    block_name: { type: string, maxLength: 64, nullable: true }
+                    language: { type: string, enum: [hu, en, de] }
+                    send_email:
+                      type: boolean
+                      description: A Számlázz.hu küldje-e ki a saját e-mailjével a vendégnek (a ventPay nem küld).
+                tax_profile: { $ref: '#/components/schemas/MerchantTaxProfile' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantInvoicing' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      summary: A Számlázz.hu-kapcsolat törlése (a kulcs megsemmisül)
+      operationId: deleteMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Törölve.
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /merchants/{merchant}/invoicer/test:
+    post:
+      summary: Kapcsolat-teszt a merchant Számlázz.hu-fiókjával (V7)
+      description: >
+        A meglévő `InvoicerConnectionTest` mintájára: hitelesítés-ellenőrzés, bizonylat
+        kiállítása nélkül. Az eredmény az `invoicing.status`-t is frissíti.
+      operationId: testMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantInvoicing' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+# Kimenő események. A törzs LAPOS: pontosan a `ventpay.webhooks.published_fields` listán
+# lévő skalár mezők, ebben a sorrendben; az esemény neve az `X-VentPay-Event`, az
+# azonosítója az `X-VentPay-Event-Id` fejlécben jön, v2 aláírással
+# (docs/webhook-consumers.md 1.1, 3.0.0). Bevezetéskor: published_fields +
+# PublishedWebhookPayloadsTest + webhook-consumers.md új verzió. Az előtagszűrő (3.0.4)
+# a `customer_ref` mellett a `merchant_ref` előtagjára is kiterjed: egy app csak a saját
+# előtagú merchantjainak eseményét kapja.
+x-outbound-events:
+  merchant.updated:
+    description: Az állapot, a terhelhetőség/kifizethetőség vagy a követelmények változtak; a követelménylista nem publikálható (tömb) — a fogyasztó `GET /v1/merchants/{id}`-vel kérdez vissza.
+    fields: [merchant_id, status, charges_enabled, payouts_enabled, requirements_due, disabled_reason, merchant_ref]
+  merchant_payment.succeeded:
+    fields: [merchant_payment_id, merchant_id, purpose, amount_minor, currency, payment_method_saved, external_ref, merchant_ref, customer_ref]
+  merchant_payment.requires_action:
+    description: Off-session terhelésnél a bank hitelesítést kér; `action_url` ventPay-link, 24 óráig él.
+    fields: [merchant_payment_id, merchant_id, amount_minor, currency, action_url, external_ref, merchant_ref, customer_ref]
+  merchant_payment.failed:
+    fields: [merchant_payment_id, merchant_id, failure_code, amount_minor, currency, external_ref, merchant_ref, customer_ref]
+  merchant_payment.refunded:
+    fields: [merchant_payment_id, merchant_refund_id, merchant_id, amount_minor, currency, origin, fully_refunded, external_ref, merchant_ref, customer_ref]
+  merchant_payment.disputed:
+    description: '`reason_code` és `status` a ventPay zárt listája (`DisputeReasonCode`, `DisputeStatus`), nem a szolgáltató kódja.'
+    fields: [merchant_payment_id, merchant_dispute_id, merchant_id, amount_minor, currency, reason_code, status, evidence_due_by, external_ref, merchant_ref, customer_ref]
+  merchant_dispute.closed:
+    description: '`funds_withdrawn` a meglévő `dispute.won.funds_withdrawn` jelentésével.'
+    fields: [merchant_dispute_id, merchant_payment_id, merchant_id, outcome, funds_withdrawn, external_ref, merchant_ref, customer_ref]
+  merchant_invoice.issued:
+    fields: [merchant_fiscal_document_id, merchant_payment_id, merchant_id, kind, number, external_ref, merchant_ref, customer_ref]
+  merchant_invoice.failed:
+    fields: [merchant_fiscal_document_id, merchant_payment_id, merchant_id, kind, error_code, retryable, external_ref, merchant_ref, customer_ref]
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        A meglévő service client token. Új scope-ok: `merchants.read`, `merchants.write`,
+        `merchants.invoicer.write`, `merchant_payments.read`, `merchant_payments.write`,
+        `merchant_refunds.write` (a ventSSO-ban `ventpay:` előtaggal). Előtaggal rendelkező
+        service client minden végponton csak a saját előtagú merchantját és vendégét látja
+        (ADR 0012 14. (b)); idegen előtagra ugyanaz a 404 / 422 `unknown-reference`.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 255 }
+    MerchantId:
+      name: merchant
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MerchantPaymentId:
+      name: payment
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422, nem csendben az első oldal.
+      schema: { type: string, maxLength: 256 }
+
+  responses:
+    NotFound:
+      description: Nincs ilyen ennél a bérlőnél ebben a világban (idegen azonosítóra is ez — a létezés ténye nem szivárog).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: >
+        `merchant-already-exists`, `connect-not-live`, `merchant-cannot-charge`,
+        `merchant-disconnected`, `merchant-rejected`, `payment-not-refundable`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: >
+        Érvénytelen kérés, vagy: `unknown-reference` (nem létező VAGY idegen merchant,
+        fizetési mód, vendég — megkülönböztetés nélkül), `unsupported-country`,
+        `unsupported-currency`, `invalid-tax-number`, `unknown-business-category`,
+        `amount-below-minimum`, `mandate-required`, `refund-exceeds-refundable`,
+        `return-url-not-allowed`, `vat-rate-not-in-table`, `vat-rate-on-exempt-merchant`,
+        `agent-key-required`, `mandate-exceeded`, értelmezhetetlen cursor.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    PageMeta:
+      type: object
+      required: [next_cursor, limit]
+      properties:
+        next_cursor: { type: string, nullable: true }
+        limit: { type: integer }
+    MerchantStatus:
+      type: string
+      enum: [not_started, in_progress, pending_verification, active, restricted, rejected, disconnected]
+      description: >
+        `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte,
+        van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató
+        ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva
+        hiányzó/lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges).
+        `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a
+        fióknál).
+    RequirementCode:
+      type: string
+      description: >
+        A ventPay saját, zárt kódlistája; a szolgáltató kódjainak leképzése az adapterben.
+        Új kód felvétele bővítés: a fogyasztó az ismeretlen kódot `other`-ként kezelje.
+      enum:
+        - business_details
+        - business_address
+        - business_tax_id
+        - business_registration
+        - representative_identity
+        - representative_identity_document
+        - representative_address
+        - representative_contact
+        - owners
+        - directors
+        - executives
+        - bank_account
+        - terms_acceptance
+        - industry
+        - website_or_description
+        - support_contact
+        - verification_document
+        - other
+    DisabledReason:
+      type: string
+      nullable: true
+      description: A ventPay saját kódja arra, miért nem terhelhető vagy fizethető ki a merchant.
+      enum: [requirements_overdue, verification_pending, under_review, rejected, other]
+    BusinessCategory:
+      type: string
+      enum: [hair_salon, beauty_salon, barber, nail_salon, massage, spa, fitness, health_practitioner, other_personal_service]
+    CardBrand:
+      type: string
+      enum: [visa, mastercard, amex, jcb, unionpay, diners, discover, other]
+    DisputeReasonCode:
+      type: string
+      enum: [fraudulent, not_received, not_as_described, duplicate, canceled, credit_not_processed, unrecognized, other]
+    DisputeStatus:
+      type: string
+      enum: [needs_response, under_review, won, lost]
+    InvoicerErrorCode:
+      type: string
+      enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable]
+    Address:
+      type: object
+      required: [line1, city, postal_code, country]
+      properties:
+        line1: { type: string, maxLength: 200 }
+        line2: { type: string, maxLength: 200, nullable: true }
+        city: { type: string, maxLength: 100 }
+        postal_code: { type: string, maxLength: 20 }
+        country: { type: string, minLength: 2, maxLength: 2 }
+    MerchantCreate:
+      type: object
+      required: [external_ref, legal_form, legal_name, email, country, currency, business_category]
+      properties:
+        external_ref:
+          type: string
+          maxLength: 255
+          description: '`<app-előtag>:<opak-azonosító>`, a service client előtagjával (a `customer_ref` szabálya).'
+        legal_form:
+          type: string
+          enum: [individual, sole_proprietor, company, non_profit]
+          description: '`sole_proprietor` = egyéni vállalkozó; a szolgáltató cégformájára az adapter képez le.'
+        legal_name: { type: string, maxLength: 200 }
+        display_name: { type: string, maxLength: 120 }
+        tax_number:
+          type: string
+          maxLength: 32
+          nullable: true
+          description: Magyar adószám `12345678-1-12` alakban (magyar címnél ellenőrizve).
+        eu_vat_number: { type: string, maxLength: 20, pattern: '^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$', nullable: true }
+        registered_address: { $ref: '#/components/schemas/Address' }
+        representative:
+          type: object
+          description: Előtöltés; a szolgáltató felülete ellenőrzi és egészíti ki. A ventPay nem tárolja.
+          properties:
+            first_name: { type: string, maxLength: 100 }
+            last_name: { type: string, maxLength: 100 }
+            email: { type: string, format: email, maxLength: 255 }
+            phone: { type: string, maxLength: 32 }
+        email: { type: string, format: email, maxLength: 255 }
+        phone: { type: string, maxLength: 32, nullable: true }
+        url: { type: string, format: uri, maxLength: 2048, nullable: true }
+        business_category: { $ref: '#/components/schemas/BusinessCategory' }
+        country: { type: string, minLength: 2, maxLength: 2 }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+    Merchant:
+      type: object
+      required: [id, external_ref, display_name, status, charges_enabled, payouts_enabled, requirements, country, currency, platform_fee, invoicing, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        external_ref: { type: string }
+        display_name: { type: string }
+        status: { $ref: '#/components/schemas/MerchantStatus' }
+        charges_enabled: { type: boolean }
+        payouts_enabled: { type: boolean }
+        requirements:
+          type: object
+          required: [currently_due, past_due, eventually_due, pending_verification, disabled_reason, current_deadline]
+          properties:
+            currently_due: { type: array, items: { $ref: '#/components/schemas/RequirementCode' }, uniqueItems: true }
+            past_due: { type: array, items: { $ref: '#/components/schemas/RequirementCode' }, uniqueItems: true }
+            eventually_due: { type: array, items: { $ref: '#/components/schemas/RequirementCode' }, uniqueItems: true }
+            pending_verification: { type: array, items: { $ref: '#/components/schemas/RequirementCode' }, uniqueItems: true }
+            disabled_reason: { $ref: '#/components/schemas/DisabledReason' }
+            current_deadline: { type: string, format: date-time, nullable: true }
+        country: { type: string }
+        currency: { type: string }
+        platform_fee:
+          type: object
+          description: A bérlő beállítása (merchantra nem írható felül); a #153 döntéséig 0.
+          required: [percent_bps, fixed]
+          properties:
+            percent_bps: { type: integer, minimum: 0, maximum: 10000 }
+            fixed: { $ref: '#/components/schemas/Money' }
+        invoicing: { $ref: '#/components/schemas/MerchantInvoicing' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    OnboardingSession:
+      type: object
+      required: [mode, components, expires_at]
+      properties:
+        mode: { type: string, enum: [embedded, hosted] }
+        components:
+          type: array
+          items: { type: string, enum: [onboarding, management, notifications] }
+        client_bootstrap:
+          type: string
+          nullable: true
+          description: >
+            Csak `embedded` módban, és csak az első válaszban (idempotens ismétlésen null).
+            Átlátszatlan, verziózott base64url blob: a fejléce mondja meg az SDK-nak, melyik
+            szolgáltató komponensét töltse be, a teste a rövid életű session titkát hordozza.
+            KIZÁRÓLAG az `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja,
+            nem olvassa, NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet).
+        hosted_url:
+          type: string
+          format: uri
+          nullable: true
+          description: 'Csak `hosted` módban és csak az első válaszban; `https://pay.ventureco.app/m/onboarding/{token}`, egyszer használatos, 30 percig él.'
+        expires_at: { type: string, format: date-time }
+    MerchantPaymentPurpose:
+      type: string
+      enum: [deposit, balance, full, pass]
+      description: '`deposit` előleg, `balance` a maradék, `full` teljes ár előre, `pass` le nem mondott időpont díja.'
+    MandateInput:
+      type: object
+      required: [text_version, text, purposes, max_amount]
+      description: >
+        A jövőbeli, merchant által kezdeményezett terhelésekhez adott hozzájárulás szövege
+        (12.3). A VENDÉG a hosztolt oldalon látja és fogadja el; a ventPay a szöveget, a
+        verziót, az időt és a vendég kérésének országkódját (a saját oldalán, nem a hívó
+        szerverét; nyers IP soha — 12. tiltás) a visszakérdezett megerősítésből rögzíti.
+      properties:
+        text_version: { type: string, maxLength: 64 }
+        text: { type: string, maxLength: 4000 }
+        purposes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: A célok, amelyekre a vendég a későbbi terhelést engedi; más célra 422 `mandate-exceeded`.
+          items: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+        max_amount:
+          description: Egy off-session terhelés felső összege; fölötte 422 `mandate-exceeded`.
+          allOf:
+            - $ref: '#/components/schemas/MoneyInput'
+    MoneyInput:
+      type: object
+      required: [amount_minor, currency]
+      properties:
+        amount_minor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+    MerchantPaymentCreate:
+      type: object
+      required: [merchant, amount, purpose, customer_ref]
+      properties:
+        merchant: { type: string, format: uuid }
+        customer_ref: { type: string, maxLength: 255 }
+        amount: { $ref: '#/components/schemas/MoneyInput' }
+        purpose: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+        description: { type: string, maxLength: 255 }
+        off_session: { type: boolean, default: false }
+        payment_method:
+          type: string
+          format: uuid
+          description: >
+            Off-session terhelésnél kötelező; ugyanennek a vendégnek olyan kártyája, amelynek mandátuma ERRE a
+            merchantra szól, és a cél és az összeg belefér (ADR 0012 14. (a)). Platform-szintű kártya (`scope:
+            platform`) off-session csak a merchanthoz kötött saját mandátummal.
+        save_payment_method_for: { type: string, enum: [off_session, none], default: none }
+        mandate: { $ref: '#/components/schemas/MandateInput' }
+        success_url: { type: string, format: uri, maxLength: 2048 }
+        cancel_url: { type: string, format: uri, maxLength: 2048 }
+        metadata:
+          type: object
+          properties:
+            external_ref: { type: string, maxLength: 255 }
+    MerchantPayment:
+      type: object
+      required: [id, merchant_id, customer_id, purpose, status, amount, amount_refunded, platform_fee, off_session, next_action, payment_method, failure_code, disputed, external_ref, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        purpose: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+        status:
+          type: string
+          enum: [requires_payment_method, requires_action, processing, succeeded, partially_refunded, refunded, failed, canceled, expired]
+          description: A meglévő fizetési állapotgép (spec 12.2) értékei, kiegészítve a visszatérítési és lejárati állapotokkal.
+        amount: { $ref: '#/components/schemas/Money' }
+        amount_refunded: { $ref: '#/components/schemas/Money' }
+        platform_fee: { $ref: '#/components/schemas/Money' }
+        provider_fee:
+          description: Tájékoztató; a merchant fiókján terhelt szolgáltatói díj, ha már ismert.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        off_session: { type: boolean }
+        next_action:
+          type: object
+          nullable: true
+          properties:
+            type: { type: string, enum: [redirect, authenticate] }
+            redirect_url:
+              type: string
+              format: uri
+              nullable: true
+              description: 'On-session: a ventPay `/r/{token}` címe a hosztolt fizetőoldalhoz. Csak az első válaszban.'
+            action_url:
+              type: string
+              format: uri
+              nullable: true
+              description: 'Off-session `requires_action`: a ventPay `/r/{token}` címe, 24 óráig él.'
+            expires_at: { type: string, format: date-time, nullable: true }
+        payment_method:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/MerchantPaymentMethod'
+        failure_code:
+          type: string
+          nullable: true
+          enum: [card_declined, insufficient_funds, expired_card, incorrect_cvc, authentication_failed, processing_error, other]
+        disputed: { type: boolean }
+        refunds:
+          type: array
+          items: { $ref: '#/components/schemas/MerchantRefund' }
+        external_ref: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        succeeded_at: { type: string, format: date-time, nullable: true }
+    MerchantRefund:
+      type: object
+      required: [id, merchant_payment_id, amount, status, origin, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_payment_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        platform_fee_refunded: { $ref: '#/components/schemas/Money' }
+        status: { type: string, enum: [pending, succeeded, failed, canceled] }
+        origin:
+          type: string
+          enum: [api, provider]
+          description: '`provider`: a merchant a szolgáltató felületén indította (sávon kívüli, ADR 0012 3.4 (b)).'
+        created_at: { type: string, format: date-time }
+    MerchantPaymentMethod:
+      type: object
+      required: [id, type, brand, last4, exp_month, exp_year, scope, mandate_recorded_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [card] }
+        brand: { $ref: '#/components/schemas/CardBrand' }
+        last4: { type: string, minLength: 4, maxLength: 4 }
+        exp_month: { type: integer, minimum: 1, maximum: 12 }
+        exp_year: { type: integer }
+        scope:
+          type: string
+          enum: [merchant, platform]
+          description: '`merchant`: a merchant fiókján mentve (V4). `platform`: platform-szinten mentve, terheléskor a merchantra klónozva (V6).'
+        mandate_recorded_at: { type: string, format: date-time }
+    MerchantPaymentLink:
+      type: object
+      required: [id, merchant_id, status, amount, purpose, expires_at, url]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_id: { type: string, format: uuid }
+        status: { type: string, enum: [open, paid, expired, revoked] }
+        amount: { $ref: '#/components/schemas/Money' }
+        purpose: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+        merchant_payment_id: { type: string, format: uuid, nullable: true }
+        expires_at: { type: string, format: date-time }
+        url:
+          type: string
+          format: uri
+          nullable: true
+          description: '`https://pay.ventureco.app/m/pay/{token}` — csak a létrehozáskor.'
+    MerchantTaxProfile:
+      type: object
+      required: [vat_status]
+      properties:
+        vat_status: { type: string, enum: [subject_exempt, vat_registered] }
+        default_vat_rate_code:
+          type: string
+          nullable: true
+          description: >
+            A ventPay adókulcs-táblájának kódja (nem százalék, nem kódba égetve — 11. tiltás).
+            Alanyi adómentesnél null, áfakörösnél kötelező.
+    MerchantInvoicing:
+      type: object
+      required: [status, last_success_at, last_error_code]
+      properties:
+        status: { type: string, enum: [not_configured, configured, verified, failing] }
+        last_success_at: { type: string, format: date-time, nullable: true }
+        last_error_code:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/InvoicerErrorCode'
+        key_set_at: { type: string, format: date-time, nullable: true }
+    MerchantFiscalDocument:
+      type: object
+      required: [id, merchant_payment_id, kind, status, number, issued_at, total]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_payment_id: { type: string, format: uuid }
+        kind: { type: string, enum: [advance_invoice, final_invoice, invoice, storno, correction] }
+        status: { type: string, enum: [pending, issued, failed] }
+        number:
+          type: string
+          nullable: true
+          description: A Számlázz.hu által adott sorszám (a ventPay nem oszt).
+        issued_at: { type: string, format: date-time, nullable: true }
+        total: { $ref: '#/components/schemas/Money' }
+        error_code:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/InvoicerErrorCode'
+    Money:
+      type: object
+      required: [amount_minor, currency, display]
+      properties:
+        amount_minor: { type: integer, format: int64 }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+        display: { type: string, description: 'A ventpay-v1.yaml `Money.display`-je; összeolvasztáskor egyesül.' }
+    Problem:
+      type: object
+      description: A ventpay-v1.yaml `Problem`-je (RFC 7807, `trace_id`); összeolvasztáskor egyesül.
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        trace_id: { type: string }
