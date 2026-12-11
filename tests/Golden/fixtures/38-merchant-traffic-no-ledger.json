@@ -1,0 +1,11 @@
+{
+  "name": "Merchant-forgalom: fizetés, részleges visszatérítés, elvesztett vita — NULLA főkönyvi tétel",
+  "source": "ADR 0012 6.: a merchant (a bérlő ügyfele, pl. egy szalon) vendégfizetése a merchant SAJÁT szolgáltatói fiókjába folyik (direct charge); a merchant of record a merchant, a pénz nem a Venture CO bevétele, nem is halad át rajta. Ezért sem a fizetés, sem a visszatérítés, sem az elvesztett vita nem könyvelődik, platformdíjjal sem: a platformdíj addig 0, amíg a számlatükörben nincs könyvelő által jóváhagyott sora (HUMAN-QUEUE #153); ha lesz, külön aranyminta rögzíti, hogy pontosan a díj könyvelődik. Az eseménynevek a V4 kimenő eseményei (ADR 0012 13.).",
+  "events": [
+    {"name": "merchant_payment.succeeded", "payload": {"merchant_payment_id": "mp-38", "merchant_id": "m-38", "amount_minor": 12700, "platform_fee_minor": 100, "currency": "HUF"}},
+    {"name": "merchant_payment.refunded", "payload": {"merchant_payment_id": "mp-38", "merchant_id": "m-38", "amount_minor": 2700, "platform_fee_refunded_minor": 21, "currency": "HUF"}},
+    {"name": "merchant_payment.disputed", "payload": {"merchant_payment_id": "mp-38", "merchant_id": "m-38", "amount_minor": 10000, "currency": "HUF"}},
+    {"name": "merchant_dispute.closed", "payload": {"merchant_payment_id": "mp-38", "merchant_id": "m-38", "status": "lost", "amount_minor": 10000, "currency": "HUF"}}
+  ],
+  "expected_entries": []
+}
