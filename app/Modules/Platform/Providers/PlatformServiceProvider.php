@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
-use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Admin\Domain\AdminSessionKey;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Platform\Domain\Alerts\OperatorAlert;
@@ -305,7 +305,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             // administrator silently onto the address bucket, and nothing
             // would say a word.
             $identity = $request->hasSession()
-                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                ? $request->session()->get(AdminSessionKey::IDENTITY)
                 : null;
 
             $key = $identity instanceof SsoIdentity
@@ -319,7 +319,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         // it runs a report per tenant (see the config).
         RateLimiter::for('ventpay-admin-platform', function (Request $request): Limit {
             $identity = $request->hasSession()
-                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                ? $request->session()->get(AdminSessionKey::IDENTITY)
                 : null;
 
             $key = $identity instanceof SsoIdentity
@@ -333,7 +333,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         // its own small bucket per administrator (UI v2 U8).
         RateLimiter::for('ventpay-admin-connection-test', function (Request $request): Limit {
             $identity = $request->hasSession()
-                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                ? $request->session()->get(AdminSessionKey::IDENTITY)
                 : null;
 
             $key = $identity instanceof SsoIdentity
@@ -347,7 +347,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         // keyed the same way (the subject, not the tenant).
         RateLimiter::for('ventpay-admin-search', function (Request $request): Limit {
             $identity = $request->hasSession()
-                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                ? $request->session()->get(AdminSessionKey::IDENTITY)
                 : null;
 
             $key = $identity instanceof SsoIdentity

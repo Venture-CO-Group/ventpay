@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Entitlements\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\PlanAllowList;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 

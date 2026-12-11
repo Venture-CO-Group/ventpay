@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Metering\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;

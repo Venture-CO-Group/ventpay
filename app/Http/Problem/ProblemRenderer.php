@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Platform\Http\Problem;
+namespace App\Http\Problem;
 
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;

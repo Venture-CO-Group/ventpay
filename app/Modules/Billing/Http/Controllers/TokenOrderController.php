@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Billing\Application\TokenPackageOrders;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
@@ -12,7 +13,6 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;

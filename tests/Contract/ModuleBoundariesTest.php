@@ -10,7 +10,7 @@ $modules = [
     'Entitlements', 'Webhooks', 'Reporting', 'Admin', 'Integrations',
 ];
 
-it('nem lép át modulhatárt Application vagy Infrastructure névtéren', function () use ($modules) {
+it('nem lép át modulhatárt Application, Infrastructure vagy Http névtéren', function () use ($modules) {
     $violations = [];
 
     foreach ($modules as $module) {
@@ -30,7 +30,9 @@ it('nem lép át modulhatárt Application vagy Infrastructure névtéren', funct
                     continue;
                 }
 
-                foreach (['Application', 'Infrastructure'] as $layer) {
+                // Http too (HUMAN-QUEUE #158): the one shared HTTP piece, the
+                // RFC 7807 builder, lives outside the modules in App\Http\Problem.
+                foreach (['Application', 'Infrastructure', 'Http'] as $layer) {
                     $needle = "App\\Modules\\{$other}\\{$layer}";
 
                     if (str_contains($contents, $needle)) {

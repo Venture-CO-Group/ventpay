@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Merchant\BusinessCategory;
 use App\Modules\Payments\Domain\Merchant\LegalForm;
@@ -16,7 +17,6 @@ use App\Modules\Payments\Domain\Merchant\RequirementCode;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

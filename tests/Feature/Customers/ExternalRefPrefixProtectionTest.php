@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Problem\ProblemRenderer;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
@@ -9,7 +10,6 @@ use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
-use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Request;
 use Tests\Concerns\RefreshesSchema;

@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Http\Middleware\TrustEdgeProxies;
+use App\Http\Problem\Problem;
+use App\Http\Problem\ProblemRenderer;
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireActiveTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
@@ -16,8 +18,6 @@ use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\SetRequestLocale;
 use App\Modules\Platform\Http\Middleware\StartTrace;
 use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
-use App\Modules\Platform\Http\Problem\Problem;
-use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Webhooks\Http\Middleware\LogApiRequest;
 use App\Support\E2e\E2eRoutes;
 use App\Support\Logging\SafeReason;

@@ -32,6 +32,9 @@ domain event, kivétel vagy Query. `Application`, `Infrastructure` és `Http` so
 volt, mint amit bármi betartat, és a szigorítása négyszáznál több meglévő importot tett
 volna szabálysértéssé — köztük a `Platform\Domain\Money`-t, amit minden modulnak néven
 kell neveznie. A `ModuleBoundariesTest` ezt a mondatot méri.)*
+*(Tulajdonosi döntés, 2026-12-11, HUMAN-QUEUE #158: a modulok közös HTTP-darabja, az RFC 7807
+`Problem` és `ProblemRenderer`, a modulokon kívül él: `App\Http\Problem`. Így egyetlen modul sem
+importálja másik modul `Http` rétegét, és a `ModuleBoundariesTest` a `Http` réteget is méri.)*
 
 ## 4. A tizennégy tiltás (BLOCKING)
 

@@ -178,7 +178,7 @@ it('EGYETLEN hely írja az identitást a munkamenetbe: az ellenőrzött ventSSO-
         // szűkebb minta pont a legkényelmesebbet engedte át: a
         // `put(KONSTANS, …)`, a `session(['ventpay.admin.identity' => …])`
         // tömbös alak, és a literál a konstans helyett.
-        $writes = '/(?:put|session)\s*\(\s*\[?\s*(?:RequireAdminSession::SESSION_KEY|'
+        $writes = '/(?:put|session)\s*\(\s*\[?\s*(?:RequireAdminSession::SESSION_KEY|AdminSessionKey::IDENTITY|'
             .preg_quote("'ventpay.admin.identity'", '/').'|'
             .preg_quote('"ventpay.admin.identity"', '/').')/';
 
