@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
+use App\Modules\Payments\Providers\PaymentsServiceProvider;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -39,6 +40,13 @@ final class VentpayVerifyDeploymentCommand extends Command
         $failed += $this->check(
             'btree_gist extension (HUMAN-QUEUE #49)',
             fn (): ?string => $this->canCreateExtension(),
+        );
+
+        $failed += $this->check(
+            'CONNECT_LIVE only together with PAYMENTS_LIVE (ADR 0012 10.)',
+            fn (): ?string => Config::get('ventpay.live.connect') === true && Config::get('ventpay.live.payments') !== true
+                ? PaymentsServiceProvider::CONNECT_WITHOUT_PAYMENTS
+                : null,
         );
 
         $failed += $this->check(

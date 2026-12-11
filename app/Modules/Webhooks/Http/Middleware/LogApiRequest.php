@@ -10,6 +10,7 @@ use App\Modules\Webhooks\Domain\ApiLogRedaction;
 use App\Modules\Webhooks\Domain\Contracts\ApiRequestLog;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -31,6 +32,14 @@ use Throwable;
 final class LogApiRequest
 {
     private const BODY_CEILING = 262144;
+
+    /**
+     * Requests whose body is never logged, whatever the redaction would
+     * catch: a merchant's KYC prefill (legal name, tax number, address,
+     * representative) is passed to the provider and kept nowhere in ventPay
+     * (ADR 0012 14. (g)) — the developer log included.
+     */
+    private const BODY_NOT_LOGGED = ['v1/merchants', 'v1/merchants/{merchant}'];
 
     public function __construct(
         private readonly ApiRequestLog $log,
@@ -69,6 +78,15 @@ final class LogApiRequest
     {
         if ($request->isMethodSafe()) {
             return null;
+        }
+
+        // The matched route's own URI, not the raw path: `/v1/%6Derchants`
+        // reaches the same route and must not slip past.
+        $route = $request->route();
+        $uri = $route instanceof Route ? $route->uri() : ltrim(rawurldecode($request->path()), '/');
+
+        if (in_array($uri, self::BODY_NOT_LOGGED, true)) {
+            return (string) json_encode(['[not logged]' => 'personal data']);
         }
 
         return $this->redacted($request->getContent());

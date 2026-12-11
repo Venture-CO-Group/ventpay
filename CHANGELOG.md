@@ -4,6 +4,26 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
+
+ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
+
+### Added
+- `tests/Contract/PspNamesDoNotLeakTest.php` and `psp_leaks()`: no PSP name or provider-shaped id in `/v1`, the SDK types or
+  merchant responses; `client_bootstrap` is the one `format: opaque` field.
+- `/v1/merchants` (POST, GET), `/v1/merchants/{merchant}` (GET, PATCH contact fields only),
+  `/v1/merchants/{merchant}/onboarding-sessions` (POST, `embedded` only; the secret is handed out once, a same-key repeat
+  answers with `client_bootstrap: null`). Scopes `merchants.read`, `merchants.write`. Prefix-filtered like customers; a foreign
+  merchant is a 404.
+- Tables `merchants`, `merchant_gateway_accounts`, `merchant_onboarding_sessions` (tenant + world RLS, same-world FKs). No KYC
+  column: the prefill goes to the provider and is kept nowhere in ventPay — the request log included.
+- `connect` gateway capability, `ConnectGateway` contract, the Null Connect driver.
+- `CONNECT_LIVE`: the live world refuses merchant writes with 409 `connect-not-live`; on without `PAYMENTS_LIVE` fails the boot
+  and `ventpay:verify-deployment`.
+
+### Changed
+- `LogApiRequest` stores no request body for merchant writes; `ApiLogRedaction` redacts `client_bootstrap` by name.
+
 ## [Unreleased] — Connect-orchestration V0 (documents only)
 
 Owner decisions of 2026-12-11. No code, no migration, no switch.

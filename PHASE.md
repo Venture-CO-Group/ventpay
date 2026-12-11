@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **A `vemoa` bérlő vissza Stripe-ra, Elavon készenlétben (`v1.24.0`, 2026-12-11, HUMAN-QUEUE #146; Connect-prompt V1)** és **Connect-orchestráció — V0: ADR 0012, OpenAPI-tervezet, PLAN (2026-12-11, jóváhagyva: #147 full + v1, #149 (A), #154 Checkout, #155 (a) Laravel `Encrypter`; következik V2a)**. *Előtte:* **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **Connect V2a — merchantok, Null Connect driver, `CONNECT_LIVE` (`v1.25.0`, 2026-12-12; következik V2b)**. *Előtte:* **A `vemoa` bérlő vissza Stripe-ra, Elavon készenlétben (`v1.24.0`, 2026-12-11, HUMAN-QUEUE #146; Connect-prompt V1)** és **Connect-orchestráció — V0: ADR 0012, OpenAPI-tervezet, PLAN (2026-12-11, jóváhagyva: #147 full + v1, #149 (A), #154 Checkout, #155 (a) Laravel `Encrypter`; következik V2a)**. *Előtte:* **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,17 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Connect V2a — merchantok (`v1.25.0`, 2026-12-12)
+
+- Megépült: a PSP-szivárgás szerződéses tesztje (`PspNamesDoNotLeakTest`, `psp_leaks()` a válaszokra is); a merchant-domain
+  (`merchants`, `merchant_gateway_accounts`, `merchant_onboarding_sessions`, RLS + világ, KYC-oszlop nélkül), az állapotgép
+  (`MerchantStatus::of`), a `connect` képesség, a `ConnectGateway` szerződés és a Null Connect driver; `/v1/merchants`
+  (létrehozás, lista, lekérés, kapcsolattartási adat) és `/onboarding-sessions` (csak `embedded`, átlátszatlan
+  `client_bootstrap`); `CONNECT_LIVE` (alapból `false`; éles világban futásidejű 409, boot-hiba csak `PAYMENTS_LIVE` nélkül,
+  `verify-deployment` ellenőrzés). A kérésnapló a merchant-írások törzsét nem tárolja (ADR 0012 14. (g)).
+- A V5-be tolva: a `hosted` mód, a `return_url` és a `tenant_return_urls` (a V2a-ban nincs hívója).
+- Review: venture-reviewer, venture-security (újra-review: jóváhagyva), venture-contract-guard — minden blokkoló javítva.
 
 ## Connect-orchestráció a Vemoa szolgáltatóinak — V0 (2026-12-11, jóváhagyva)
 

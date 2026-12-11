@@ -37,6 +37,17 @@ return [
         'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
 
         /*
+         * Connect (ADR 0012 10., owner decisions 2026-12-11): merchants' own
+         * provider accounts and their guests' money, by direct charge — the
+         * money never touches ventPay, so this is not FACILITATOR_LIVE. In the
+         * live world every merchant operation needs it and is refused at run
+         * time without it (`ConnectNotLive`, 409), not at boot: the platform's
+         * live key is also the subscriptions' key. Only the contradiction —
+         * on while PAYMENTS_LIVE is off — stops the boot.
+         */
+        'connect' => filter_var(env('CONNECT_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
          * The self-service integration wizard (ADR 0003, owner decision
          * 2026-10-01) — false by default, like every other switch here. Off,
          * every `/admin/integrations*` route answers 404
@@ -148,6 +159,10 @@ return [
             'gateway_customers',
             'checkout_sessions',
             'step_up_challenges',
+            // Connect V2a (ADR 0012).
+            'merchants',
+            'merchant_gateway_accounts',
+            'merchant_onboarding_sessions',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -189,6 +204,9 @@ return [
             'notification_settings',
             'role_limit_usages',
             'step_up_challenges',
+            'merchants',
+            'merchant_gateway_accounts',
+            'merchant_onboarding_sessions',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -361,6 +379,17 @@ return [
      * .env file reaches config as '', which is neither 'null' nor a driver —
      * every payment request would then fail with a message about a switch.
      */
+    /*
+     * Connect (ADR 0012, owner decisions 2026-12-11): the countries and
+     * currencies a merchant may have. Narrow on purpose until the sandbox
+     * confirms them (HUMAN-QUEUE #148 (a): a Hungarian connected account and
+     * HUF settlement are not yet verified against the provider).
+     */
+    'connect' => [
+        'countries' => ['HU'],
+        'currencies' => ['HUF'],
+    ],
+
     'payments' => [
         // How long a payment may sit in `requires_confirmation` before it is
         // no longer a confirmation in progress but a stuck claim (#86).

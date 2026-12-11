@@ -30,7 +30,7 @@ final class ApiLogRedaction
 
     public const MAX_BYTES = 16384;
 
-    private const SECRET_KEY = '/secret|password|passwd|authorization|api[_-]?key|signature|credential|private[_-]?key|bearer|cookie|^token$|(?:access|refresh|id|auth|api|csrf|session)[_-]?token/i';
+    private const SECRET_KEY = '/secret|password|passwd|authorization|api[_-]?key|signature|credential|private[_-]?key|bearer|cookie|^token$|(?:access|refresh|id|auth|api|csrf|session)[_-]?token|client[_-]?bootstrap/i';
 
     // Names that are a provider, not the consumer's own vocabulary.
     private const PSP_KEY = '/'.'stri'.'pe|simple'.'pay|psp|gateway|provider|payment[_-]?intent|setup[_-]?intent|charge[_-]?id|client[_-]?secret|external[_-]?(?:account|id)/i';

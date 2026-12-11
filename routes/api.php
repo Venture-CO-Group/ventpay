@@ -16,6 +16,7 @@ use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Invoicing\Http\Controllers\InvoiceController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
+use App\Modules\Payments\Http\Controllers\MerchantController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -77,6 +78,29 @@ Route::prefix('v1')
         // anybody honours.
         Route::middleware('scope:entitlements.read')
             ->get('entitlements', [EntitlementController::class, 'show']);
+
+        // Connect V2a (ADR 0012, owner decisions 2026-12-11): the tenant's
+        // merchants — salons taking their guests' money into their own
+        // provider account. Prefix-filtered like customers; a foreign id is
+        // a 404. The onboarding session hands out a bearer credential for the
+        // merchant's account inside `client_bootstrap`: `no-store`, so it is
+        // never memoised — a repeat reaches the handler, which answers from
+        // its own record without the secret; only a retry after a failure
+        // goes to the provider again, with a key derived from this one.
+        Route::prefix('merchants')->group(function (): void {
+            Route::middleware('scope:merchants.read')->group(function (): void {
+                Route::get('/', [MerchantController::class, 'index']);
+                Route::get('{merchant}', [MerchantController::class, 'show']);
+            });
+
+            Route::middleware(['scope:merchants.write', 'idempotency'])->group(function (): void {
+                Route::post('/', [MerchantController::class, 'store']);
+                Route::patch('{merchant}', [MerchantController::class, 'update']);
+            });
+
+            Route::middleware(['scope:merchants.write', 'idempotency:no-store'])
+                ->post('{merchant}/onboarding-sessions', [MerchantController::class, 'onboardingSession']);
+        });
 
         // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the
         // PDF the invoicer produced for each — read-only, so GET only.

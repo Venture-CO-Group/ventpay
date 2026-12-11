@@ -111,7 +111,7 @@ venture-reviewer → pénzügyi modulnál pr-review-toolkit + **venture-security
 |---|---|---|---|
 | **V0** | ez: ADR 0012, OpenAPI-tervezet, PLAN, HUMAN-QUEUE #147–#156 | — | nincs (csak dokumentum) |
 | **V1** | `vemoa` → Stripe: az Elavon-poller csak aktív vagy élő objektummal rendelkező fióknál fut, `docs/elesitesi-lepesek.md` 0.4, Vemoa-melléklet 1.2 tervezet, #142–#145 megjelölve, #146 | — | `v1.24.0` |
-| **V2a** | `merchants`, `merchant_gateway_accounts` (RLS, `livemode`, összetett FK-k), állapotgép, **ELŐSZÖR a PSP-szivárgás szerződéses tesztje** (ma nincs), `tenant_return_urls`, `CONNECT_LIVE` + `verify-deployment`, `connect` képesség, `ConnectGateway` szerződés, Null Connect driver; `POST/GET /merchants`, `/onboarding-sessions` (Null) | V0 jóváhagyva | `v1.25.0` |
+| **V2a** | `merchants`, `merchant_gateway_accounts` (RLS, `livemode`, összetett FK-k), állapotgép, **ELŐSZÖR a PSP-szivárgás szerződéses tesztje** (ma nincs), `CONNECT_LIVE` + `verify-deployment`, `connect` képesség, `ConnectGateway` szerződés, Null Connect driver; `POST/GET /merchants`, `/onboarding-sessions` (Null, csak `embedded`) — **kész**; a `tenant_return_urls` a V5-be került (hívója a hosztolt mód) | V0 jóváhagyva | `v1.25.0` |
 | **V2b** | `merchant_payments`, `merchant_refunds`, `merchant_disputes`, `merchant_customers`, `merchant_payment_methods`, `merchant_mandates`; property-based tesztek (összeg, platformdíj-allokáció largest remainder, egy kerekítés), **aranyminta: nulla főkönyvi tétel** | V2a | `v1.25.x` |
 | **V3a** | Stripe Connect adapter: fiók létrehozása/frissítése előtöltéssel, Account Session, követelmény- és állapotleképzés saját kódlistára, MCC-tábla; rögzített sandbox-fixture-ök (A4 minta) | #147, #148, #150 (teszt) | `v1.26.0` |
 | **V3b** | `POST /webhooks/stripe-connect`, `STRIPE_CONNECT_WEBHOOK_SECRET` (+ `_LIVE_`) a `set-secret.sh`-ban, visszakérdezés `Stripe-Account`-tal, visszakérdezett állapot szerinti sorrend-függetlenség, `merchant.updated`; Elavon/SimplePay `UnsupportedCapability` | V3a | `v1.26.x` |
@@ -193,3 +193,17 @@ szinkron; a merchant-táblák a `mode_scoped_tables` listán. Stripe-fixture-ök
 ## 8. Emberi kapuk
 
 HUMAN-QUEUE #146 (V1), #147–#156, és a #140 kiegészítése (a Vemoa M2M kliens `tenant_id` claimje és a négy új scope).
+
+## 6. A V2a eltérései a jóváhagyott tervezettől (2026-12-12)
+
+A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott végponton:
+
+1. `mode` csak `embedded`; a `hosted`, a `return_url`, a `hosted_url` és a `tenant_return_urls` a V5-ben.
+2. `external_ref` legfeljebb 140 karakter, a `customer_ref` mintájával.
+3. `display_name` kötelező: egyéni vállalkozónál a jogi név egy személy neve, és a ventPay nem tárolja a helyén.
+4. `client_bootstrap` mindig jelen van, az idempotens ismétlésen `null`; ugyanaz a kulcs más `components`-szel 422
+   `idempotency-key-reused` (a route `no-store`, ezért a művelet maga hasonlít).
+5. A session-kérés `locale` mezője kimaradt (nem volt hova továbbadni); a V3a teheti vissza, a blobban.
+6. Hibatípusok: `invalid-tax-number`, `unknown-business-category` (422), `merchant-not-found` (404).
+7. Komponensnevek: `MerchantDisabledReason`, `MerchantAddress`; a válaszok inline `Problem`-ek.
+8. A kapcsolattartási adat szolgáltatói idempotencia-kulcsa a hívó kulcsából képződik (A→B→A három frissítés).

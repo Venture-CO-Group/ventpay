@@ -65,8 +65,10 @@ A Stripe HUF-kezelési sajátossága kizárólag a Stripe adapter felelőssége 
 ## 6. Éles kapcsolók
 
 `PAYMENTS_LIVE` · `INVOICING_LIVE` · `FX_LIVE` · `LEDGER_AUTHORITATIVE` · `VENTVAULT_ENABLED` ·
-`VENTMAIL_ENABLED` · `FACILITATOR_LIVE` · `WIZARD_ENABLED` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
+`VENTMAIL_ENABLED` · `FACILITATOR_LIVE` · `WIZARD_ENABLED` · `CONNECT_LIVE` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
 és a teljes tesztkészlet lefut **nulla hitelesítő adattal**. Kapcsolót kódból billenteni tilos.
+*(A `CONNECT_LIVE` az ADR 0012 10. szerint, 2026-12-11: kikapcsolva az éles világ futásidőben 409-cel utasít el;
+boot-hiba csak `PAYMENTS_LIVE=false` melletti bekapcsolásra.)*
 
 ## 7. Külső függőségek, amiket nem építünk újra
 

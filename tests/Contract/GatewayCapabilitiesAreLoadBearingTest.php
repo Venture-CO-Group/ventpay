@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\UnsupportedCapability;
@@ -104,7 +105,9 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
 
     expect($declared)->toEqualCanonicalizing($expected);
 })->with([
-    ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency']],
+    // A `connect` 2026-12-12 óta (ADR 0012, Connect V2a): a merchant fiókja és
+    // az onboarding-session nulla hitelesítővel. A Stripe a V3a-ban kapja meg.
+    ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency', 'connect']],
     // A `disputes` 2026-09-29 óta (HUMAN-QUEUE #28): a vitát a Stripe adapter
     // vissza tudja kérdezni, a másik kettő nem.
     // A `hosted_checkout` 2026-10-13 óta (HUMAN-QUEUE #119): ügyfél, hosztolt
@@ -180,3 +183,8 @@ it('amit az adapter a vitáról TAGAD, azt a visszakérdezése is elutasítja �
     expect($gateway->capabilities()->supports('disputes'))->toBeFalse()
         ->and(fn () => $gateway->findDispute('dp_teszt'))->toThrow(UnsupportedCapability::class);
 })->with(['null', 'simplepay', 'elavon']);
+
+it('a connect képesség nélküli adapter HANGOSAN utasít el — a merchant-út nem kap csendes semmit', function (string $driver) {
+    expect(fn () => gateway_for($driver)->capabilities()->require('connect'))->toThrow(UnsupportedCapability::class)
+        ->and(gateway_for($driver))->not->toBeInstanceOf(ConnectGateway::class);
+})->with(['stripe', 'simplepay', 'elavon']);

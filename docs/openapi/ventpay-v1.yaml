@@ -1906,6 +1906,253 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchants:
+    post:
+      summary: Merchant létrehozása (a bérlő ügyfele, aki maga is kereskedő)
+      description: >
+        Connect V2a (ADR 0012, tulajdonosi döntések 2026-12-11). A ventPay előtöltve
+        létrehozza a merchant fizetési fiókját a fizetési szolgáltatónál; a merchant a
+        kereskedő. KYC-t nem végez és KYC-adatot nem tárol: a jogi név, az adószám, a cím
+        és a képviselő előtöltés, ami a szolgáltatóhoz megy tovább, a ventPay-ben nem marad.
+        Az `external_ref` a service client előtagjával kezdődik (a `customer_ref`
+        szabálya), különben 422 `external-ref-prefix-mismatch`. Ugyanarra az
+        `external_ref`-re 409 `merchant-already-exists`. Az éles világban a Connect éles
+        kapcsolója nélkül 409 `connect-not-live`. Ország és pénznem egyelőre `HU` / `HUF`
+        (422 `unsupported-country` / `unsupported-currency`).
+      operationId: createMerchant
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantCreate'
+      responses:
+        '201':
+          description: Létrejött; `status` = `not_started`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Merchant'
+        '409':
+          description: '`merchant-already-exists`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Érvénytelen kérés, `external-ref-prefix-mismatch`, `unsupported-country`,
+            `unsupported-currency`, `unknown-business-category`, `invalid-tax-number`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      summary: Merchantok listája
+      description: >
+        Előtaggal rendelkező service client csak a saját előtagú merchantjait látja, előtag
+        nélküli egyet sem (ADR 0012 14. (b)). A legrégebbivel kezdve; lapozás `cursor`-ral.
+      operationId: listMerchants
+      security:
+        - serviceToken: [merchants.read]
+      parameters:
+        - name: external_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 140 }
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MerchantStatus'
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422.
+          schema: { type: string, maxLength: 256 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Merchant'
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+        '422':
+          description: Érvénytelen szűrő vagy cursor.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchants/{merchant}:
+    get:
+      summary: Egy merchant állapota (a szolgáltatótól visszakérdezett utolsó állapot tükre)
+      operationId: getMerchant
+      security:
+        - serviceToken: [merchants.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Merchant'
+        '404':
+          description: >
+            `merchant-not-found`: nincs ilyen ennél a bérlőnél ebben a világban — idegen
+            előtagú, másik bérlőé vagy nem létező merchantra ugyanez.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      summary: A kapcsolattartási és megjelenítési adatok frissítése
+      description: >
+        Csak `display_name`, `email`, `phone`, `url`. A jogi adatokat (név, adószám,
+        cégforma) a merchant a szolgáltató beágyazott felületén módosítja. Lezárt
+        (`disconnected`, `rejected`) merchanton 409.
+      operationId: updateMerchant
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                display_name: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 255 }
+                phone: { type: string, maxLength: 32 }
+                url: { type: [string, 'null'], format: uri, maxLength: 2048 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Merchant'
+        '404':
+          description: '`merchant-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`merchant-disconnected`, `merchant-rejected`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Érvénytelen vagy üres kérés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchants/{merchant}/onboarding-sessions:
+    post:
+      summary: Rövid életű session a merchant beágyazott onboarding-, fiókkezelő és értesítő felületéhez
+      description: >
+        A sessiont a fogyasztó app BACKENDJE kéri, és az `@venture-co-group/sdk`-nak adja
+        át. A ventPay a titkát nem tárolja (az idempotencia-tárban sem). KIMONDOTT KIVÉTEL a
+        bitre azonos ismétlés alól (a `checkout-sessions.url` precedense): ugyanazzal a
+        kulccsal megismételt kérés ugyanazt a sessiont adja, de `client_bootstrap` = null —
+        új sessionhöz új kulcs kell; ugyanaz a kulcs más `components`-szel 422
+        `idempotency-key-reused`. Lezárt merchanton 409. A `hosted` mód (natív appoknak)
+        a V5-ben érkezik; addig csak `embedded`.
+      operationId: createMerchantOnboardingSession
+      security:
+        - serviceToken: [merchants.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, components]
+              properties:
+                mode:
+                  type: string
+                  enum: [embedded]
+                components:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/OnboardingComponent'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/OnboardingSession'
+        '404':
+          description: '`merchant-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`merchant-disconnected`, `merchant-rejected`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Érvénytelen kérés (ismeretlen mód vagy komponens), `idempotency-key-reused`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
 components:
   securitySchemes:
     serviceToken:
@@ -1917,6 +2164,181 @@ components:
         tehet — a bérlő megnevezése önmagában semmire nem jogosít.
 
   schemas:
+    MerchantStatus:
+      type: string
+      enum: [not_started, in_progress, pending_verification, active, restricted, rejected, disconnected]
+      description: >
+        `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`:
+        elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a
+        szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés
+        letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató
+        elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a
+        platformról (végleges ennél a fióknál).
+    RequirementCode:
+      type: string
+      description: >
+        A ventPay saját, zárt kódlistája; a szolgáltató kódjainak leképzése az adapterben.
+        Új kód felvétele bővítés: a fogyasztó az ismeretlen kódot `other`-ként kezelje.
+      enum:
+        - business_details
+        - business_address
+        - business_tax_id
+        - business_registration
+        - representative_identity
+        - representative_identity_document
+        - representative_address
+        - representative_contact
+        - owners
+        - directors
+        - executives
+        - bank_account
+        - terms_acceptance
+        - industry
+        - website_or_description
+        - support_contact
+        - verification_document
+        - other
+    MerchantDisabledReason:
+      type: [string, 'null']
+      description: A ventPay saját kódja arra, miért nem terhelhető vagy fizethető ki a merchant.
+      enum: [requirements_overdue, verification_pending, under_review, rejected, other]
+    BusinessCategory:
+      type: string
+      enum: [hair_salon, beauty_salon, barber, nail_salon, massage, spa, fitness, health_practitioner, other_personal_service]
+    OnboardingComponent:
+      type: string
+      enum: [onboarding, management, notifications]
+    MerchantAddress:
+      type: object
+      required: [line1, city, postal_code, country]
+      properties:
+        line1: { type: string, maxLength: 200 }
+        line2: { type: [string, 'null'], maxLength: 200 }
+        city: { type: string, maxLength: 100 }
+        postal_code: { type: string, maxLength: 20 }
+        country: { type: string, minLength: 2, maxLength: 2 }
+    MerchantCreate:
+      type: object
+      required: [external_ref, legal_form, legal_name, display_name, email, country, currency, business_category]
+      properties:
+        external_ref:
+          type: string
+          maxLength: 140
+          pattern: '^[a-z][a-z0-9-]*:[A-Za-z0-9._-]{1,128}$'
+          description: '`<app-előtag>:<opak-azonosító>`, a service client előtagjával (a `customer_ref` szabálya). Személyes adat nem lehet benne.'
+        legal_form:
+          type: string
+          enum: [individual, sole_proprietor, company, non_profit]
+          description: '`sole_proprietor` = egyéni vállalkozó; a szolgáltató cégformájára az adapter képez le.'
+        legal_name: { type: string, maxLength: 200 }
+        display_name:
+          type: string
+          maxLength: 120
+          description: A szalon neve, ahogy a vendég látja. Kötelező — a jogi név (egyéni vállalkozónál a személy neve) nem kerül a helyére, mert a ventPay nem tárolja.
+        tax_number:
+          type: [string, 'null']
+          maxLength: 32
+          description: Magyar adószám `12345678-1-12` alakban (magyar országnál ellenőrizve). Előtöltés, a ventPay nem tárolja.
+        eu_vat_number: { type: [string, 'null'], maxLength: 20, pattern: '^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$' }
+        registered_address:
+          $ref: '#/components/schemas/MerchantAddress'
+        representative:
+          type: [object, 'null']
+          description: Előtöltés; a szolgáltató felülete ellenőrzi és egészíti ki. A ventPay nem tárolja.
+          properties:
+            first_name: { type: string, maxLength: 100 }
+            last_name: { type: string, maxLength: 100 }
+            email: { type: string, format: email, maxLength: 255 }
+            phone: { type: string, maxLength: 32 }
+        email: { type: string, format: email, maxLength: 255 }
+        phone: { type: [string, 'null'], maxLength: 32 }
+        url: { type: [string, 'null'], format: uri, maxLength: 2048 }
+        business_category:
+          $ref: '#/components/schemas/BusinessCategory'
+        country: { type: string, minLength: 2, maxLength: 2 }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+    Merchant:
+      type: object
+      required: [id, external_ref, display_name, status, charges_enabled, payouts_enabled, requirements, country, currency, platform_fee, invoicing, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        external_ref: { type: string }
+        display_name: { type: string }
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        charges_enabled: { type: boolean }
+        payouts_enabled: { type: boolean }
+        requirements:
+          type: object
+          required: [currently_due, past_due, eventually_due, pending_verification, disabled_reason, current_deadline]
+          properties:
+            currently_due:
+              type: array
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/RequirementCode'
+            past_due:
+              type: array
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/RequirementCode'
+            eventually_due:
+              type: array
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/RequirementCode'
+            pending_verification:
+              type: array
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/RequirementCode'
+            disabled_reason:
+              $ref: '#/components/schemas/MerchantDisabledReason'
+            current_deadline: { type: [string, 'null'], format: date-time }
+        country: { type: string }
+        currency: { type: string }
+        platform_fee:
+          type: object
+          description: A bérlő beállítása (merchantra nem írható felül); a platformdíj-döntésig (HUMAN-QUEUE 153) 0.
+          required: [percent_bps, fixed]
+          properties:
+            percent_bps: { type: integer, minimum: 0, maximum: 10000 }
+            fixed:
+              $ref: '#/components/schemas/Money'
+        invoicing:
+          $ref: '#/components/schemas/MerchantInvoicing'
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    MerchantInvoicing:
+      type: object
+      description: A merchant saját számlázója (V7); addig `not_configured`.
+      required: [status, last_success_at, last_error_code, key_set_at]
+      properties:
+        status: { type: string, enum: [not_configured, configured, verified, failing] }
+        last_success_at: { type: [string, 'null'], format: date-time }
+        last_error_code:
+          type: [string, 'null']
+          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable]
+        key_set_at: { type: [string, 'null'], format: date-time }
+    OnboardingSession:
+      type: object
+      required: [mode, components, client_bootstrap, expires_at]
+      properties:
+        mode: { type: string, enum: [embedded] }
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingComponent'
+        client_bootstrap:
+          type: [string, 'null']
+          format: opaque
+          description: >
+            Csak az első válaszban (idempotens ismétlésen null). Átlátszatlan, verziózott
+            base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét
+            töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az
+            `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa,
+            NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet).
+        expires_at: { type: string, format: date-time }
     CheckoutSession:
       type: object
       required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing]
@@ -2340,6 +2762,11 @@ components:
       schema:
         type: string
         format: uuid
+    MerchantId:
+      name: merchant
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     IdempotencyKey:
       name: Idempotency-Key
       in: header

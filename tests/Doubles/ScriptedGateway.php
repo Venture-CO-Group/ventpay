@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Doubles;
 
+use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
+use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
@@ -32,8 +38,11 @@ use Illuminate\Support\Carbon;
  * Bound in place of NullGateway (the factory resolves the adapter from the
  * container), so the Payments module under test is the real one.
  */
-final class ScriptedGateway implements PaymentGateway
+final class ScriptedGateway implements ConnectGateway, PaymentGateway
 {
+    /** @var list<string> Every Connect call's idempotency key, in order. */
+    public array $connectKeys = [];
+
     /** @var list<array{string, string}> */
     public array $cancels = [];
 
@@ -160,5 +169,31 @@ final class ScriptedGateway implements PaymentGateway
     public function parseEvent(string $payload): GatewayEvent
     {
         return $this->inner->parseEvent($payload);
+    }
+
+    public function createConnectedAccount(ConnectedAccountRequest $request): ConnectedAccountState
+    {
+        $this->connectKeys[] = $request->idempotencyKey;
+
+        return $this->inner->createConnectedAccount($request);
+    }
+
+    public function updateConnectedAccount(ConnectedAccountUpdate $update): ConnectedAccountState
+    {
+        $this->connectKeys[] = $update->idempotencyKey;
+
+        return $this->inner->updateConnectedAccount($update);
+    }
+
+    public function retrieveConnectedAccount(string $reference): ConnectedAccountState
+    {
+        return $this->inner->retrieveConnectedAccount($reference);
+    }
+
+    public function createAccountSession(AccountSessionRequest $request): AccountSessionResult
+    {
+        $this->connectKeys[] = $request->idempotencyKey;
+
+        return $this->inner->createAccountSession($request);
     }
 }

@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
+use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentDetails;
@@ -34,6 +35,7 @@ use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayProviders;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
+use App\Modules\Payments\Infrastructure\DatabaseMerchants;
 use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
 use App\Modules\Payments\Infrastructure\DatabasePaymentDetails;
 use App\Modules\Payments\Infrastructure\DatabasePaymentMethodDirectory;
@@ -48,6 +50,7 @@ use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
+use RuntimeException;
 
 /**
  * Payments module — Gateway abstraction, payment intents, refunds, disputes and mandates.
@@ -91,6 +94,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(GatewayConnectionTest::class, DatabaseGatewayConnectionTest::class);
         $this->app->scoped(GatewayStopHistory::class, DatabaseGatewayStopHistory::class);
         $this->app->scoped(DisputeLosses::class, DatabaseDisputeLosses::class);
+        // Connect V2a (ADR 0012): merchants, on the deployment's gateway.
+        $this->app->scoped(Merchants::class, DatabaseMerchants::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);
@@ -116,5 +121,15 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
                 $adapter::assertBootable($live);
             }
         }
+
+        // Connect rides on the platform's live key, which only PAYMENTS_LIVE
+        // allows (ADR 0012 10.): on without it is a contradiction, not a
+        // state to run in. Connect switched OFF is never a boot failure —
+        // the live world refuses merchant operations at run time instead.
+        if ($this->app['config']->get('ventpay.live.connect') === true && ! $live) {
+            throw new RuntimeException(self::CONNECT_WITHOUT_PAYMENTS);
+        }
     }
+
+    public const CONNECT_WITHOUT_PAYMENTS = 'CONNECT_LIVE is on while PAYMENTS_LIVE is off: Connect uses the platform\'s live key, which only PAYMENTS_LIVE allows. Turn CONNECT_LIVE off, or both on (HUMAN-QUEUE #151).';
 }
