@@ -293,7 +293,7 @@ it('a szolgáltató által újraküldött visszatérítés állapota továbblép
         ->and(DB::table('merchant_refunds')->count())->toBe(1);
 });
 
-it('a már sikeres visszatérítésre egy elavult „canceled" nem írhat — az állapotgép a friss sorból dönt', function () {
+it('a már sikeres visszatérítésre egy későbbi „canceled" nem írhat (a párhuzamos esetet a zár alatti újraolvasás fedi, itt nem mérjük)', function () {
     $id = mirror_succeeded(1_000);
     $refund = mirror_refund($id, 400, 'null_re_stale0001', MerchantRefundStatus::Pending);
     mirror_refund($id, 400, 'null_re_stale0001', MerchantRefundStatus::Succeeded);
@@ -429,4 +429,49 @@ it('az éles világban CONNECT_LIVE nélkül MINDEN írás 409 — állapotvált
 
     expect(DB::table('merchant_refunds')->count())->toBe(1)
         ->and(DB::table('merchant_disputes')->count())->toBe(0);
+});
+
+it('ha a ventPay által nyitott visszatérítés hivatkozása nem került fel, a visszakérdezés ÁTVESZI a sort — nincs dupla számolás', function () {
+    $id = mirror_succeeded(1_000, PlatformFeeSchedule::of(0, Money::of(10, $this->huf)));
+    $opened = $this->payments->openRefund($id, Money::of(600, $this->huf));
+
+    $adopted = mirror_refund($id, 600, 'null_re_readback01', MerchantRefundStatus::Succeeded);
+
+    expect($adopted)->toBe($opened)
+        ->and(DB::table('merchant_refunds')->count())->toBe(1)
+        ->and(DB::table('merchant_refunds')->where('id', $opened)->value('status'))->toBe('succeeded')
+        ->and(DB::table('merchant_refunds')->where('id', $opened)->value('provider_reference'))->toBe('null_re_readback01')
+        ->and($this->payments->find($id)->amountRefunded->amountMinor)->toBe(600)
+        ->and(DB::table('audit_logs')->where('action', 'merchant_refund.reference_attached')->where('resource_id', $opened)->exists())->toBeTrue();
+
+    // A késve érkező attach ugyanazzal a hivatkozással no-op, mással ütközés.
+    $this->payments->attachRefundReference($opened, 'null_re_readback01');
+    expect(fn () => $this->payments->attachRefundReference($opened, 'null_re_readback02'))->toThrow(MerchantReferenceReused::class);
+});
+
+it('más összegű szolgáltatói visszatérítés nem veszi át a nyitott sort', function () {
+    $id = mirror_succeeded(1_000);
+    $opened = $this->payments->openRefund($id, Money::of(600, $this->huf));
+
+    $other = mirror_refund($id, 300, 'null_re_dashboard1', MerchantRefundStatus::Succeeded);
+
+    expect($other)->not->toBe($opened)
+        ->and($this->payments->find($id)->amountRefunded->amountMinor)->toBe(900);
+});
+
+it('a fizetés sikere előtt érkező, már sikertelen visszatérítés csak az összegeket érinti, a fizetés állapotgépét nem', function () {
+    $id = mirror_payment();
+    $this->payments->moveTo($id, MerchantPaymentStatus::Processing);
+
+    mirror_refund($id, 100, 'null_re_early00001', MerchantRefundStatus::Failed);
+
+    expect($this->payments->find($id)->status)->toBe(MerchantPaymentStatus::Processing);
+});
+
+it('szolgáltatói eredetű visszatérítés hivatkozás nélkül nem létezhet (DB CHECK)', function () {
+    $id = mirror_succeeded(1_000);
+    $refund = $this->payments->openRefund($id, Money::of(100, $this->huf));
+
+    expect(fn () => DB::transaction(fn () => DB::table('merchant_refunds')->where('id', $refund)->update(['origin' => 'provider'])))
+        ->toThrow(QueryException::class);
 });

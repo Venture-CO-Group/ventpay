@@ -194,6 +194,15 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'provider_reference' => $providerReference,
                 'updated_at' => Carbon::now(),
             ]);
+
+            // The fact, not the reference: a provider id is not for the trail.
+            $this->audit->record(
+                action: 'merchant_refund.reference_attached',
+                resourceType: 'merchant_refund',
+                resourceId: (string) $refund->id,
+                actor: $this->actors->actor(),
+                changes: ['by' => 'provider_answer'],
+            );
         }));
     }
 
@@ -223,6 +232,41 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 $this->moveRefund($existing, $draft->status);
 
                 return (string) $existing->id;
+            }
+
+            // A refund ventPay opened whose reference never got attached (the
+            // process stopped between the provider call and the attach, or
+            // the call timed out after the money moved): the read-back is
+            // THAT refund, not a second one. Our own row, on our own known
+            // charge, matched by amount — never by metadata (ADR 0012 11.).
+            $opened = $this->table('merchant_refunds')
+                ->where('merchant_payment_id', $payment->id)
+                ->whereNull('provider_reference')
+                ->where('origin', RefundOrigin::Api->value)
+                ->where('status', MerchantRefundStatus::Pending->value)
+                ->where('amount_minor', $draft->amount->amountMinor)
+                ->orderBy('created_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($opened !== null) {
+                $this->table('merchant_refunds')->where('id', $opened->id)->update([
+                    'provider_reference' => $draft->providerReference,
+                    'updated_at' => Carbon::now(),
+                ]);
+
+                $this->audit->record(
+                    action: 'merchant_refund.reference_attached',
+                    resourceType: 'merchant_refund',
+                    resourceId: (string) $opened->id,
+                    actor: $this->actors->actor(),
+                    changes: ['by' => 'read_back'],
+                );
+
+                $this->moveRefund($opened, $draft->status);
+
+                return (string) $opened->id;
             }
 
             return $this->insertRefund($payment, $draft->amount, $draft->origin, $draft->status, $draft->providerReference);
@@ -460,7 +504,12 @@ final class DatabaseMerchantPayments implements MerchantPayments
     {
         try {
             return $write();
-        } catch (UniqueConstraintViolationException) {
+        } catch (UniqueConstraintViolationException $collision) {
+            // Only a provider-reference key is that; anything else is a bug and stays loud.
+            if (! str_contains($collision->getMessage(), 'reference_unique')) {
+                throw $collision;
+            }
+
             Log::warning('A merchant-mirror write collided with an existing provider reference.');
 
             throw MerchantReferenceReused::for('object');
@@ -526,6 +575,20 @@ final class DatabaseMerchantPayments implements MerchantPayments
             ?? throw MerchantPaymentNotFound::for('payment');
 
         $refunded = (int) $totals->refunded;
+        $current = MerchantPaymentStatus::from((string) $payment->status);
+
+        // Only a payment whose money arrived has refund states. A refund read
+        // back before its payment's own success (or one that arrived already
+        // failed) moves the totals, never the payment's machine.
+        if (! $current->isRefundable() && ! $current->isRefundState()) {
+            $this->table('merchant_payments')->where('id', $paymentId)->update([
+                'amount_refunded_minor' => $refunded,
+                'platform_fee_refunded_minor' => (int) $totals->fee,
+                'updated_at' => Carbon::now(),
+            ]);
+
+            return;
+        }
 
         $status = match (true) {
             $refunded === 0 => MerchantPaymentStatus::Succeeded,

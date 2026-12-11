@@ -142,7 +142,8 @@ A V7a a V2a után párhuzamosan mehet a V3–V4-gyel. A V7b az életciklus jóv�
   beállításából a V4 oldja fel (a #153-ig kötelezően 0), nem a hívó adja; a szolgáltatói hivatkozás csak a
   szolgáltató válaszából vagy visszakérdezéséből jöhet, soha bérlőtől, `/v1`-törzsből vagy metadatából, és a Null
   driver sem fogad el hívó által választottat; az API-eredetű visszatérítés `openRefund` → szolgáltatói hívás
-  (`merchant-refund:<id>`) → `attachRefundReference`; a mandátum szövegébe és az `external_ref`-be vendég-PII (név,
+  (`merchant-refund:<id>`) → `attachRefundReference` (a hivatkozás nélkül ragadt nyitott sort a visszakérdezés átveszi; a V4b kell egy söprögető is, amely a
+  régóta nyitott sort ugyanazzal a `merchant-refund:<id>` kulccsal újrahívja vagy riaszt); a mandátum szövegébe és az `external_ref`-be vendég-PII (név,
   e-mail) nem kerülhet.
 - **V4:** az off-session `authentication_required` → `requires_action`, egyetlen hívás, csendes újrapróbálás
   nincs. Mandátum nélkül nincs mentés (422). Az idempotencia-kulcs a belső műveletből jön (megismételt job, egy

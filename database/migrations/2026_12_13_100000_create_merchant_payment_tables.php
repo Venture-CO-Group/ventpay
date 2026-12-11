@@ -249,6 +249,8 @@ return new class extends Migration
 
         $this->check('merchant_refunds', 'status', $this->in('status', self::REFUND_STATUSES));
         $this->check('merchant_refunds', 'origin', "origin in ('api','provider')");
+        // Only a refund ventPay opened can be waiting for its reference.
+        $this->check('merchant_refunds', 'reference', "provider_reference is not null or origin = 'api'");
         $this->check('merchant_refunds', 'currency', "currency ~ '^[A-Z]{3}$'");
         $this->check('merchant_refunds', 'amount', 'amount_minor > 0');
         $this->check('merchant_refunds', 'platform_fee_refunded', 'platform_fee_refunded_minor >= 0');

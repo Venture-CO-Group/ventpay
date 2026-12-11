@@ -23,6 +23,9 @@ ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (s
 - API-origin refunds are opened pending, without a provider reference, BEFORE the provider call (`openRefund`, then
   `attachRefundReference`), so the refund id is the provider idempotency key and the ceiling is checked before money
   moves. A card belongs to its payment's merchant and guest, and so does its mandate (composite foreign keys).
+- A provider read-back of an opened refund whose reference never got attached adopts that row (same payment,
+  same amount, oldest first) instead of counting the refund twice.
+
 ## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 
 ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
