@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Middleware;
 
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Idempotency\IdempotencyRecord;
@@ -39,6 +40,7 @@ final class RequireIdempotencyKey
     public function __construct(
         private readonly IdempotencyStore $store,
         private readonly TenantContext $tenants,
+        private readonly CurrentActor $actors,
     ) {}
 
     /**
@@ -96,7 +98,15 @@ final class RequireIdempotencyKey
 
         // The operation is part of the fingerprint: reusing a key for a
         // different operation is a conflict, not a second operation.
-        $fingerprint = hash('sha256', $operation.'|'.$fingerprint);
+        //
+        // So is the caller (HUMAN-QUEUE #157). Keys are stored per tenant, and
+        // the stored answer is returned BEFORE the handler — so before the
+        // handler's own visibility check (a service client's customer-ref
+        // prefix). Without the caller in the fingerprint, another client of
+        // the same tenant that sent the exact key and body would receive the
+        // first caller's response. With it, that is key reuse (422): it gets
+        // nothing back and the handler does not run.
+        $fingerprint = hash('sha256', $operation.'|'.$this->caller().'|'.$fingerprint);
 
         $existing = $this->store->claim($key, $operation, $fingerprint);
 
@@ -155,6 +165,17 @@ final class RequireIdempotencyKey
         );
 
         return $response;
+    }
+
+    /**
+     * Who is asking: the actor the authenticating middleware bound (a service
+     * client's id, a member's ventSSO subject), or `system` when none did.
+     */
+    private function caller(): string
+    {
+        $actor = $this->actors->actor();
+
+        return $actor->type.':'.($actor->id ?? '');
     }
 
     private function failedValidationOnTheWeb(Request $request, Response $response): bool

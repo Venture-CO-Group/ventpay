@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -252,6 +254,33 @@ it('ismeretlen idempotencia-mód programozói hiba, és hangosan elszáll', func
     expect(fn () => (new RequireIdempotencyKey(
         app(IdempotencyStore::class),
         $this->context,
+        app(CurrentActor::class),
     ))->handle(request(), fn () => response(), 'no-stor'))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('a kulcs a hívóé: ugyanazon a bérlőn egy MÁSIK hívó a pontos kulccsal és törzzsel sem kapja meg az első választ (HUMAN-QUEUE #157)', function () {
+    $actors = app(CurrentActor::class);
+    $key = (string) Str::uuid();
+
+    $actors->bind(AuditActor::serviceClient('client-a'));
+    $first = charge(key: $key)->assertStatus(201);
+
+    // Ugyanaz a hívó: visszajátszás, a kezelő nem fut újra.
+    charge(key: $key)->assertStatus(201)->assertHeader('Idempotent-Replay', 'true');
+
+    // Másik service client, és egy ember ugyanazon a bérlőn: nem kapja meg A válaszát,
+    // és a kezelő sem fut le a kulccsal.
+    $actors->bind(AuditActor::serviceClient('client-b'));
+    $other = charge(key: $key)->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
+    expect($other->getContent())->not->toContain('charge_1');
+
+    $actors->bind(AuditActor::member('sso-subject-1'));
+    charge(key: $key)->assertStatus(422);
+
+    $actors->forget();
+    charge(key: $key)->assertStatus(422);
+
+    expect($this->runs->count)->toBe(1)
+        ->and($first->json('runs'))->toBe(1);
 });

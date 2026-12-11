@@ -4,6 +4,18 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.25.1] — unreleased — idempotency keys belong to the caller (HUMAN-QUEUE #157)
+
+Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.
+
+### Fixed
+- `RequireIdempotencyKey` puts the caller (the bound actor: service client id, member ventSSO subject, or `system`) into the
+  request fingerprint. A stored answer was replayed per (tenant, key) BEFORE the handler's prefix check, so another client of
+  the same tenant sending the exact key and body received the first caller's response. Now that is `422 idempotency-key-reused`
+  and the handler does not run.
+- Deploy note: a retry whose first attempt was answered by the previous version, within the key's 24 hours, now gets
+  `422 idempotency-key-reused` instead of the replay (the fingerprint changed). Nothing runs twice.
+
 ## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 
 ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
