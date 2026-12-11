@@ -2097,7 +2097,8 @@ paths:
         át. A ventPay a titkát nem tárolja (az idempotencia-tárban sem). KIMONDOTT KIVÉTEL a
         bitre azonos ismétlés alól (a `checkout-sessions.url` precedense): ugyanazzal a
         kulccsal megismételt kérés ugyanazt a sessiont adja, de `client_bootstrap` = null —
-        új sessionhöz új kulcs kell. Lezárt merchanton 409. A `hosted` mód (natív appoknak)
+        új sessionhöz új kulcs kell; ugyanaz a kulcs más `components`-szel 422
+        `idempotency-key-reused`. Lezárt merchanton 409. A `hosted` mód (natív appoknak)
         a V5-ben érkezik; addig csak `embedded`.
       operationId: createMerchantOnboardingSession
       security:
@@ -2147,7 +2148,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Érvénytelen kérés (ismeretlen mód vagy komponens).
+          description: Érvénytelen kérés (ismeretlen mód vagy komponens), `idempotency-key-reused`.
           content:
             application/problem+json:
               schema:
@@ -2201,7 +2202,7 @@ components:
     MerchantDisabledReason:
       type: [string, 'null']
       description: A ventPay saját kódja arra, miért nem terhelhető vagy fizethető ki a merchant.
-      enum: [requirements_overdue, verification_pending, under_review, rejected, other, null]
+      enum: [requirements_overdue, verification_pending, under_review, rejected, other]
     BusinessCategory:
       type: string
       enum: [hair_salon, beauty_salon, barber, nail_salon, massage, spa, fitness, health_practitioner, other_personal_service]
@@ -2296,7 +2297,7 @@ components:
         currency: { type: string }
         platform_fee:
           type: object
-          description: A bérlő beállítása (merchantra nem írható felül); a HUMAN-QUEUE #153 döntéséig 0.
+          description: A bérlő beállítása (merchantra nem írható felül); a platformdíj-döntésig (HUMAN-QUEUE 153) 0.
           required: [percent_bps, fixed]
           properties:
             percent_bps: { type: integer, minimum: 0, maximum: 10000 }
@@ -2315,7 +2316,7 @@ components:
         last_success_at: { type: [string, 'null'], format: date-time }
         last_error_code:
           type: [string, 'null']
-          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable, null]
+          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable]
         key_set_at: { type: [string, 'null'], format: date-time }
     OnboardingSession:
       type: object

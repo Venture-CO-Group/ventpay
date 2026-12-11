@@ -79,8 +79,6 @@ Route::prefix('v1')
         Route::middleware('scope:entitlements.read')
             ->get('entitlements', [EntitlementController::class, 'show']);
 
-        // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the
-        // PDF the invoicer produced for each — read-only, so GET only.
         // Connect V2a (ADR 0012, owner decisions 2026-12-11): the tenant's
         // merchants — salons taking their guests' money into their own
         // provider account. Prefix-filtered like customers; a foreign id is
@@ -103,6 +101,8 @@ Route::prefix('v1')
                 ->post('{merchant}/onboarding-sessions', [MerchantController::class, 'onboardingSession']);
         });
 
+        // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the
+        // PDF the invoicer produced for each — read-only, so GET only.
         Route::prefix('invoices')->middleware('scope:invoices.read')->group(function (): void {
             Route::get('/', [InvoiceController::class, 'index']);
             Route::get('{invoice}/pdf', [InvoiceController::class, 'pdf']);

@@ -24,6 +24,7 @@ use App\Modules\Payments\Domain\Merchant\MerchantDraft;
 use App\Modules\Payments\Domain\Merchant\MerchantPage;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
+use App\Modules\Payments\Domain\Merchant\OnboardingKeyReused;
 use App\Modules\Payments\Domain\Merchant\OnboardingSession;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
 use App\Modules\Payments\Domain\UnsupportedCapability;
@@ -255,6 +256,10 @@ final class DatabaseMerchants implements Merchants
             // `checkout-sessions.url` precedent). A new session needs a new key.
             /** @var list<string> $codes */
             $codes = json_decode((string) $issued->components, true, 2, JSON_THROW_ON_ERROR);
+
+            if ($codes !== array_map(fn (OnboardingComponent $c): string => $c->value, $components)) {
+                throw OnboardingKeyReused::make();
+            }
 
             return new OnboardingSession(
                 components: array_map(fn (string $c): OnboardingComponent => OnboardingComponent::from($c), $codes),

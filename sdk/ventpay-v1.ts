@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 720dec7b474c9161170eec460697dd5e6d0fb332368ddc917dfb7d237dac2f1a
+// Source: e489f3e6983bb2286a7add5c4c3361aa02a857a81de3fa5dec50c74ad298a107
 
-export const VENTPAY_OPENAPI_SHA256 = '720dec7b474c9161170eec460697dd5e6d0fb332368ddc917dfb7d237dac2f1a'
+export const VENTPAY_OPENAPI_SHA256 = 'e489f3e6983bb2286a7add5c4c3361aa02a857a81de3fa5dec50c74ad298a107'
 
 /** `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a fióknál). */
 export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verification' | 'active' | 'restricted' | 'rejected' | 'disconnected'
@@ -17,7 +17,7 @@ export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verificati
 export type RequirementCode = 'business_details' | 'business_address' | 'business_tax_id' | 'business_registration' | 'representative_identity' | 'representative_identity_document' | 'representative_address' | 'representative_contact' | 'owners' | 'directors' | 'executives' | 'bank_account' | 'terms_acceptance' | 'industry' | 'website_or_description' | 'support_contact' | 'verification_document' | 'other'
 
 /** A ventPay saját kódja arra, miért nem terhelhető vagy fizethető ki a merchant. */
-export type MerchantDisabledReason = 'requirements_overdue' | 'verification_pending' | 'under_review' | 'rejected' | 'other' | null | null
+export type MerchantDisabledReason = 'requirements_overdue' | 'verification_pending' | 'under_review' | 'rejected' | 'other' | null
 
 export type BusinessCategory = 'hair_salon' | 'beauty_salon' | 'barber' | 'nail_salon' | 'massage' | 'spa' | 'fitness' | 'health_practitioner' | 'other_personal_service'
 
@@ -74,7 +74,7 @@ export interface Merchant {
   }
   country: string
   currency: string
-  /** A bérlő beállítása (merchantra nem írható felül); a HUMAN-QUEUE */
+  /** A bérlő beállítása (merchantra nem írható felül); a platformdíj-döntésig (HUMAN-QUEUE 153) 0. */
   platform_fee: {
     percent_bps: number
     fixed: Money
@@ -88,7 +88,7 @@ export interface Merchant {
 export interface MerchantInvoicing {
   status: 'not_configured' | 'configured' | 'verified' | 'failing'
   last_success_at: string | null
-  last_error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | null | null
+  last_error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | null
   key_set_at: string | null
 }
 

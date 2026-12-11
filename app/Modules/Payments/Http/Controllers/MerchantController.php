@@ -52,7 +52,7 @@ final class MerchantController
             'display_name' => ['sometimes', 'nullable', 'string', 'max:120'],
             'tax_number' => ['sometimes', 'nullable', 'string', 'max:32'],
             'eu_vat_number' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$/'],
-            'registered_address' => ['sometimes', 'nullable', 'array'],
+            'registered_address' => ['sometimes', 'array'],
             'registered_address.line1' => ['required_with:registered_address', 'string', 'max:200'],
             'registered_address.line2' => ['sometimes', 'nullable', 'string', 'max:200'],
             'registered_address.city' => ['required_with:registered_address', 'string', 'max:100'],

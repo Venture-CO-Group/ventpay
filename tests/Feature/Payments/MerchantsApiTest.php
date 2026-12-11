@@ -267,6 +267,12 @@ it('ugyanazzal a kulccsal az ismétlés ugyanazt a sessiont adja client_bootstra
     $this->context->forget();
 
     $open('session-c', $foreign)->assertNotFound();
+
+    // The same key with other components: the middleware stores nothing here,
+    // so the operation itself refuses it.
+    test()->withHeaders(merchant_token($this->tenant->id, 'vemoa') + ['Idempotency-Key' => 'session-a'])
+        ->postJson("/v1/merchants/{$id}/onboarding-sessions", ['mode' => 'embedded', 'components' => ['management']])
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
 });
 
 it('a merchant válaszában a platformdíj 0 (a #153 döntéséig) és a számlázó még nincs beállítva', function () {
