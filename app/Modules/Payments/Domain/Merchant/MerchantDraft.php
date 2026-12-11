@@ -20,7 +20,7 @@ final readonly class MerchantDraft
         public string $externalRef,
         public LegalForm $legalForm,
         public string $legalName,
-        public ?string $displayName,
+        public string $displayName,
         public string $email,
         public ?string $phone,
         public ?string $url,

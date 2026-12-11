@@ -1950,7 +1950,7 @@ paths:
         '422':
           description: >
             Érvénytelen kérés, `external-ref-prefix-mismatch`, `unsupported-country`,
-            `unsupported-currency`.
+            `unsupported-currency`, `unknown-business-category`, `invalid-tax-number`.
           content:
             application/problem+json:
               schema:
@@ -2123,7 +2123,6 @@ paths:
                   uniqueItems: true
                   items:
                     $ref: '#/components/schemas/OnboardingComponent'
-                locale: { type: string, enum: [en, hu, de, fr, it, es, ru] }
       responses:
         '201':
           description: OK
@@ -2220,7 +2219,7 @@ components:
         country: { type: string, minLength: 2, maxLength: 2 }
     MerchantCreate:
       type: object
-      required: [external_ref, legal_form, legal_name, email, country, currency, business_category]
+      required: [external_ref, legal_form, legal_name, display_name, email, country, currency, business_category]
       properties:
         external_ref:
           type: string
@@ -2232,7 +2231,10 @@ components:
           enum: [individual, sole_proprietor, company, non_profit]
           description: '`sole_proprietor` = egyéni vállalkozó; a szolgáltató cégformájára az adapter képez le.'
         legal_name: { type: string, maxLength: 200 }
-        display_name: { type: [string, 'null'], maxLength: 120 }
+        display_name:
+          type: string
+          maxLength: 120
+          description: A szalon neve, ahogy a vendég látja. Kötelező — a jogi név (egyéni vállalkozónál a személy neve) nem kerül a helyére, mert a ventPay nem tárolja.
         tax_number:
           type: [string, 'null']
           maxLength: 32

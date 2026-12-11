@@ -29,7 +29,7 @@ interface Merchants
 
     public function page(?string $externalRef = null, ?MerchantStatus $status = null, ?string $cursor = null, int $limit = 50): MerchantPage;
 
-    public function changeContact(string $id, MerchantContactChange $change): ?Merchant;
+    public function changeContact(string $id, MerchantContactChange $change, string $idempotencyKey): ?Merchant;
 
     /**
      * @param  list<OnboardingComponent>  $components

@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Infrastructure\ClientBootstrap;
+use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -10,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedGateway;
 
 uses(RefreshesSchema::class);
 
@@ -163,8 +167,38 @@ it('a nem támogatott ország és pénznem 422 — a sandbox megerősítéséig 
         ->assertJsonPath('type', 'https://ventpay.app/problems/unsupported-currency');
 });
 
-it('magyar címnél a rossz alakú adószám 422', function () {
-    merchant_post($this->tenant->id, merchant_body(['tax_number' => '1234']))->assertStatus(422);
+it('magyar címnél a rossz alakú adószám 422 invalid-tax-number; az ismeretlen kategória 422 unknown-business-category', function () {
+    merchant_post($this->tenant->id, merchant_body(['tax_number' => '1234']))->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/invalid-tax-number');
+    merchant_post($this->tenant->id, merchant_body(['business_category' => 'casino']))->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/unknown-business-category');
+});
+
+it('a display_name kötelező — a jogi név (egyéni vállalkozónál a személy neve) nem kerül a helyére', function () {
+    $body = merchant_body();
+    unset($body['display_name']);
+
+    merchant_post($this->tenant->id, $body)->assertStatus(422);
+});
+
+it('a kérésnaplóba a KYC-előtöltés és a client_bootstrap nem kerül (ADR 0012 14. (g))', function () {
+    $id = merchant_post($this->tenant->id, merchant_body([
+        'registered_address' => ['line1' => 'Fő utca 1.', 'city' => 'Budapest', 'postal_code' => '1011', 'country' => 'HU'],
+        'representative' => ['first_name' => 'Anna', 'last_name' => 'Kissné', 'email' => 'anna.kp@example.test', 'phone' => '+36309999999'],
+    ]))->assertCreated()->json('data.id');
+    test()->withHeaders(merchant_token($this->tenant->id, 'vemoa') + ['Idempotency-Key' => 'log-patch-1'])
+        ->patchJson("/v1/merchants/{$id}", ['phone' => '+36308888888'])->assertOk();
+    $blob = test()->withHeaders(merchant_token($this->tenant->id, 'vemoa') + ['Idempotency-Key' => 'log-session-1'])
+        ->postJson("/v1/merchants/{$id}/onboarding-sessions", ['mode' => 'embedded', 'components' => ['onboarding']])
+        ->assertCreated()->json('data.client_bootstrap');
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $logged = json_encode(DB::table('api_request_logs')->get());
+
+    expect(DB::table('api_request_logs')->count())->toBeGreaterThanOrEqual(3)
+        ->and($logged)->not->toContain('Kiss Anna')->not->toContain('12345678-1-12')->not->toContain('36301234567')
+        ->not->toContain('Kissn')->not->toContain('36309999999')->not->toContain('36308888888')
+        ->not->toContain('Fő utca')->not->toContain('F\u0151 utca')->not->toContain($blob);
 });
 
 it('a merchant olvasása: a sajátot adja, az idegen előtagút, a másik bérlőét és a nem létezőt ugyanúgy 404-gyel', function () {
@@ -207,7 +241,7 @@ it('olvasási scope-pal nem írhat', function () {
         ->postJson('/v1/merchants', merchant_body())->assertForbidden();
 });
 
-it('a kapcsolattartási adat frissíthető; üres kérés 422; idegen merchant 404; a jogi adat nem írható', function () {
+it('a kapcsolattartási adat frissíthető; üres vagy csak jogi adatot hozó kérés 422; idegen merchant 404', function () {
     $id = merchant_create($this->tenant->id);
     $foreign = merchant_create($this->tenant->id, ['external_ref' => 'other:salon_1'], 'other');
     $headers = merchant_token($this->tenant->id, 'vemoa');
@@ -215,6 +249,7 @@ it('a kapcsolattartási adat frissíthető; üres kérés 422; idegen merchant 4
     test()->withHeaders($headers + ['Idempotency-Key' => 'patch-0001'])->patchJson("/v1/merchants/{$id}", ['display_name' => 'Anna Hajstúdió', 'email' => 'uj@example.test'])
         ->assertOk()->assertJsonPath('data.display_name', 'Anna Hajstúdió');
     test()->withHeaders($headers + ['Idempotency-Key' => 'patch-0002'])->patchJson("/v1/merchants/{$id}", [])->assertStatus(422);
+    test()->withHeaders($headers + ['Idempotency-Key' => 'patch-0004'])->patchJson("/v1/merchants/{$id}", ['legal_name' => 'Más Név Kft.', 'tax_number' => '87654321-2-41'])->assertStatus(422);
     test()->withHeaders($headers + ['Idempotency-Key' => 'patch-0003'])->patchJson("/v1/merchants/{$foreign}", ['display_name' => 'X'])->assertNotFound();
 
     $this->context->bind($this->tenant->id, Mode::Test);
@@ -329,4 +364,79 @@ it('az éles világban CONNECT_LIVE-val létrejön — és a teszt világból ne
         ->and(DB::table('merchant_gateway_accounts')->count())->toBe(0);
     $this->context->bind($this->tenant->id, Mode::Live);
     expect(DB::table('merchants')->where('id', $live)->value('livemode'))->toBeTrue();
+});
+
+it('a szolgáltatói kulcs a hívó kulcsából képződik: A→B→A három különböző frissítés a szolgáltatónál', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
+
+    $id = merchant_create($this->tenant->id);
+    $gateway->connectKeys = [];
+
+    foreach (['a@example.test', 'b@example.test', 'a@example.test'] as $i => $email) {
+        test()->withHeaders(merchant_token($this->tenant->id, 'vemoa') + ['Idempotency-Key' => "aba-{$i}-key"])
+            ->patchJson("/v1/merchants/{$id}", ['email' => $email])->assertOk();
+    }
+
+    expect($gateway->connectKeys)->toHaveCount(3)
+        ->and(array_unique($gateway->connectKeys))->toHaveCount(3);
+});
+
+it('ha a szolgáltatói fiók után a sor írása bukik, az új kulcsú újrapróbálás UGYANAZT a fiókot kapja, és egy sor lesz', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
+
+    $real = app(AuditLog::class);
+    $failing = new class($real) implements AuditLog
+    {
+        public bool $fail = true;
+
+        public function __construct(private readonly AuditLog $inner) {}
+
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($this->fail && $action === 'merchant.created') {
+                $this->fail = false;
+
+                throw new RuntimeException('audit store down');
+            }
+
+            $this->inner->record($action, $resourceType, $resourceId, $actor, $changes);
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void
+        {
+            $this->inner->recordChange($action, $resourceType, $resourceId, $actor, $before, $after);
+        }
+    };
+    app()->instance(AuditLog::class, $failing);
+
+    merchant_post($this->tenant->id, merchant_body(), key: 'retry-first')->assertStatus(500);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(DB::table('merchants')->count())->toBe(0);
+    $this->context->forget();
+
+    merchant_post($this->tenant->id, merchant_body(), key: 'retry-second')->assertCreated();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect($gateway->connectKeys)->toHaveCount(2)
+        ->and($gateway->connectKeys[0])->toBe($gateway->connectKeys[1])
+        ->and(DB::table('merchant_gateway_accounts')->count())->toBe(1);
+});
+
+it('élesben létrehozott merchanton a kapcsoló kikapcsolása után a frissítés és a session is 409 connect-not-live; az olvasás megy', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.live.connect', true);
+    $id = merchant_create($this->tenant->id, ['external_ref' => 'vlive:salon_9'], 'vemoa-live');
+
+    config()->set('ventpay.live.connect', false);
+    $headers = merchant_token($this->tenant->id, 'vemoa-live');
+
+    test()->withHeaders($headers)->getJson("/v1/merchants/{$id}")->assertOk();
+    test()->withHeaders($headers + ['Idempotency-Key' => 'off-patch-1'])->patchJson("/v1/merchants/{$id}", ['display_name' => 'X'])
+        ->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/connect-not-live');
+    test()->withHeaders($headers + ['Idempotency-Key' => 'off-session-1'])
+        ->postJson("/v1/merchants/{$id}/onboarding-sessions", ['mode' => 'embedded', 'components' => ['onboarding']])
+        ->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/connect-not-live');
 });

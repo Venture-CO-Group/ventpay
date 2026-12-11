@@ -32,6 +32,14 @@ final class LogApiRequest
 {
     private const BODY_CEILING = 262144;
 
+    /**
+     * Requests whose body is never logged, whatever the redaction would
+     * catch: a merchant's KYC prefill (legal name, tax number, address,
+     * representative) is passed to the provider and kept nowhere in ventPay
+     * (ADR 0012 14. (g)) — the developer log included.
+     */
+    private const BODY_NOT_LOGGED = '#\Av1/merchants(?:/[^/]+)?/?\z#';
+
     public function __construct(
         private readonly ApiRequestLog $log,
         private readonly CurrentActor $actors,
@@ -69,6 +77,10 @@ final class LogApiRequest
     {
         if ($request->isMethodSafe()) {
             return null;
+        }
+
+        if (preg_match(self::BODY_NOT_LOGGED, ltrim($request->path(), '/')) === 1) {
+            return (string) json_encode(['[not logged]' => 'personal data']);
         }
 
         return $this->redacted($request->getContent());

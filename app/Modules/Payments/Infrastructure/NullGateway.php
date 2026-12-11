@@ -191,21 +191,6 @@ final class NullGateway implements ConnectGateway, PaymentGateway
     }
 
     /**
-     * The same operation gets the same reference, because that is what an
-     * idempotency key is for — and a random one would let a broken retry path
-     * look correct in every test.
-     *
-     * Scoped by tenant, because an idempotency key is only unique within one:
-     * the store's unique index is (tenant_id, idempotency_key, endpoint), so
-     * two tenants may legitimately send the same key. Without the tenant in
-     * the digest they would get the same gateway reference, and a lookup by
-     * reference — which is exactly what webhook processing does — could cross
-     * the boundary.
-     *
-     * A gateway call outside a tenant context is a bug rather than an edge
-     * case, so the missing binding raises here instead of being papered over.
-     */
-    /**
      * A fresh account with everything still to hand in: what a real provider
      * answers before the merchant has opened onboarding.
      */
@@ -253,6 +238,21 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         );
     }
 
+    /**
+     * The same operation gets the same reference, because that is what an
+     * idempotency key is for — and a random one would let a broken retry path
+     * look correct in every test.
+     *
+     * Scoped by tenant, because an idempotency key is only unique within one:
+     * the store's unique index is (tenant_id, idempotency_key, endpoint), so
+     * two tenants may legitimately send the same key. Without the tenant in
+     * the digest they would get the same gateway reference, and a lookup by
+     * reference — which is exactly what webhook processing does — could cross
+     * the boundary.
+     *
+     * A gateway call outside a tenant context is a bug rather than an edge
+     * case, so the missing binding raises here instead of being papered over.
+     */
     private function reference(string $kind, string $idempotencyKey): string
     {
         $digest = hash('sha256', $this->tenants->id().':'.$kind.':'.$idempotencyKey);

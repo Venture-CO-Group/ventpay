@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: e489f3e6983bb2286a7add5c4c3361aa02a857a81de3fa5dec50c74ad298a107
+// Source: f6cc66c02017c7116bcb17caa87599aec8abf8a6fddc0b837e8414e0c0ea4b55
 
-export const VENTPAY_OPENAPI_SHA256 = 'e489f3e6983bb2286a7add5c4c3361aa02a857a81de3fa5dec50c74ad298a107'
+export const VENTPAY_OPENAPI_SHA256 = 'f6cc66c02017c7116bcb17caa87599aec8abf8a6fddc0b837e8414e0c0ea4b55'
 
 /** `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a fióknál). */
 export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verification' | 'active' | 'restricted' | 'rejected' | 'disconnected'
@@ -37,7 +37,8 @@ export interface MerchantCreate {
   /** `sole_proprietor` = egyéni vállalkozó; a szolgáltató cégformájára az adapter képez le. */
   legal_form: 'individual' | 'sole_proprietor' | 'company' | 'non_profit'
   legal_name: string
-  display_name?: string | null
+  /** A szalon neve, ahogy a vendég látja. Kötelező — a jogi név (egyéni vállalkozónál a személy neve) nem kerül a helyére, mert a ventPay nem tárolja. */
+  display_name: string
   /** Magyar adószám `12345678-1-12` alakban (magyar országnál ellenőrizve). Előtöltés, a ventPay nem tárolja. */
   tax_number?: string | null
   eu_vat_number?: string | null
@@ -921,7 +922,6 @@ export interface CreateMerchantOnboardingSessionParams {
 export type CreateMerchantOnboardingSessionRequest = {
   mode: 'embedded'
   components: OnboardingComponent[]
-  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru'
 }
 
 /** Successful response body of `createMerchantOnboardingSession`. */

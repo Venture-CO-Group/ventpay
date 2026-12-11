@@ -23,7 +23,7 @@ final readonly class ConnectedAccountRequest
      * @param  array{first_name?: string, last_name?: string, email?: string, phone?: string}|null  $representative
      */
     public function __construct(
-        /** ventPay's merchant id, a label on the provider's side to read back by. */
+        /** The consumer's `external_ref`: stable across retries, a label on the provider's side to read back by. */
         public string $merchantId,
         public string $country,
         public string $currency,

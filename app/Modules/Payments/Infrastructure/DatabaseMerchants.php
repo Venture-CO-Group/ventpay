@@ -102,7 +102,9 @@ final class DatabaseMerchants implements Merchants
                     'id' => $id,
                     'tenant_id' => $this->tenants->id(),
                     'external_ref' => $draft->externalRef,
-                    'display_name' => $draft->displayName ?? $draft->legalName,
+                    // The trade name, never the legal name: a sole proprietor's
+                    // legal name is a person's name, and it is not kept.
+                    'display_name' => $draft->displayName,
                     'country' => $draft->country,
                     'currency' => $draft->currency,
                     'business_category' => $draft->businessCategory->value,
@@ -179,7 +181,7 @@ final class DatabaseMerchants implements Merchants
         );
     }
 
-    public function changeContact(string $id, MerchantContactChange $change): ?Merchant
+    public function changeContact(string $id, MerchantContactChange $change, string $idempotencyKey): ?Merchant
     {
         $merchant = $this->find($id);
 
@@ -201,8 +203,9 @@ final class DatabaseMerchants implements Merchants
             phone: $change->phone,
             url: $change->url,
             clearUrl: $change->clearUrl,
-            // The same change sent twice is one change at the provider.
-            idempotencyKey: 'merchant:'.$id.':contact:'.hash('sha256', serialize($change)),
+            // The caller's key, bound to this merchant: a retry is one change
+            // at the provider, and A→B→A within a day is three.
+            idempotencyKey: 'merchant:'.$id.':contact:'.hash('sha256', $idempotencyKey),
         ));
 
         $this->database->connection()->transaction(function () use ($id, $change, $account): void {

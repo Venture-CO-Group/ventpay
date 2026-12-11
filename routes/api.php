@@ -84,8 +84,9 @@ Route::prefix('v1')
         // provider account. Prefix-filtered like customers; a foreign id is
         // a 404. The onboarding session hands out a bearer credential for the
         // merchant's account inside `client_bootstrap`: `no-store`, so it is
-        // never memoised — a repeat reaches the handler, which asks the
-        // provider with a key derived from this one.
+        // never memoised — a repeat reaches the handler, which answers from
+        // its own record without the secret; only a retry after a failure
+        // goes to the provider again, with a key derived from this one.
         Route::prefix('merchants')->group(function (): void {
             Route::middleware('scope:merchants.read')->group(function (): void {
                 Route::get('/', [MerchantController::class, 'index']);

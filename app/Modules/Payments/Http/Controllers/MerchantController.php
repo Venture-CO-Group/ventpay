@@ -49,7 +49,7 @@ final class MerchantController
             'external_ref' => ['required', 'string', 'max:140', 'regex:'.self::EXTERNAL_REF],
             'legal_form' => ['required', Rule::enum(LegalForm::class)],
             'legal_name' => ['required', 'string', 'max:200'],
-            'display_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'display_name' => ['required', 'string', 'max:120'],
             'tax_number' => ['sometimes', 'nullable', 'string', 'max:32'],
             'eu_vat_number' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$/'],
             'registered_address' => ['sometimes', 'array'],
@@ -66,7 +66,7 @@ final class MerchantController
             'email' => ['required', 'email', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:32'],
             'url' => ['sometimes', 'nullable', 'url', 'max:2048'],
-            'business_category' => ['required', Rule::enum(BusinessCategory::class)],
+            'business_category' => ['required', 'string', 'max:40'],
             'country' => ['required', 'string', 'size:2'],
             'currency' => ['required', 'string', 'size:3'],
         ]);
@@ -82,21 +82,27 @@ final class MerchantController
             return Problem::response(422, 'unsupported-currency', 'Merchants in that currency are not supported.', 'The currency is not on the supported list for merchants.');
         }
 
+        $category = BusinessCategory::tryFrom($validated['business_category']);
+
+        if ($category === null) {
+            return Problem::response(422, 'unknown-business-category', 'Unknown business category.', 'The business_category is not on the list this API accepts.');
+        }
+
         $taxNumber = $validated['tax_number'] ?? null;
 
         if (is_string($taxNumber) && $country === 'HU' && preg_match('/^\d{8}-\d-\d{2}$/', trim($taxNumber)) !== 1) {
-            throw ValidationException::withMessages(['tax_number' => 'A Hungarian tax number has the form 12345678-1-12.']);
+            return Problem::response(422, 'invalid-tax-number', 'The tax number is malformed.', 'A Hungarian tax number has the form 12345678-1-12.');
         }
 
         $merchant = $this->merchants->create(new MerchantDraft(
             externalRef: $validated['external_ref'],
             legalForm: LegalForm::from($validated['legal_form']),
             legalName: trim($validated['legal_name']),
-            displayName: isset($validated['display_name']) ? trim($validated['display_name']) : null,
+            displayName: trim($validated['display_name']),
             email: $validated['email'],
             phone: $validated['phone'] ?? null,
             url: $validated['url'] ?? null,
-            businessCategory: BusinessCategory::from($validated['business_category']),
+            businessCategory: $category,
             country: $country,
             currency: $currency,
             taxNumber: is_string($taxNumber) ? trim($taxNumber) : null,
@@ -164,7 +170,7 @@ final class MerchantController
             throw ValidationException::withMessages(['display_name' => 'Send at least one of display_name, email, phone, url.']);
         }
 
-        $updated = $this->merchants->changeContact($merchant, $change);
+        $updated = $this->merchants->changeContact($merchant, $change, (string) $request->header('Idempotency-Key'));
 
         return $updated === null ? self::notFound() : response()->json(['data' => $this->shape($updated)]);
     }
@@ -175,7 +181,6 @@ final class MerchantController
             'mode' => ['required', Rule::in(['embedded'])],
             'components' => ['required', 'array', 'min:1'],
             'components.*' => ['distinct', Rule::enum(OnboardingComponent::class)],
-            'locale' => ['sometimes', Rule::in(['en', 'hu', 'de', 'fr', 'it', 'es', 'ru'])],
         ]);
 
         $components = array_map(fn (string $c): OnboardingComponent => OnboardingComponent::from($c), array_values($validated['components']));
