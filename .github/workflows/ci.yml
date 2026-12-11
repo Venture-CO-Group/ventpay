@@ -218,6 +218,28 @@ jobs:
       - name: migrate over data
         run: php artisan migrate --force --database=pgsql_owner
 
+      # HUMAN-QUEUE #11: the snapshot refresh as production runs it — the
+      # scheduler on the application role, the owner a NOSUPERUSER role under
+      # FORCE row level security. Nothing else exercises that path.
+      - name: ledger snapshot refresh as the application role
+        run: |
+          php scripts/ledger-snapshot-check.php post
+          php artisan ventpay:refresh-ledger-balances
+          php scripts/ledger-snapshot-check.php expect
+          if php artisan ventpay:refresh-ledger-balances --blocking; then echo "the application role ran a blocking refresh"; exit 1; fi
+          php artisan ventpay:refresh-ledger-balances --blocking --connection=pgsql_owner
+          php scripts/ledger-snapshot-check.php expect
+
+      # Negative control: without the owner's refresh policy the function must
+      # refuse, not write a snapshot of zeroes.
+      - name: ledger snapshot refresh refuses a filtered owner
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ventpay_e2e -v ON_ERROR_STOP=1 -c "alter policy ledger_snapshot_refresh on journal_lines using (false)"
+          if php artisan ventpay:refresh-ledger-balances; then echo "the refresh ran under a filtered owner"; exit 1; fi
+          php scripts/ledger-snapshot-check.php expect
+          psql -h 127.0.0.1 -U postgres -d ventpay_e2e -v ON_ERROR_STOP=1 -c "alter policy ledger_snapshot_refresh on journal_lines using (true)"
+          php artisan ventpay:refresh-ledger-balances
+
   no-secrets-required:
     name: Full suite with zero credentials
     runs-on: ubuntu-latest

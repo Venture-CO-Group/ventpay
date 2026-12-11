@@ -55,6 +55,11 @@ final class VentpayVerifyDeploymentCommand extends Command
         );
 
         $failed += $this->check(
+            'the application role can refresh the ledger snapshot, through the owner only (HUMAN-QUEUE #11)',
+            fn (): ?string => $this->snapshotRefreshRunsAsTheOwner(),
+        );
+
+        $failed += $this->check(
             'the application role cannot write tax rates',
             fn (): ?string => $this->taxRatesAreReadOnly(),
         );
@@ -205,6 +210,32 @@ final class VentpayVerifyDeploymentCommand extends Command
         return $row->rolbypassrls
             ? "The application role '{$role}' has BYPASSRLS. Every tenant can read every other tenant."
             : null;
+    }
+
+    /**
+     * The scheduler refreshes the ledger snapshot as the application role
+     * every 15 minutes; only the snapshot's owner may refresh it. Without the
+     * owner-run function the refresh failed for two months unnoticed (#11).
+     */
+    private function snapshotRefreshRunsAsTheOwner(): ?string
+    {
+        /** @var object{definer: bool, owned: bool, app_exec: bool, public_exec: bool}|null $row */
+        $row = $this->database()->selectOne(<<<'SQL'
+            select p.prosecdef as definer,
+                   p.proowner = (select relowner from pg_class where oid = 'public.ledger_balances_snapshot'::regclass) as owned,
+                   has_function_privilege(?, p.oid, 'execute') as app_exec,
+                   has_function_privilege('public', p.oid, 'execute') as public_exec
+              from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'refresh_ledger_balances_snapshot'
+        SQL, [(string) Config::get('ventpay.tenancy.app_role')]);
+
+        return match (true) {
+            $row === null => 'refresh_ledger_balances_snapshot() is missing: the scheduled refresh cannot run as the application role.',
+            ! $row->definer || ! $row->owned => 'refresh_ledger_balances_snapshot() is not a SECURITY DEFINER function of the snapshot\'s owner.',
+            $row->public_exec => 'refresh_ledger_balances_snapshot() is executable by PUBLIC.',
+            ! $row->app_exec => 'The application role may not execute refresh_ledger_balances_snapshot().',
+            default => null,
+        };
     }
 
     /**

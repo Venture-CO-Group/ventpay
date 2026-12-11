@@ -5,24 +5,28 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 
 /**
  * Rebuilds the `ledger_balances_snapshot` materialized view.
  *
- * On the owner connection, because only the owner of a materialized view may
- * refresh it — and because the refresh has to read every tenant's lines, which
- * is a thing the application role must never be able to do.
+ * Through `refresh_ledger_balances_snapshot()`, a SECURITY DEFINER function
+ * owned by the schema owner (HUMAN-QUEUE #11): only the owner may refresh the
+ * view and read every tenant's lines, and the scheduler runs as the
+ * application role, which has neither the owner's password nor those rights.
+ * The function refuses when the owner itself cannot see every tenant — a
+ * filtered refresh would write a snapshot of confident zeroes — and returns
+ * only the time of the refresh.
  *
  * Concurrently by default: a plain refresh takes an ACCESS EXCLUSIVE lock and
- * blocks every reporting query for its duration.
+ * blocks every reporting query for its duration, so `--blocking` is for the
+ * owner (ops, `--connection=pgsql_owner`) only.
  */
 final class VentpayRefreshLedgerBalancesCommand extends Command
 {
     /** @var string */
     protected $signature = 'ventpay:refresh-ledger-balances
-        {--connection=pgsql_owner : The owner connection to run as}
+        {--connection=pgsql : The connection to call the refresh function on}
         {--blocking : Refresh with a lock instead of concurrently}';
 
     /** @var string */
@@ -32,79 +36,21 @@ final class VentpayRefreshLedgerBalancesCommand extends Command
     {
         /** @var string $connectionName */
         $connectionName = $this->option('connection');
-        $connection = $database->connection($connectionName);
 
-        if (! $this->canSeeEveryTenant($connection)) {
-            // The failure this prevents is the quiet one: a connection that
-            // row level security applies to sees no journal lines at all, and
-            // the refresh would then write a snapshot in which every balance
-            // is zero — a report full of confident, wrong numbers.
-            $this->components->error(
-                "The '{$connectionName}' connection cannot read every tenant's journal lines, so a "
-                .'refresh would empty the snapshot. Run this on the owner connection.'
-            );
+        /** @var object{refreshed_at: string|null} $result */
+        $result = $database->connection($connectionName)->selectOne(
+            'select refresh_ledger_balances_snapshot(?::boolean) as refreshed_at',
+            [$this->option('blocking') ? 'true' : 'false']
+        );
 
-            return self::FAILURE;
+        if ($result->refreshed_at === null) {
+            $this->components->info('Another refresh of the ledger balances is running; this one was skipped.');
+
+            return self::SUCCESS;
         }
 
-        $connection->statement(
-            'refresh materialized view '
-            .($this->option('blocking') ? '' : 'concurrently ')
-            .'ledger_balances_snapshot'
-        );
-
-        /** @var object{rows: int|string, tenants: int|string, refreshed_at: string|null} $summary */
-        $summary = $connection->selectOne(
-            'select count(*) as rows, count(distinct tenant_id) as tenants, max(refreshed_at) as refreshed_at
-             from ledger_balances_snapshot'
-        );
-
-        $this->components->info(sprintf(
-            'Refreshed %d balance row(s) across %d tenant(s)%s.',
-            (int) $summary->rows,
-            (int) $summary->tenants,
-            $summary->refreshed_at === null ? '' : ' at '.$summary->refreshed_at
-        ));
+        $this->components->info('Refreshed the ledger balances at '.$result->refreshed_at.'.');
 
         return self::SUCCESS;
-    }
-
-    /**
-     * Whether this connection's role reads journal_lines unfiltered.
-     *
-     * Either row level security is not active for this role on that table, or
-     * the explicit refresh policy grants it every row. Anything else and the
-     * refresh would see a subset — which for a snapshot means wrong totals
-     * rather than missing rows, so it must not run.
-     */
-    private function canSeeEveryTenant(Connection $connection): bool
-    {
-        /** @var object{unrestricted: bool, policy_present: bool}|null $visibility */
-        $visibility = $connection->selectOne(<<<'SQL'
-            select
-                -- The built-in answer to exactly this question, and the only
-                -- form of it that is about the connection rather than about
-                -- the table: it accounts for superuser, BYPASSRLS, ownership
-                -- and FORCE together.
-                not row_security_active('journal_lines') as unrestricted,
-                exists (
-                    select 1 from pg_policies
-                     where schemaname = 'public'
-                       and tablename = 'journal_lines'
-                       and policyname = 'ledger_snapshot_refresh'
-                       and permissive = 'PERMISSIVE'
-                       and cmd in ('SELECT', 'ALL')
-                       -- `using (true)`: a narrowed policy under this name
-                       -- would let a subset through and read as a pass.
-                       and qual = 'true'
-                       and (roles::text[] && array['public', current_user::text])
-                ) as policy_present
-        SQL);
-
-        if ($visibility === null) {
-            return false;
-        }
-
-        return $visibility->unrestricted || $visibility->policy_present;
     }
 }

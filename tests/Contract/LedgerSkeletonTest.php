@@ -113,6 +113,9 @@ it('az owner-only snapshotot az alkalmazáskód nem olvassa', function () {
     // nyúl hozzá; bármi más az alkalmazáskódban tenantok közti szivárgás.
     $allowed = [
         'app/Console/Commands/VentpayRefreshLedgerBalancesCommand.php',
+        // Reads the snapshot's OWNER from pg_class (is the refresh function
+        // the owner's?), never a row of it (HUMAN-QUEUE #11).
+        'app/Console/Commands/VentpayVerifyDeploymentCommand.php',
     ];
 
     $offenders = [];
