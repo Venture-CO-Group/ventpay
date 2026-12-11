@@ -523,6 +523,13 @@ return [
             // previous run (dedup is by notification id).
             'poll_lookback_hours' => 48,
             'poll_overlap_minutes' => 15,
+            // A registered but inactive account is read only while it still
+            // holds a live object (owner decision, 2026-12-11): an undetached
+            // card, an open card page, a payment or refund not yet final (at
+            // any age), or a payment younger than this. The adapter reads no
+            // disputes: the horizon is a margin for late settlement and refund
+            // notifications. Below 120 the floor applies, logged.
+            'poll_object_horizon_days' => (int) env('ELAVON_POLL_OBJECT_HORIZON_DAYS', 180),
         ],
     ],
 

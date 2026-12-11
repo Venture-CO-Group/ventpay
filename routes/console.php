@@ -193,7 +193,7 @@ Schedule::command('ventpay:prune-gateway-events')
 // Elavon's pull feed (owner decision, 2026-11-01): the primary notification
 // channel — a push endpoint disables itself after four failed deliveries.
 // Into the same pipeline as a pushed webhook; a no-op while no tenant has an
-// Elavon account.
+// active Elavon account or a live object on one (v1.24.0).
 Schedule::command('ventpay:poll-gateway-notifications', ['elavon'])
     ->everyFiveMinutes()
     ->name('ventpay:poll-gateway-notifications')

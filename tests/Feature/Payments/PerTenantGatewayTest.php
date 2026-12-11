@@ -184,6 +184,8 @@ it('webhookot csak a drivertől, vagy olyan beállított szolgáltatótól fogad
 });
 
 it('a pull-feed ugyanabba a csővezetékbe tölt, és amit már ismer, azt nem tárolja újra', function () {
+    // the feed is read for an active account (or one still holding live objects — ElavonStandbyTest)
+    app(GatewayAccountSwitch::class)->activate($this->elavon, 'A Vemoa az Elavonon.');
     $this->context->forget();
     Http::fake([
         PTG_ELAVON.'/notifications?*' => Http::response(['items' => [[
@@ -222,6 +224,8 @@ it('a connector-képernyőn a tulajdonos aktivál, más szerep nem', function ()
 });
 
 it('ha a feed csak részben olvasható, a kurzor nem lép — a következő futás ugyanazt az ablakot olvassa', function () {
+    // the feed is read for an active account (or one still holding live objects — ElavonStandbyTest)
+    app(GatewayAccountSwitch::class)->activate($this->elavon, 'A Vemoa az Elavonon.');
     $this->context->forget();
     Http::fake([
         PTG_ELAVON.'/notifications?*' => Http::response(['items' => []]),

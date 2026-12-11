@@ -17,6 +17,26 @@ Owner decisions of 2026-12-11. No code, no migration, no switch.
 - `docs/plans/connect-orchestration.md`: decision table, every Stripe fact with its docs.stripe.com source, PR split.
 - HUMAN-QUEUE #147–#156; #140 extended with the four new scopes.
 
+## [1.24.0] — unreleased — The `vemoa` tenant back on Stripe; Elavon on standby
+
+Owner decision of 2026-12-11 (Connect brief 0.3). **Every live switch stays `false`; nothing is deployed.** No migration.
+
+### Changed
+- `ventpay:poll-gateway-notifications` reads a provider's feed only for an account that is **active**, or that still holds a
+  live object: an undetached card of that provider (renewals are charged where the card was saved), an open card page (a
+  saved card is reported only through the feed), a payment or refund through one that is not final (at any age), or a payment
+  younger than `ventpay.payments.elavon.poll_object_horizon_days` (`ELAVON_POLL_OBJECT_HORIZON_DAYS`, 180; below 120 the
+  floor applies, logged). A registered, inactive, empty Elavon account is not called at all — no request, no alarm; the
+  skipped round is printed. Every gate query names the tenant and the world beside RLS. The capture watchdog was already driven by
+  payments and stays a no-op on an empty state (now tested).
+
+### Documentation
+- `docs/elesitesi-lepesek.md` 0.4: the owner's steps to move `vemoa` back to Stripe (test, then live) and what stays on
+  Elavon; 0.3 marked suspended for `vemoa`.
+- `docs/jog/aszf-vemoa-melleklet-1.2-tervezet.md`: the Vemoa annex 1.2 draft (Stripe as payment partner, Elavon/NOVOPAYMENT
+  removed); 1.0 and 1.1 untouched. Publication and `set-tenant-terms` are the owner's (HUMAN-QUEUE #146).
+- HUMAN-QUEUE #142–#145 marked suspended for `vemoa` (left open); #146 new. Spec 12.5a.
+
 ## [1.23.0] — unreleased — Elavon capture watchdog
 
 Owner decision of 2026-11-05 (Tamás, option A). **Every live switch stays `false`; nothing is deployed.** No migration.

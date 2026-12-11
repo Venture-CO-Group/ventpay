@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **Connect-orchestráció — V0: ADR 0012, OpenAPI-tervezet, PLAN (2026-12-11, jóváhagyva: #147 full + v1, #149 (A), #154 Checkout, #155 (a) Laravel `Encrypter`; következik V2a)**. *Előtte:* **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **A `vemoa` bérlő vissza Stripe-ra, Elavon készenlétben (`v1.24.0`, 2026-12-11, HUMAN-QUEUE #146; Connect-prompt V1)** és **Connect-orchestráció — V0: ADR 0012, OpenAPI-tervezet, PLAN (2026-12-11, jóváhagyva: #147 full + v1, #149 (A), #154 Checkout, #155 (a) Laravel `Encrypter`; következik V2a)**. *Előtte:* **Bérlőnként választható gateway + Elavon adapter + ÁSZF 1.1 (`v1.22.0`, 2026-11-01, HUMAN-QUEUE #142–#144)**. *Előtte:* **Nyilvános ÁSZF-oldalak, kitöltött kibocsátó, SAQ A (`v1.21.0`, 2026-10-28, HUMAN-QUEUE #111, #113, #87, #9, #96 f)**; *még előtte:* **Élesítés a Vemoa-előfizetéshez — VÉGLEGES döntések, mind a négy kapcsoló; kódrész kész (`v1.20.0`, 2026-10-28, HUMAN-QUEUE #141)**; `v1.19.0` (2026-10-26). *Előtte:* **UI v2 kész — U3–U10, U12 + A4 egy csomagban (`v1.16.0`, 2026-10-16)**; következik az élesítés emberi lépései kapcsolónként (`docs/elesitesi-lepesek.md`). Előtte U2c (2026-10-14), deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -32,6 +32,14 @@
 - Jóváhagyva (2026-12-11): full Dashboard + Accounts v1 `controller` (#147), átlátszatlan `client_bootstrap` (#149),
   Stripe Checkout (#154), merchant-kulcs Laravel `Encrypter`-rel külön kulccsal (#155 (a)). Nyitva: #148, #150–#153, #155 (b), #156.
 - Következik: V2a (PSP-szivárgás szerződéses teszt előbb, merchant-domain, Null Connect driver, `CONNECT_LIVE`).
+
+## A `vemoa` bérlő vissza Stripe-ra — Connect-prompt V1 (`v1.24.0`, 2026-12-11)
+
+- Tulajdonosi döntés (Tamás, 2026-12-11): a `vemoa` bérlő előfizetés-gatewaye visszaáll Stripe-ra; az Elavon adapter
+  marad (NovoPayment), a bérlőnél nem aktív. Kód nem törlődött.
+- Megépült: a pull-feed csak aktív vagy élő objektummal rendelkező fiókra fut (`ElavonStandbyTest`); operátori lépések
+  (`docs/elesitesi-lepesek.md` 0.4), Vemoa-melléklet 1.2 tervezet, HUMAN-QUEUE #142–#145 felfüggesztve, #146.
+- Ami emberi: az állapotfelmérés a szerveren, a deploy, a Stripe-kulcsok és a váltás (teszt, majd éles), az 1.2 közzététele.
 
 ## Bérlőnként választható gateway, Elavon, ÁSZF 1.1 (`v1.22.0`, 2026-11-01)
 
