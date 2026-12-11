@@ -107,7 +107,9 @@ van ilyen előfizető. Az Elavon-forgalomra nincs rekonciliáció és nincs vita
 A `vemoa` bérlő előfizetés-gatewaye a Stripe; az Elavon adapter, az `ELAVON_*` kulcsrések, a pull-feed és a
 `check-captures elavon` watchdog megmaradnak, a `vemoa` bérlőnél csak nem aktívak (a NovoPayment-együttműködés miatt a kód
 élő; `ops ventpay:activate-gateway vemoa elavon …`-val visszakapcsolható). A 0.3 élesítése a `vemoa` bérlőnél
-**felfüggesztve** (#142–#145). Telepítés NEM történt — a lépések a tulajdonoséi:
+**felfüggesztve** (#142–#145). **A tulajdonos szerint (2026-12-11) az Elavon a `vemoa` bérlőnél még nem működött** — az
+implementáció a további információkig leállt —, így Elavonon nincs élő kártya, fizetés vagy előfizetés; a 0. lépés ezt
+csak megerősíti. Telepítés NEM történt — a lépések a tulajdonoséi:
 
 | Lépés | Parancs |
 |---|---|
