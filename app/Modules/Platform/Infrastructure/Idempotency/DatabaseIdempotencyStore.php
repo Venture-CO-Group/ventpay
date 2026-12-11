@@ -11,8 +11,8 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use RuntimeException;
 
 /**
  * The store, backed by idempotency_keys.
@@ -88,9 +88,13 @@ final class DatabaseIdempotencyStore implements IdempotencyStore
     /**
      * @param  array<string, string>  $headers
      */
-    public function complete(string $key, int $status, string $body, array $headers = []): void
+    public function complete(string $key, string $requestHash, int $status, string $body, array $headers = []): void
     {
-        $affected = $this->scoped($key)->update([
+        // Bound to the claim's own fingerprint (HUMAN-QUEUE #157 review S1):
+        // a claim that outlived its lock can be taken over by another
+        // request, and the late first answer must not land under the
+        // newcomer's fingerprint — that would replay it to the newcomer.
+        $affected = $this->scoped($key)->where('request_hash', $requestHash)->update([
             'response_status' => $status,
             'response_body' => $body,
             'response_headers' => $headers === [] ? null : (string) json_encode($headers),
@@ -100,18 +104,25 @@ final class DatabaseIdempotencyStore implements IdempotencyStore
         ]);
 
         if ($affected === 0) {
-            // Nothing was written where a response was expected. Silence here
-            // would leave the key looking "in progress" until its lock expires,
-            // and nobody would know why.
-            throw new RuntimeException(
-                "Could not record the response for the idempotent operation with key {$key}: no row matched."
-            );
+            // Not a silent loss and not an error for THIS request: its
+            // operation ran, and its own caller gets its answer. What happened
+            // is that the claim outlived its lock and another request took the
+            // key over (or it expired); that request answers for itself. Said
+            // aloud, because a claim that outlives its lock is a handler slower
+            // than `lock_seconds`, which is worth knowing.
+            Log::warning('An idempotent operation finished after its claim was taken over; its answer was not stored.', [
+                'operation_key_hash' => hash('sha256', $key),
+            ]);
         }
     }
 
-    public function release(string $key): void
+    public function release(string $key, string $requestHash): void
     {
+        // Only this request's own claim: a request whose lock ran out must
+        // not free the claim of the one that took it over while that one
+        // is still running.
         $this->scoped($key)
+            ->where('request_hash', $requestHash)
             ->whereNull('completed_at')
             ->update([
                 // An expired lock is a reusable key: a request that died

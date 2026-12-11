@@ -440,3 +440,21 @@ it('élesben létrehozott merchanton a kapcsoló kikapcsolása után a frissít�
         ->postJson("/v1/merchants/{$id}/onboarding-sessions", ['mode' => 'embedded', 'components' => ['onboarding']])
         ->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/connect-not-live');
 });
+
+it('egy MÁSIK kliens ugyanazzal a kulccsal és törzzsel nem kapja vissza az első választ — valódi /v1, valódi tokenek (HUMAN-QUEUE #157)', function () {
+    $key = 'idem-'.Str::random(12);
+
+    merchant_post($this->tenant->id, merchant_body(), 'vemoa', $key)->assertCreated();
+    merchant_post($this->tenant->id, merchant_body(), 'vemoa', $key)->assertCreated()->assertHeader('Idempotent-Replay', 'true');
+
+    // Ugyanaz a bérlő, másik előtagú kliens: a javítás előtt itt a vemoa
+    // merchantja jött volna vissza, az előtag-ellenőrzés előtt.
+    $other = merchant_post($this->tenant->id, merchant_body(), 'other', $key)
+        ->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+
+    expect($other->getContent())->not->toContain('salon_1')
+        ->and(DB::table('merchants')->count())->toBe(1);
+});

@@ -152,7 +152,7 @@ it('a tárolt művelet a végpontra és a tenantra van kötve', function () {
     $hash = hash('sha256', 'body');
 
     $store->claim($key, 'POST /_test/charges', $hash);
-    $store->complete($key, 201, '{"id":"charge_1"}');
+    $store->complete($key, $hash, 201, '{"id":"charge_1"}');
 
     // Ugyanaz a kulcs, másik művelet: a lenyomat nem egyezik, tehát a hívó nem
     // a visszatérítés válaszát kapja a terhelés újrapróbálásakor.
@@ -214,4 +214,29 @@ it('a félúton meghalt kérés zárja rövid életű, nem napos', function () {
     $record = app(IdempotencyStore::class)->claim($key, $endpoint, hash('sha256', 'body'));
 
     expect($record)->toBeNull();
+});
+
+it('a lejárt zárú claim átvétele után a késő első válasz NEM kerül az átvevő lenyomata alá, és az első kérés nem engedi el az átvevő claimjét (#157 review S1)', function () {
+    $store = app(IdempotencyStore::class);
+    $key = (string) Str::uuid();
+    $first = hash('sha256', 'first caller');
+    $second = hash('sha256', 'second caller');
+
+    expect($store->claim($key, 'POST /_test/charges', $first))->toBeNull();
+
+    // Az első kérés tovább fut, mint a zár: a második átveszi a kulcsot.
+    DB::table('idempotency_keys')->where('idempotency_key', $key)->update(['locked_until' => now()->subSecond()]);
+    expect($store->claim($key, 'POST /_test/charges', $second))->toBeNull();
+
+    // Az első kérés most végez: a válasza nem íródik a második claim alá…
+    $store->complete($key, $first, 201, '{"id":"first_answer"}');
+    // …és a hibaágán sem engedi el a még futó második claimet.
+    $store->release($key, $first);
+
+    $record = $store->claim($key, 'POST /_test/charges', $second);
+
+    expect($record)->not->toBeNull()
+        ->and($record?->isComplete())->toBeFalse()
+        ->and($record?->responseBody)->toBeNull()
+        ->and($record?->requestHash)->toBe($second);
 });
