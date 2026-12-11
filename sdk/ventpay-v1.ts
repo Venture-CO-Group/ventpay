@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: f6cc66c02017c7116bcb17caa87599aec8abf8a6fddc0b837e8414e0c0ea4b55
+// Source: b8a5c20d0a28c747687e96d7d2d7581b60843cac246943cc073a3ef4e8a0ebf9
 
-export const VENTPAY_OPENAPI_SHA256 = 'f6cc66c02017c7116bcb17caa87599aec8abf8a6fddc0b837e8414e0c0ea4b55'
+export const VENTPAY_OPENAPI_SHA256 = 'b8a5c20d0a28c747687e96d7d2d7581b60843cac246943cc073a3ef4e8a0ebf9'
 
 /** `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a fióknál). */
 export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verification' | 'active' | 'restricted' | 'rejected' | 'disconnected'

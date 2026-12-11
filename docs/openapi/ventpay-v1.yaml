@@ -4,7 +4,10 @@ info:
   version: 1.0.0
   description: >
     Előfizetés- és számlázási motor. Minden állapotváltoztató kérés Idempotency-Key fejlécet
-    követel meg. A hibaformátum RFC 7807. A lapozás cursor alapú.
+    követel meg; a kulcs a bérlőn belül a hívó kliensé (ugyanaz a kulcs egy másik klienstől
+    422 `idempotency-key-reused`). Egy újrapróbálásra kapott 422 `idempotency-key-reused` után a
+    kliens kérdezze vissza az erőforrást, és NE küldje újra új kulccsal: az első kérés lefuthatott.
+    A hibaformátum RFC 7807. A lapozás cursor alapú.
 servers:
   - url: https://ventpay.app/v1
 paths:
@@ -1270,9 +1273,11 @@ paths:
         a rendelést ÖRÖKRE köti (a kulcsrekord egy napig él, a bizonylat
         évekig): ugyanaz a kliens ugyanazzal a kulccsal más vevőre vagy
         csomagra később is 422 `idempotency-key-reused`-ot kap — rendelésenként
-        egyedi kulcsot kell küldeni. Az idempotencia-kulcs tere a BÉRLŐ: két
-        fogyasztó app ugyanazon bérlőben ne használja ugyanazt a kulcsot (egy
-        napon belül az egy kérésnek számít).
+        egyedi kulcsot kell küldeni. Az idempotencia-kulcs a bérlőn belül a
+        HÍVÓÉ: egy másik kliens ugyanazzal a kulccsal — ugyanazzal a törzzsel
+        is — 422 `idempotency-key-reused`-ot kap, az első válasz nem jut el
+        hozzá (HUMAN-QUEUE #157). A rendelést a kulcs a bérlőn belül köti,
+        ezért két fogyasztó app továbbra se használja ugyanazt a kulcsot.
 
 
         Amíg a fizetési gateway-fiók le van állítva (HUMAN-QUEUE #71 b), ÚJ
