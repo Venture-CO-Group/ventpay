@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\MerchantPayment;
+
+use App\Modules\Platform\Domain\Money\Money;
+
+/**
+ * A guest payment to mirror, as ventPay opened it on the merchant's account.
+ *
+ * The fee comes as the tenant's SCHEDULE, not as an amount: the mirror
+ * computes it, so the one rounding happens in one place.
+ *
+ * The provider references are ventPay's own provider objects — the only keys
+ * an incoming event may ever resolve this payment by (ADR 0012 11., security
+ * review B1). They never reach `/v1`.
+ */
+final readonly class MerchantPaymentDraft
+{
+    public function __construct(
+        public string $merchantId,
+        public string $customerId,
+        public MerchantPaymentPurpose $purpose,
+        public Money $amount,
+        public PlatformFeeSchedule $feeSchedule,
+        public string $provider,
+        public bool $offSession = false,
+        public ?string $paymentMethodId = null,
+        public ?string $externalRef = null,
+        public ?string $checkoutReference = null,
+        public ?string $intentReference = null,
+        public ?string $chargeReference = null,
+    ) {}
+}

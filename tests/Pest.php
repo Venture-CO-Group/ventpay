@@ -121,7 +121,7 @@ function active_service_client(array $attributes): ServiceClient
  * by that one's frozen list. Read by the two contract tests that compare the
  * frozen list with `ventpay.tenancy.mode_scoped_tables`.
  */
-const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions'];
+const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions', 'merchant_customers', 'merchant_mandates', 'merchant_payment_methods', 'merchant_payments', 'merchant_refunds', 'merchant_disputes'];
 
 /*
  * The 7th prohibition, measured (ADR 0012 5.): no PSP name and no provider-

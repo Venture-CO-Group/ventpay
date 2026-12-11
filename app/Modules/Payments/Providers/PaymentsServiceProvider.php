@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
@@ -35,6 +36,7 @@ use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayProviders;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
+use App\Modules\Payments\Infrastructure\DatabaseMerchantPayments;
 use App\Modules\Payments\Infrastructure\DatabaseMerchants;
 use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
 use App\Modules\Payments\Infrastructure\DatabasePaymentDetails;
@@ -96,6 +98,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(DisputeLosses::class, DatabaseDisputeLosses::class);
         // Connect V2a (ADR 0012): merchants, on the deployment's gateway.
         $this->app->scoped(Merchants::class, DatabaseMerchants::class);
+        $this->app->scoped(MerchantPayments::class, DatabaseMerchantPayments::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);

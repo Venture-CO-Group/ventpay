@@ -112,7 +112,7 @@ venture-reviewer → pénzügyi modulnál pr-review-toolkit + **venture-security
 | **V0** | ez: ADR 0012, OpenAPI-tervezet, PLAN, HUMAN-QUEUE #147–#156 | — | nincs (csak dokumentum) |
 | **V1** | `vemoa` → Stripe: az Elavon-poller csak aktív vagy élő objektummal rendelkező fióknál fut, `docs/elesitesi-lepesek.md` 0.4, Vemoa-melléklet 1.2 tervezet, #142–#145 megjelölve, #146 | — | `v1.24.0` |
 | **V2a** | `merchants`, `merchant_gateway_accounts` (RLS, `livemode`, összetett FK-k), állapotgép, **ELŐSZÖR a PSP-szivárgás szerződéses tesztje** (ma nincs), `CONNECT_LIVE` + `verify-deployment`, `connect` képesség, `ConnectGateway` szerződés, Null Connect driver; `POST/GET /merchants`, `/onboarding-sessions` (Null, csak `embedded`) — **kész**; a `tenant_return_urls` a V5-be került (hívója a hosztolt mód) | V0 jóváhagyva | `v1.25.0` |
-| **V2b** | `merchant_payments`, `merchant_refunds`, `merchant_disputes`, `merchant_customers`, `merchant_payment_methods`, `merchant_mandates`; property-based tesztek (összeg, platformdíj-allokáció largest remainder, egy kerekítés), **aranyminta: nulla főkönyvi tétel** | V2a | `v1.25.x` |
+| **V2b** | `merchant_payments`, `merchant_refunds`, `merchant_disputes`, `merchant_customers`, `merchant_payment_methods`, `merchant_mandates`; property-based tesztek (összeg, platformdíj-allokáció largest remainder, egy kerekítés), **aranyminta: nulla főkönyvi tétel** — **kész** (`MerchantPayments` tükör-szerződés; a díj-visszatérítés a még vissza nem térített díjat osztja a mostani visszatérítés és a maradék között, így egy rögzített rész soha nem változik) | V2a | `v1.25.2` |
 | **V3a** | Stripe Connect adapter: fiók létrehozása/frissítése előtöltéssel, Account Session, követelmény- és állapotleképzés saját kódlistára, MCC-tábla; rögzített sandbox-fixture-ök (A4 minta) | #147, #148, #150 (teszt) | `v1.26.0` |
 | **V3b** | `POST /webhooks/stripe-connect`, `STRIPE_CONNECT_WEBHOOK_SECRET` (+ `_LIVE_`) a `set-secret.sh`-ban, visszakérdezés `Stripe-Account`-tal, visszakérdezett állapot szerinti sorrend-függetlenség, `merchant.updated`; Elavon/SimplePay `UnsupportedCapability` | V3a | `v1.26.x` |
 | **V4a** | Checkout a merchant fiókján (direct charge), kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed` | V3b | `v1.27.0` |
@@ -137,6 +137,14 @@ A V7a a V2a után párhuzamosan mehet a V3–V4-gyel. A V7b az életciklus jóv�
   `CONNECT_LIVE=false` mellett minden Connect-művelet **futásidőben** 409 `connect-not-live` — **nem boot-hiba**: a
   platform élő kulcsa az éles előfizetéseké is, a boot-hiba azokat állítaná le. Boot-hiba csak ellentmondó
   konfigurációra (`CONNECT_LIVE=true`, de `PAYMENTS_LIVE=false` vagy élő kulcs nélkül).
+- **V4 (a V2b review-jából):** a `MerchantPayments::record()` maga nem idempotens — a `/v1` `POST /merchant-payments`
+  `Idempotency-Key`-je fedi, és a kimenő Checkout-kulcs a rekord azonosítójából jön; a platformdíj-ütemezést a bérlő
+  beállításából a V4 oldja fel (a #153-ig kötelezően 0), nem a hívó adja; a szolgáltatói hivatkozás csak a
+  szolgáltató válaszából vagy visszakérdezéséből jöhet, soha bérlőtől, `/v1`-törzsből vagy metadatából, és a Null
+  driver sem fogad el hívó által választottat; az API-eredetű visszatérítés `openRefund` → szolgáltatói hívás
+  (`merchant-refund:<id>`) → `attachRefundReference` (a hivatkozás nélkül ragadt nyitott sort a visszakérdezés átveszi; a V4b kell egy söprögető is, amely a
+  régóta nyitott sort ugyanazzal a `merchant-refund:<id>` kulccsal újrahívja vagy riaszt); a mandátum szövegébe és az `external_ref`-be vendég-PII (név,
+  e-mail) nem kerülhet.
 - **V4:** az off-session `authentication_required` → `requires_action`, egyetlen hívás, csendes újrapróbálás
   nincs. Mandátum nélkül nincs mentés (422). Az idempotencia-kulcs a belső műveletből jön (megismételt job, egy
   terhelés). A Dashboardon indított visszatérítés `origin: provider`-rel jelenik meg. A mandátumot a vendég a hosztolt oldalon

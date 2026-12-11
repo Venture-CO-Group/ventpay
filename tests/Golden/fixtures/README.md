@@ -138,3 +138,15 @@ forgatókönyv a leképzést dokumentálja; az overdraft és a „felszabadítá
     (`receivable_relief_minor`), mert a pénz már visszament; a 2400-ra nem
     könyvel. A felosztás a `DisputeLosses` Domain-lekérdezésből jön: a
     bizonylat `paid_minor`-ja mínusz az elvesztett viták összege.
+
+
+## A merchant-forgalom — ADR 0012 6., Connect V2b (2026-12-11)
+
+38. `38-merchant-traffic-no-ledger.json` — ÚJ fixture, a meglévők nem változtak.
+    Egy merchant (a bérlő ügyfele, aki maga is kereskedő) vendégfizetése, egy
+    részleges visszatérítése és egy elvesztett vitája: **nulla** tétel. A pénz
+    a merchant saját szolgáltatói fiókján mozog (direct charge), nem a Venture
+    CO-é. A platformdíj addig 0, amíg nincs jóváhagyott számlatükör-sora
+    (HUMAN-QUEUE #153); ha lesz, egy ÚJ aranyminta rögzíti, hogy pontosan a díj
+    könyvelődik — ez a fixture akkor sem változik, mert a díj a merchant
+    forgalmától külön esemény lesz.
