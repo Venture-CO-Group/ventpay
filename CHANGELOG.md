@@ -3,6 +3,24 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+
+## [1.25.4] — unreleased — the ledger snapshot refreshes again in production (HUMAN-QUEUE #11)
+
+Found while verifying the production DB roles (#11, 2026-12-11). One migration; no switch, no `/v1` change.
+
+### Fixed
+- `ventpay:refresh-ledger-balances` failed every 15 minutes in production since the first deploy (the snapshot stood at
+  2026-10-14): only the owner may refresh a materialized view, and the scheduler runs as the application role — the
+  owner's password lives in the ops container only. The refresh now goes through
+  `refresh_ledger_balances_snapshot(boolean)`, a `SECURITY DEFINER` function owned by the schema owner, with a fixed
+  `search_path`, `EXECUTE` for the application role only, a refusal when the owner cannot see every tenant's lines,
+  and only the refresh time as its answer. The command's default connection is now `pgsql`.
+- The authoritative balance (`Ledger::balance()`, a sum over the journal) was never affected; the reports that read
+  the snapshot showed its age (`refreshed_at`).
+
+### Deploy note
+- After the deploy: `ops artisan ventpay:refresh-ledger-balances` once (or wait 15 minutes) and check that
+  `refreshed_at` is current.
 ## [1.25.3] — unreleased — module boundaries: the HTTP layer too (HUMAN-QUEUE #158)
 
 Owner decision of 2026-12-11. No behaviour change, no migration, no `/v1` change.

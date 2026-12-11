@@ -176,19 +176,64 @@ it('az alkalmazás role a nézetet nem írhatja és nem frissítheti', function 
     }
 });
 
-it('a frissítő elutasítja azt a kapcsolatot, ami nem látja minden tenant tételét', function () {
+it('az ütemezett frissítés az ALKALMAZÁS szerepével fut, és mégis minden tenant tételét összegzi (HUMAN-QUEUE #11)', function () {
     post_balanced([
         ['account' => '1200', 'debit' => 100],
         ['account' => '4100', 'credit' => 100],
     ]);
 
-    // Ez a rossz eset lényege: az app role-lal futó frissítés az RLS miatt
-    // nulla sort látna, és csendben kiürítené a nézetet. A parancs ezért
-    // előbb ellenőrzi, hogy a kapcsolat minden tenantot lát.
-    expect(refresh_balances(['--connection' => 'pgsql']))->toBe(1);
+    $this->context->bind($this->beta->id, Mode::Test);
+    post_balanced([
+        ['account' => '1200', 'debit' => 300],
+        ['account' => '4100', 'credit' => 300],
+    ]);
 
-    // A nézet érintetlen: a parancs a frissítés előtt állt le.
-    expect($this->owner->table('ledger_balances_snapshot')->count())->toBe(0);
+    // Élesben a scheduler az alkalmazás szerepe: a tulajdonos jelszava csak
+    // az ops konténerben van. 2026-10-14 óta ezért minden frissítés elbukott.
+    expect(refresh_balances(['--connection' => 'pgsql']))->toBe(0)
+        ->and($this->owner->table('ledger_balances_snapshot')->where('account_code', '1200')->sum('debit_minor'))->toEqual(400)
+        ->and($this->owner->table('ledger_balances_snapshot')->distinct()->count('tenant_id'))->toBe(2);
+});
+
+it('az alapértelmezett kapcsolat az alkalmazásé: a schedulernek nem kell a tulajdonos jelszava', function () {
+    post_balanced([
+        ['account' => '1200', 'debit' => 100],
+        ['account' => '4100', 'credit' => 100],
+    ]);
+
+    DB::purge('pgsql_owner');
+
+    expect(refresh_balances())->toBe(0)
+        ->and(array_keys(DB::getConnections()))->not->toContain('pgsql_owner');
+});
+
+it('a frissítő függvény SECURITY DEFINER, rögzített search_path-szal, és csak az alkalmazás szerepe hívhatja', function () {
+    /** @var object{definer: bool, config: string|null, public_exec: bool, app_exec: bool} $fn */
+    $fn = $this->owner->selectOne(<<<'SQL'
+        select p.prosecdef as definer,
+               array_to_string(p.proconfig, ',') as config,
+               has_function_privilege('public', p.oid, 'execute') as public_exec,
+               has_function_privilege(?, p.oid, 'execute') as app_exec
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = 'refresh_ledger_balances_snapshot'
+    SQL, [config('ventpay.tenancy.app_role')]);
+
+    expect($fn)->not->toBeNull()
+        ->and($fn->definer)->toBeTrue()
+        ->and((string) $fn->config)->toContain('search_path=pg_catalog')
+        ->and($fn->public_exec)->toBeFalse()
+        ->and($fn->app_exec)->toBeTrue();
+});
+
+it('a függvényen át sem olvasható ki más tenant adata: csak a frissítés időpontját adja vissza', function () {
+    post_balanced([
+        ['account' => '1200', 'debit' => 100],
+        ['account' => '4100', 'credit' => 100],
+    ]);
+
+    $row = (array) DB::selectOne('select * from refresh_ledger_balances_snapshot(false)');
+
+    expect(array_keys($row))->toBe(['refresh_ledger_balances_snapshot']);
 });
 
 it('a blokkoló frissítés ugyanazt az eredményt adja', function () {
