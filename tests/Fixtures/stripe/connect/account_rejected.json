@@ -1,0 +1,23 @@
+{
+  "id": "acct_1ProbeRejected00",
+  "object": "account",
+  "business_type": "company",
+  "capabilities": { "card_payments": "inactive" },
+  "charges_enabled": false,
+  "country": "HU",
+  "default_currency": "huf",
+  "details_submitted": true,
+  "external_accounts": { "object": "list", "data": [], "has_more": false, "total_count": 1 },
+  "payouts_enabled": false,
+  "requirements": {
+    "alternatives": [],
+    "current_deadline": null,
+    "currently_due": [],
+    "disabled_reason": "rejected.fraud",
+    "errors": [],
+    "eventually_due": [],
+    "past_due": [],
+    "pending_verification": []
+  },
+  "tos_acceptance": { "date": 1765584000, "ip": null, "user_agent": null }
+}

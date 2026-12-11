@@ -1,0 +1,6 @@
+{
+  "error": {
+    "message": "You can only create new accounts if you've signed up for Connect, which you can do at https://dashboard.stripe.com/connect.",
+    "type": "invalid_request_error"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "acct_1ProbeCreated000",
+  "object": "account",
+  "business_type": "company",
+  "capabilities": { "card_payments": "inactive" },
+  "charges_enabled": false,
+  "controller": {
+    "fees": { "payer": "account" },
+    "is_controller": true,
+    "losses": { "payments": "stripe" },
+    "requirement_collection": "stripe",
+    "stripe_dashboard": { "type": "full" },
+    "type": "application"
+  },
+  "country": "HU",
+  "created": 1765497600,
+  "default_currency": "huf",
+  "details_submitted": false,
+  "email": "salon@example.com",
+  "external_accounts": { "object": "list", "data": [], "has_more": false, "total_count": 0, "url": "/v1/accounts/acct_1ProbeCreated000/external_accounts" },
+  "future_requirements": { "alternatives": [], "current_deadline": null, "currently_due": [], "disabled_reason": null, "errors": [], "eventually_due": [], "past_due": [], "pending_verification": [] },
+  "metadata": { "ventpay_merchant": "00000000-0000-0000-0000-000000000000" },
+  "payouts_enabled": false,
+  "requirements": {
+    "alternatives": [],
+    "current_deadline": null,
+    "currently_due": [
+      "business_profile.url",
+      "company.address.city",
+      "company.address.line1",
+      "company.address.postal_code",
+      "company.tax_id",
+      "external_account",
+      "representative.first_name",
+      "representative.last_name",
+      "representative.dob.day",
+      "representative.address.city",
+      "representative.email",
+      "representative.relationship.title",
+      "owners.first_name",
+      "directors.first_name",
+      "company.directors_provided",
+      "tos_acceptance.date",
+      "tos_acceptance.ip"
+    ],
+    "disabled_reason": "requirements.past_due",
+    "errors": [],
+    "eventually_due": [
+      "business_profile.url",
+      "company.address.city",
+      "company.tax_id",
+      "external_account",
+      "representative.first_name",
+      "representative.verification.document",
+      "tos_acceptance.date"
+    ],
+    "past_due": [ "external_account", "tos_acceptance.date" ],
+    "pending_verification": []
+  },
+  "tos_acceptance": { "date": null, "ip": null, "user_agent": null },
+  "type": "standard"
+}

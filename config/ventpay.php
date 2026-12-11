@@ -483,6 +483,10 @@ return [
             'secret' => env('STRIPE_SECRET', ''),
             'webhook_secret' => env('STRIPE_WEBHOOK_SECRET', ''),
             'live_secret' => env('STRIPE_LIVE_SECRET', ''),
+            // Connect V3a: the embedded components load with the platform's
+            // publishable key (public by design, not a secret).
+            'publishable_key' => env('STRIPE_PUBLISHABLE_KEY', ''),
+            'live_publishable_key' => env('STRIPE_LIVE_PUBLISHABLE_KEY', ''),
             'live_webhook_secret' => env('STRIPE_LIVE_WEBHOOK_SECRET', ''),
             // Pinned, not "whatever the account is set to": Stripe changes
             // response shapes between versions, and a dashboard click must not

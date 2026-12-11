@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
+use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
+use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
@@ -14,6 +17,9 @@ use App\Modules\Payments\Domain\Gateway\CheckoutSessionRequest;
 use App\Modules\Payments\Domain\Gateway\CheckoutSessionResult;
 use App\Modules\Payments\Domain\Gateway\CheckoutStatus;
 use App\Modules\Payments\Domain\Gateway\ConfirmedSetup;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
@@ -55,7 +61,7 @@ use RuntimeException;
  * the refusal vocabulary in {@see StripeErrorMapper}; this class is the shape
  * of the conversation.
  */
-final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, TestModeCapable
+final class StripeGateway implements ConnectGateway, HostedCheckoutGateway, PaymentGateway, TestModeCapable
 {
     use ReadsPayloadDepth;
 
@@ -82,6 +88,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
         private readonly StripeDisputeReasonMapper $disputeReasons,
+        private readonly StripeConnect $connect,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -100,7 +107,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         // was documentation, and documentation rots.
         return new GatewayCapabilities([
             'recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency',
-            'payout_reporting', 'disputes', 'hosted_checkout',
+            'payout_reporting', 'disputes', 'hosted_checkout', 'connect',
         ]);
     }
 
@@ -1706,6 +1713,26 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         $redirect = $action['redirect_to_url'] ?? null;
 
         return is_array($redirect) && is_string($redirect['url'] ?? null) ? $redirect['url'] : null;
+    }
+
+    public function createConnectedAccount(ConnectedAccountRequest $request): ConnectedAccountState
+    {
+        return $this->connect->create($request);
+    }
+
+    public function updateConnectedAccount(ConnectedAccountUpdate $update): ConnectedAccountState
+    {
+        return $this->connect->update($update);
+    }
+
+    public function retrieveConnectedAccount(string $reference): ConnectedAccountState
+    {
+        return $this->connect->retrieve($reference);
+    }
+
+    public function createAccountSession(AccountSessionRequest $request): AccountSessionResult
+    {
+        return $this->connect->session($request);
     }
 
     /**

@@ -3,6 +3,29 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+
+## [1.26.0] — unreleased — Connect V3a: the Stripe Connect adapter
+
+ADR 0012 3.–4., PLAN V3a. **`CONNECT_LIVE` stays `false`; no migration, no `/v1` change.**
+
+### Added
+- The Stripe adapter carries the `connect` capability and implements `ConnectGateway` (`StripeConnect`): a merchant's
+  account is created with the owner's configuration (#147: `controller.requirement_collection=stripe`,
+  `losses.payments=stripe`, `fees.payer=account`, full Dashboard, `card_payments` requested), prefilled from the
+  merchant (company or individual; an egyéni vállalkozó is `individual`), updated (name, support contact, URL — an
+  empty URL unsets it), read back, and the Account Session for the embedded onboarding, management and notification
+  components; the session secret is returned, never stored.
+- `StripeAccountStateMapper`: Stripe's requirement strings → ventPay `RequirementCode`s by field family (an unknown
+  family is `other`, with a warning naming the requirement, never the account); `disabled_reason` → `DisabledReason`;
+  `MerchantStatus` reads "verification pending" as pending, not restricted.
+- `StripeMerchantCategory`: the closed business-category → MCC table.
+- `STRIPE_PUBLISHABLE_KEY` / `STRIPE_LIVE_PUBLISHABLE_KEY` (public; each held to its world like the secret).
+
+### Not yet verified against Stripe
+- The Connect fixtures are **documentation-derived**: the platform account's sandbox refused account creation on
+  2026-12-12 ("You can only create new accounts if you've signed up for Connect") — enabling Connect is the owner's
+  step (HUMAN-QUEUE #150), and with it #148 (Hungarian connected accounts, HUF) stays open. After #150 the fixtures are
+  re-recorded from the sandbox (`tests/Fixtures/stripe/connect/README.md`).
 ## [1.25.4] — unreleased — the ledger snapshot refreshes again in production (HUMAN-QUEUE #11)
 
 Found while verifying the production DB roles (#11, 2026-12-11). One migration; no switch, no `/v1` change.

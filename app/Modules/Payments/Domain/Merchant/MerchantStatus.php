@@ -42,7 +42,10 @@ enum MerchantStatus: string
         if ($account->submitted) {
             // Submitted and still not chargeable: either the provider checks
             // what was handed in, or something it holds back on.
-            return $account->currentlyDue === [] && $account->pastDue === [] && $account->disabledReason === null
+            // A provider that names "verification pending" as the reason it
+            // holds back is the same fact as no reason at all (Connect V3a).
+            return $account->currentlyDue === [] && $account->pastDue === []
+                && ($account->disabledReason === null || $account->disabledReason === DisabledReason::VerificationPending)
                 ? self::PendingVerification
                 : self::Restricted;
         }

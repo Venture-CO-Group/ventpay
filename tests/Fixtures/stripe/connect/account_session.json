@@ -1,0 +1,12 @@
+{
+  "object": "account_session",
+  "account": "acct_1ProbeCreated000",
+  "client_secret": "accs_secret__PLACEHOLDER",
+  "components": {
+    "account_onboarding": { "enabled": true, "features": { "disable_stripe_user_authentication": false, "external_account_collection": true } },
+    "account_management": { "enabled": true, "features": { "disable_stripe_user_authentication": false, "external_account_collection": true } },
+    "notification_banner": { "enabled": true, "features": { "disable_stripe_user_authentication": false, "external_account_collection": true } }
+  },
+  "expires_at": 1765500000,
+  "livemode": false
+}

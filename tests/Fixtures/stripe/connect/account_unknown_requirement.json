@@ -1,0 +1,19 @@
+{
+  "id": "acct_1ProbeUnknown000",
+  "object": "account",
+  "charges_enabled": false,
+  "country": "HU",
+  "details_submitted": false,
+  "external_accounts": { "object": "list", "data": [], "has_more": false, "total_count": 0 },
+  "payouts_enabled": false,
+  "requirements": {
+    "current_deadline": null,
+    "currently_due": [ "some_future_field.added_by_stripe", "company.name" ],
+    "disabled_reason": "some_new_reason",
+    "errors": [],
+    "eventually_due": [],
+    "past_due": [],
+    "pending_verification": []
+  },
+  "tos_acceptance": { "date": null }
+}
