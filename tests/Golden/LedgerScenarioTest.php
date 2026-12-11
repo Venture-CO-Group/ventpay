@@ -261,8 +261,10 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // előtt. A 36. a realizált árfolyamnyereség (ADR 0011): a devizás
     // követelés FIFO-lotja és a kifizetés forintja közti különbözet. A 37.
     // az elvesztett chargeback token-rendelésen (#87): a fel nem használt rész
-    // helyesbítője a követelést csökkenti, visszajárót nem könyvel.
-    expect(ledger_scenarios())->toHaveCount(37);
+    // helyesbítője a követelést csökkenti, visszajárót nem könyvel. A 38. a
+    // merchant-forgalom (ADR 0012 6., Connect V2b): fizetés, visszatérítés és
+    // elvesztett vita egy merchant saját fiókján — NULLA tétel.
+    expect(ledger_scenarios())->toHaveCount(38);
 });
 
 /**

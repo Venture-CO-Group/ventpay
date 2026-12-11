@@ -4,6 +4,28 @@ All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`
 recorded in `PHASE.md`.
 
 
+## [1.25.2] — unreleased — Connect V2b: the merchant-money mirror, no ledger
+
+ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (six new tables).
+
+### Added
+- Tables `merchant_customers`, `merchant_mandates`, `merchant_payment_methods`, `merchant_payments`, `merchant_refunds`,
+  `merchant_disputes`: tenant + world RLS, every child keyed to its parent WITH the world, money as BIGINT minor units +
+  CHAR(3), check constraints for the closed lists and the money invariants (fee < amount, refunded ≤ amount). No card data
+  (brand, last four, expiry only); the mandate keeps the accepted text and the request's country, never an IP.
+- `PlatformFeeSchedule` (fixed + `percent_bps`, one rounding, down, strictly less than the charge) and `PlatformFeeRefund`
+  (the fee not yet refunded, split by largest remainder between this refund and what is left; the shares sum to the fee bit
+  for bit on a full refund, and a recorded share never changes). Property-based tests for both.
+- `MerchantPayments` contract and its database mirror: record, state machine moves, refunds idempotent on the provider
+  reference (a refund that comes back reopens the payment and takes its fee share with it), disputes upserted by reference.
+  Every write audited; in the live world every write needs `CONNECT_LIVE` (409 `connect-not-live`).
+- Golden fixture 38: a merchant payment, a partial refund and a lost dispute book **zero** ledger entries.
+- API-origin refunds are opened pending, without a provider reference, BEFORE the provider call (`openRefund`, then
+  `attachRefundReference`), so the refund id is the provider idempotency key and the ceiling is checked before money
+  moves. A card belongs to its payment's merchant and guest, and so does its mandate (composite foreign keys).
+- A provider read-back of an opened refund whose reference never got attached adopts that row (same payment,
+  same amount, oldest first) instead of counting the refund twice.
+
 ## [1.25.1] — unreleased — idempotency keys belong to the caller (HUMAN-QUEUE #157)
 
 Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.
