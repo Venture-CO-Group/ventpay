@@ -1076,10 +1076,15 @@ return [
             // SendVentMailMessage's own ceiling — the same relationship
             // invoicing.max_attempts has to IssueFiscalDocument.
             'max_attempts' => (int) env('VENTMAIL_MAX_ATTEMPTS', 5),
-            // ventMail's web address (e.g. https://ventmail.app), for the
+            // ventMail's application host (https://app.ventmail.app — not the
+            // ventmail.app landing), for the
             // notifications screen's deep link to `/stored-templates?template=`
             // (HUMAN-QUEUE #127). Empty = no link (disabled).
             'templates_url' => env('VENTMAIL_TEMPLATES_URL', ''),
+            // ventPay's own ventMail workspace (uuid, not a secret): the link
+            // names it, so an admin last seen in another workspace lands on
+            // the template rather than on an empty screen.
+            'workspace' => env('VENTMAIL_WORKSPACE', ''),
         ],
     ],
 

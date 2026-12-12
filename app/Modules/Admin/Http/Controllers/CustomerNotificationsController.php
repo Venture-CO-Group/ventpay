@@ -64,14 +64,23 @@ final class CustomerNotificationsController
      * address.
      *
      * HUMAN-QUEUE #127: ventMail's stored template is keyed by its name —
-     * unique per workspace, `^[a-z0-9][a-z0-9._-]*$`, and never renamed — so
-     * the ventPay template key IS that name, and the screen selects a
-     * template by it: `GET /stored-templates?template=<name>`.
+     * unique per workspace, never renamed — so the ventPay template key IS
+     * that name, and the screen selects a template by it:
+     * `GET /stored-templates?template=<name>[&workspace=<uuid>]`. ventMail
+     * accepts `/^[a-z0-9][a-z0-9._-]*$/i`, at most 128 characters; ventPay's
+     * own keys keep to the stricter lower-case subset (NotificationTemplateKeysTest).
      */
     private static function templateUrl(string $template): ?string
     {
         $base = trim((string) Config::get('ventpay.mail.ventmail.templates_url', ''));
 
-        return $base === '' ? null : rtrim($base, '/').'/stored-templates?'.http_build_query(['template' => $template]);
+        if ($base === '') {
+            return null;
+        }
+
+        $workspace = trim((string) Config::get('ventpay.mail.ventmail.workspace', ''));
+        $query = ['template' => $template] + ($workspace === '' ? [] : ['workspace' => $workspace]);
+
+        return rtrim($base, '/').'/stored-templates?'.http_build_query($query);
     }
 }

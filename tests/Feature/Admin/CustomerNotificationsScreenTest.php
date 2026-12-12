@@ -77,13 +77,13 @@ it('a ventMail deep link a ventMail tárolt-sablon képernyőjére mutat, a sabl
         ->assertInertia(fn (Assert $page) => $page
             ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required')
             ->etc());
-});
 
-it('a sablonkulcs a ventMail névszabályának megfelel — különben a ventMail nem tudná ilyen néven tárolni', function () {
-    foreach (app(\App\Modules\Platform\Domain\Contracts\NotificationCatalogue::class)->all() as $notification) {
-        expect($notification->template)->toMatch('/^[a-z0-9][a-z0-9._-]*$/')
-            ->and(strlen($notification->template))->toBeLessThanOrEqual(128);
-    }
+    // The workspace, when configured, is named — ventMail switches to it.
+    config()->set('ventpay.mail.ventmail.workspace', '0193a1d2-0000-7000-8000-00000000abcd');
+    $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required&workspace=0193a1d2-0000-7000-8000-00000000abcd')
+            ->etc());
 });
 
 it('a tulajdonos kikapcsol egy értesítést — auditálva, a kapcsolt állapot a mátrixban látszik', function () {
