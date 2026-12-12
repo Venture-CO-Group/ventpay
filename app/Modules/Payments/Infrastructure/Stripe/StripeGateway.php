@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
+use App\Modules\Payments\Domain\Contracts\ConnectEventSource;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
@@ -61,7 +62,7 @@ use RuntimeException;
  * the refusal vocabulary in {@see StripeErrorMapper}; this class is the shape
  * of the conversation.
  */
-final class StripeGateway implements ConnectGateway, HostedCheckoutGateway, PaymentGateway, TestModeCapable
+final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedCheckoutGateway, PaymentGateway, TestModeCapable
 {
     use ReadsPayloadDepth;
 
@@ -1713,6 +1714,42 @@ final class StripeGateway implements ConnectGateway, HostedCheckoutGateway, Paym
         $redirect = $action['redirect_to_url'] ?? null;
 
         return is_array($redirect) && is_string($redirect['url'] ?? null) ? $redirect['url'] : null;
+    }
+
+    public function verifyConnectWebhook(string $payload, array $headers): WebhookVerification
+    {
+        return $this->webhooks->verifyConnect($payload, $headers);
+    }
+
+    /**
+     * A Connect event (ADR 0012 11.): every one carries a top-level `account`
+     * ("Each event for a connected account contains a top-level account
+     * property", Event object) — and one without it, or with anything but an
+     * account id there, is refused. For the account events the account IS the
+     * object; the rest (V4's payments) keep their own object and name the
+     * account as the related reference.
+     */
+    public function parseConnectEvent(string $payload): GatewayEvent
+    {
+        $event = $this->parseEvent($payload);
+
+        /** @var array<string, mixed> $decoded */
+        $decoded = json_decode($payload, true, self::maxPayloadDepth(), JSON_THROW_ON_ERROR);
+        $account = $decoded['account'] ?? null;
+
+        if (! is_string($account) || preg_match('/^acct_[A-Za-z0-9]{1,64}\z/', $account) !== 1) {
+            throw new InvalidArgumentException('The Connect event names no connected account.');
+        }
+
+        $aboutTheAccount = in_array($event->type, ['account.updated', 'account.application.deauthorized', 'account.application.authorized', 'capability.updated'], true);
+
+        return new GatewayEvent(
+            id: $event->id,
+            type: $event->type,
+            objectReference: $aboutTheAccount ? $account : $event->objectReference,
+            occurredAt: $event->occurredAt,
+            relatedReference: $aboutTheAccount ? null : $account,
+        );
     }
 
     public function createConnectedAccount(ConnectedAccountRequest $request): ConnectedAccountState

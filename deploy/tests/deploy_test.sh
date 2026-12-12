@@ -291,6 +291,40 @@ rc=0; "$HOOK" --bogus >/dev/null 2>&1 || rc=$?
 expect "refuses an unknown option" '[ "$rc" -ne 0 ]'
 teardown
 
+# Connect (ADR 0012 11.): its own endpoint, URL and signing-secret slot.
+setup
+curl_stub
+cp "$HERE/../set-secret.sh" "$APP_DIR/"
+TEST_KEY="sk_test_$(openssl rand -hex 12)"
+FAKE_WHSEC="whsec_$(openssl rand -hex 12)"
+PLATFORM_WHSEC="whsec_$(openssl rand -hex 12)"
+export FAKE_WHSEC
+printf 'PAYMENTS_LIVE=false\nSTRIPE_SECRET=%s\nSTRIPE_WEBHOOK_SECRET=%s\nSTRIPE_CONNECT_WEBHOOK_SECRET=\n' "$TEST_KEY" "$PLATFORM_WHSEC" >"$APP_DIR/.env"
+out="$("$HOOK" --connect 2>&1)" || true
+expect "--connect creates a connected-accounts endpoint and stores STRIPE_CONNECT_WEBHOOK_SECRET" 'grep -qx "STRIPE_CONNECT_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env" && called "connect=true" && called "url=https://pay.ventureco.app/webhooks/stripe-connect"'
+expect "--connect leaves the platform endpoint's secret alone" 'grep -qx "STRIPE_WEBHOOK_SECRET=$PLATFORM_WHSEC" "$APP_DIR/.env"'
+expect "--connect subscribes the account events" 'called "enabled_events\[\]=account.updated" && called "enabled_events\[\]=account.application.deauthorized"'
+expect "--connect prints neither key nor secret" '! grep -qF "$TEST_KEY" <<<"$out" && ! grep -qF "$FAKE_WHSEC" <<<"$out"'
+rc=0; "$HOOK" --connect https://pay.ventureco.app/webhooks/stripe >/dev/null 2>&1 || rc=$?
+expect "--connect refuses the platform endpoint's URL" '[ "$rc" -ne 0 ]'
+teardown
+
+setup
+printf 'PAYMENTS_LIVE=false\n' >"$APP_DIR/.env"
+CONNECT_WHSEC="whsec_$(openssl rand -hex 8)"
+printf '%s\n' "$CONNECT_WHSEC" | "$SET" STRIPE_CONNECT_WEBHOOK_SECRET >/dev/null 2>&1
+expect "stores the Connect endpoint's signing secret" 'grep -qx "STRIPE_CONNECT_WEBHOOK_SECRET=$CONNECT_WHSEC" "$APP_DIR/.env"'
+rc=0; printf 'not-a-secret\n' | "$SET" STRIPE_CONNECT_WEBHOOK_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a Connect secret that is not whsec_" '[ "$rc" -ne 0 ]'
+PK="pk_test_$(openssl rand -hex 8)"
+printf '%s\n' "$PK" | "$SET" STRIPE_PUBLISHABLE_KEY >/dev/null 2>&1
+expect "stores the test publishable key" 'grep -qx "STRIPE_PUBLISHABLE_KEY=$PK" "$APP_DIR/.env"'
+rc=0; printf 'pk_%s\n' "live_$(openssl rand -hex 8)" | "$SET" STRIPE_PUBLISHABLE_KEY >/dev/null 2>&1 || rc=$?
+expect "refuses a live publishable key in the test slot" '[ "$rc" -ne 0 ] && grep -qx "STRIPE_PUBLISHABLE_KEY=$PK" "$APP_DIR/.env"'
+rc=0; printf 'pk_%s\n' "live_$(openssl rand -hex 8)" | "$SET" STRIPE_LIVE_PUBLISHABLE_KEY >/dev/null 2>&1 || rc=$?
+expect "refuses the live publishable slot while PAYMENTS_LIVE=false" '[ "$rc" -ne 0 ] && ! grep -q "^STRIPE_LIVE_PUBLISHABLE_KEY=" "$APP_DIR/.env"'
+teardown
+
 # The LIVE world (owner decision 2026-10-26): its own key slot, its own signing secret.
 setup
 curl_stub

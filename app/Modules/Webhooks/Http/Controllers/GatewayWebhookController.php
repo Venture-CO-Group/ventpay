@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Http\Controllers;
 
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Webhooks\Application\ProcessGatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Support\Logging\SafeReason;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -74,6 +76,51 @@ final class GatewayWebhookController
             return response()->json(['error' => 'gateway_unavailable'], 503);
         }
 
+        return $this->intake(
+            $request,
+            $provider,
+            $provider,
+            fn (string $payload, array $headers) => $gateway->verifyWebhook($payload, $headers),
+            fn (string $payload) => $gateway->parseEvent($payload),
+            connect: false,
+        );
+    }
+
+    /**
+     * The Connect endpoint (ADR 0012 11.): the same pipeline — size limits,
+     * signature, redacted storage, dedup, asynchronous processing — with its
+     * own signing secret, stored as `<provider>-connect` so the processor
+     * routes it to the merchant side and never to the platform's payments.
+     */
+    public function connect(Request $request, string $provider): JsonResponse
+    {
+        try {
+            $source = $this->gateways->connectFor($provider);
+        } catch (RuntimeException $e) {
+            Log::error('A Connect webhook arrived for a gateway that is not answering.', [
+                'provider' => $provider,
+                'reason' => SafeReason::of($e),
+            ]);
+
+            return response()->json(['error' => 'gateway_unavailable'], 503);
+        }
+
+        return $this->intake(
+            $request,
+            $provider,
+            $provider.'-connect',
+            fn (string $payload, array $headers) => $source->verifyConnectWebhook($payload, $headers),
+            fn (string $payload) => $source->parseConnectEvent($payload),
+            connect: true,
+        );
+    }
+
+    /**
+     * @param  Closure(string, array<string, string>): WebhookVerification  $verify
+     * @param  Closure(string): GatewayEvent  $parse
+     */
+    private function intake(Request $request, string $provider, string $storedAs, Closure $verify, Closure $parse, bool $connect): JsonResponse
+    {
         // getContent(), not the parsed input: the signature covers these exact
         // bytes, and json_encode(json_decode($body)) is a different string.
         $payload = $request->getContent();
@@ -103,7 +150,7 @@ final class GatewayWebhookController
             return response()->json(['error' => 'payload_too_large'], 413);
         }
 
-        $verification = $gateway->verifyWebhook($payload, $this->headers($request));
+        $verification = $verify($payload, $this->headers($request));
 
         if (! $verification->verified) {
             // The reason goes to the log and nowhere else. A response that
@@ -118,7 +165,7 @@ final class GatewayWebhookController
         }
 
         try {
-            $event = $gateway->parseEvent($payload);
+            $event = $parse($payload);
         } catch (InvalidArgumentException $e) {
             // Signed by us and still unreadable: that is our problem, not a
             // forgery. Worth an alarm, but still a 400 — a retry of the same
@@ -150,7 +197,7 @@ final class GatewayWebhookController
         // deployment serves money in.
         $livemode = $verification->livemode ?? (Config::get('ventpay.live.payments') === true);
 
-        $stored = $this->events->record($provider, $event, $payload, $livemode);
+        $stored = $this->events->record($storedAs, $event, $payload, $livemode);
 
         // Null means we already have it. Answering 200 is the point: a repeat
         // delivery is the provider doing its job, and anything else asks it to
@@ -158,7 +205,12 @@ final class GatewayWebhookController
         // A live event with live payments off is HELD: stored, answered, and
         // left pending until the switch is on again (HUMAN-QUEUE #136 (b));
         // `ventpay:process-held-live-events` queues it then.
-        if ($stored !== null && ! ($livemode && Config::get('ventpay.live.payments') !== true)) {
+        // A live Connect event is held the same way while CONNECT_LIVE is off
+        // (ADR 0012 10.–11.): stored, not processed.
+        $held = $livemode && (Config::get('ventpay.live.payments') !== true
+            || ($connect && Config::get('ventpay.live.connect') !== true));
+
+        if ($stored !== null && ! $held) {
             ProcessGatewayEvent::dispatch($stored->id);
         }
 

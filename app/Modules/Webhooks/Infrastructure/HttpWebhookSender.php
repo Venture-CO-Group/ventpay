@@ -223,6 +223,14 @@ final readonly class HttpWebhookSender implements WebhookSender
             return true;
         }
 
+        // A merchant's own reference is held to the same prefix (ADR 0012
+        // 13.): an app sees only its own merchants, `merchant.updated`
+        // included, which carries no `customer_ref` at all.
+        if (array_key_exists('merchant_ref', $payload)
+            && ! (is_string($payload['merchant_ref']) && str_starts_with($payload['merchant_ref'], $endpoint->customerRefPrefix.':'))) {
+            return false;
+        }
+
         if (! array_key_exists('customer_ref', $payload)) {
             return true;
         }

@@ -202,6 +202,11 @@ Route::prefix('webhooks')
     // channel is worse than absorbing a burst.
     ->middleware('throttle:ventpay-webhook')
     ->group(function (): void {
+        // Connect (ADR 0012 11.): the connected accounts' endpoint, its own
+        // signing secret. Only a provider with Connect is on the list.
+        Route::post('{provider}-connect', [GatewayWebhookController::class, 'connect'])
+            ->whereIn('provider', ['stripe']);
+
         Route::post('{provider}', GatewayWebhookController::class)
             // The closed list, and the second name on it. Not `[a-z]+`: the
             // segment is what a caller CLAIMS to be, and an open pattern turns

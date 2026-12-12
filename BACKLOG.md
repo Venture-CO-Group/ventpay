@@ -17,7 +17,7 @@
 - ✅ **V2b** a merchant-pénz tükre (hat tábla), platformdíj és díj-visszatérítés property-tesztekkel, `MerchantPayments` szerződés, aranyminta 38: nulla főkönyvi tétel (`v1.25.2`; a `/v1`-végpontok és a kimenő események a V4-ben).
 - 🟡 **V3a** Stripe Connect adapter (fiók, Account Session, követelmény-leképzés) — kész a dokumentáció alapján (`v1.26.0`); a fixture-ök sandbox-rögzítése a #150 (Connect bekapcsolása) után.
 - ⬜ **V3a-utó** (security review): a szolgáltató `invalid_request_error`-ja saját kódos 422 legyen 500 helyett (szolgáltatói szöveg nélkül; pl. rossz formátumú telefonszám a `support_phone`-ban vagy adószám); árvafiók-egyeztető (24 órán túli újrapróbálás második Stripe-fiókot nyithat) és a Stripe-oldali fiók a GDPR-törlési útban. **A `CONNECT_LIVE` bekapcsolása előtt lezárandó.**
-- ⬜ **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés `Stripe-Account`-tal.
+- 🟡 **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés, `merchant.updated` — kész a dokumentáció alapján (`v1.26.2`); az eseménytestek és a leválasztás utáni visszakérdezési hiba alakja a #150 után igazolandó, a végpont a #160 szerint.
 - ⬜ **V4a–c** Checkout direct charge + mandátum, off-session + `requires_action`, refund, fizetési link, vita.
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.

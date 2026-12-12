@@ -354,6 +354,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST auth/logout',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
+        // ADR 0012 11. (Connect V3b): a Connect-végpont, saját titokkal, zárt listával.
+        'POST webhooks/{provider}-connect',
     ], 'Új gyökér-útvonal került a rendszerbe. Ha szándékos, vedd fel ide — és '
         .'előtte mondd meg, mi védi, mert a /v1 őrei nem látják.');
 });

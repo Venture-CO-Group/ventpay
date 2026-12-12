@@ -40,14 +40,34 @@ final class StripeWebhookVerifier
         // event is stored and held, not refused — refusing it lost a refund or
         // a dispute after the provider's three days of retries. Holding is
         // the webhook controller's and the processor's job, not this one's.
+        return $this->verifyWith($payload, $headers, 'webhook_secret', 'live_webhook_secret', 'Stripe webhook');
+    }
+
+    /**
+     * The Connect endpoint's own pair of secrets (ADR 0012 11.). A platform
+     * event re-posted here fails, and a Connect event re-posted to the
+     * platform endpoint fails there: the secret is what tells them apart.
+     *
+     * @param  array<string, string>  $headers
+     */
+    public function verifyConnect(string $payload, array $headers): WebhookVerification
+    {
+        return $this->verifyWith($payload, $headers, 'connect_webhook_secret', 'live_connect_webhook_secret', 'Stripe Connect webhook');
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    private function verifyWith(string $payload, array $headers, string $testKey, string $liveKey, string $what): WebhookVerification
+    {
         $secrets = array_filter([
-            'test' => (string) Config::get('ventpay.payments.stripe.webhook_secret'),
-            'live' => (string) Config::get('ventpay.payments.stripe.live_webhook_secret'),
+            'test' => (string) Config::get("ventpay.payments.stripe.{$testKey}"),
+            'live' => (string) Config::get("ventpay.payments.stripe.{$liveKey}"),
         ], fn (string $secret): bool => $secret !== '');
 
         if ($secrets === []) {
             return WebhookVerification::rejected(
-                'No Stripe webhook secret is configured, so no signature can be checked.'
+                "No {$what} secret is configured, so no signature can be checked."
             );
         }
 

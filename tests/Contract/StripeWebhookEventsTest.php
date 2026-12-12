@@ -23,3 +23,25 @@ it('a deploy/stripe-webhook-endpoint.sh eseménylistája = a ventPay által irá
 
     expect($subscribed)->not->toBeEmpty()->and($subscribed)->toBe($stripe);
 });
+
+/**
+ * Connect V3b: a `--connect` végpont az ADR 0012 11. EGYETLEN listájára
+ * iratkozik fel, és ebben benne van minden, amire a feldolgozó már lép.
+ */
+it('a --connect eseménylistája = az ADR 0012 11. listája, és lefedi a feldolgozott fiók-eseményeket', function () {
+    $script = (string) file_get_contents(base_path('deploy/stripe-webhook-endpoint.sh'));
+    preg_match('/^CONNECT_EVENTS=\(\n(.*?)\n\)/ms', $script, $m);
+    $subscribed = array_values(array_filter(array_map('trim', explode("\n", $m[1] ?? ''))));
+
+    $adr = (string) file_get_contents(base_path('docs/adr/0012-connect-orchestracio.md'));
+    preg_match('/Feliratkozott események.*?:(.*?)\n- A webhook csak trigger/s', $adr, $section);
+    preg_match_all('/`([a-z_]+(?:\.[a-z_]+)+)`/', $section[1] ?? '', $listed);
+    $decided = array_values(array_unique($listed[1]));
+
+    sort($subscribed);
+    sort($decided);
+
+    expect($subscribed)->not->toBeEmpty()
+        ->and($subscribed)->toBe($decided)
+        ->and(array_diff(RoutingEventProcessor::connectAccountEvents(), $subscribed))->toBe([]);
+});

@@ -3,6 +3,37 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.26.2] — unreleased — Connect V3b: the Connect webhook
+
+ADR 0012 11., 13., 14. (g), PLAN V3b. **`CONNECT_LIVE` stays `false`; one migration (a CHECK widens); `/v1`
+unchanged; one new outbound event.**
+
+### Added
+- `POST /webhooks/stripe-connect`: the connected accounts' endpoint, same throttle, body limits, storage and
+  dedup as the platform's, with its own signing secrets (`STRIPE_CONNECT_WEBHOOK_SECRET` /
+  `STRIPE_LIVE_CONNECT_WEBHOOK_SECRET`). A platform-signed event is refused there and vice versa. Every event must
+  carry a well-formed top-level `account`; stored as provider `stripe-connect`.
+- The connected account is claimed in `gateway_object_owners` (`connected_account`) in the transaction that
+  creates the merchant — the only route from an event to a tenant; metadata is never read.
+- `account.updated`, `capability.updated`, `account.application.deauthorized`: the account is read back and the
+  merchant brought to it (`Merchants::syncAccount`), audited (`merchant.account_synced`) and announced
+  (`merchant.updated`) only on an actual change. A deauthorization whose read-back is refused
+  (`invalid_request_error` / `permission_error`) ends in `disconnected` (final); a transient failure retries; the
+  platform key's `authentication_error` never disconnects. Unknown accounts retry, then dead-letter. Live events
+  wait for `CONNECT_LIVE` as well as `PAYMENTS_LIVE`. The V4 types (payments, refunds, disputes, checkout,
+  application fees) are stored and ignored.
+- `merchant.updated` (`merchant_id`, `status`, `charges_enabled`, `payouts_enabled`, `merchant_ref`); the endpoint
+  prefix filter now covers `merchant_ref` too (`docs/webhook-consumers.md` 1.2, 3.0.8).
+- Redaction of the account snapshot in `gateway_events`: `individual`, `company`, `external_accounts`,
+  `business_profile`, `tos_acceptance`, `representative`, `person`, requirement `errors`.
+- Deploy: `set-secret.sh` takes the Connect secrets and the publishable keys (`pk_test_` / `pk_live_`, the live one
+  only with `PAYMENTS_LIVE=true`); `stripe-webhook-endpoint.sh --connect` creates the `connect=true` endpoint with
+  the ADR's event list (`CONNECT_EVENTS`, held to the ADR by a contract test).
+
+### Not yet verified against Stripe
+- The event bodies and the shape of the read-back error after a deauthorization are documentation-derived, until
+  #150 lets the sandbox show them (`tests/Fixtures/stripe/connect/README.md`).
+
 ## [1.26.1] — unreleased — ventMail template keys and the deep link (HUMAN-QUEUE #127)
 
 ### Changed
