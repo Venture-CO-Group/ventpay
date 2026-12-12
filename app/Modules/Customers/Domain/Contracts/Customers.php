@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Domain\Contracts;
 
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Customers\Domain\TaxIdentityRef;
 
 /**
@@ -38,6 +39,15 @@ interface Customers
      *                          has nothing
      */
     public function findByExternalRef(string $externalRef): ?CustomerRef;
+
+    /**
+     * The caller's prefix rule for `$externalRef`, checked on its own — for a
+     * caller that must refuse a foreign reference BEFORE looking it up, so
+     * the answer cannot tell whether it exists (V4c review NIT).
+     *
+     * @throws ExternalRefPrefixMismatch
+     */
+    public function assertExternalRefAllowed(string $externalRef): void;
 
     /**
      * Whether the caller may be shown anything about this ALREADY-RESOLVED

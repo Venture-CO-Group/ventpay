@@ -17,6 +17,8 @@ use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
@@ -54,6 +56,8 @@ use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCharges;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCheckouts;
+use App\Modules\Payments\Infrastructure\GatewayMerchantDisputes;
+use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentLinks;
 use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentMethods;
 use App\Modules\Payments\Infrastructure\GatewayMerchantRefunds;
 use App\Modules\Payments\Infrastructure\NullGateway;
@@ -61,6 +65,10 @@ use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 
 /**
@@ -112,6 +120,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         // Connect V4b: off-session charges, refunds, saved cards.
         $this->app->scoped(MerchantCharges::class, GatewayMerchantCharges::class);
         $this->app->scoped(MerchantRefunds::class, GatewayMerchantRefunds::class);
+        $this->app->scoped(MerchantDisputes::class, GatewayMerchantDisputes::class);
+        $this->app->scoped(MerchantPaymentLinks::class, GatewayMerchantPaymentLinks::class);
         $this->app->scoped(MerchantPaymentMethods::class, GatewayMerchantPaymentMethods::class);
         // The Null driver remembers the merchant checkouts it opened (V4a):
         // one instance per request or job, like a provider session.
@@ -125,6 +135,18 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        RateLimiter::for('ventpay-pay-link', function (Request $request): array {
+            // A key of its own, derived for this purpose from the app key.
+            $secret = hash_hmac('sha256', 'pay-link-throttle', (string) Config::get('app.key'));
+            $perMinute = (int) Config::get('ventpay.connect.payment_link_rate_limit_per_minute', 30);
+            $token = $request->route('token');
+
+            return array_values(array_filter([
+                is_string($token) ? Limit::perMinute($perMinute)->by('pay-link:'.hash_hmac('sha256', $token, $secret)) : null,
+                Limit::perMinute($perMinute * 2)->by('pay-link-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
+            ]));
+        });
 
         // Test mode never boots with live provider credentials
         // (deploy-test-mode, rule 1): the deploy preflight fails instead.

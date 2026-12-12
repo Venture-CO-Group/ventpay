@@ -27,10 +27,11 @@
 #
 # --connect (ADR 0012 11.): the CONNECTED ACCOUNTS endpoint (`connect=true`), its
 # own URL and signing secret (STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET), subscribed
-# to the account events (V3b), the merchant checkout events (V4a) and the
-# merchant money events (V4b) that processing acts on (CONNECT_EVENTS) and
-# nothing more: data minimisation until V4c processes disputes and application
-# fees (CONNECT_EVENTS_V4, the ADR 0012 11. target list, is not subscribed yet).
+# to the account events (V3b), the merchant checkout events (V4a), the
+# merchant money events (V4b) and the dispute events (V4c) that processing
+# acts on (CONNECT_EVENTS) and nothing more: data minimisation — the
+# application-fee events of CONNECT_EVENTS_V4 (the ADR 0012 11. target list)
+# wait until a non-zero platform fee is processed (HUMAN-QUEUE #153).
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
@@ -103,6 +104,11 @@ CONNECT_EVENTS=(
     refund.created
     refund.updated
     refund.failed
+    charge.dispute.created
+    charge.dispute.updated
+    charge.dispute.closed
+    charge.dispute.funds_withdrawn
+    charge.dispute.funds_reinstated
 )
 
 # ADR 0012 11. — the whole list, V4's target; not subscribed until V4 processes

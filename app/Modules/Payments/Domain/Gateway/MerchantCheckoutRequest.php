@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\Gateway;
 
 use App\Modules\Platform\Domain\Money\Money;
+use DateTimeImmutable;
 
 /**
  * A hosted checkout on a MERCHANT'S provider account (ADR 0012 2., 7.): a
@@ -32,5 +33,7 @@ final readonly class MerchantCheckoutRequest
         public ?string $mandateText,
         public ?string $customerReference,
         public string $idempotencyKey,
+        /** When the hosted page stops taking payment; null: the provider's default. */
+        public ?DateTimeImmutable $expiresAt = null,
     ) {}
 }

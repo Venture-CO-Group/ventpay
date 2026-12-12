@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.4 (2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.5 (2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -476,6 +476,32 @@ Mezők: `merchant_payment_id`, `merchant_id`, `status` (`partially_refunded` · 
 (`canceled`, `failed`) nincs kimenő esemény: a `GET /v1/merchant-payments/{id}/refunds` mutatja minden állapotban.
 
 Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
+
+### 3.0.11 `merchant_payment.disputed` és `merchant_dispute.closed` (Connect V4c, ADR 0012 13., spec 12.6, 2026-12-12)
+
+A vita a merchant fiókján él: a pénzt a szolgáltató a merchant egyenlegéből vonja le, a bizonyítékot a merchant a
+szolgáltató felületén adja be. A ventPay csak tükröz — főkönyvi tétel nincs (ADR 0012 6.). Csak egy ventPay-terhelés
+vitájáról jön esemény; a merchant ventPay-en kívüli fizetéseinek vitájáról nem.
+
+**`merchant_payment.disputed`:** a ventPay először értesül egy vitáról — vitánként egyszer. A `status` a FIZETÉS
+állapota, mint minden `merchant_payment.*` eseményen; a vitáé a `dispute_status` (`needs_response` · `under_review` ·
+`won` · `lost`). Egy megkeresés (inquiry, még nem chargeback) is így indul. A `reason_code` a ventPay zárt listája
+(`fraudulent` · `not_received` · `not_as_described` · `duplicate` · `canceled` · `credit_not_processed` · `unrecognized`
+· `other`), soha a szolgáltató kódja. Az `evidence_due_by` (ISO 8601, UTC, vagy `null`) a merchant bizonyíték-határideje.
+Az `inquiry` `true`, ha ez még megkeresés (a kártyatársaság kérdése, chargeback nélkül). **Eszkaláció:** ha egy
+megkeresés ugyanazzal az azonosítóval chargebackké válik, a `merchant_payment.disputed` még EGYSZER kimegy, ugyanazzal a
+`merchant_dispute_id`-vel, `inquiry: false`-szal és a chargeback `evidence_due_by`-jával — vitánként tehát legfeljebb két
+`disputed` esemény jön, és a második mindig a chargeback. Mezők: `merchant_payment_id`, `merchant_id`, `status`, `purpose`,
+`amount_minor`, `currency`, `merchant_dispute_id`, `dispute_status`, `reason_code`, `dispute_amount_minor`,
+`evidence_due_by`, `inquiry`, `external_ref`, `customer_ref`, `merchant_ref`.
+
+**`merchant_dispute.closed`:** a vita lezárult — vitánként egyszer. `outcome`: `won` · `lost`. A `funds_withdrawn`
+`false` egy chargeback nélkül lezárt megkeresés: pénz sosem ment el (a 3.0.2 `dispute.won.funds_withdrawn` jelentésével).
+Mezők: `merchant_dispute_id`, `merchant_payment_id`, `merchant_id`, `outcome`, `funds_withdrawn`,
+`dispute_amount_minor`, `currency`, `external_ref`, `customer_ref`, `merchant_ref`.
+
+A köztes állapotváltozásokról (`needs_response` → `under_review`) nincs külön esemény. Mindkettő az előtag-szűrő alá
+esik, mint a 3.0.9.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

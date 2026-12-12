@@ -33,8 +33,27 @@ import snippets/security-headers.caddy
 	php_fastcgi unix//run/php/fpm.sock
 	file_server
 
+	# ADR 0007 / V4c review: a token in a path is a credential — the payment
+	# link page (/m/pay/{token}) and the provider redirect (/r/{token}) are
+	# logged with the token replaced. The trust-box edge does the same for its
+	# own log (HUMAN-QUEUE #162).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			# Canonical, percent-encoded (`%2F`, any case) and
+			# `/index.php`-prefixed forms; the app answers only the
+			# canonical one (404 otherwise), this is belt and braces.
+			request>uri multi_regexp {
+				regexp "(?i)^(/index\.php)?/m(/|%2f)pay(/|%2f)[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?/r(/|%2f)[^?]*" "/r/[redacted]"
+				regexp "(?i)^(/index\.php)?(/|%2f)(m|%6d)(/|%2f)(p|%70)(a|%61)(y|%79)(/|%2f)[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?(/|%2f)(r|%72)(/|%2f)[^?]*" "/r/[redacted]"
+			}
+			request>headers>Referer delete
+			# The 303 from /m/pay carries /r/{token}; the 302 from /r the
+			# provider's checkout address.
+			resp_headers>Location delete
+		}
 	}
 }

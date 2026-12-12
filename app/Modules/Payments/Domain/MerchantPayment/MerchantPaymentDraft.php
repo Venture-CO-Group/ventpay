@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\MerchantPayment;
 
 use App\Modules\Platform\Domain\Money\Money;
+use DateTimeImmutable;
 
 /**
  * A guest payment to mirror, as ventPay opened it on the merchant's account.
@@ -49,5 +50,14 @@ final readonly class MerchantPaymentDraft
         public ?string $accountReference = null,
         /** The caller's `Idempotency-Key`, bound to the record. */
         public ?string $requestKey = null,
+        /** V4c: the payment link this opening belongs to. */
+        public ?string $paymentLinkId = null,
+        /**
+         * V4c (ADR 0012 7.): when the guest accepted `mandateOffer` on
+         * ventPay's own page — the confirmation the card is kept on.
+         */
+        public ?DateTimeImmutable $mandateAcceptedAt = null,
+        /** What the hosted page shows and must echo; null: the offer's text. */
+        public ?string $mandateCheckoutText = null,
     ) {}
 }

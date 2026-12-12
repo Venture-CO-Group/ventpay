@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 42332000ea49adecb0acee2d0ae74ae3caca32769f3638933750895320c1a7cf
+// Source: 1786c00def0d5c430114526a378d1ae25a2f09003cbfc94dc9eb59d43dcb32b3
 
-export const VENTPAY_OPENAPI_SHA256 = '42332000ea49adecb0acee2d0ae74ae3caca32769f3638933750895320c1a7cf'
+export const VENTPAY_OPENAPI_SHA256 = '1786c00def0d5c430114526a378d1ae25a2f09003cbfc94dc9eb59d43dcb32b3'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -84,6 +84,48 @@ export interface MerchantRefund {
   origin: 'api' | 'provider'
   reason: 'customer_request' | 'duplicate' | 'suspected_fraud' | 'appointment_canceled_by_merchant' | null
   created_at: string
+}
+
+export interface MerchantPaymentLinkCreate {
+  merchant: string
+  /** A vendég a hívó app hivatkozásával, mint a `MerchantPaymentCreate`-ben. Az oldalon nem látszik. */
+  customer_ref: string
+  amount: MoneyInput
+  purpose: MerchantPaymentPurpose
+  /** Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne, és a vendég neve sem (a link továbbítható; GDPR — az ügyfél törlése ezt a mezőt is üríti). */
+  description?: string
+  /** A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap. */
+  expires_at?: string
+  save_payment_method_for?: 'off_session' | 'none'
+  mandate?: MandatePageInput
+  metadata?: {
+    /** A hívó saját hivatkozása (például foglalásazonosító). Vendég neve vagy más PII nem lehet benne. */
+    external_ref?: string
+  }
+}
+
+/** A `MandateInput` fizetési linkes változata: a VENDÉG a `/m/pay` oldalon látja teljes egészében és ott fogadja el. A hosztolt oldal gombja mellett is megjelenik — legfeljebb 1200 karakterig a teljes szöveg, hosszabbnál egy verziózott, a merchantot nevező mondat, ami az előző oldalon mutatott feltételekre utal. A ventPay a kártyát csak akkor menti, ha a hosztolt oldal visszakérdezve pontosan ezt a szöveget mutatta. Vendég-PII nem kerülhet bele. */
+export interface MandatePageInput {
+  text_version: string
+  /** A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII kiszűrése a hívó felelőssége. */
+  text: string
+  purposes: MerchantPaymentPurpose[]
+  /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
+  max_amount: MoneyInput
+}
+
+export interface MerchantPaymentLink {
+  id: string
+  merchant_id: string
+  /** A lejárt idejű nyitott link `expired`. */
+  status: 'open' | 'paid' | 'expired' | 'revoked'
+  amount: Money
+  purpose: MerchantPaymentPurpose
+  /** A linket elhasználó (első sikeres) fizetés. */
+  merchant_payment_id: string | null
+  expires_at: string
+  /** `https://pay.ventureco.app/m/pay/{token}` — csak a létrehozó válaszban, egyszer. */
+  url: string | null
 }
 
 export interface MerchantPayment {
@@ -1093,6 +1135,24 @@ export type ListMerchantRefundsResponse = {
   data: MerchantRefund[]
 }
 
+/** Request body of `createMerchantPaymentLink`. */
+export type CreateMerchantPaymentLinkRequest = MerchantPaymentLinkCreate
+
+/** Successful response body of `createMerchantPaymentLink`. */
+export type CreateMerchantPaymentLinkResponse = {
+  data: MerchantPaymentLink
+}
+
+/** Path and query parameters of `revokeMerchantPaymentLink`. */
+export interface RevokeMerchantPaymentLinkParams {
+  link: string
+}
+
+/** Successful response body of `revokeMerchantPaymentLink`. */
+export type RevokeMerchantPaymentLinkResponse = {
+  data: MerchantPaymentLink
+}
+
 /** Path and query parameters of `listMerchantCustomerPaymentMethods`. */
 export interface ListMerchantCustomerPaymentMethodsParams {
   merchant: string
@@ -1164,6 +1224,8 @@ export const operations = {
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
   createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
   listMerchantRefunds: { method: 'GET', path: '/merchant-payments/{payment}/refunds' },
+  createMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links' },
+  revokeMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links/{link}/revoke' },
   listMerchantCustomerPaymentMethods: { method: 'GET', path: '/merchants/{merchant}/customers/{customer}/payment-methods' },
   deleteMerchantCustomerPaymentMethod: { method: 'DELETE', path: '/merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}' },
 } as const

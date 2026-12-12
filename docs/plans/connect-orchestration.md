@@ -225,7 +225,8 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
    Checkout: `setup_future_usage = off_session`, a kártya a session ügyfeléhez csatolva, és ha a Stripe visszaadja,
    ugyanaz a szöveg. A visszhang a dokumentációból nem biztos — a #150 utáni rögzítés dönti el.
 2. **`accepted_country` = `null`** a Checkout-úton: a vendég kérésének országa a ventPay saját oldalán nem ismert
-   (nincs geo-forrás, és IP-ből nem képezzük). BACKLOG „V4a-utó".
+   (nincs geo-forrás, és IP-ből nem képezzük). **Lezárva — tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #164: véglegesen
+   `null`.**
 3. A `success_url`/`cancel_url` ma bármely `https` cím; a `tenant_return_urls` listája a V5-tel jön (a V2a-ból tolva).
 4. Az off-session mezők (`off_session`, `payment_method`) a V4a OpenAPI-jából kimaradtak (422); a V4b teszi hozzá —
    bővítés, nem változás. A mentett kártyák végpontjai is a V4b-é.
@@ -243,6 +244,48 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
     így a merchant fiókcseréje után a régi fiókon nyitott fizetések is rendeződnek.
 11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
     létrehozás), nem üres lista.
+
+### A V4c eltérései (2026-12-12)
+
+1. **Minden megnyitás saját merchant-fizetés**, a Checkout-kulcs a fizetésé (`merchant-payment:<id>:checkout:1`), nem
+   `<link>:<n>`: egy megismételt nyitás a link sorszámával a Stripe-nál más paraméterű kérés volna ugyanazzal a kulccsal.
+   A lejáratás kulcsa kísérletenként új: `merchant-payment:<id>:checkout-expire:<uuid>` (review SHOULD 1 — egy tárolt
+   hibaválasz különben egy napig beragasztaná a linket). A Checkout lejárata `max(most+32 perc, min(most+24 óra, a link
+   lejárata))` — a szolgáltató 30 perces alsó határa fölött két perc tartalékkal (óraeltérés, átvitel); egy link legfeljebb `payment_link_max_openings` (20) Checkoutot nyit.
+2. A lejáratott fizetést a ventPay **nem** állítja helyben `expired`-re: a `checkout.session.expired` esemény teszi,
+   visszakérdezve (4. tiltás) — így egy mégis kifizetett oldal fizetése is rögzül, és a második automatikusan visszatérül.
+3. A link-létrehozás válasza `idempotency:no-store` (a token az idempotencia-tárba sem kerül); ugyanazzal a kulccsal a
+   megismételt kérés ugyanazt a linket adja `url: null`-lal; más törzzsel 422 `idempotency-key-reused` (a törzs hash-e a
+   linken). Elveszett cím helyett: visszavonás és új link.
+4. A lejárat alapértéke 7 nap a `ventpay.connect.payment_link_default_days`-ből — **bérlőnkénti beállítás nincs még**
+   (BACKLOG „V4c-utó").
+5. **Az `/m/pay` oldal szerveroldali Blade, script nélkül** (CSP `default-src 'none'`), csak `@venture-co-group/design`
+   tokenekkel; `@venture-co-group/ui` (Vue) komponens nincs rajta, mert a tokenes oldalon JS-t nem futtatunk. Hiányzó
+   token: tartalomszélesség (`max-width`) — egyetlen `rem` literál. **Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #163:
+   a §11-kivétel jóváhagyva (CLAUDE.md 11.), két literállal: `32rem` tartalomszélesség és `1px` keret; a CSS-only `ui`-változatok kérése: BACKLOG „V4c-utó”.** A CSP `form-action` a szolgáltató hosztolt
+   oldalának originjét nevezi (`ventpay.connect.pay_page_form_action`), mert a böngésző az átirányításra is alkalmazza.
+6. Mandátumos linken a vendég elfogadás nélkül is fizethet; akkor kártya nem mentődik. **A kártyát a hosztolt oldal
+   visszhangja köti a vendéghez (review B1):** 1200 karakterig a teljes szöveg, fölötte egy verziózott, a merchantot nevező
+   mondat áll a Checkout gombja mellett — a célokkal és a terhelésenkénti plafonnal, a megnyitó kérés nyelvén
+   (`Accept-Language`; linkhez vagy merchanthoz a ventPay nem tárol nyelvet) —, és pontosan annak kell visszajönnie; a mandátumos megnyitás `/r/` linkje egyszer
+   használható. Az `accepted_country` véglegesen `null` (tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #164).
+7. Idegen előtagú vendégre a válasz — a `/merchant-payments`-szel egyezően — 422 `external-ref-prefix-mismatch`, ha az
+   előtag nem a hívóé.
+8. **Vita:** a `merchant_payment.disputed` `status` mezője a FIZETÉS állapota (mint minden `merchant_payment.*`
+   eseményen); a vitáé `dispute_status`, összege `dispute_amount_minor`. Csak az első értesülés és a lezárás megy ki,
+   köztes állapotváltozás nem — kivéve a **megkeresés → chargeback eszkalációt** (`is_inquiry`), amit egy második
+   `disputed` (`inquiry: false`) jelez. Az ismeretlen Stripe-vitaállapot (pl. `prevented`) a szolgáltató szava: `failed`
+   + egy riasztás, nincs újrapróbálás; visszafelé lépés (chargeback → megkeresés, lezárt → nyitott) ugyanígy.
+9. Az `application_fee.*` események továbbra sincsenek feliratkozva (a díj 0, #153).
+10. Az app saját Caddyje (`Caddyfile.web`) a `/m/pay/{token}` és `/r/{token}` tokent `[redacted]`-ként naplózza (a
+    százalék-kódolt és `/index.php`-előtagú alakot is), a `Referer` és a válasz `Location` fejlécét törli; az app csak a
+    kanonikus alakra válaszol; az edge
+    ugyanezt a `venture-infra`-ban kapja (HUMAN-QUEUE #162).
+11. A `public_link_routes` a Platformé (`PublicLinkRoutes`, `OpaqueToken`, ADR 0007): olvasás token-hash szerint bárhonnan,
+    beszúrás csak a kötött bérlőre (RLS), frissítés és törlés nincs. Visszavont token 404 (mint az ismeretlen), lejárt és
+    kifizetett 410.
+12. GDPR: a `description` és az `external_ref` nem tarthat vendégnevet (OpenAPI); az ügyfél elfelejtése a linkjei szabad
+    szövegét üríti. A lejárt linkek és útvonalak megőrzési takarítása: BACKLOG „V4c-utó” (#151 után).
 
 ### A V4b eltérései (2026-12-12)
 

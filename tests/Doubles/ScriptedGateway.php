@@ -22,6 +22,8 @@ use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -77,6 +79,23 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
 
     /** @var list<MerchantRefundRequest> */
     public array $merchantRefunds = [];
+
+    /**
+     * Reads a merchant checkout back in the provider's place when set (V4c).
+     *
+     * @var (Closure(string, string): MerchantCheckoutReadback)|null
+     */
+    public ?Closure $onMerchantCheckoutRead = null;
+
+    /**
+     * Answers a checkout expiry in the provider's place when set (V4c).
+     *
+     * @var (Closure(string, string): MerchantCheckoutState)|null
+     */
+    public ?Closure $onMerchantCheckoutExpire = null;
+
+    /** @var list<string> The checkouts an expiry ended, in order. */
+    public array $expiredCheckouts = [];
 
     /** @var list<array{string, string, string}> account, card, key */
     public array $detached = [];
@@ -264,7 +283,25 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
 
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
     {
-        return $this->inner->retrieveMerchantCheckout($accountReference, $reference);
+        return $this->onMerchantCheckoutRead !== null
+            ? ($this->onMerchantCheckoutRead)($accountReference, $reference)
+            : $this->inner->retrieveMerchantCheckout($accountReference, $reference);
+    }
+
+    public function expireMerchantCheckout(string $accountReference, string $reference, string $idempotencyKey): MerchantCheckoutState
+    {
+        $this->sequence[] = 'expire';
+        $this->connectKeys[] = $idempotencyKey;
+
+        $state = $this->onMerchantCheckoutExpire !== null
+            ? ($this->onMerchantCheckoutExpire)($accountReference, $reference)
+            : $this->inner->expireMerchantCheckout($accountReference, $reference, $idempotencyKey);
+
+        if ($state === MerchantCheckoutState::Expired) {
+            $this->expiredCheckouts[] = $reference;
+        }
+
+        return $state;
     }
 
     public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
@@ -310,6 +347,11 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
         $this->sequence[] = 'cancel-intent';
         $this->intentCancels[] = [$accountReference, $reference, $idempotencyKey];
         $this->inner->cancelMerchantIntent($accountReference, $reference, $idempotencyKey);
+    }
+
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        return $this->inner->retrieveMerchantDispute($accountReference, $reference);
     }
 
     public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void

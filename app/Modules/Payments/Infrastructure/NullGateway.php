@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
@@ -261,7 +262,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         return new MerchantCheckoutSession(
             reference: $reference,
             url: 'https://checkout.null.invalid/'.$reference,
-            expiresAt: Carbon::now()->addDay(),
+            expiresAt: $request->expiresAt === null ? Carbon::now()->addDay() : Carbon::instance($request->expiresAt),
         );
     }
 
@@ -288,6 +289,31 @@ final class NullGateway implements ConnectGateway, PaymentGateway
 
     /** @var array<string, MerchantRefundReadback> */
     private array $merchantRefunds = [];
+
+    public function expireMerchantCheckout(string $accountReference, string $reference, string $idempotencyKey): MerchantCheckoutState
+    {
+        $found = $this->retrieveMerchantCheckout($accountReference, $reference);
+
+        if ($found->state !== MerchantCheckoutState::Open) {
+            return $found->state;
+        }
+
+        $this->merchantCheckouts[$reference] = new MerchantCheckoutReadback(
+            reference: $found->reference,
+            accountReference: $found->accountReference,
+            livemode: $found->livemode,
+            state: MerchantCheckoutState::Expired,
+            amount: $found->amount,
+            intentReference: $found->intentReference,
+            chargeReference: $found->chargeReference,
+            customerReference: $found->customerReference,
+            savedCard: null,
+            shownMandateText: $found->shownMandateText,
+            failure: null,
+        );
+
+        return MerchantCheckoutState::Expired;
+    }
 
     public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
     {
@@ -369,6 +395,15 @@ final class NullGateway implements ConnectGateway, PaymentGateway
                 failure: $found->failure,
             );
         }
+    }
+
+    /**
+     * Nobody can dispute a charge the Null driver made: there is no card
+     * network behind it, so there is no dispute to read.
+     */
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        throw GatewayCallFailed::unanswered('read a merchant dispute');
     }
 
     private function freshAccount(string $reference): ConnectedAccountState

@@ -13,6 +13,8 @@ use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -48,6 +50,16 @@ interface ConnectGateway
      * account. Throws `GatewayCallFailed` when the provider cannot answer.
      */
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback;
+
+    /**
+     * Ends a hosted checkout that is still open, on the merchant's account
+     * (V4c, ADR 0012 7.: one live checkout per payment link). Answers the
+     * state the checkout is in afterwards — `Expired` if it ended, now or
+     * before; `Paid`, `Processing` or `Failed` if the guest got there first
+     * and nothing ended; `Open` only if it could not be ended, and then the
+     * caller must open nothing new.
+     */
+    public function expireMerchantCheckout(string $accountReference, string $reference, string $idempotencyKey): MerchantCheckoutState;
 
     /**
      * An off-session charge to a card saved on the merchant's account, in one
@@ -87,4 +99,11 @@ interface ConnectGateway
      * (V4b review, S4).
      */
     public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void;
+
+    /**
+     * A dispute as the provider reports it now, read on the merchant's
+     * account (V4c). Throws `GatewayCallFailed` — unanswered when the answer
+     * cannot be read, so the event is retried.
+     */
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback;
 }

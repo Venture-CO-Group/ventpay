@@ -7,6 +7,8 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
@@ -16,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use DateTimeImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -184,4 +187,107 @@ it('a leválasztás és a lemondás a merchant fiókján, a kártya / a terhelé
         && $r->header('Idempotency-Key') === ['ventpay_'.hash('sha256', "{$tenant}:merchant-card-detach:merchant-payment-method:x:detach")]);
     Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/payment_intents/pi_3OffSessionAlpha0001/cancel')
         && $r->header('Stripe-Account') === [SMM_ACCOUNT]);
+});
+
+it('V4c: a vita visszakérdezése a merchant fiókján megy; hibás hivatkozással el sem indul', function () {
+    $this->answer = fn (Request $r) => str_contains($r->url(), '/v1/disputes/du_1DisputeAlpha0001')
+        ? Http::response(smm_fixture('dispute_needs_response'))
+        : null;
+
+    $read = smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'));
+
+    expect($read->accountReference)->toBe(SMM_ACCOUNT)
+        ->and($read->chargeReference)->toBe('ch_3OffSessionAlpha0001')
+        ->and($read->amount->amountMinor)->toBe(30000)
+        ->and($read->fundsWithdrawn)->toBeTrue()
+        ->and(Http::recorded()[0][0]->header('Stripe-Account')[0] ?? null)->toBe(SMM_ACCOUNT)
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, '../accounts')))->toThrow(GatewayRequestNotSent::class);
+});
+
+it('V4c: ismeretlen vita-állapot, más objektum vagy hiányzó összeg nem válasz — a feldolgozó újrapróbál', function (array $overrides) {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', $overrides));
+
+    $call = fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'));
+
+    expect($call)->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable));
+})->with([
+    'más vita' => [['id' => 'du_1DisputeOther0002']],
+    'összeg nélkül' => [['amount' => null]],
+]);
+
+it('V4c: a szolgáltató elutasítása a vita olvasásakor az ő szava, nem „nincs válasz”', function () {
+    $this->answer = fn (Request $r) => Http::response(['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'message' => 'No such dispute']], 404);
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->not->toBe(GatewayFailure::TemporarilyUnavailable));
+});
+
+it('V4c: a Null driver terhelésén nincs vita, amit olvasni lehetne', function () {
+    config()->set('ventpay.payments.driver', 'null');
+
+    expect(fn () => smm_as_tenant(fn () => app(GatewayFactory::class)->make('null')->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(GatewayCallFailed::class);
+});
+
+const SMM_SESSION = 'cs_test_LinkOpeningAlpha0001';
+
+it('V4c: a lejáratás a merchant fiókján, a fizetés saját kulcsával megy; a sikeres válasz Expired', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/v1/checkout/sessions/'.SMM_SESSION.'/expire')
+        ? Http::response(smm_fixture('checkout_session_expired', ['id' => SMM_SESSION]))
+        : null;
+
+    $state = smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'merchant-payment:x:checkout-expire'));
+    $sent = Http::recorded()[0][0];
+
+    expect($state)->toBe(MerchantCheckoutState::Expired)
+        ->and($sent->header('Stripe-Account')[0] ?? null)->toBe(SMM_ACCOUNT)
+        // The payment's own key, scoped by the client as every write's is.
+        ->and((string) ($sent->header('Idempotency-Key')[0] ?? ''))->toStartWith('ventpay_');
+});
+
+it('V4c: ha a lejáratást elutasítja, a visszakérdezett session állapota dönt — a már fizetett nem nyit újat', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST'
+        ? Http::response(['error' => ['type' => 'invalid_request_error', 'message' => 'Only Checkout Sessions with a status in [open] can be expired.']], 400)
+        : Http::response(smm_fixture('checkout_session_paid', ['id' => SMM_SESSION]));
+
+    expect(smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'k')))->toBe(MerchantCheckoutState::Paid);
+});
+
+it('V4c: válasz nélküli lejáratás nem engedély — kivétel, nem állapot', function () {
+    $this->answer = fn (Request $r) => Http::response('upstream', 503);
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'k')))
+        ->toThrow(GatewayCallFailed::class);
+});
+
+it('review B2: ismeretlen vita-állapot (prevented) a szolgáltató szava — nem „nincs válasz”, nem próbálkozik újra', function () {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', ['status' => 'prevented']));
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->toBe(GatewayFailure::Unknown));
+});
+
+it('review B2: a warning_ állapot megkeresés, a többi chargeback', function (string $status, bool $inquiry) {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', ['status' => $status]));
+
+    expect(smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'))->inquiry)->toBe($inquiry);
+})->with([['warning_needs_response', true], ['warning_under_review', true], ['needs_response', false], ['lost', false]]);
+
+it('review B1/SHOULD 3: a mentő Checkout a gomb melletti szöveget és a lejáratot küldi; szöveg nélkül kártyát nem ment', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/v1/checkout/sessions')
+        ? Http::response(smm_fixture('checkout_session_created', ['id' => SMM_SESSION]))
+        : null;
+    $request = fn (bool $save, ?string $text) => new MerchantCheckoutRequest(
+        accountReference: SMM_ACCOUNT, paymentId: 'pay-1', amount: smm_huf(12000), platformFee: smm_huf(0),
+        description: 'Foglaló', successUrl: 'https://pay.test/m/pay/done', cancelUrl: 'https://pay.test/m/pay/canceled',
+        saveCard: $save, mandateText: $text, customerReference: null, idempotencyKey: 'merchant-payment:pay-1:checkout:1',
+        expiresAt: new DateTimeImmutable('@1798300000'),
+    );
+
+    smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(true, 'Hozzájárulok.')));
+    $sent = Http::recorded()[0][0]->data();
+
+    expect($sent['custom_text']['submit']['message'] ?? null)->toBe('Hozzájárulok.')
+        ->and((int) $sent['expires_at'])->toBe(1798300000)
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(true, null))))->toThrow(InvalidArgumentException::class);
 });

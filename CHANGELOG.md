@@ -3,6 +3,52 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.27.2] — unreleased — Connect V4c: payment links, the dispute lifecycle
+
+ADR 0012 7., 11., 13., 14. (d)(e)(h), spec 12.6, PLAN V4c. **`CONNECT_LIVE` stays `false`; two migrations (two new
+tables — `merchant_payment_links` with RLS, `public_link_routes` with read-open/insert-scoped RLS —, nullable columns on
+`merchant_payments` and `merchant_disputes`); `/v1` extended (two new endpoints); two new outbound events; no ledger
+entry.**
+
+### Added
+- `POST /v1/merchant-payment-links` and `POST /v1/merchant-payment-links/{link}/revoke`: ventPay's own `/m/pay/{token}`
+  page, at most 14 days (default 7), open until its first successful payment. The address comes back once (only the
+  token's SHA-256 is kept; the response is not memoised, a repeat answers the same link with `url: null`).
+- `/m/pay/{token}`: merchant name, amount and purpose only — no guest data; no script, no cookie, no session; CSP
+  `default-src 'none'`, `frame-ancestors 'none'`, `noindex`, `no-referrer`, `no-store`; seven languages. The form's POST
+  opens the hosted Checkout; under the link's row lock the previous one is expired first
+  (`POST checkout/sessions/{id}/expire` on the merchant's account) and nothing new opens if the guest paid it or the
+  provider does not answer. A second successful payment is refunded in full automatically (`reason: duplicate`).
+- Mandate on `/m/pay`: the text (≤ 4000 characters, `MandatePageInput`) is shown in full and accepted by the guest
+  there. The hosted page shows it beside its button too — in full up to 1200 characters, otherwise a versioned sentence
+  naming the merchant — and the card is kept only if the read-back echoes exactly that (review B1). The `/r/` link of a
+  mandate-bearing opening is good for one visit. `accepted_country` stays `null` for good (owner decision, HUMAN-QUEUE #164).
+- Connect events `charge.dispute.created|updated|closed|funds_withdrawn|funds_reinstated`: read back from the merchant's
+  account, tied to a payment only through the stored charge (B1), mirrored with the evidence deadline and whether money
+  was withdrawn. `deploy/stripe-webhook-endpoint.sh --connect` subscribes to exactly these five more.
+- Outbound events `merchant_payment.disputed` and `merchant_dispute.closed` (`docs/webhook-consumers.md` 1.5, 3.0.11).
+  `merchant_payment.disputed` carries `inquiry`; an inquiry that escalates to a chargeback is announced once more with
+  `inquiry: false` and the chargeback's deadline. `evidence_due_by` is UTC with `Z`.
+
+### Review fixes (V4c)
+- Disputes: `is_inquiry`; an open inquiry may become a chargeback under the same id; a chargeback never turns back and
+  a closed dispute never reopens (failed, one alert); an unknown provider state (`prevented`) fails once with an alert.
+- Payment links: per-attempt key for the checkout expiry; at most `payment_link_max_openings` (20) hosted pages per link;
+  the token page throttled per token and per address (HMAC keys, no raw IP); hosted page expiry
+  `max(now+30m, min(now+24h, link expiry))`; revoking an expired link with a live page ends it; the same
+  Idempotency-Key with another body is 422 `idempotency-key-reused`; a revoked token is 404 like an unknown one and a
+  used one 410 (ADR 0007); an automatic duplicate refund the payment no longer allows settles with a critical log;
+  forgetting a customer erases the free text of their links; a foreign `customer_ref` prefix is refused before lookup.
+- `public_link_routes` moved behind Platform's `PublicLinkRoutes` contract and `OpaqueToken` (also used by the `/r/`
+  links); row-level security: read by token from anywhere, insert only for the bound tenant, no update or delete.
+- The in-image Caddy redacts `/m/pay/{token}` and `/r/{token}` in its access log — percent-encoded and
+  `/index.php`-prefixed forms included — and drops `Referer` and the response `Location`; the app answers only the
+  canonical form of either address (404 otherwise).
+- Re-review: the long-mandate checkout sentence names the purposes and the per-charge cap (in the opening request's
+  language); the hosted page expires no sooner than now + 32 minutes; a link that used up its openings answers its own
+  410 page; the throttle key is derived for its purpose; forgetting a customer also clears a payment description copied
+  from their link (the provider's copy on the hosted page cannot be erased).
+
 ## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
 
 ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; two migrations (nullable columns on

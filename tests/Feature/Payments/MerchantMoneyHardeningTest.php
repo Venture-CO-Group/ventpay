@@ -329,7 +329,7 @@ it('S7: ha a link kiadása bukik, a hosztolt oldal sem rögzül és esemény sem
     $real = app(ActionLinks::class);
     app()->instance(ActionLinks::class, new class implements ActionLinks
     {
-        public function issue(string $paymentId, string $providerUrl): string
+        public function issue(string $paymentId, string $providerUrl, bool $singleUse = false): string
         {
             throw new RuntimeException('the link store is down');
         }

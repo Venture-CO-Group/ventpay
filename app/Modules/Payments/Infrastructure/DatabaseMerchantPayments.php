@@ -125,6 +125,9 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'cancel_url' => $draft->cancelUrl,
                 'account_reference' => $draft->accountReference,
                 'request_key' => $draft->requestKey,
+                'payment_link_id' => $draft->paymentLinkId,
+                'mandate_accepted_at' => $draft->mandateOffer === null ? null : $draft->mandateAcceptedAt,
+                'mandate_checkout_text' => $draft->mandateOffer === null ? null : $draft->mandateCheckoutText,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -351,8 +354,13 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 }
 
                 $from = MerchantDisputeStatus::from((string) $existing->status);
+                $wasInquiry = (bool) $existing->is_inquiry;
+                // An open inquiry may become a chargeback under the same id —
+                // from any open state to any (review B2); never the reverse.
+                $escalates = $wasInquiry && ! $draft->inquiry && ! $from->isClosed();
 
-                if ($from !== $draft->status && ! $from->canMoveTo($draft->status)) {
+                if ((! $wasInquiry && $draft->inquiry)
+                    || ($from !== $draft->status && ! $escalates && ! $from->canMoveTo($draft->status))) {
                     throw ForbiddenMerchantTransition::between('dispute', $from->value, $draft->status->value);
                 }
 
@@ -374,14 +382,36 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     $changes['reason_code'] = ['from' => (string) $existing->reason_code, 'to' => $draft->reason->value];
                 }
 
+                $dueBy = $draft->evidenceDueBy === null ? null : Carbon::instance($draft->evidenceDueBy);
+                $storedDueBy = $existing->evidence_due_by === null ? null : Carbon::parse((string) $existing->evidence_due_by);
+
+                if ($dueBy?->getTimestamp() !== $storedDueBy?->getTimestamp()) {
+                    $changes['evidence_due_by'] = ['from' => $storedDueBy?->toIso8601String(), 'to' => $dueBy?->toIso8601String()];
+                }
+
+                // Once withdrawn, the money stays "was withdrawn": a later read
+                // that no longer lists the movement does not rewrite history.
+                $withdrawn = (bool) $existing->funds_withdrawn || $draft->fundsWithdrawn;
+
+                if ($withdrawn !== (bool) $existing->funds_withdrawn) {
+                    $changes['funds_withdrawn'] = ['from' => false, 'to' => true];
+                }
+
+                if ($escalates) {
+                    $changes['is_inquiry'] = ['from' => true, 'to' => false];
+                }
+
                 if ($changes === []) {
                     return (string) $existing->id;
                 }
 
                 $this->table('merchant_disputes')->where('id', $existing->id)->update([
+                    'is_inquiry' => $wasInquiry && ! $escalates,
                     'status' => $draft->status->value,
                     'amount_minor' => $draft->amount->amountMinor,
                     'reason_code' => $draft->reason->value,
+                    'evidence_due_by' => $dueBy,
+                    'funds_withdrawn' => $withdrawn,
                     'closed_at' => $draft->status->isClosed() ? ($existing->closed_at ?? $now) : null,
                     'updated_at' => $now,
                 ]);
@@ -393,6 +423,16 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     actor: $this->actors->actor(),
                     changes: $changes,
                 );
+
+                if ($escalates) {
+                    // The chargeback the inquiry became: announced once more,
+                    // `inquiry: false`, with the deadline it carries.
+                    $this->announceDispute((string) $existing->id, 'chargeback');
+                }
+
+                if (! $from->isClosed() && $draft->status->isClosed()) {
+                    $this->announceDisputeClosed((string) $existing->id);
+                }
 
                 return (string) $existing->id;
             }
@@ -409,6 +449,9 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'status' => $draft->status->value,
                 'provider' => $payment->provider,
                 'provider_reference' => $draft->providerReference,
+                'evidence_due_by' => $draft->evidenceDueBy === null ? null : Carbon::instance($draft->evidenceDueBy),
+                'funds_withdrawn' => $draft->fundsWithdrawn,
+                'is_inquiry' => $draft->inquiry,
                 'closed_at' => $draft->status->isClosed() ? $now : null,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -428,6 +471,12 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     'status' => $draft->status->value,
                 ],
             );
+
+            $this->announceDispute($id);
+
+            if ($draft->status->isClosed()) {
+                $this->announceDisputeClosed($id);
+            }
 
             return $id;
         }));
@@ -868,9 +917,14 @@ final class DatabaseMerchantPayments implements MerchantPayments
         }
 
         // The confirmation the mandate stands on is the hosted page's own text
-        // read back (12.3). No echo is no confirmation — the same as another
-        // text: the card is not kept here, and saving goes through ventPay's
-        // own page (`/m/pay`, V4c; ADR 0012 7.).
+        // read back (12.3): whoever entered the card saw it beside the button.
+        // On a payment link whose text is too long for that, the page shows a
+        // versioned sentence naming the merchant and the text the guest
+        // accepted on `/m/pay` — and THAT is what must come back (review B1).
+        // No echo is no confirmation — the same as another text.
+        $expected = $row->mandate_checkout_text !== null ? (string) $row->mandate_checkout_text : (string) $row->mandate_text;
+        $acceptedOnOurPage = $row->payment_link_id !== null && $row->mandate_accepted_at !== null;
+
         if ($readback->shownMandateText === null) {
             Log::warning('The provider did not read back the mandate text the guest saw; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
@@ -879,7 +933,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
             return null;
         }
 
-        if ($readback->shownMandateText !== (string) $row->mandate_text) {
+        if ($readback->shownMandateText !== $expected) {
             Log::critical('The hosted page showed a mandate text other than the one offered; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);
@@ -955,7 +1009,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'purposes' => (string) $row->mandate_purposes,
             'max_amount_minor' => (int) $row->mandate_max_amount_minor,
             'currency' => (string) $row->currency,
-            'accepted_at' => $now,
+            'accepted_at' => $acceptedOnOurPage ? Carbon::parse((string) $row->mandate_accepted_at) : $now,
+            // No geo source, and never from the IP (12th prohibition).
             'accepted_country' => null,
             'created_at' => $now,
             'updated_at' => $now,
@@ -1267,6 +1322,60 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'origin' => (string) $refund->origin,
             ]),
             'merchant_payment.refunded:'.$refundId,
+        );
+    }
+
+    /**
+     * `merchant_payment.disputed` (ADR 0012 13., V4c): once per dispute, when
+     * the mirror first learns of it. `status` stays the PAYMENT's, as on every
+     * `merchant_payment.*` event; the dispute's own status, reason and amount
+     * travel as `dispute_status`, `reason_code` and `dispute_amount_minor` —
+     * ventPay's closed lists, never the provider's words.
+     */
+    private function announceDispute(string $disputeId, ?string $stage = null): void
+    {
+        $dispute = $this->table('merchant_disputes')->where('id', $disputeId)->first() ?? throw MerchantPaymentNotFound::for('dispute');
+        $payment = $this->table('merchant_payments')->where('id', $dispute->merchant_payment_id)->first() ?? throw MerchantPaymentNotFound::for('payment');
+
+        $this->outbox->recordOnce(
+            new OutboxEvent('merchant_payment.disputed', $this->eventPayload($payment, MerchantPaymentStatus::from((string) $payment->status)) + [
+                'merchant_dispute_id' => (string) $dispute->id,
+                'dispute_status' => (string) $dispute->status,
+                'reason_code' => (string) $dispute->reason_code,
+                'dispute_amount_minor' => (int) $dispute->amount_minor,
+                'evidence_due_by' => $dispute->evidence_due_by === null ? null : Carbon::parse((string) $dispute->evidence_due_by)->toIso8601ZuluString(),
+                'inquiry' => (bool) $dispute->is_inquiry,
+            ]),
+            'merchant_payment.disputed:'.$disputeId.($stage === null ? '' : ':'.$stage),
+        );
+    }
+
+    /**
+     * `merchant_dispute.closed` (ADR 0012 13., V4c): once per dispute, when it
+     * closes. `funds_withdrawn` false is an inquiry that closed without a
+     * chargeback — no money ever left (the platform's
+     * `dispute.won.funds_withdrawn`, webhook-consumers 3.0.2).
+     */
+    private function announceDisputeClosed(string $disputeId): void
+    {
+        $dispute = $this->table('merchant_disputes')->where('id', $disputeId)->first() ?? throw MerchantPaymentNotFound::for('dispute');
+        $payment = $this->table('merchant_payments')->where('id', $dispute->merchant_payment_id)->first() ?? throw MerchantPaymentNotFound::for('payment');
+        $base = $this->eventPayload($payment, MerchantPaymentStatus::from((string) $payment->status));
+
+        $this->outbox->recordOnce(
+            new OutboxEvent('merchant_dispute.closed', [
+                'merchant_dispute_id' => (string) $dispute->id,
+                'merchant_payment_id' => $base['merchant_payment_id'],
+                'merchant_id' => $base['merchant_id'],
+                'outcome' => (string) $dispute->status,
+                'funds_withdrawn' => (bool) $dispute->funds_withdrawn,
+                'dispute_amount_minor' => (int) $dispute->amount_minor,
+                'currency' => (string) $dispute->currency,
+                'external_ref' => $base['external_ref'],
+                'customer_ref' => $base['customer_ref'],
+                'merchant_ref' => $base['merchant_ref'],
+            ]),
+            'merchant_dispute.closed:'.$disputeId,
         );
     }
 

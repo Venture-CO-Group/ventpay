@@ -1,0 +1,17 @@
+{
+  "id": "du_1DisputeAlpha0002",
+  "object": "dispute",
+  "amount": 3000000,
+  "currency": "huf",
+  "charge": "ch_3OffSessionAlpha0001",
+  "payment_intent": "pi_3OffSessionAlpha0001",
+  "status": "warning_closed",
+  "reason": "fraudulent",
+  "livemode": false,
+  "is_charge_refundable": true,
+  "created": 1797076800,
+  "evidence_details": {"due_by": null, "has_evidence": false, "past_due": false, "submission_count": 0},
+  "evidence": {"customer_name": null, "customer_email_address": null},
+  "balance_transactions": [],
+  "metadata": {}
+}

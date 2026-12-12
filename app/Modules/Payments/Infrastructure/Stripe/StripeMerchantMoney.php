@@ -8,13 +8,17 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
+use App\Modules\Payments\Domain\MerchantPayment\DisputeReasonCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use DateTimeImmutable;
 use Throwable;
 
 /**
@@ -46,6 +50,26 @@ final class StripeMerchantMoney
     private const CUSTOMER = '/^cus_[A-Za-z0-9]{1,200}\z/';
 
     private const METHOD = '/^(pm|card|src)_[A-Za-z0-9]{1,200}\z/';
+
+    /** `du_…` is what the sandbox issues (HUMAN-QUEUE #21); `dp_…` the older documented shape. */
+    private const DISPUTE = '/^(du|dp)_[A-Za-z0-9]{1,200}\z/';
+
+    /**
+     * The provider's dispute reasons in ventPay's closed list (ADR 0012 13.:
+     * `reason_code`, never the provider's code). A reason this table has no
+     * reading for is still a real dispute: `other`, not a refusal.
+     *
+     * @var array<string, DisputeReasonCode>
+     */
+    private const DISPUTE_REASONS = [
+        'fraudulent' => DisputeReasonCode::Fraudulent,
+        'product_not_received' => DisputeReasonCode::NotReceived,
+        'product_unacceptable' => DisputeReasonCode::NotAsDescribed,
+        'duplicate' => DisputeReasonCode::Duplicate,
+        'subscription_canceled' => DisputeReasonCode::Canceled,
+        'credit_not_processed' => DisputeReasonCode::CreditNotProcessed,
+        'unrecognized' => DisputeReasonCode::Unrecognized,
+    ];
 
     /** The most refunds one charge's list is read through: a ceiling, not a page. */
     private const LIST_PAGES = 10;
@@ -388,6 +412,87 @@ final class StripeMerchantMoney
                 default => MerchantRefundStatus::Pending,
             },
         );
+    }
+
+    /**
+     * A dispute on the merchant's account, read with the `Stripe-Account`
+     * header (V4c, ADR 0012 2.: the dispute lives on the merchant's account).
+     *
+     * The status in ventPay's words: a `warning_*` is an INQUIRY — no money
+     * moved, and it may never become a chargeback; `warning_closed` ends one
+     * without a chargeback, which is `won` here (nothing was taken), with
+     * `fundsWithdrawn` false to tell it from a recovered chargeback. A status
+     * this mapping has no reading for is not guessed: the answer is
+     * unreadable, and the event is retried.
+     */
+    public function retrieveDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        if (preg_match(self::DISPUTE, $reference) !== 1) {
+            throw new GatewayRequestNotSent('Not a dispute reference.');
+        }
+
+        $body = $this->client->get("disputes/{$reference}", [], $accountReference);
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            throw $this->failed('read a merchant dispute', $failure);
+        }
+
+        $stripeStatus = $body['status'] ?? null;
+        $status = match ($stripeStatus) {
+            'warning_needs_response', 'needs_response' => MerchantDisputeStatus::NeedsResponse,
+            'warning_under_review', 'under_review' => MerchantDisputeStatus::UnderReview,
+            'warning_closed', 'won' => MerchantDisputeStatus::Won,
+            'lost' => MerchantDisputeStatus::Lost,
+            default => null,
+        };
+
+        if (($body['id'] ?? null) === $reference && $status === null) {
+            // A state ventPay has no word for (`prevented`, a new one): the
+            // provider's answer, not a missing one — failed, not retried.
+            throw GatewayCallFailed::because('read a merchant dispute', GatewayFailure::Unknown);
+        }
+
+        if (($body['id'] ?? null) !== $reference || $status === null
+            || ! is_int($body['amount'] ?? null) || ! is_string($body['currency'] ?? null) || ! is_bool($body['livemode'] ?? null)) {
+            throw GatewayCallFailed::unanswered('read a merchant dispute');
+        }
+
+        $charge = $body['charge'] ?? null;
+        $evidence = is_array($body['evidence_details'] ?? null) ? $body['evidence_details'] : [];
+        $reason = $body['reason'] ?? null;
+
+        return new MerchantDisputeReadback(
+            reference: $reference,
+            accountReference: $accountReference,
+            livemode: $body['livemode'],
+            chargeReference: is_string($charge) && preg_match(self::CHARGE, $charge) === 1 ? $charge : null,
+            amount: $this->amounts->fromStripe($body['amount'], strtoupper($body['currency'])),
+            status: $status,
+            reason: is_string($reason) ? (self::DISPUTE_REASONS[$reason] ?? DisputeReasonCode::Other) : DisputeReasonCode::Other,
+            evidenceDueBy: is_int($evidence['due_by'] ?? null) ? new DateTimeImmutable('@'.$evidence['due_by']) : null,
+            fundsWithdrawn: $this->withdrawn($body['balance_transactions'] ?? null),
+            inquiry: str_starts_with($stripeStatus, 'warning_'),
+        );
+    }
+
+    /**
+     * Whether the provider ever took the disputed money from the merchant's
+     * balance: a negative movement on the dispute's own balance transactions.
+     */
+    private function withdrawn(mixed $movements): bool
+    {
+        if (! is_array($movements)) {
+            return false;
+        }
+
+        foreach ($movements as $movement) {
+            if (is_array($movement) && is_int($movement['amount'] ?? null) && $movement['amount'] < 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
