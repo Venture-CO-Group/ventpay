@@ -1073,7 +1073,7 @@ export type CreateMerchantOnboardingSessionRequest = {
   /** Csak `hosted` módban, ott kötelező: ide tér vissza a merchant (https cím vagy az app deep linkje). Originje a bérlő engedélyezett listáján kell legyen. */
   return_url?: string | null
   /** A komponens nyelve; nélküle a böngészőé. */
-  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru' | null | null
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru' | null
 }
 
 /** Successful response body of `createMerchantOnboardingSession`. */

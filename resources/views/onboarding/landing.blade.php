@@ -24,7 +24,7 @@
 <button class="pay__button" type="submit">{{ __('onboarding.start', [], $locale) }}</button>
 </form>
 @endif
-<a class="pay__link" href="{{ $returnUrl }}" rel="noreferrer">{{ __('onboarding.back', [], $locale) }}</a>
+<a class="pay__button pay__button--secondary" href="{{ $returnUrl }}" rel="noreferrer">{{ __('onboarding.back', [], $locale) }}</a>
 </section>
 </main>
 </body>

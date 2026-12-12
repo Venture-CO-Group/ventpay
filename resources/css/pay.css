@@ -91,12 +91,14 @@ body {
   color: var(--vt-status-warning);
 }
 
-/* The hosted onboarding's landing page (/m/onboarding, Connect V5a) shares
-   this sheet: the way back to the merchant's app. */
-.pay__link {
-  display: block;
-  margin-top: var(--vt-space-4);
-  color: var(--vt-text-secondary);
-  font: var(--vt-type-body-m-medium);
+/* The secondary action, button-shaped (the onboarding landing's way back,
+   Connect V5a): an <a> or a <button>, outlined, no accent fill. */
+.pay__button--secondary {
+  box-sizing: border-box;
+  margin-top: var(--vt-space-3);
+  border: 1px solid var(--vt-border-strong);
+  background: transparent;
+  color: var(--vt-text-primary);
   text-align: center;
+  text-decoration: none;
 }

@@ -231,7 +231,15 @@ final class OpenApiTypeScript
         $base = match (true) {
             isset($schema['$ref']) => $this->refName((string) $schema['$ref']),
             isset($schema['allOf']) => implode(' & ', array_map(fn (array $part): string => $this->type($part, $indent), $schema['allOf'])),
-            isset($schema['enum']) => implode(' | ', array_map(fn ($v): string => is_string($v) ? "'".addslashes($v)."'" : json_encode($v, JSON_THROW_ON_ERROR), $schema['enum'])),
+            // A `null` member is the nullable mark's to write, once, at the end.
+            isset($schema['enum']) => implode(' | ', array_map(
+                fn ($v): string => is_string($v) ? "'".addslashes($v)."'" : json_encode($v, JSON_THROW_ON_ERROR),
+                array_values(array_filter($schema['enum'], function ($v) use (&$nullable): bool {
+                    $nullable = $nullable || $v === null;
+
+                    return $v !== null;
+                })),
+            )),
             $types === 'string' => 'string',
             $types === 'integer', $types === 'number' => 'number',
             $types === 'boolean' => 'boolean',

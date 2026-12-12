@@ -91,3 +91,10 @@ it('egy feloldhatatlan paraméter-hivatkozásra a generátor megáll', function 
 
     expect(fn () => OpenApiTypeScript::fromFile($path))->toThrow(RuntimeException::class);
 });
+
+it('egy nullázható enum a null-t egyszer írja ki, akkor is, ha az enum maga is felsorolja (V5a review)', function () {
+    $generated = OpenApiTypeScript::fromFile(base_path('docs/openapi/ventpay-v1.yaml'));
+
+    expect($generated)->not->toContain('| null | null')
+        ->and($generated)->toContain("locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru' | null");
+});
