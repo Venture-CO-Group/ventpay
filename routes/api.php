@@ -14,6 +14,7 @@ use App\Modules\Catalog\Http\Controllers\SellableTokenPackageController;
 use App\Modules\Catalog\Http\Controllers\TokenPackageController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Invoicing\Http\Controllers\InvoiceController;
+use App\Modules\Invoicing\Http\Controllers\MerchantInvoicerController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Payments\Http\Controllers\MerchantController;
@@ -103,6 +104,14 @@ Route::prefix('v1')
 
             Route::middleware(['scope:merchants.write', 'idempotency:no-store'])
                 ->post('{merchant}/onboarding-sessions', [MerchantController::class, 'onboardingSession']);
+
+            // Connect V7a (ADR 0012 8.): the merchant's own invoicer. The key
+            // is write-only, under a scope of its own.
+            Route::middleware(['scope:merchants.invoicer.write', 'idempotency'])->group(function (): void {
+                Route::put('{merchant}/invoicer', [MerchantInvoicerController::class, 'update']);
+                Route::delete('{merchant}/invoicer', [MerchantInvoicerController::class, 'destroy']);
+                Route::post('{merchant}/invoicer/test', [MerchantInvoicerController::class, 'test']);
+            });
 
             // V4b (ADR 0012 12.3): a guest's cards saved at a merchant, and
             // the way to take one back (the mandate is revoked with it).

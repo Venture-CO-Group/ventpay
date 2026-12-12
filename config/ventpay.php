@@ -48,6 +48,16 @@ return [
         'connect' => filter_var(env('CONNECT_LIVE', false), FILTER_VALIDATE_BOOLEAN),
 
         /*
+         * The merchants' own invoicers, live (ADR 0012 8., 10.): the live
+         * world's merchant invoicer calls reach the provider only with this.
+         * Without it they are refused at run time (409
+         * `invoicing-merchant-not-live`), not at boot. Only together with
+         * CONNECT_LIVE — `verify-deployment` names the contradiction. A human
+         * decision (HUMAN-QUEUE #155 (b)); never flipped from code.
+         */
+        'invoicing_merchant' => filter_var(env('INVOICING_MERCHANT_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
          * The self-service integration wizard (ADR 0003, owner decision
          * 2026-10-01) — false by default, like every other switch here. Off,
          * every `/admin/integrations*` route answers 404
@@ -174,6 +184,8 @@ return [
             'merchant_payment_links',
             // Connect V5a (ADR 0012 4., 7.): the tenant's allowed return origins.
             'tenant_return_urls',
+            // Connect V7a (ADR 0012 8.): the merchants' own invoicer accounts.
+            'merchant_invoicer_accounts',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -226,6 +238,7 @@ return [
             'merchant_disputes',
             'merchant_payment_links',
             'tenant_return_urls',
+            'merchant_invoicer_accounts',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -941,6 +954,28 @@ return [
 
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
+
+        /*
+         * The merchants' OWN invoicers (ADR 0012 8., Connect V7a): each
+         * merchant's Számlázz.hu account, under its own agent key — a separate
+         * concept from the tenant's one invoicer above.
+         *
+         * `driver`: `null` (default — the connection test always answers ok,
+         * with zero credentials) or `szamlazz`. The live world reaches the real
+         * adapter only with INVOICING_MERCHANT_LIVE; without it, 409 at run time.
+         *
+         * `secrets_key`: the key the merchants' agent keys are sealed under
+         * (HUMAN-QUEUE #155 (a): the framework Encrypter, AES-256-GCM, until
+         * `@venture/kms`). `base64:` + 32 bytes, never the APP_KEY. Empty: no
+         * agent key is accepted (409). `previous_secrets_keys`: a comma list of
+         * earlier keys that may still OPEN, during a rotation
+         * (`ventpay:rotate-merchant-secrets`).
+         */
+        'merchant' => [
+            'driver' => env('INVOICING_MERCHANT_DRIVER') ?: 'null',
+            'secrets_key' => env('VENTPAY_MERCHANT_SECRETS_KEY', ''),
+            'previous_secrets_keys' => env('VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS', ''),
+        ],
 
         // The issuing companies live in config/issuers/<key>.php (Laravel
         // loads them as `issuers.<key>`). The model is multi-company: a tenant

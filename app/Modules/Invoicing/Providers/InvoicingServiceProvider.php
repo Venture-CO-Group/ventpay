@@ -17,6 +17,7 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
+use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
 use App\Modules\Invoicing\Domain\Contracts\SearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
 use App\Modules\Invoicing\Infrastructure\DatabaseCustomerInvoices;
@@ -27,6 +28,7 @@ use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerConnectionTest;
+use App\Modules\Invoicing\Infrastructure\DatabaseMerchantInvoicers;
 use App\Modules\Invoicing\Infrastructure\DatabaseSearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
@@ -57,6 +59,8 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             InvoicePreviews::class => DatabaseInvoicePreviews::class,
             // Vemoa M3.4: a consumer app's customer's issued documents.
             CustomerInvoices::class => DatabaseCustomerInvoices::class,
+            // Connect V7a (ADR 0012 8.): the merchants' own invoicer accounts.
+            MerchantInvoicers::class => DatabaseMerchantInvoicers::class,
         ];
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
+use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Payments\Providers\PaymentsServiceProvider;
@@ -113,6 +114,18 @@ final class VentpayVerifyDeploymentCommand extends Command
         $failed += $this->check(
             'The hosted onboarding has its own origin, and the session cookie does not reach it (owner decision 2026-12-12)',
             fn (): ?string => $this->hostedOnboardingHasItsOwnOrigin(),
+        );
+
+        $failed += $this->check(
+            'The merchant secrets key is set, 32 bytes, and not the APP_KEY (HUMAN-QUEUE #155 (a))',
+            fn (): ?string => $this->merchantSecretsKeyIsUsable(),
+        );
+
+        $failed += $this->check(
+            'INVOICING_MERCHANT_LIVE only together with CONNECT_LIVE (ADR 0012 8., 10.)',
+            fn (): ?string => Config::get('ventpay.live.invoicing_merchant') === true && Config::get('ventpay.live.connect') !== true
+                ? 'INVOICING_MERCHANT_LIVE is on while CONNECT_LIVE is off; a merchant invoice follows a merchant payment, which cannot happen.'
+                : null,
         );
 
         if ($failed > 0) {
@@ -308,6 +321,39 @@ final class VentpayVerifyDeploymentCommand extends Command
      * nothing dead-lettered and nothing raised. It is the default state of a
      * fresh deployment, which is exactly what this command is for.
      */
+    /**
+     * The merchants' invoicer keys are sealed under it (V7a). Missing, no
+     * merchant can set a key; malformed, none can be opened; the APP_KEY,
+     * and the two secrets stop being separate. Says nothing about the value.
+     */
+    private function merchantSecretsKeyIsUsable(): ?string
+    {
+        $key = trim((string) Config::get('ventpay.invoicing.merchant.secrets_key', ''));
+
+        if ($key === '') {
+            return 'VENTPAY_MERCHANT_SECRETS_KEY is empty; no merchant invoicer key can be accepted. '
+                .'Set one: echo "base64:$(openssl rand -base64 32)" | ./set-secret.sh VENTPAY_MERCHANT_SECRETS_KEY';
+        }
+
+        if (! MerchantSecretBox::isUsableKey($key)) {
+            return 'VENTPAY_MERCHANT_SECRETS_KEY is not "base64:" followed by 32 bytes.';
+        }
+
+        if (hash_equals(trim((string) Config::get('app.key', '')), $key)) {
+            return 'VENTPAY_MERCHANT_SECRETS_KEY is the APP_KEY; it must be a key of its own.';
+        }
+
+        $previous = array_filter(array_map('trim', explode(',', (string) Config::get('ventpay.invoicing.merchant.previous_secrets_keys', ''))));
+
+        foreach ($previous as $old) {
+            if (! MerchantSecretBox::isUsableKey($old)) {
+                return 'VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS holds a value that is not "base64:" followed by 32 bytes.';
+            }
+        }
+
+        return null;
+    }
+
     private function webhookSecretIsUsable(): ?string
     {
         $secret = (string) Config::get('ventpay.webhooks.signing_secret');

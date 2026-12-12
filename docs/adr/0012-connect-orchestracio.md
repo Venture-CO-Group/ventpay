@@ -340,6 +340,12 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
     tartalmazza, és visszafejtéskor egyezést követelünk (egy másik sorba másolt titok nem használható). A kms
     megjöttekor egy átkódoló parancs viszi át, és ez az út megszűnik.
 
+  *(Megépült, 2026-12-12, V7a, `v1.30.0`: `MerchantSecretBox` — AES-256-GCM a keretrendszer `Encrypter`-ével, a
+  plaintext JSON-boríték a cél + bérlő + világ + merchant négyesével, tárolva `vpms1.<kulcsazonosító>.<payload>`;
+  rotáció a `VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS` és a `ventpay:rotate-merchant-secrets` útján; a kms-re
+  költözés ugyanez a parancs. A kapcsolat-teszt a teszt világban a valódi adapterrel is megy, az élő világban csak
+  `INVOICING_MERCHANT_LIVE` mellett. Eltérések: PLAN „A V7a eltérései".)*
+
   Bármelyik úton: a kulcs **csak írható** (a `/v1` soha nem adja vissza; logba, auditba, hibaüzenetbe nem kerül;
   az audit csak a tényt és az időt rögzíti), és külön scope írja (`merchants.invoicer.write`). Titokkezelés, ezért
   `venture-security` review kötelező.

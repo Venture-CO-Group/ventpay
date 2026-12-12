@@ -26,6 +26,8 @@ beforeEach(function () {
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
     config()->set('ventpay.metering.reference_key_id', 'v1');
     config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-testing-usage-digest-key-000']);
+    config()->set('ventpay.invoicing.merchant.secrets_key', 'base64:'.base64_encode(random_bytes(32)));
+    config()->set('ventpay.invoicing.merchant.previous_secrets_keys', '');
 });
 
 it('rendben lévő adatbázison sikerrel zár', function () {
@@ -469,4 +471,42 @@ it('review: élesben az onboarding-URL https kell legyen; CONNECT_LIVE mellett �
     config()->set('ventpay.live.connect', true);
     config()->set('ventpay.live.payments', true);
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin');
+});
+
+it('V7a: megszólal, ha a merchant-titkok kulcsa hiányzik, rossz alakú, vagy az APP_KEY', function (string $key) {
+    if ($key === 'APP_KEY') {
+        $key = 'base64:'.base64_encode(random_bytes(32));
+        config()->set('app.key', $key);
+    }
+
+    config()->set('ventpay.invoicing.merchant.secrets_key', $key);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('VENTPAY_MERCHANT_SECRETS_KEY')
+        ->assertFailed();
+})->with([
+    'üres' => [''],
+    'rövid' => ['base64:'.base64_encode(random_bytes(16))],
+    'előtag nélkül' => [base64_encode(random_bytes(32))],
+    'az APP_KEY' => ['APP_KEY'],
+]);
+
+it('V7a: megszólal, ha a korábbi kulcsok listáján rossz alakú érték áll', function () {
+    config()->set('ventpay.invoicing.merchant.previous_secrets_keys', 'base64:'.base64_encode(random_bytes(32)).',nem-kulcs');
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS')
+        ->assertFailed();
+});
+
+it('V7a: INVOICING_MERCHANT_LIVE csak CONNECT_LIVE mellett — az ellentmondás megállít, a kulcs értéke a kimenetben nincs', function () {
+    $key = 'base64:'.base64_encode(random_bytes(32));
+    config()->set('ventpay.invoicing.merchant.secrets_key', $key);
+    config()->set('ventpay.live.invoicing_merchant', true);
+    config()->set('ventpay.live.connect', false);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('INVOICING_MERCHANT_LIVE is on while CONNECT_LIVE is off')
+        ->doesntExpectOutputToContain(substr($key, 7, 20))
+        ->assertFailed();
 });

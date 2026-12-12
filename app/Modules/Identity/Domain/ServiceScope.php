@@ -31,6 +31,9 @@ enum ServiceScope: string
     // Connect V2a (ADR 0012, 2026-12-11): the tenant's merchants.
     case MerchantsRead = 'merchants.read';
     case MerchantsWrite = 'merchants.write';
+    // Connect V7a (ADR 0012 8.): a merchant's invoicer key is not the same
+    // grant as its contact details.
+    case MerchantsInvoicerWrite = 'merchants.invoicer.write';
     // Connect V4a (ADR 0012): guest payments to the tenant's merchants.
     case MerchantPaymentsRead = 'merchant_payments.read';
     case MerchantPaymentsWrite = 'merchant_payments.write';

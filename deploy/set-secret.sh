@@ -27,6 +27,13 @@
 #   ELAVON_LIVE_SECRET_KEY         the Elavon PRODUCTION "Private Key", sk_… — only when PAYMENTS_LIVE=true
 #   ELAVON_LIVE_WEBHOOK_SIGNER_ID  the production push signer id
 #   ELAVON_LIVE_WEBHOOK_SECRET     the production push shared secret, base64
+#   VENTPAY_MERCHANT_SECRETS_KEY   base64:<32 bytes> — the merchants' invoicer keys are sealed under it
+#                                  (HUMAN-QUEUE #155 (a)). Never overwritten while the old value is not
+#                                  in VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS: that would lose every key.
+#                                  Generate it in the pipe, never in argv:
+#                                  echo "base64:$(openssl rand -base64 32)" | ./set-secret.sh VENTPAY_MERCHANT_SECRETS_KEY
+#   VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS  base64:<32 bytes>[,…] — during a rotation only
+#                                  (then: ventpay:rotate-merchant-secrets in the ops container)
 # The Public Key and the Processor Id NovoPayment also issues are not used (no
 # hosted fields; the API authenticates with alias + private key only).
 # Elavon keys carry no mode in their shape: the SLOT says the world, and the
@@ -45,7 +52,8 @@ case "$key" in
     STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY) ;;
     ELAVON_MERCHANT_ALIAS | ELAVON_SECRET_KEY | ELAVON_WEBHOOK_SIGNER_ID | ELAVON_WEBHOOK_SECRET) ;;
     ELAVON_LIVE_MERCHANT_ALIAS | ELAVON_LIVE_SECRET_KEY | ELAVON_LIVE_WEBHOOK_SIGNER_ID | ELAVON_LIVE_WEBHOOK_SECRET) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET>" >&2; exit 2 ;;
+    VENTPAY_MERCHANT_SECRETS_KEY | VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS) ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then
@@ -67,6 +75,11 @@ case "$key" in
     # A base64 shared secret: + / = are its alphabet, nothing else is.
     ELAVON_WEBHOOK_SECRET | ELAVON_LIVE_WEBHOOK_SECRET)
         [[ "$value" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "not a base64 shared secret; nothing changed" >&2; exit 1; } ;;
+    # base64: + exactly 32 bytes (44 base64 characters, one '=').
+    VENTPAY_MERCHANT_SECRETS_KEY)
+        [[ "$value" =~ ^base64:[A-Za-z0-9+/]{43}=$ ]] || { echo "not base64: followed by 32 bytes; nothing changed" >&2; exit 1; } ;;
+    VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS)
+        [[ "$value" =~ ^base64:[A-Za-z0-9+/]{43}=(,base64:[A-Za-z0-9+/]{43}=)*$ ]] || { echo "not a comma list of base64: 32-byte keys; nothing changed" >&2; exit 1; } ;;
     *)
         [[ "$value" =~ ^[A-Za-z0-9_.:-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; } ;;
 esac
@@ -103,6 +116,19 @@ case "$key" in
         [[ "$value" =~ ^sk_ ]] || { echo "not an Elavon secret key (sk_…); nothing changed" >&2; exit 1; }
         ;;
 esac
+if [ "$key" = VENTPAY_MERCHANT_SECRETS_KEY ]; then
+    current="$(sed -n 's/^VENTPAY_MERCHANT_SECRETS_KEY=//p' .env | tail -1)"
+    previous="$(sed -n 's/^VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=//p' .env | tail -1)"
+    app_key="$(sed -n 's/^APP_KEY=//p' .env | tail -1)"
+    [ "$value" != "$app_key" ] || { echo "the APP_KEY cannot be the merchant secrets key; nothing changed" >&2; exit 1; }
+    # Replacing the key every merchant secret is sealed under loses them all —
+    # unless the old one is kept where it can still open them.
+    if [ -n "$current" ] && [ "$current" != "$value" ] && ! [[ ",$previous," == *",$current,"* ]]; then
+        echo "VENTPAY_MERCHANT_SECRETS_KEY is already set: put it in VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS first (rotation), or every merchant key is lost; nothing changed" >&2
+        exit 1
+    fi
+    unset current previous app_key
+fi
 case "$key" in
     ELAVON_LIVE_*)
         # The production slots move real money: the switch first, a person's decision.

@@ -28,6 +28,7 @@ use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
 use LogicException;
+use SensitiveParameter;
 use SimpleXMLElement;
 use Throwable;
 
@@ -170,7 +171,26 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         'hu', 'en', 'de', 'it', 'ro', 'sk', 'hr', 'fr', 'es', 'cz', 'pl', 'bg', 'nl', 'ru', 'si',
     ];
 
-    public function __construct(private Http $http, private Currencies $currencies, private TenantContext $tenants) {}
+    /**
+     * @param  ?string  $merchantAgentKey  a merchant's OWN key (ADR 0012 8., V7a), set only through
+     *                                     `forMerchantKey()`; null = the deployment's configured key
+     */
+    public function __construct(
+        private Http $http,
+        private Currencies $currencies,
+        private TenantContext $tenants,
+        #[SensitiveParameter] private ?string $merchantAgentKey = null,
+    ) {}
+
+    /**
+     * The same adapter, speaking with one merchant's agent key instead of the
+     * deployment's (ADR 0012 8.). Everything else — endpoint, host allow-list,
+     * the reading of refusals — is unchanged.
+     */
+    public function forMerchantKey(#[SensitiveParameter] string $agentKey): self
+    {
+        return new self($this->http, $this->currencies, $this->tenants, $agentKey);
+    }
 
     public function capabilities(): InvoicerCapabilities
     {
@@ -311,6 +331,40 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         return $this->lookup($this->queryBody(
             '<szamlaKulsoAzon>'.$this->escape($externalKey).'</szamlaKulsoAzon>'
         ));
+    }
+
+    /**
+     * A connection check (Connect V7a): the lookup `findByExternalKey()` makes,
+     * with the one difference a check needs — a refusal stays a refusal.
+     *
+     * The lookups read every refusal but "no such document" as an unclear
+     * answer, because for them a wrong "no" is a second real invoice. A check
+     * issues nothing, and what it must tell a merchant is exactly whether the
+     * provider refused their key.
+     *
+     * @throws InvoicerRejected when the provider refused (other than "no such document")
+     * @throws InvoicerUnavailable when there was no answer this adapter can read
+     */
+    public function checkByExternalKey(string $externalKey): void
+    {
+        try {
+            $this->send(self::ACTION_QUERY, FiscalDocumentKind::Invoice, $this->queryBody(
+                '<szamlaKulsoAzon>'.$this->escape($externalKey).'</szamlaKulsoAzon>'
+            ));
+        } catch (InvoicerRejected $e) {
+            if ($e->errorCode === self::UNREADABLE) {
+                throw InvoicerUnavailable::because('the answer is not one this adapter can read');
+            }
+
+            $notFound = array_diff(
+                array_map('strval', (array) Config::get('ventpay.invoicing.szamlazz.not_found_codes', [])),
+                [self::UNREADABLE],
+            );
+
+            if (! in_array($e->errorCode, $notFound, true)) {
+                throw $e;
+            }
+        }
     }
 
     /**
@@ -1166,6 +1220,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         // bound is refused, not read as live (review).
         if (! $this->tenants->has()) {
             throw InvoicerUnavailable::because('no world is bound, so no agent key can be chosen');
+        }
+
+        // A merchant's own account (V7a): its key, whichever world is bound —
+        // the caller decided the world may reach the provider.
+        if ($this->merchantAgentKey !== null) {
+            if (trim($this->merchantAgentKey) === '') {
+                throw InvoicerUnavailable::because('the merchant agent key is empty');
+            }
+
+            return $this->escape(trim($this->merchantAgentKey));
         }
 
         $test = $this->inTestWorld();

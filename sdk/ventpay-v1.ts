@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 8d6b4ab41853e970557c9d108175dbea3f7f60a294b09d8a61b29a0fb3c98f7f
+// Source: 7306973bdd34010de830881a9b41288291accfa48690010f0ccb6d4b1a05b42f
 
-export const VENTPAY_OPENAPI_SHA256 = '8d6b4ab41853e970557c9d108175dbea3f7f60a294b09d8a61b29a0fb3c98f7f'
+export const VENTPAY_OPENAPI_SHA256 = '7306973bdd34010de830881a9b41288291accfa48690010f0ccb6d4b1a05b42f'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -235,12 +235,21 @@ export interface Merchant {
   updated_at: string
 }
 
-/** A merchant saját számlázója (V7); addig `not_configured`. */
+/** A merchant saját számlázója (V7a). A kulcsot soha nem adja vissza: csak az utolsó négy karakterét (`key_hint`, pl. `••••WXYZ`). */
 export interface MerchantInvoicing {
   status: 'not_configured' | 'configured' | 'verified' | 'failing'
   last_success_at: string | null
   last_error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | null
   key_set_at: string | null
+  /** A kulcs utolsó négy karaktere, `••••` előtaggal (V7a). Beállítás nélkül null. */
+  key_hint: string | null
+  last_tested_at: string | null
+}
+
+export interface MerchantTaxProfile {
+  vat_status: 'subject_exempt' | 'vat_registered'
+  /** A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) — nem százalék, nem kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél kötelező, és a merchant országában ma hatályos sornak kell lennie. */
+  default_vat_rate_code?: string | null
 }
 
 export interface OnboardingSession {
@@ -1087,6 +1096,45 @@ export type CreateMerchantOnboardingSessionResponse = {
   data: OnboardingSession
 }
 
+/** Path and query parameters of `putMerchantInvoicer`. */
+export interface PutMerchantInvoicerParams {
+  merchant: string
+}
+
+/** Request body of `putMerchantInvoicer`. */
+export type PutMerchantInvoicerRequest = {
+  /** A merchant számlázó-fiókjának agent-kulcsa. Csak írható. */
+  agent_key?: string
+  settings: {
+    language: 'hu' | 'en' | 'de'
+    /** A számlázó küldje-e ki a saját e-mailjével a vendégnek (a ventPay nem küld). */
+    send_email: boolean
+    invoice_prefix?: string | null
+    block_name?: string | null
+  }
+  tax_profile: MerchantTaxProfile
+}
+
+/** Successful response body of `putMerchantInvoicer`. */
+export type PutMerchantInvoicerResponse = {
+  data: MerchantInvoicing
+}
+
+/** Path and query parameters of `deleteMerchantInvoicer`. */
+export interface DeleteMerchantInvoicerParams {
+  merchant: string
+}
+
+/** Path and query parameters of `testMerchantInvoicer`. */
+export interface TestMerchantInvoicerParams {
+  merchant: string
+}
+
+/** Successful response body of `testMerchantInvoicer`. */
+export type TestMerchantInvoicerResponse = {
+  data: MerchantInvoicing
+}
+
 /** Request body of `createMerchantPayment`. */
 export type CreateMerchantPaymentRequest = MerchantPaymentCreate
 
@@ -1231,6 +1279,9 @@ export const operations = {
   getMerchant: { method: 'GET', path: '/merchants/{merchant}' },
   updateMerchant: { method: 'PATCH', path: '/merchants/{merchant}' },
   createMerchantOnboardingSession: { method: 'POST', path: '/merchants/{merchant}/onboarding-sessions' },
+  putMerchantInvoicer: { method: 'PUT', path: '/merchants/{merchant}/invoicer' },
+  deleteMerchantInvoicer: { method: 'DELETE', path: '/merchants/{merchant}/invoicer' },
+  testMerchantInvoicer: { method: 'POST', path: '/merchants/{merchant}/invoicer/test' },
   createMerchantPayment: { method: 'POST', path: '/merchant-payments' },
   listMerchantPayments: { method: 'GET', path: '/merchant-payments' },
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },

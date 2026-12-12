@@ -276,6 +276,66 @@ A V6 két részre vált, mert a platform-kártya klónozásának hozzájárulás
   ismételt off-session terheléshez a merchant fiókján lévő ügyfélhez kell csatolni — onnan viszont a merchant a saját
   Dashboardjáról mandátum nélkül is terhelhetné. Ezért a hozzájárulás módja a tulajdonosé (#169); addig a V6b nem épül.
 
+### A V7a terve (2026-12-12)
+
+A merchant saját Számlázz.hu-kapcsolata — kiállítás nélkül (az a V7b, #152 után). A #155 (a) döntés (2) útja:
+
+1. **Séma (`merchant_invoicer_accounts`, expand-only):** bérlő + világ RLS FORCE, merchantonként egy sor
+   (`(tenant_id, livemode, merchant_id)` egyedi, azonos világú FK a merchantra), `provider` (`szamlazz`, zárt lista),
+   `key_ciphertext`, `key_id` (melyik titkosító kulccsal készült — a rotáció ebből tudja, mit kell átkódolni),
+   `key_hint` (a kulcs utolsó négy karaktere, `••••abcd`; a kulcs maga sehol), `key_set_at`, a beállítások
+   (`language`, `send_email`, `invoice_prefix`, `block_name`) és az adóprofil (`vat_status`,
+   `default_vat_rate_code`), `last_tested_at` / `last_success_at` / `last_error_code`.
+2. **Titkosítás — új primitív nélkül:** a Laravel `Encrypter`, **AES-256-GCM** (a keretrendszer AEAD-ja; az ADR 14.
+   (f) kifejezett választása), **külön** `VENTPAY_MERCHANT_SECRETS_KEY` kulccsal (`base64:` + 32 bájt, nem az
+   `APP_KEY`). A titkosított tartalom egy JSON-boríték: cél (`merchant_invoicer:agent_key`), `tenant_id`,
+   `livemode`, `merchant_id` és a kulcs; visszafejtéskor mind a négy egyezése kötelező, eltérésnél elutasítás.
+   Tárolt forma: `vpms1.<key_id>.<payload>` (verziófejléc + kulcsazonosító). Rotáció: a régi kulcs a
+   `VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS`-ben olvasható marad, a `ventpay:rotate-merchant-secrets` minden bérlőn és
+   világon átkódol a jelenlegire (a kms megjöttekor ugyanez a parancs viszi át). KAT-szerű rögzített vektorok.
+   Kulcs nélkül (`VENTPAY_MERCHANT_SECRETS_KEY` üres) a `PUT` kulcsot nem fogad: `409 invoicer-key-storage-unavailable`.
+3. **`PUT /v1/merchants/{id}/invoicer`** (`merchants.invoicer.write`, `Idempotency-Key`): `agent_key` (első
+   beállításkor kötelező; nélküle a meglévő kulcs marad), `settings`, `tax_profile` — az OpenAPI-tervezet szerint. Az
+   adóprofil: alanyi adómentesnél nincs kulcskód, áfakörösnél a kód (`kind`) a merchant országában ma hatályos sor a
+   ventPay adókulcs-táblájában (11. tiltás). A válasz a `MerchantInvoicing` blokk; a kulcs soha. Audit: a tény
+   (`key_changed`), a beállítás-mezők neve, a kulcs nem. A kérésnapló a törzset nem rögzíti. Lezárt merchantra 409.
+4. **`DELETE /v1/merchants/{id}/invoicer`:** a sor és vele a rejtjelszöveg törlése, audit. (A mentésekben a
+   rejtjelszöveg a mentés megőrzéséig él; közös kulccsal kripto-shred nincs — ADR 14. (f), megőrzési szabály: #155.)
+5. **`POST /v1/merchants/{id}/invoicer/test`:** a meglévő `InvoicerConnectionTest` mintája, egy azonosító-lekérdezés
+   a merchant kulcsával, bizonylat nélkül. Driver: `ventpay.invoicing.merchant.driver` (`null` alapból: mindig
+   rendben, nulla hitelesítővel). A valódi adapter a teszt világban megy; az élő világban csak
+   `INVOICING_MERCHANT_LIVE=true` mellett — nélküle `409 invoicing-merchant-not-live` (futásidőben, nem boot-hiba,
+   a `CONNECT_LIVE` mintájára). Az eredmény frissíti az állapotot: `verified` / `failing` + `last_error_code`.
+6. **`invoicing` a merchant-válaszban:** a meglévő négy mező valós értékkel (`not_configured` / `configured` /
+   `verified` / `failing`), bővítve a `key_hint`-tel és a `last_tested_at`-tel (a `/v1` csak bővül).
+7. **`INVOICING_MERCHANT_LIVE`:** config, `.env.example`, `phpunit.xml`, `init-env.sh`, `production.env.example`,
+   admin kapcsolólista, CLAUDE.md 6., `verify-deployment`: a titkosító kulcs megvan, 32 bájt és nem az `APP_KEY`;
+   a kapcsoló csak `CONNECT_LIVE` mellett. Az `init-env.sh` generálja a kulcsot; a meglévő szerverre
+   `set-secret.sh VENTPAY_MERCHANT_SECRETS_KEY` (csőből, és csak ha üres vagy a régi már a `PREVIOUS_KEYS`-ben van).
+8. **Offboarding:** a merchant végső állapotba lépésekor (elutasítva / leválasztva) a számlázó-kulcs ugyanabban a
+   tranzakcióban törlődik; bérlőtörléskor kaszkád.
+
+### A V7a eltérései (2026-12-12)
+
+- **A `/v1` sémája kiegészült** (csak bővítés): a `MerchantInvoicing` blokk két új mezőt kapott, `key_hint`
+  (`••••` + utolsó négy karakter) és `last_tested_at`; a `last_error_code` enumja kimondja a `null`-t. Az
+  OpenAPI-tervezet `settings`/`tax_profile` törzse változatlanul került át; a `MerchantTaxProfile` a fő sémába költözött.
+- **A `DELETE` beállítás nélkül is 204** (idempotens törlés), és lezárt merchanton is megy — a tervezet csak a 404-et
+  nevezte. A `PUT` és a teszt lezárt merchanton 409 (`merchant-disconnected` / `merchant-rejected`).
+- **A kapcsolat-teszt nem a meglévő lekérdezést hívja**, hanem az adapter új `checkByExternalKey()`-ét: a lekérdezés
+  minden „nincs ilyen"-től eltérő elutasítást kiesésnek olvas (nehogy második valódi számla legyen), egy tesztnek
+  viszont pont azt kell megmondania, hogy a szolgáltató elutasította-e a kulcsot. Bizonylatot ez sem állít ki.
+- **Nem nyitható kulcs** (nincs titkosító kulcs, másik sor rejtjelszövege, rotációval elvesztett kulcs) a teszten
+  `failing` + `invoicer_not_configured` — a merchant teendője ugyanaz: a kulcs újra megadása. Szolgáltatói hívás nincs.
+- **`invoicer_agent_api_not_in_plan`** még nem keletkezik: a Számlázz.hu hibakódja erre sandboxban nincs megerősítve
+  (#3); a V7b-ben, a kiállításnál. A `reduced` adókulcs-fajta két magyar kulcsot jelent (5% és 18%) — a V7b-ben a
+  kódnak finomodnia kell; a V7a csak a fajta hatályosságát nézi.
+- **A teszt világ a valódi adapterrel** (`INVOICING_MERCHANT_DRIVER=szamlazz`) a merchant által megadott kulccsal
+  kérdez — a V7a-ban csak lekérdez, de a V7b-nek a teszt világban élő kulccsal kiállított számlát meg kell akadályoznia
+  (BACKLOG).
+- **A mentésekben a rejtjelszöveg a mentés megőrzéséig él**: közös kulccsal kripto-shred nincs (ADR 14. (f)); a törlés
+  a sor törlése. A kms-re költözéskor a kulcsonkénti megsemmisítés megoldja.
+
 ### A V6a eltérései (2026-12-12)
 
 - **Külön lista a merchant-fizetésekre** (`/admin/merchant-payments`, `ListKind::MerchantPayments`) — a terv csak az

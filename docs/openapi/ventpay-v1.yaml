@@ -2182,6 +2182,145 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchants/{merchant}/invoicer:
+    put:
+      summary: A merchant saját számlázó-kapcsolata (V7a) — a kulcs CSAK ÍRHATÓ
+      description: >
+        Connect V7a (ADR 0012 8., HUMAN-QUEUE #155 (a)). Az agent-kulcs titkosítva tárolódik,
+        a sorhoz (bérlő, világ, merchant) és a célhoz kötve; a `/v1` soha nem adja vissza,
+        logba, auditba, hibaüzenetbe és a kérésnaplóba nem kerül — a válasz csak az utolsó
+        négy karakterét mutatja (`key_hint`). Első beállításkor az `agent_key` kötelező
+        (`agent-key-required`); később nélküle a meglévő kulcs marad, és csak a beállítások
+        változnak. Új kulcs után az állapot `configured`, amíg a kapcsolat-teszt le nem fut.
+        Külön scope: aki a merchant kapcsolattartási adatát írhatja, a számlázó kulcsát még nem.
+        A kiállítás (bizonylat) a V7b.
+      operationId: putMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [settings, tax_profile]
+              properties:
+                agent_key:
+                  type: string
+                  minLength: 16
+                  maxLength: 255
+                  pattern: '^[\x21-\x7E]+$'
+                  writeOnly: true
+                  description: A merchant számlázó-fiókjának agent-kulcsa. Csak írható.
+                settings:
+                  type: object
+                  required: [language, send_email]
+                  properties:
+                    language: { type: string, enum: [hu, en, de] }
+                    send_email:
+                      type: boolean
+                      description: A számlázó küldje-e ki a saját e-mailjével a vendégnek (a ventPay nem küld).
+                    invoice_prefix: { type: [string, 'null'], maxLength: 32 }
+                    block_name: { type: [string, 'null'], maxLength: 64 }
+                tax_profile:
+                  $ref: '#/components/schemas/MerchantTaxProfile'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantInvoicing'
+        '404':
+          description: '`merchant-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            `merchant-disconnected`, `merchant-rejected`; `invoicer-key-storage-unavailable` (a
+            telepítésen nincs merchant-titkosító kulcs — kulcsot nem fogadunk).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Érvénytelen kérés (kulcs alakja, nyelv, adóprofil: alanyi adómentesnél nincs
+            kulcskód, áfakörösnél kötelező), `agent-key-required`, `unknown-vat-rate-code` (a
+            kód nem hatályos a merchant országában a ventPay adókulcs-táblájában),
+            `idempotency-key-reused`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      summary: A számlázó-kapcsolat törlése (a kulcs megsemmisül)
+      description: >
+        A sor és vele a rejtjelszöveg törlődik, auditálva. Beállítás nélkül is 204. Lezárt
+        merchanton is törölhető.
+      operationId: deleteMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Törölve.
+        '404':
+          description: '`merchant-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchants/{merchant}/invoicer/test:
+    post:
+      summary: Kapcsolat-teszt a merchant számlázó-fiókjával (V7a)
+      description: >
+        Egy hitelesített lekérdezés a merchant kulcsával, bizonylat kiállítása nélkül. Az
+        eredmény az állapotot is frissíti: `verified`, vagy `failing` a teendőkóddal
+        (`last_error_code`). Az élő világban a valódi számlázót csak
+        `INVOICING_MERCHANT_LIVE` mellett éri el — nélküle 409 `invoicing-merchant-not-live`.
+      operationId: testMerchantInvoicer
+      security:
+        - serviceToken: [merchants.invoicer.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantInvoicing'
+        '404':
+          description: '`merchant-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`invoicer-not-configured`, `invoicing-merchant-not-live`, `merchant-disconnected`, `merchant-rejected`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /merchant-payments:
     post:
       summary: Vendégfizetés a merchant fiókjára a szolgáltató hosztolt fizetőoldalán
@@ -3122,15 +3261,33 @@ components:
         updated_at: { type: string, format: date-time }
     MerchantInvoicing:
       type: object
-      description: A merchant saját számlázója (V7); addig `not_configured`.
-      required: [status, last_success_at, last_error_code, key_set_at]
+      description: >
+        A merchant saját számlázója (V7a). A kulcsot soha nem adja vissza: csak az utolsó négy
+        karakterét (`key_hint`, pl. `••••WXYZ`).
+      required: [status, last_success_at, last_error_code, key_set_at, key_hint, last_tested_at]
       properties:
         status: { type: string, enum: [not_configured, configured, verified, failing] }
         last_success_at: { type: [string, 'null'], format: date-time }
         last_error_code:
           type: [string, 'null']
-          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable]
+          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable, null]
         key_set_at: { type: [string, 'null'], format: date-time }
+        key_hint:
+          type: [string, 'null']
+          description: A kulcs utolsó négy karaktere, `••••` előtaggal (V7a). Beállítás nélkül null.
+        last_tested_at: { type: [string, 'null'], format: date-time }
+    MerchantTaxProfile:
+      type: object
+      required: [vat_status]
+      properties:
+        vat_status: { type: string, enum: [subject_exempt, vat_registered] }
+        default_vat_rate_code:
+          type: [string, 'null']
+          maxLength: 20
+          description: >
+            A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) — nem százalék, nem
+            kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél kötelező, és a
+            merchant országában ma hatályos sornak kell lennie.
     OnboardingSession:
       type: object
       required: [mode, components, client_bootstrap, hosted_url, expires_at]

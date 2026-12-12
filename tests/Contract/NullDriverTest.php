@@ -136,6 +136,7 @@ it('a config alapértéke is hamis, nem csak a teszt környezeté', function (st
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
     'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE', 'WIZARD_ENABLED', 'CONNECT_LIVE',
+    'INVOICING_MERCHANT_LIVE',
 ]);
 
 it('a példa env fájl MINDEN kapcsolót hamisra állít', function (string $switch) {
@@ -144,6 +145,7 @@ it('a példa env fájl MINDEN kapcsolót hamisra állít', function (string $swi
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
     'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE', 'WIZARD_ENABLED', 'CONNECT_LIVE',
+    'INVOICING_MERCHANT_LIVE',
 ]);
 
 it('a tesztkészlet globálisan tiltja a kimenő hívást', function () {
