@@ -103,6 +103,10 @@ final class PayloadRedaction
         // `settings`: the statement descriptor and the dashboard display name
         // carry a sole trader's own name (V3b security review).
         'settings',
+        // A merchant checkout (Connect V4a): the guest's shipping name and
+        // address and whatever they typed into custom fields. The checkout is
+        // always read back; nothing in processing reads these.
+        'shipping_details', 'collected_information', 'custom_fields',
     ];
 
     /**

@@ -14,8 +14,13 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -217,6 +222,52 @@ final class NullGateway implements ConnectGateway, PaymentGateway
             publicKey: null,
             expiresAt: Carbon::now()->addMinutes(30),
         );
+    }
+
+    /**
+     * A merchant checkout that nobody can pay: the hosted page is a reserved
+     * `.invalid` name. What it returns is enough for the whole `/v1` path to
+     * run with zero credentials (ADR 0012 10.). Held per instance — the
+     * driver is bound once per request or job, so a test never sees another's.
+     *
+     * @var array<string, MerchantCheckoutReadback>
+     */
+    private array $merchantCheckouts = [];
+
+    public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession
+    {
+        $reference = $this->reference('mcs', $request->idempotencyKey);
+
+        $this->merchantCheckouts[$reference] = new MerchantCheckoutReadback(
+            reference: $reference,
+            accountReference: $request->accountReference,
+            livemode: false,
+            state: MerchantCheckoutState::Open,
+            amount: $request->amount,
+            intentReference: null,
+            chargeReference: null,
+            customerReference: null,
+            savedCard: null,
+            shownMandateText: $request->mandateText,
+            failure: null,
+        );
+
+        return new MerchantCheckoutSession(
+            reference: $reference,
+            url: 'https://checkout.null.invalid/'.$reference,
+            expiresAt: Carbon::now()->addDay(),
+        );
+    }
+
+    public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
+    {
+        $found = $this->merchantCheckouts[$reference] ?? null;
+
+        if ($found === null || $found->accountReference !== $accountReference) {
+            throw GatewayCallFailed::unanswered('read a merchant checkout');
+        }
+
+        return $found;
     }
 
     private function freshAccount(string $reference): ConnectedAccountState

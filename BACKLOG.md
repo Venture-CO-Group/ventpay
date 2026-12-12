@@ -18,7 +18,9 @@
 - 🟡 **V3a** Stripe Connect adapter (fiók, Account Session, követelmény-leképzés) — kész a dokumentáció alapján (`v1.26.0`); a fixture-ök sandbox-rögzítése a #150 (Connect bekapcsolása) után.
 - ⬜ **V3a-utó** (security review): a szolgáltató `invalid_request_error`-ja saját kódos 422 legyen 500 helyett (szolgáltatói szöveg nélkül; pl. rossz formátumú telefonszám a `support_phone`-ban vagy adószám); árvafiók-egyeztető (24 órán túli újrapróbálás második Stripe-fiókot nyithat) és a Stripe-oldali fiók a GDPR-törlési útban. **A `CONNECT_LIVE` bekapcsolása előtt lezárandó.**
 - 🟡 **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés, `merchant.updated` — kész a dokumentáció alapján (`v1.26.2`); az eseménytestek és a leválasztás utáni visszakérdezési hiba alakja a #150 után igazolandó, a végpont a #160 szerint.
-- ⬜ **V4a–c** Checkout direct charge + mandátum, off-session + `requires_action`, refund, fizetési link, vita.
+- 🟡 **V4a** Checkout direct charge a merchant fiókján, kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed`, `/v1/merchant-payments` — kész a dokumentáció alapján (`v1.27.0`); a Checkout-fixture-ök a #150 után rögzítendők, a `--connect` végpont a #160 szerint (most már a négy Checkout-eseménnyel).
+- ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); a mentett kártyák listája és törlése (`/merchants/{id}/customers/{customer}/payment-methods`, V4b).
+- ⬜ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita.
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
 - ⬜ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer` — a kérésnapló ennek a törzsét se tárolja (`LogApiRequest::BODY_NOT_LOGGED`, az `agent_key`-t a redakció név szerint nem fogja).

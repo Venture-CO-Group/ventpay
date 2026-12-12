@@ -1,0 +1,22 @@
+{
+  "object": "checkout.session",
+  "url": null,
+  "expires_at": 1765627200,
+  "mode": "payment",
+  "status": "complete",
+  "payment_status": "unpaid",
+  "amount_total": 1200000,
+  "currency": "huf",
+  "customer": null,
+  "livemode": false,
+  "custom_text": {"after_submit": null, "shipping_address": null, "submit": null, "terms_of_service_acceptance": null},
+  "payment_intent": {
+    "id": "pi_3MerchantAlpha0003",
+    "object": "payment_intent",
+    "status": "requires_payment_method",
+    "latest_charge": "ch_3MerchantAlpha0003",
+    "setup_future_usage": null,
+    "last_payment_error": {"type": "card_error", "code": "card_declined", "decline_code": "generic_decline"},
+    "payment_method": null
+  }
+}

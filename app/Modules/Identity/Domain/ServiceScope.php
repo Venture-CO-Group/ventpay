@@ -31,6 +31,9 @@ enum ServiceScope: string
     // Connect V2a (ADR 0012, 2026-12-11): the tenant's merchants.
     case MerchantsRead = 'merchants.read';
     case MerchantsWrite = 'merchants.write';
+    // Connect V4a (ADR 0012): guest payments to the tenant's merchants.
+    case MerchantPaymentsRead = 'merchant_payments.read';
+    case MerchantPaymentsWrite = 'merchant_payments.write';
 
     public static function isKnown(string $scope): bool
     {

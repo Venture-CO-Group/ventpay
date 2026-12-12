@@ -28,6 +28,9 @@ use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayCustomerRequest;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -90,6 +93,7 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
         private readonly StripeWebhookVerifier $webhooks,
         private readonly StripeDisputeReasonMapper $disputeReasons,
         private readonly StripeConnect $connect,
+        private readonly StripeMerchantCheckout $merchantCheckouts,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -1776,6 +1780,16 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
     public function createAccountSession(AccountSessionRequest $request): AccountSessionResult
     {
         return $this->connect->session($request);
+    }
+
+    public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession
+    {
+        return $this->merchantCheckouts->create($request);
+    }
+
+    public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
+    {
+        return $this->merchantCheckouts->retrieve($accountReference, $reference);
     }
 
     /**

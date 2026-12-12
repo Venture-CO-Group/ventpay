@@ -3,6 +3,55 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.27.0] — unreleased — Connect V4a: a guest pays a merchant on the hosted page
+
+ADR 0012 2., 7., 11., 12., 12.3, 13., 14., PLAN V4a. **`CONNECT_LIVE` stays `false`; one migration (five nullable
+columns on `merchant_payments`); `/v1` extended (new endpoints only); two new outbound events; no ledger entry.**
+
+### Added
+- `POST /v1/merchant-payments` (`merchant_payments.write`, `Idempotency-Key`): records the payment, opens a Stripe
+  Checkout Session on the merchant's connected account (direct charge, `Stripe-Account` header, the platform key) and
+  answers with ventPay's own `/r/{token}` link — never the provider's address. The provider key is derived from the
+  record (`merchant-payment:<id>:checkout:1`), not from the caller's. A failed provider call cancels the payment.
+  The platform fee comes from the tenant's settings only and is 0 (HUMAN-QUEUE #153; `application_fee_amount` is
+  not sent at zero). A merchant that cannot charge yet: 409 `merchant-cannot-charge`; live world without
+  `CONNECT_LIVE`: 409 `connect-not-live`. Off-session charges (`off_session`, `payment_method`) are refused until V4b.
+- Card saving (12.3): `save_payment_method_for: off_session` needs a `mandate` (text ≤ 1200 characters, version,
+  purposes, a per-charge ceiling in the payment's currency) — 422 without it. The text is shown beside the hosted
+  page's pay button (`custom_text[submit][message]`); the guest's customer is created on the merchant's account
+  (`customer_creation=always`, or the one already known there). The mandate, the merchant customer and the card
+  (brand, last four, expiry) are recorded only from the provider's read-back confirmation (`setup_future_usage =
+  off_session`, the method attached to the session's customer, and — when echoed — the same text). No e-mail address
+  in the mandate text or in `metadata.external_ref` (422).
+- `GET /v1/merchant-payments` (prefix-filtered through the merchant's reference; `merchant`, `external_ref`,
+  `customer_ref` filters; `meta.next_cursor`; a bad cursor is 422) and `GET /v1/merchant-payments/{id}` (404 for
+  another app's or tenant's). OpenAPI merged from the draft; `sdk/ventpay-v1.ts` regenerated.
+- Connect `checkout.session.completed`, `.expired`, `.async_payment_succeeded`, `.async_payment_failed`: the checkout
+  is claimed in `gateway_object_owners` (`checkout_session`) when opened, and an event finds its tenant only through
+  that claim (B1). The event's account must be the merchant's stored account; the read-back (on the merchant's
+  account, expanding the PaymentIntent and its method) must match the world and the amount — otherwise nothing changes
+  and the event fails loudly. A foreign merchant's event carrying our payment id in its metadata is ignored.
+- `merchant_payment.succeeded` / `merchant_payment.failed` (`docs/webhook-consumers.md` 1.3, 3.0.9), in the
+  transaction that settles the payment; both `merchant_ref` and `customer_ref` fall under the endpoint prefix filter.
+- `stripe-webhook-endpoint.sh --connect` now subscribes the four checkout events as well
+  (`RoutingEventProcessor::connectEvents()`); the redaction also drops `shipping_details`, `collected_information`
+  and `custom_fields`.
+- `merchant_payments.read` / `merchant_payments.write` service scopes.
+
+### Changed (review round)
+- No read-back echo of the mandate text → no mandate and no card (saving waits for V4c's `/m/pay`); every refusal
+  runs before the first mandate write; recording a merchant customer is audited.
+- `CONNECT_LIVE` and can-charge are checked before a new guest is created; a failed reference write after a
+  successful provider call cancels the payment (and a failed cancel never hides the original error).
+- The payment stores the account its checkout was opened on (`account_reference`), and events are held against it.
+- The list's `customer_ref` filter answers 422 `unknown-reference` for a foreign or unknown reference; the cards of a
+  page are loaded in two queries. The hosted page's URL must be on `checkout.stripe.com`.
+
+### Notes
+- The Checkout fixtures are documentation-derived until #150 (`tests/Fixtures/stripe/connect/README.md`).
+- The mandate's `accepted_country` stays null: the guest's request country is not known on the Checkout path (no IP is
+  ever read for it — 12th prohibition).
+
 ## [1.26.2] — unreleased — Connect V3b: the Connect webhook
 
 ADR 0012 11., 13., 14. (g), PLAN V3b. **`CONNECT_LIVE` stays `false`; one migration (a CHECK widens); `/v1`

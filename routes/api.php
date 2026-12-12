@@ -17,6 +17,7 @@ use App\Modules\Invoicing\Http\Controllers\InvoiceController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Payments\Http\Controllers\MerchantController;
+use App\Modules\Payments\Http\Controllers\MerchantPaymentController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -100,6 +101,21 @@ Route::prefix('v1')
 
             Route::middleware(['scope:merchants.write', 'idempotency:no-store'])
                 ->post('{merchant}/onboarding-sessions', [MerchantController::class, 'onboardingSession']);
+        });
+
+        // Connect V4a (ADR 0012 2., 7.): a guest pays a merchant on the
+        // provider's hosted page, on the merchant's own account. The answer
+        // carries ventPay's own `/r/{token}` link, and only the first answer
+        // does: memoised like any create, so a retry with the same key gets
+        // the same link and opens no second checkout.
+        Route::prefix('merchant-payments')->group(function (): void {
+            Route::middleware('scope:merchant_payments.read')->group(function (): void {
+                Route::get('/', [MerchantPaymentController::class, 'index']);
+                Route::get('{payment}', [MerchantPaymentController::class, 'show']);
+            });
+
+            Route::middleware(['scope:merchant_payments.write', 'idempotency'])
+                ->post('/', [MerchantPaymentController::class, 'store']);
         });
 
         // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the

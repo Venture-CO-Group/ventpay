@@ -24,3 +24,15 @@ nem a szolgáltató szava — egy rögzítéskor talált eltérés az adaptert j
   `authentication_error` (the platform's own key) never disconnects. Compare the recorded answer against THIS rule.
 - The event bodies in `tests/Feature/Webhooks/ConnectWebhookTest.php` follow the [Event object](https://docs.stripe.com/api/events/object)
   (top-level `account` on every Connect event); recorded events replace them after #150.
+
+## Connect V4a (2026-12-12)
+
+- `checkout_session_*.json`: a Checkout Session on a connected account (direct charge, `Stripe-Account` header), as
+  the [Session object](https://docs.stripe.com/api/checkout/sessions/object) and
+  [Create a Session](https://docs.stripe.com/api/checkout/sessions/create) describe it; the read-back expands
+  `payment_intent` and `payment_intent.payment_method`. The `id` (and `url`) are set by the test. **Documentation-derived
+  until #150**, with two open points to check against the recording:
+  1. whether the read-back echoes `custom_text.submit.message` (the object page lists `custom_text` but does not
+     document the echo) — the adapter compares the text only when it is echoed;
+  2. a HUF `amount_total` in the two-decimal API form (`1200000` = 12 000 Ft, `StripeAmountMapper`) on a connected
+     account — the #148 question.

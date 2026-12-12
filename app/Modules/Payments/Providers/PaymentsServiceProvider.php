@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
+use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
@@ -48,6 +49,8 @@ use App\Modules\Payments\Infrastructure\FactoryGatewayAccountRegistration;
 use App\Modules\Payments\Infrastructure\FactoryNotificationFeeds;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
+use App\Modules\Payments\Infrastructure\GatewayMerchantCheckouts;
+use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
@@ -99,6 +102,10 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         // Connect V2a (ADR 0012): merchants, on the deployment's gateway.
         $this->app->scoped(Merchants::class, DatabaseMerchants::class);
         $this->app->scoped(MerchantPayments::class, DatabaseMerchantPayments::class);
+        $this->app->scoped(MerchantCheckouts::class, GatewayMerchantCheckouts::class);
+        // The Null driver remembers the merchant checkouts it opened (V4a):
+        // one instance per request or job, like a provider session.
+        $this->app->scoped(NullGateway::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);

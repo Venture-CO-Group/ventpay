@@ -761,6 +761,12 @@ return [
             // `GET /v1/merchants/{id}`. `merchant_ref` last, and the endpoint
             // prefix filter applies to it as it does to `customer_ref`.
             'merchant.updated' => ['merchant_id', 'status', 'charges_enabled', 'payouts_enabled', 'merchant_ref'],
+            // Connect V4a (ADR 0012 13.): a guest's payment to a merchant
+            // succeeded or failed, read back from the merchant's account.
+            // Scalars only; both references fall under the endpoint's prefix
+            // filter. `external_ref` is the consumer's own, guest-PII-free.
+            'merchant_payment.succeeded' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref'],
+            'merchant_payment.failed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'failure_code', 'external_ref', 'customer_ref', 'merchant_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
@@ -827,6 +833,9 @@ return [
             'payment.requires_action',
             // Connect V3b: a merchant's connected account changed (ADR 0012 13.).
             'merchant.updated',
+            // Connect V4a: a guest's payment to a merchant (ADR 0012 13.).
+            'merchant_payment.succeeded',
+            'merchant_payment.failed',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a

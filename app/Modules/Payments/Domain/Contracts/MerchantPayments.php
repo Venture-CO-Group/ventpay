@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPage;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
@@ -84,4 +86,34 @@ interface MerchantPayments
      * @return string the dispute's id
      */
     public function recordDispute(string $paymentId, MerchantDisputeDraft $draft): string;
+
+    /**
+     * Stores the provider's checkout reference — from its answer only — with
+     * the merchant account it was opened on, and claims it in the owner
+     * register in the same transaction (V4a).
+     */
+    public function attachCheckout(string $id, string $checkoutReference, string $accountReference): void;
+
+    /** The merchant account the payment's checkout was opened on. */
+    public function accountOf(string $id): ?string;
+
+    /** The payment behind a checkout, on the bound tenant and world. */
+    public function findByCheckout(string $provider, string $checkoutReference): ?MerchantPaymentView;
+
+    /** `find()`, narrowed to what the current caller may see (`/v1`). */
+    public function findVisible(string $id): ?MerchantPaymentView;
+
+    /**
+     * The current caller's payments, oldest first, keyset-paged. A cursor
+     * this API did not issue is an `InvalidArgumentException`.
+     */
+    public function page(?string $merchantId = null, ?string $externalRef = null, ?string $customerId = null, ?string $cursor = null, int $limit = 50): MerchantPaymentPage;
+
+    /**
+     * Brings the payment to the checkout as the provider READ BACK reports
+     * it (never a payload): the state, the provider's references, the saved
+     * card with its mandate (12.3), and the `merchant_payment.succeeded` /
+     * `.failed` event. Repeating it changes nothing.
+     */
+    public function settleCheckout(string $id, MerchantCheckoutReadback $readback): void;
 }

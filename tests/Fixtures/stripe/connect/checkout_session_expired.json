@@ -1,0 +1,14 @@
+{
+  "object": "checkout.session",
+  "url": null,
+  "expires_at": 1765627200,
+  "mode": "payment",
+  "status": "expired",
+  "payment_status": "unpaid",
+  "amount_total": 1200000,
+  "currency": "huf",
+  "customer": null,
+  "livemode": false,
+  "custom_text": {"after_submit": null, "shipping_address": null, "submit": null, "terms_of_service_acceptance": null},
+  "payment_intent": null
+}

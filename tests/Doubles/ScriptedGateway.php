@@ -14,8 +14,13 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -42,6 +47,16 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
 {
     /** @var list<string> Every Connect call's idempotency key, in order. */
     public array $connectKeys = [];
+
+    /** Whether the next merchant checkout the provider is asked for fails. */
+    public bool $failMerchantCheckout = false;
+
+    /**
+     * Answers a merchant checkout in the provider's place when set.
+     *
+     * @var (Closure(MerchantCheckoutRequest): MerchantCheckoutSession)|null
+     */
+    public ?Closure $onMerchantCheckout = null;
 
     /** @var list<array{string, string}> */
     public array $cancels = [];
@@ -195,5 +210,21 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
         $this->connectKeys[] = $request->idempotencyKey;
 
         return $this->inner->createAccountSession($request);
+    }
+
+    public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession
+    {
+        $this->connectKeys[] = $request->idempotencyKey;
+
+        if ($this->failMerchantCheckout) {
+            throw GatewayCallFailed::because('open a merchant checkout', GatewayFailure::TemporarilyUnavailable);
+        }
+
+        return $this->onMerchantCheckout !== null ? ($this->onMerchantCheckout)($request) : $this->inner->createMerchantCheckout($request);
+    }
+
+    public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
+    {
+        return $this->inner->retrieveMerchantCheckout($accountReference, $reference);
     }
 }

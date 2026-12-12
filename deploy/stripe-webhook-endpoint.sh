@@ -27,8 +27,9 @@
 #
 # --connect (ADR 0012 11.): the CONNECTED ACCOUNTS endpoint (`connect=true`), its
 # own URL and signing secret (STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET), subscribed
-# to the three account events V3b acts on (CONNECT_EVENTS) and nothing more:
-# data minimisation until V4 processes the rest (CONNECT_EVENTS_V4, the ADR
+# to the account events (V3b) and the merchant checkout events (V4a) that
+# processing acts on (CONNECT_EVENTS) and nothing more: data minimisation
+# until V4b–V4c process the rest (CONNECT_EVENTS_V4, the ADR
 # 0012 11. target list, is not subscribed yet).
 set -euo pipefail
 
@@ -81,12 +82,17 @@ EVENTS=(
     setup_intent.succeeded
 )
 
-# What the Connect endpoint is subscribed to NOW: exactly the account events
-# processing acts on (RoutingEventProcessor::connectAccountEvents()).
+# What the Connect endpoint is subscribed to NOW: exactly the events
+# processing acts on (RoutingEventProcessor::connectEvents()): the account
+# events (V3b) and the merchant checkout events (V4a).
 CONNECT_EVENTS=(
     account.updated
     account.application.deauthorized
     capability.updated
+    checkout.session.completed
+    checkout.session.expired
+    checkout.session.async_payment_succeeded
+    checkout.session.async_payment_failed
 )
 
 # ADR 0012 11. — the whole list, V4's target; not subscribed until V4 processes

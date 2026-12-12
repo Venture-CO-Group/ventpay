@@ -9,6 +9,9 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 
 /**
  * The `connect` capability (ADR 0012 10.): merchants' own provider accounts,
@@ -29,4 +32,16 @@ interface ConnectGateway
     public function retrieveConnectedAccount(string $reference): ConnectedAccountState;
 
     public function createAccountSession(AccountSessionRequest $request): AccountSessionResult;
+
+    /**
+     * A hosted checkout on the merchant's own account (direct charge, ADR 0012
+     * 2., 7.; Connect V4a).
+     */
+    public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession;
+
+    /**
+     * The checkout as the provider reports it now, read on the merchant's
+     * account. Throws `GatewayCallFailed` when the provider cannot answer.
+     */
+    public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback;
 }

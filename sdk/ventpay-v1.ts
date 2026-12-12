@@ -6,9 +6,91 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: b8a5c20d0a28c747687e96d7d2d7581b60843cac246943cc073a3ef4e8a0ebf9
+// Source: 209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d
 
-export const VENTPAY_OPENAPI_SHA256 = 'b8a5c20d0a28c747687e96d7d2d7581b60843cac246943cc073a3ef4e8a0ebf9'
+export const VENTPAY_OPENAPI_SHA256 = '209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d'
+
+/** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
+export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
+
+export type CardBrand = 'visa' | 'mastercard' | 'amex' | 'jcb' | 'unionpay' | 'diners' | 'discover' | 'other'
+
+export interface MoneyInput {
+  amount_minor: number
+  currency: string
+}
+
+/** A jövőbeli, merchant által kezdeményezett terhelésekhez adott hozzájárulás szövege (12.3). A VENDÉG a hosztolt oldalon látja és fogadja el; a ventPay a szöveget, a verziót és az időt a visszakérdezett megerősítésből rögzíti. Vendég-PII (név, e-mail) nem kerülhet bele. */
+export interface MandateInput {
+  text_version: string
+  /** A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége — a szöveg a merchant mandátum-sablonja, nem a vendég adata. */
+  text: string
+  /** A célok, amelyekre a vendég a későbbi terhelést engedi. */
+  purposes: MerchantPaymentPurpose[]
+  /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
+  max_amount: MoneyInput
+}
+
+export interface MerchantPaymentCreate {
+  merchant: string
+  /** A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`). Ismeretlen hivatkozásra a ventPay új ügyfelet hoz létre NÉV NÉLKÜL: a neve maga a hivatkozás (vendég-PII nem kell és nem kerül a ventPay-be). Ugyanez az ügyfél a bérlő többi végpontján is ezzel a hivatkozással mint névvel látszik. */
+  customer_ref: string
+  amount: MoneyInput
+  purpose: MerchantPaymentPurpose
+  /** A hosztolt oldalon a tétel neve; hiányában a merchant megjelenített neve. */
+  description?: string
+  save_payment_method_for?: 'off_session' | 'none'
+  mandate?: MandateInput
+  /** Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. */
+  success_url: string
+  /** Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. */
+  cancel_url: string
+  metadata?: {
+    /** A hívó saját hivatkozása (pl. foglalás). A szerver csak az e-mail-címet utasítja el (422); más vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége. */
+    external_ref?: string
+  }
+}
+
+/** Kártyaadat nincs — márka, utolsó négy számjegy, lejárat hó/év (2. tiltás, D1 kivétel). */
+export interface MerchantPaymentMethod {
+  id: string
+  type: 'card'
+  brand: CardBrand
+  last4: string
+  exp_month: number
+  exp_year: number
+  /** `merchant`: a merchant fiókján mentve. `platform`: később (V6). */
+  scope: 'merchant' | 'platform'
+  mandate_recorded_at: string
+}
+
+export interface MerchantPayment {
+  id: string
+  merchant_id: string
+  customer_id: string
+  purpose: MerchantPaymentPurpose
+  status: 'requires_payment_method' | 'requires_action' | 'processing' | 'succeeded' | 'partially_refunded' | 'refunded' | 'failed' | 'canceled' | 'expired'
+  amount: Money
+  amount_refunded: Money
+  platform_fee: Money
+  /** Tájékoztató; a merchant fiókján terhelt szolgáltatói díj, ha már ismert. */
+  provider_fee: Money | null
+  off_session: boolean
+  /** Csak a létrehozó válaszban; utána null. */
+  next_action: {
+    type: 'redirect' | 'authenticate'
+    /** A ventPay `/r/{token}` címe a hosztolt fizetőoldalhoz. */
+    redirect_url?: string | null
+    action_url?: string | null
+    expires_at?: string | null
+  } | null
+  payment_method: MerchantPaymentMethod | null
+  failure_code: 'card_declined' | 'insufficient_funds' | 'expired_card' | 'incorrect_cvc' | 'authentication_failed' | 'processing_error' | 'other' | null
+  disputed: boolean
+  external_ref: string | null
+  created_at: string
+  succeeded_at: string | null
+}
 
 /** `not_started`: a fiók létrejött, a merchant még nem kezdte el. `in_progress`: elkezdte, van esedékes követelmény. `pending_verification`: minden beadva, a szolgáltató ellenőriz. `active`: terhelhető. `restricted`: terhelés vagy kifizetés letiltva hiányzó vagy lejárt követelmény miatt. `rejected`: a szolgáltató elutasította (végleges). `disconnected`: a merchant leválasztotta a fiókját a platformról (végleges ennél a fióknál). */
 export type MerchantStatus = 'not_started' | 'in_progress' | 'pending_verification' | 'active' | 'restricted' | 'rejected' | 'disconnected'
@@ -929,6 +1011,43 @@ export type CreateMerchantOnboardingSessionResponse = {
   data: OnboardingSession
 }
 
+/** Request body of `createMerchantPayment`. */
+export type CreateMerchantPaymentRequest = MerchantPaymentCreate
+
+/** Successful response body of `createMerchantPayment`. */
+export type CreateMerchantPaymentResponse = {
+  data: MerchantPayment
+}
+
+/** Path and query parameters of `listMerchantPayments`. */
+export interface ListMerchantPaymentsParams {
+  merchant?: string
+  external_ref?: string
+  customer_ref?: string
+  limit?: number
+  /** Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422. */
+  cursor?: string
+}
+
+/** Successful response body of `listMerchantPayments`. */
+export type ListMerchantPaymentsResponse = {
+  data: MerchantPayment[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
+}
+
+/** Path and query parameters of `getMerchantPayment`. */
+export interface GetMerchantPaymentParams {
+  payment: string
+}
+
+/** Successful response body of `getMerchantPayment`. */
+export type GetMerchantPaymentResponse = {
+  data: MerchantPayment
+}
+
 /** Every /v1 operation, by its operationId. */
 export const operations = {
   getEntitlements: { method: 'GET', path: '/entitlements' },
@@ -969,6 +1088,9 @@ export const operations = {
   getMerchant: { method: 'GET', path: '/merchants/{merchant}' },
   updateMerchant: { method: 'PATCH', path: '/merchants/{merchant}' },
   createMerchantOnboardingSession: { method: 'POST', path: '/merchants/{merchant}/onboarding-sessions' },
+  createMerchantPayment: { method: 'POST', path: '/merchant-payments' },
+  listMerchantPayments: { method: 'GET', path: '/merchant-payments' },
+  getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
 } as const
 
 export type OperationId = keyof typeof operations

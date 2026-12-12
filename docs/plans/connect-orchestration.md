@@ -216,6 +216,34 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 7. Komponensnevek: `MerchantDisabledReason`, `MerchantAddress`; a válaszok inline `Problem`-ek.
 8. A kapcsolattartási adat szolgáltatói idempotencia-kulcsa a hívó kulcsából képződik (A→B→A három frissítés).
 
+### A V4a eltérései (2026-12-12)
+
+1. **A mandátum szövege a Checkout fizetőgombja mellett** (`custom_text[submit][message]`, legfeljebb 1200 karakter),
+   nem a `consent_collection[terms_of_service]` jelölőnégyzet: az utóbbi a **merchant** fiókjának Dashboardján beállított
+   ÁSZF-URL-t követeli meg, amit a ventPay nem állít és nem ígérhet. A `/v1` `mandate.text` ezért ≤ 1200 karakter
+   (a tervezet 4000-et írt); hosszabb szöveg a V4c `/m/pay` oldalán át mehet. A megerősítés a visszakérdezett
+   Checkout: `setup_future_usage = off_session`, a kártya a session ügyfeléhez csatolva, és ha a Stripe visszaadja,
+   ugyanaz a szöveg. A visszhang a dokumentációból nem biztos — a #150 utáni rögzítés dönti el.
+2. **`accepted_country` = `null`** a Checkout-úton: a vendég kérésének országa a ventPay saját oldalán nem ismert
+   (nincs geo-forrás, és IP-ből nem képezzük). BACKLOG „V4a-utó".
+3. A `success_url`/`cancel_url` ma bármely `https` cím; a `tenant_return_urls` listája a V5-tel jön (a V2a-ból tolva).
+4. Az off-session mezők (`off_session`, `payment_method`) a V4a OpenAPI-jából kimaradtak (422); a V4b teszi hozzá —
+   bővítés, nem változás. A mentett kártyák végpontjai is a V4b-é.
+5. Új vendég (`customer_ref` ismeretlen) a hivatkozásával mint névvel jön létre: a `/v1` törzsében nincs vendégnév,
+   és vendég-PII nem kell hozzá.
+6. Sikertelen szolgáltatói hívás → a fizetés `canceled`, a válasz 500 (a V2a merchant-útjával egyezően).
+7. Hibatípusok: `merchant-cannot-charge` (409), `merchant-payment-not-found` (404).
+8. A `/r/{token}` link a létrehozó válasz része, ezért az idempotencia-tár (`idempotency_keys.response_body`) 24 órán át
+   őrzi — szándékosan, a `payment.requires_action` `action_url`-jéhez hasonlóan: az ugyanazzal a kulccsal megismételt
+   kérés ugyanazt a linket kapja, és nem nyit második Checkoutot.
+9. **Visszhang nélkül nincs mandátum (review, 2026-12-12):** ha a Checkout visszakérdezése nem adja vissza a
+   `custom_text.submit.message`-et, a fizetés sikeres, de mandátum és kártya nem rögzül — az ADR 0012 7. szerint a
+   mentés ilyenkor a V4c `/m/pay` oldalán át megy. A #160 sandbox-rögzítése dönti el, melyik út él.
+10. A fizetés a nyitáskori merchant-fiókot is tárolja (`merchant_payments.account_reference`); az esemény ehhez mérődik,
+    így a merchant fiókcseréje után a régi fiókon nyitott fizetések is rendeződnek.
+11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
+    létrehozás), nem üres lista.
+
 ### A V3a eltérései (2026-12-12)
 
 1. **A fixture-ök dokumentációból valók, nem rögzítettek** (`tests/Fixtures/stripe/connect/README.md`): a platformfiók
