@@ -27,8 +27,9 @@
 #
 # --connect (ADR 0012 11.): the CONNECTED ACCOUNTS endpoint (`connect=true`), its
 # own URL and signing secret (STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET), subscribed
-# to the ADR's whole Connect list (CONNECT_EVENTS) — V3b acts on the account
-# events and stores the rest until V4 does too.
+# to the three account events V3b acts on (CONNECT_EVENTS) and nothing more:
+# data minimisation until V4 processes the rest (CONNECT_EVENTS_V4, the ADR
+# 0012 11. target list, is not subscribed yet).
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
@@ -80,8 +81,18 @@ EVENTS=(
     setup_intent.succeeded
 )
 
-# ADR 0012 11. — the one list of Connect events (tests/Contract/StripeWebhookEventsTest.php).
+# What the Connect endpoint is subscribed to NOW: exactly the account events
+# processing acts on (RoutingEventProcessor::connectAccountEvents()).
 CONNECT_EVENTS=(
+    account.updated
+    account.application.deauthorized
+    capability.updated
+)
+
+# ADR 0012 11. — the whole list, V4's target; not subscribed until V4 processes
+# it (tests/Contract/StripeWebhookEventsTest.php holds both to their sources).
+# shellcheck disable=SC2034
+CONNECT_EVENTS_V4=(
     account.updated
     account.application.deauthorized
     capability.updated

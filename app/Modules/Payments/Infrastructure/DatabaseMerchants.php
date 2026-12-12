@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountSyncBusy;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
@@ -42,6 +43,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -340,6 +342,26 @@ final class DatabaseMerchants implements Merchants
         $merchantId = (string) $link->merchant_id;
         $gateway = $this->gatewayFor($provider);
 
+        // One sync per account at a time, read-back AND write under the lock:
+        // two concurrent jobs could otherwise commit an older read last.
+        // Longer than a provider call can take; released in `finally`.
+        $lock = Cache::lock("connect-account:{$provider}:{$accountReference}", 60);
+
+        if (! $lock->get()) {
+            throw ConnectedAccountSyncBusy::make();
+        }
+
+        try {
+            $this->syncLocked($gateway, $merchantId, $accountReference, $deauthorized);
+        } finally {
+            $lock->release();
+        }
+
+        return true;
+    }
+
+    private function syncLocked(ConnectGateway $gateway, string $merchantId, string $accountReference, bool $deauthorized): void
+    {
         try {
             $account = $gateway->retrieveConnectedAccount($accountReference);
         } catch (ConnectedAccountUnreachable $e) {
@@ -410,8 +432,6 @@ final class DatabaseMerchants implements Merchants
                 'merchant_ref' => (string) $row->external_ref,
             ]));
         });
-
-        return true;
     }
 
     /**

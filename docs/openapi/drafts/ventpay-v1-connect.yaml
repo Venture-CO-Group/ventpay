@@ -636,7 +636,7 @@ paths:
 x-outbound-events:
   merchant.updated:
     description: Az állapot, a terhelhetőség/kifizethetőség vagy a követelmények változtak; a követelménylista nem publikálható (tömb) — a fogyasztó `GET /v1/merchants/{id}`-vel kérdez vissza.
-    fields: [merchant_id, status, charges_enabled, payouts_enabled, requirements_due, disabled_reason, merchant_ref]
+    fields: [merchant_id, status, charges_enabled, payouts_enabled, merchant_ref]
   merchant_payment.succeeded:
     fields: [merchant_payment_id, merchant_id, purpose, amount_minor, currency, payment_method_saved, external_ref, merchant_ref, customer_ref]
   merchant_payment.requires_action:

@@ -63,6 +63,9 @@ final class PayloadRedaction
         'expmonth', 'expyear', 'cardnumber', 'clientip', 'ipaddress',
         // The twelfth prohibition: country code yes, address no.
         'ip_address', 'ip', 'client_ip',
+        // A bank account's or payment method's holder: a person's name
+        // (Connect V3b security review), wherever it appears.
+        'account_holder_name',
         // Not card data, but a live capability: a client secret in a table is
         // a way to confirm somebody else's payment.
         'client_secret',
@@ -97,6 +100,9 @@ final class PayloadRedaction
         // is always read back; nothing in processing reads these.
         'individual', 'company', 'external_accounts', 'business_profile',
         'tos_acceptance', 'errors', 'representative', 'person',
+        // `settings`: the statement descriptor and the dashboard display name
+        // carry a sole trader's own name (V3b security review).
+        'settings',
     ];
 
     /**

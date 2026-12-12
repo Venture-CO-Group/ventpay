@@ -21,14 +21,25 @@ unchanged; one new outbound event.**
   (`invalid_request_error` / `permission_error`) ends in `disconnected` (final); a transient failure retries; the
   platform key's `authentication_error` never disconnects. Unknown accounts retry, then dead-letter. Live events
   wait for `CONNECT_LIVE` as well as `PAYMENTS_LIVE`. The V4 types (payments, refunds, disputes, checkout,
-  application fees) are stored and ignored.
+  application fees) are stored and ignored. Only the provider's own word disconnects (`permission_error`, or
+  `invalid_request_error` with `account_invalid`); a non-JSON 4xx from a proxy or any other request error does not.
+  One sync per account at a time (a lock around read-back and write; a busy account retries), so an older read never
+  commits last. An unknown account retries for the creation race only (15 minutes by the event's own clock, or the
+  job's attempts), then is ignored — no dead letter, no alert. A platform-endpoint event naming another account is
+  ignored.
 - `merchant.updated` (`merchant_id`, `status`, `charges_enabled`, `payouts_enabled`, `merchant_ref`); the endpoint
   prefix filter now covers `merchant_ref` too (`docs/webhook-consumers.md` 1.2, 3.0.8).
 - Redaction of the account snapshot in `gateway_events`: `individual`, `company`, `external_accounts`,
-  `business_profile`, `tos_acceptance`, `representative`, `person`, requirement `errors`.
+  `business_profile`, `tos_acceptance`, `representative`, `person`, `settings`, requirement `errors`, and
+  `account_holder_name` wherever it appears.
 - Deploy: `set-secret.sh` takes the Connect secrets and the publishable keys (`pk_test_` / `pk_live_`, the live one
   only with `PAYMENTS_LIVE=true`); `stripe-webhook-endpoint.sh --connect` creates the `connect=true` endpoint with
-  the ADR's event list (`CONNECT_EVENTS`, held to the ADR by a contract test).
+  only the three account events (data minimisation; the ADR's full list is kept as `CONNECT_EVENTS_V4`, V4's target,
+  both held to their sources by a contract test).
+- `ventpay:verify-deployment` fails when the Connect and platform webhook secrets of one world are equal.
+- `ventpay:process-held-live-events` leaves held Connect events alone while `CONNECT_LIVE` is off.
+- The `connected_account` owner claim refuses (throws) a reference another tenant holds; the migration's `down()`
+  refuses while such rows exist.
 
 ### Not yet verified against Stripe
 - The event bodies and the shape of the read-back error after a deauthorization are documentation-derived, until

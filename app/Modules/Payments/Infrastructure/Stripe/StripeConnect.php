@@ -144,12 +144,15 @@ final class StripeConnect
         $error = is_array($body['error'] ?? null) ? $body['error'] : null;
 
         // The platform may no longer see the account: what a read returns
-        // once the merchant disconnected it (ADR 0012 3.4). Read from the
-        // error TYPE — never `authentication_error`, which is the platform's
-        // own key, and never a transient one. The exact shape is the
+        // once the merchant disconnected it (ADR 0012 3.4). Only the
+        // provider's own word counts (security review B1): a `permission_error`,
+        // or an `invalid_request_error` whose code is `account_invalid`.
+        // Anything else — the client's own `unreadable_response` for a
+        // non-JSON 4xx from a proxy, `parameter_unknown`, `resource_missing`,
+        // a bad API version, the platform key's `authentication_error` — is a
+        // failed call, never a disconnection. The exact shape is the
         // documentation's until #150 lets the sandbox show it.
-        if ($error !== null && in_array($error['type'] ?? null, ['invalid_request_error', 'permission_error'], true)
-            && $this->client->failureIn($body, $this->errors) !== GatewayFailure::TemporarilyUnavailable) {
+        if ($error !== null && $this->saysUnreachable($error)) {
             throw ConnectedAccountUnreachable::make();
         }
 
@@ -295,5 +298,16 @@ final class StripeConnect
         }
 
         return $key;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $error
+     */
+    private function saysUnreachable(array $error): bool
+    {
+        $type = $error['type'] ?? null;
+
+        return $type === 'permission_error'
+            || ($type === 'invalid_request_error' && ($error['code'] ?? null) === 'account_invalid');
     }
 }

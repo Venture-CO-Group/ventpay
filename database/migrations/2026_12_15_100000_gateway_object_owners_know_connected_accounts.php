@@ -26,7 +26,13 @@ return new class extends Migration
 
     public function down(): void
     {
-        DB::statement("delete from gateway_object_owners where object_kind = 'connected_account'");
+        // Refused rather than deleted (V3b review): these rows are the only way
+        // a Connect event finds its merchant, and nothing would write them back.
+        if (DB::table('gateway_object_owners')->where('object_kind', 'connected_account')->exists()) {
+            throw new RuntimeException(
+                'gateway_object_owners holds connected accounts; rolling back would orphan their merchants\' events.'
+            );
+        }
         DB::statement('alter table gateway_object_owners drop constraint gateway_object_owners_kind_known');
         DB::statement(
             "alter table gateway_object_owners add constraint gateway_object_owners_kind_known

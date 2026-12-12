@@ -304,6 +304,7 @@ out="$("$HOOK" --connect 2>&1)" || true
 expect "--connect creates a connected-accounts endpoint and stores STRIPE_CONNECT_WEBHOOK_SECRET" 'grep -qx "STRIPE_CONNECT_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env" && called "connect=true" && called "url=https://pay.ventureco.app/webhooks/stripe-connect"'
 expect "--connect leaves the platform endpoint's secret alone" 'grep -qx "STRIPE_WEBHOOK_SECRET=$PLATFORM_WHSEC" "$APP_DIR/.env"'
 expect "--connect subscribes the account events" 'called "enabled_events\[\]=account.updated" && called "enabled_events\[\]=account.application.deauthorized"'
+expect "--connect subscribes nothing V4 processes (data minimisation)" '! called "enabled_events\[\]=payment_intent.succeeded" && ! called "enabled_events\[\]=charge.dispute.created"'
 expect "--connect prints neither key nor secret" '! grep -qF "$TEST_KEY" <<<"$out" && ! grep -qF "$FAKE_WHSEC" <<<"$out"'
 rc=0; "$HOOK" --connect https://pay.ventureco.app/webhooks/stripe >/dev/null 2>&1 || rc=$?
 expect "--connect refuses the platform endpoint's URL" '[ "$rc" -ne 0 ]'

@@ -7,6 +7,8 @@ namespace App\Modules\Webhooks\Application;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
+use App\Modules\Webhooks\Infrastructure\RoutingEventProcessor;
 use App\Support\Logging\SafeReason;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -75,6 +77,23 @@ final class ProcessGatewayEvent implements ShouldQueue
     {
         $reason = SafeReason::of($e);
         $events = app(GatewayEvents::class);
+
+        // A Connect event naming an account no merchant holds is stored and
+        // ignored once the creation race is over (ADR 0012 11.) — not a dead
+        // letter, not an alert.
+        if ($e instanceof UnresolvedGatewayObject) {
+            $event = $events->find($this->gatewayEventId);
+
+            if ($event !== null && RoutingEventProcessor::isConnectProvider($event->provider)) {
+                $events->markIgnored($this->gatewayEventId);
+                Log::warning('A Connect event names an account no merchant holds; ignored after its retries.', [
+                    'gateway_event_id' => $this->gatewayEventId,
+                    'type' => $event->type,
+                ]);
+
+                return;
+            }
+        }
 
         $events->markFailed($this->gatewayEventId, $reason);
 

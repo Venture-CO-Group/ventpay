@@ -428,11 +428,12 @@ a `/v1`-en (3.0.3).
 
 ### 3.0.8 `merchant.updated` — egy merchant fiókja változott (Connect V3b, ADR 0012 13., 2026-12-12)
 
-Akkor megy ki, amikor a ventPay a szolgáltatótól **visszakérdezett** fiókállapot alapján egy merchant
-állapota ténylegesen megváltozott — a szolgáltatói esemény csak trigger. Ugyanaz az állapot másodszor nem küld
-eseményt. Mezők, pontosan ezek (3.0.0): `merchant_id`, `status` (`pending` · `pending_verification` · `active` ·
-`restricted` · `rejected` · `disconnected`), `charges_enabled`, `payouts_enabled`, `merchant_ref` — csak skalárok.
-A követelménylista nincs benne: a `GET /v1/merchants/{id}` adja. A `disconnected` és a `rejected` végleges.
+Akkor megy ki, amikor a merchant **visszakérdezett** fiókállapota (a követelményekkel együtt) megváltozott — a
+szolgáltatói esemény csak trigger. Ugyanaz az állapot másodszor nem küld eseményt; egy követelmény-változás akkor is
+küld, ha a `status` ugyanaz maradt. Mezők, pontosan ezek (3.0.0): `merchant_id`, `status` (`not_started` ·
+`in_progress` · `pending_verification` · `active` · `restricted` · `rejected` · `disconnected`), `charges_enabled`,
+`payouts_enabled`, `merchant_ref` — csak skalárok. A követelménylista nincs benne: a `GET /v1/merchants/{id}` adja.
+A `disconnected` és a `rejected` végleges.
 
 **A `merchant_ref` az előtag-szűrő alá esik (3.0.4):** egy előtaggal beállított végpont csak a SAJÁT előtagú
 merchant eseményét kapja (`vemoa:…` a `vemoa` végpontra); más előtagú vagy üres `merchant_ref` nem megy ki rá.

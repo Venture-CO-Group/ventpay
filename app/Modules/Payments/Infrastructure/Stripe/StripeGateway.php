@@ -1485,6 +1485,9 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
                 ($object['object'] ?? null) === 'setup_intent' && is_string($object['customer'] ?? null) => $object['customer'],
                 default => null,
             },
+            // Connect's shape: every connected account's event carries a
+            // top-level `account`; the platform's own events never do.
+            forOtherAccount: is_string($decoded['account'] ?? null) && $decoded['account'] !== '',
         );
     }
 
@@ -1741,7 +1744,10 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
             throw new InvalidArgumentException('The Connect event names no connected account.');
         }
 
-        $aboutTheAccount = in_array($event->type, ['account.updated', 'account.application.deauthorized', 'account.application.authorized', 'capability.updated'], true);
+        // Exactly the account events processing acts on; any other type
+        // (V4's payments, or `account.application.authorized`, which is not
+        // subscribed) keeps its own object and is stored and ignored.
+        $aboutTheAccount = in_array($event->type, ['account.updated', 'account.application.deauthorized', 'capability.updated'], true);
 
         return new GatewayEvent(
             id: $event->id,

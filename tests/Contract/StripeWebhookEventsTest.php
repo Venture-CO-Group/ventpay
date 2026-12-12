@@ -28,9 +28,17 @@ it('a deploy/stripe-webhook-endpoint.sh eseménylistája = a ventPay által irá
  * Connect V3b: a `--connect` végpont az ADR 0012 11. EGYETLEN listájára
  * iratkozik fel, és ebben benne van minden, amire a feldolgozó már lép.
  */
-it('a --connect eseménylistája = az ADR 0012 11. listája, és lefedi a feldolgozott fiók-eseményeket', function () {
+it('a --connect most PONTOSAN a feldolgozott fiók-eseményekre iratkozik fel; a V4-cél = az ADR 0012 11. listája', function () {
     $script = (string) file_get_contents(base_path('deploy/stripe-webhook-endpoint.sh'));
-    preg_match('/^CONNECT_EVENTS=\(\n(.*?)\n\)/ms', $script, $m);
+    preg_match('/^CONNECT_EVENTS=\(\n(.*?)\n\)/ms', $script, $now);
+    $subscribedNow = array_values(array_filter(array_map('trim', explode("\n", $now[1] ?? ''))));
+    $handled = RoutingEventProcessor::connectAccountEvents();
+    sort($subscribedNow);
+    sort($handled);
+
+    expect($subscribedNow)->toBe($handled);
+
+    preg_match('/^CONNECT_EVENTS_V4=\(\n(.*?)\n\)/ms', $script, $m);
     $subscribed = array_values(array_filter(array_map('trim', explode("\n", $m[1] ?? ''))));
 
     $adr = (string) file_get_contents(base_path('docs/adr/0012-connect-orchestracio.md'));

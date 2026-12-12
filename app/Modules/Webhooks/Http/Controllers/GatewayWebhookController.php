@@ -210,7 +210,16 @@ final class GatewayWebhookController
         $held = $livemode && (Config::get('ventpay.live.payments') !== true
             || ($connect && Config::get('ventpay.live.connect') !== true));
 
-        if ($stored !== null && ! $held) {
+        if ($stored !== null && ! $connect && $event->forOtherAccount) {
+            // A connected account's event on the PLATFORM endpoint: kept for
+            // the record, never acted on here (Connect V3b, defence in depth).
+            Log::warning('A platform webhook event names another account; stored and ignored.', [
+                'provider' => $provider,
+                'event_type' => $event->type,
+                'gateway_event_id' => $stored->id,
+            ]);
+            $this->events->markIgnored($stored->id);
+        } elseif ($stored !== null && ! $held) {
             ProcessGatewayEvent::dispatch($stored->id);
         }
 

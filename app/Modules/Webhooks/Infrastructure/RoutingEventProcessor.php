@@ -19,6 +19,7 @@ use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\StoredEvent;
 use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -129,6 +130,8 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
     private const DEAUTHORIZED = 'account.application.deauthorized';
 
+    private const UNKNOWN_ACCOUNT_WINDOW_MINUTES = 15;
+
     public function __construct(
         private GatewayEvents $events,
         private GatewayObjectOwners $owners,
@@ -188,7 +191,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             return;
         }
 
-        if (str_ends_with($event->provider, self::CONNECT_SUFFIX)) {
+        if (self::isConnectProvider($event->provider)) {
             $this->processConnect($event);
 
             return;
@@ -313,8 +316,21 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         $owner = $this->owners->find($provider, $reference);
 
         if ($owner === null) {
-            // Not an account ventPay created — or one whose row is still being
-            // written. Retried, then dead-lettered; nothing is written either way.
+            // Not an account ventPay created — or one whose claim is still
+            // being committed (the creation race). Retried briefly for that
+            // race; past the window, or on the last attempt
+            // (ProcessGatewayEvent::failed), stored and ignored — never a dead
+            // letter, never an alert (ADR 0012 11.).
+            if ($this->pastUnknownAccountWindow($event)) {
+                Log::warning('A Connect event names an account no merchant holds; ignored.', [
+                    'gateway_event_id' => $event->id,
+                    'type' => $event->type,
+                ]);
+                $this->events->markIgnored($event->id);
+
+                return;
+            }
+
             throw UnresolvedGatewayObject::reference($event->provider, $reference);
         }
 
@@ -362,6 +378,21 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         }
 
         $this->settle($event, $owner->tenantId, superseded: false);
+    }
+
+    /**
+     * The creation race lasts as long as one transaction; fifteen minutes of
+     * the provider's own clock is generous for it.
+     */
+    private function pastUnknownAccountWindow(StoredEvent $event): bool
+    {
+        return $event->providerCreatedAt !== null
+            && Carbon::parse($event->providerCreatedAt)->lt(Carbon::now()->subMinutes(self::UNKNOWN_ACCOUNT_WINDOW_MINUTES));
+    }
+
+    public static function isConnectProvider(string $provider): bool
+    {
+        return str_ends_with($provider, self::CONNECT_SUFFIX);
     }
 
     private function settle(StoredEvent $event, string $tenantId, bool $superseded): void
