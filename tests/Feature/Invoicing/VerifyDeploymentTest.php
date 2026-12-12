@@ -455,3 +455,18 @@ it('tulajdonosi döntés 2026-12-12: a munkamenet-süti nem terjedhet ki az onbo
 
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin')->assertFailed();
 });
+
+it('review: élesben az onboarding-URL https kell legyen; CONNECT_LIVE mellett üresen megállít', function () {
+    config()->set('app.url', 'https://pay.ventureco.app');
+    app()->instance('env', 'production');
+
+    config()->set('ventpay.connect.hosted_onboarding_url', 'http://onboard.ventureco.app');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin')->assertFailed();
+
+    config()->set('ventpay.connect.hosted_onboarding_url', '');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    The hosted onboarding has its own origin')->assertSuccessful();
+
+    config()->set('ventpay.live.connect', true);
+    config()->set('ventpay.live.payments', true);
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin');
+});

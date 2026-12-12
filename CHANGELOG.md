@@ -51,12 +51,14 @@ tightening of `POST /v1/merchant-payments` (below). The hosted onboarding has it
 
 ### Hosted onboarding on its own origin (owner decision, 2026-12-12)
 - `/m/onboarding/*` (landing, component page, the nonce refresh, message pages) is answered only on
-  `ventpay.connect.hosted_onboarding_url`'s host (`VENTPAY_HOSTED_ONBOARDING_URL`, default
-  `https://onboard.ventureco.app`); the `hosted_url` is built from it. On the main host `/m/onboarding` is 404; on the
+  `ventpay.connect.hosted_onboarding_url`'s host (`VENTPAY_HOSTED_ONBOARDING_URL`; no default — `init-env.sh` writes
+  `https://onboard.ventureco.app`; empty = closed: 404 everywhere and a hosted session request is 409
+  `hosted-onboarding-unavailable`); the `hosted_url` is built from it. On that host the built assets come from its own
+  origin (production forces every other URL onto `APP_URL`), so the page's `'self'` CSP holds. On the main host `/m/onboarding` is 404; on the
   onboarding host everything else (admin, `/v1`, `/m/pay`, `/r`, webhooks, `/up`) is 404 — a global middleware,
   before routing and sessions. The onboarding host sets no cookie; the session cookie stays host-only.
-- `ventpay:verify-deployment`: FAIL when the onboarding URL's host is `app.url`'s host, or `SESSION_DOMAIN` would
-  reach it. `init-env.sh` writes `VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app`; the edge site block is
+- `ventpay:verify-deployment`: FAIL when the onboarding URL's host is `app.url`'s host, when it is not https in
+  production, when it is empty while `CONNECT_LIVE` is on, or when `SESSION_DOMAIN` would reach it. `init-env.sh` writes `VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app`; the edge site block is
   `deploy/onboard.caddy` (fetched by `update-scripts.sh`). ADR 0012 4./7. amended; DNS and edge: HUMAN-QUEUE #167.
 
 ### Review fixes (V5a)

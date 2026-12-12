@@ -207,7 +207,7 @@ kapu (HUMAN-QUEUE #148, a Connect-beállítások ország-listája a Dashboardon)
   engedélyezett listájáról jöhet (`tenant_return_urls`). A Stripe natív SDK-ja alternatíva lehetne, de az a Vemoa
   kódjába PSP-t hozna (7. tiltás).
 - **Saját origin (tulajdonosi döntés, 2026-12-12):** a hosztolt onboarding (landing, komponens-oldal, a nonce-os
-  frissítés, az üzenetoldalak) **kizárólag** a saját hosztján él — alapból `onboard.ventureco.app`, a
+  frissítés, az üzenetoldalak) **kizárólag** a saját hosztján él — élesben `onboard.ventureco.app` (az `init-env.sh` írja; üresen zárva), a
   `pay.ventureco.app` testvére, az admin originjével soha nem közös (`ventpay.connect.hosted_onboarding_url`,
   `VENTPAY_HOSTED_ONBOARDING_URL`). **Indok:** az admin originjén harmadik fél szkriptje soha nem fut. A fő hoszton
   a `/m/onboarding` 404, az onboarding-hoszton minden más 404; az onboarding-hoszt sütit nem állít, a munkamenet-süti

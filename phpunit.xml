@@ -36,6 +36,8 @@
         <env name="VENTPAY_USAGE_REFERENCE_KEY_ID" value="v1" force="true"/>
         <env name="VENTPAY_USAGE_REFERENCE_SECRET" value="ventpay-testing-usage-digest-key-000" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
+        <!-- The hosted onboarding's own origin (owner decision 2026-12-12); the config default is empty. -->
+        <env name="VENTPAY_HOSTED_ONBOARDING_URL" value="https://onboard.ventureco.app" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>

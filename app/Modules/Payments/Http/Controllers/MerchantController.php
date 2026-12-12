@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Merchant\MerchantDraft;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Money\Money;
@@ -196,6 +197,12 @@ final class MerchantController
         // empty list allows nothing, in either world (ADR 0012 7.).
         if ($returnUrl !== null && ! $this->returnOrigins->allows($returnUrl)) {
             throw ValidationException::withMessages(['return_url' => 'The address\'s origin is not on the tenant\'s allowed return origins.']);
+        }
+
+        // The hosted page's own origin is configured, or there is no hosted
+        // page to send the merchant to (owner decision 2026-12-12): closed.
+        if ($returnUrl !== null && SeparateHostedOnboardingOrigin::host((string) config('ventpay.connect.hosted_onboarding_url')) === null) {
+            return Problem::response(409, 'hosted-onboarding-unavailable', 'Hosted onboarding is not available.', 'This deployment has no hosted onboarding origin configured.');
         }
 
         $components = array_map(fn (string $c): OnboardingComponent => OnboardingComponent::from($c), array_values($validated['components']));

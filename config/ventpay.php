@@ -437,7 +437,10 @@ return [
         // admin's origin, because its page runs the provider's script. The
         // `hosted_url` is built from it; `/m/onboarding/*` is answered on its
         // host only, and that host answers nothing else.
-        'hosted_onboarding_url' => env('VENTPAY_HOSTED_ONBOARDING_URL', 'https://onboard.ventureco.app'),
+        // No host baked in: `deploy/init-env.sh` writes https://onboard.ventureco.app.
+        // Empty = the hosted onboarding is closed: /m/onboarding is 404 on every
+        // host and no hosted session opens (409).
+        'hosted_onboarding_url' => env('VENTPAY_HOSTED_ONBOARDING_URL', ''),
         'hosted_onboarding_nonce_minutes' => 60,
         'hosted_onboarding_refresh_limit' => 20,
         'hosted_onboarding_rate_limit_per_minute' => 30,

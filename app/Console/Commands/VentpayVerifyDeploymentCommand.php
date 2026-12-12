@@ -255,11 +255,24 @@ final class VentpayVerifyDeploymentCommand extends Command
      */
     private function hostedOnboardingHasItsOwnOrigin(): ?string
     {
-        $onboarding = SeparateHostedOnboardingOrigin::host((string) Config::get('ventpay.connect.hosted_onboarding_url'));
+        $url = trim((string) Config::get('ventpay.connect.hosted_onboarding_url'));
+        $onboarding = SeparateHostedOnboardingOrigin::host($url);
         $app = SeparateHostedOnboardingOrigin::host((string) Config::get('app.url'));
+
+        // Empty is closed (404 everywhere, no hosted session) — fine until
+        // Connect is live, where the merchant needs the page.
+        if ($url === '') {
+            return Config::get('ventpay.live.connect') === true
+                ? 'VENTPAY_HOSTED_ONBOARDING_URL is empty while CONNECT_LIVE is on; the hosted onboarding has no origin.'
+                : null;
+        }
 
         if ($onboarding === null) {
             return 'VENTPAY_HOSTED_ONBOARDING_URL names no host.';
+        }
+
+        if (app()->environment('production') && strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+            return 'VENTPAY_HOSTED_ONBOARDING_URL must be https in production.';
         }
 
         if ($onboarding === $app) {
