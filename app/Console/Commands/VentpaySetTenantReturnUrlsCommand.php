@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 /**
  * A tenant's allowed return origins (`tenant_return_urls`, Connect V5a; ADR
@@ -68,40 +69,49 @@ final class VentpaySetTenantReturnUrlsCommand extends Command
             return self::FAILURE;
         }
 
-        $result = $tenants->runFor($tenant->id, function () use ($store, $add, $remove): ?array {
-            $before = array_map(fn (ReturnOrigin $o): string => $o->value(), $store->all());
-            $after = array_values(array_diff(array_unique([...$before, ...array_map(fn (ReturnOrigin $o): string => $o->value(), $add)]),
-                array_map(fn (ReturnOrigin $o): string => $o->value(), $remove)));
+        // The list and its audit row in one transaction: both or neither.
+        $result = DB::transaction(function () use ($tenants, $tenant, $store, $audit, $add, $remove, $mode): ?array {
+            $result = $tenants->runFor($tenant->id, function () use ($store, $add, $remove): ?array {
+                $before = array_map(fn (ReturnOrigin $o): string => $o->value(), $store->all());
+                $after = array_values(array_diff(array_unique([...$before, ...array_map(fn (ReturnOrigin $o): string => $o->value(), $add)]),
+                    array_map(fn (ReturnOrigin $o): string => $o->value(), $remove)));
 
-            if (count($after) > TenantReturnOrigins::LIMIT) {
+                if (count($after) > TenantReturnOrigins::LIMIT) {
+                    return null;
+                }
+
+                $store->remove($remove);
+                $store->add(array_values(array_filter($add, fn (ReturnOrigin $o): bool => in_array($o->value(), $after, true))));
+
+                sort($after);
+
+                return [$before, $after];
+            }, $mode);
+
+            if ($result === null) {
                 return null;
             }
 
-            $store->remove($remove);
-            $store->add(array_values(array_filter($add, fn (ReturnOrigin $o): bool => in_array($o->value(), $after, true))));
+            [$before, $after] = $result;
 
-            sort($after);
+            // `audit_logs` is shared by both worlds; the world is in the key.
+            $tenants->runFor($tenant->id, fn () => $audit->recordChange(
+                action: 'tenant.return_urls_changed',
+                resourceType: 'tenant_return_urls',
+                resourceId: null,
+                actor: AuditActor::system(),
+                before: ["{$mode->value}_origins" => $before],
+                after: ["{$mode->value}_origins" => $after],
+            ), Mode::Test);
 
-            return [$before, $after];
-        }, $mode);
+            return $result;
+        });
 
         if ($result === null) {
             $this->components->error('At most '.TenantReturnOrigins::LIMIT.' origins in one world.');
 
             return self::FAILURE;
         }
-
-        [$before, $after] = $result;
-
-        // `audit_logs` is shared by both worlds; the world is in the key.
-        $tenants->runFor($tenant->id, fn () => $audit->recordChange(
-            action: 'tenant.return_urls_changed',
-            resourceType: 'tenant_return_urls',
-            resourceId: null,
-            actor: AuditActor::system(),
-            before: ["{$mode->value}_origins" => $before],
-            after: ["{$mode->value}_origins" => $after],
-        ), Mode::Test);
 
         $this->printList($tenants->runFor($tenant->id, fn (): array => $store->all(), $mode), $slug, $mode);
 

@@ -21,7 +21,7 @@ it('reads an https origin and writes it back in one canonical form', function (s
     ['https://vemoa.app:8443', 'https://vemoa.app:8443'],
     // a native app's own scheme, for the onboarding deep link (ADR 0012 4.)
     ['com.vemoa.business://onboarding', 'com.vemoa.business://onboarding'],
-    ['vemoa://onboarding', 'vemoa://onboarding'],
+    ['App.Vemoa.Business://Onboarding', 'app.vemoa.business://onboarding'],
 ]);
 
 it('refuses what is not an origin, or not one a browser may be sent back to', function (string $entry) {
@@ -44,6 +44,16 @@ it('refuses what is not an origin, or not one a browser may be sent back to', fu
     'an empty label' => ['https://vemoa..app'],
     'a label ending in a dash' => ['https://vemoa-.app'],
     'nothing' => [''],
+    // review: an app's own scheme is reverse-DNS (has a dot) — a bare word
+    // can be claimed by any app, and the browsers' own trampolines open
+    // another browser with whatever follows.
+    'a bare custom scheme' => ['vemoa://onboarding'],
+    'Safari trampoline' => ['x-safari-https://vemoa.app'],
+    'Chrome trampoline' => ['googlechromes://vemoa.app'],
+    'Firefox trampoline' => ['firefox.focus://vemoa.app'],
+    'Edge trampoline' => ['microsoft-edge-https://vemoa.app'],
+    'Opera trampoline' => ['opera.http://vemoa.app'],
+    'App Store' => ['itms-apps://vemoa.app'],
 ]);
 
 it('takes the origin of a full address, and of nothing that could be read two ways', function (string $url, ?string $origin) {
@@ -63,5 +73,5 @@ it('takes the origin of a full address, and of nothing that could be read two wa
 
 it('tells a web origin from an app scheme', function () {
     expect(ReturnOrigin::parse('https://vemoa.app')?->isWeb())->toBeTrue()
-        ->and(ReturnOrigin::parse('vemoa://onboarding')?->isWeb())->toBeFalse();
+        ->and(ReturnOrigin::parse('com.vemoa.business://onboarding')?->isWeb())->toBeFalse();
 });

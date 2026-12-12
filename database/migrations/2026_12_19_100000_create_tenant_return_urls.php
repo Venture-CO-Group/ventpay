@@ -39,7 +39,9 @@ return new class extends Migration
         DB::statement("alter table tenant_return_urls add constraint tenant_return_urls_origin_check check (
             origin ~ '^[a-z][a-z0-9+.-]{1,62}://[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?\$'
             and origin !~ '^(http|javascript|vbscript|data|file|blob|about|ftp|ws|wss|intent|content|chrome|view-source|mailto|tel|sms|jar|ldap|ssh)://'
-            and origin !~ '\\.\\.')");
+            and origin !~ '\\.\\.'
+            and (origin like 'https://%' or split_part(origin, '://', 1) like '%.%')
+            and origin !~ '^(x-safari-|googlechrome|firefox|microsoft-edge|opera|itms)')");
 
         TenantPolicy::apply('tenant_return_urls', ['select', 'insert', 'delete']);
         ModePolicy::apply('tenant_return_urls');

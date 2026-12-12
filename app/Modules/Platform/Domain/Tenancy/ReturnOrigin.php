@@ -11,7 +11,7 @@ namespace App\Modules\Platform\Domain\Tenancy;
  * is on the list.
  *
  * Two kinds: an https origin (a web app), and a native app's own scheme for
- * the onboarding deep link (`com.vemoa.business://onboarding`). Plain http is
+ * the onboarding deep link (`com.vemoa.business://onboarding`, reverse-DNS). Plain http is
  * never one, and neither is a scheme a browser would execute or hand to
  * another app (`javascript:`, `data:`, `intent:` …).
  *
@@ -25,6 +25,8 @@ final readonly class ReturnOrigin
         'http', 'javascript', 'vbscript', 'data', 'file', 'blob', 'about', 'ftp', 'ws', 'wss',
         'intent', 'content', 'chrome', 'view-source', 'mailto', 'tel', 'sms', 'jar', 'ldap', 'ssh',
     ];
+
+    private const TRAMPOLINES = '/^(x-safari-|googlechrome|firefox|microsoft-edge|opera|itms|itmss|itms-)/';
 
     private const ENTRY = '~^([a-z][a-z0-9+.-]{1,62})://([a-z0-9.-]{1,253})(?::([0-9]{1,5}))?/?$~i';
 
@@ -87,6 +89,13 @@ final readonly class ReturnOrigin
         $host = strtolower($host);
 
         if (preg_match('/^[a-z][a-z0-9+.-]{1,62}$/', $scheme) !== 1 || in_array($scheme, self::SCHEMES_NEVER, true)) {
+            return null;
+        }
+
+        // An app's own scheme is reverse-DNS (`com.vemoa.business`): a bare
+        // word can be claimed by any app on the device. And never a browser's
+        // or a store's trampoline, which opens another app with what follows.
+        if ($scheme !== 'https' && (! str_contains($scheme, '.') || preg_match(self::TRAMPOLINES, $scheme) === 1)) {
             return null;
         }
 

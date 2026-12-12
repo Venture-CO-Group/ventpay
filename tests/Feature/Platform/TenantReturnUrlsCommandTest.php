@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
@@ -135,4 +138,32 @@ it('a --list kiírja a világ listáját', function () {
     $this->artisan('ventpay:set-tenant-return-urls', ['tenant' => 'vemoa', '--list' => true])
         ->expectsOutputToContain('https://vemoa.app')
         ->assertSuccessful();
+});
+
+it('review: az adatbázis is elutasítja a pont nélküli sémát és a böngésző-trambulint', function (string $origin) {
+    expect(fn () => app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('tenant_return_urls')->insert([
+        'tenant_id' => $this->tenant->id, 'livemode' => false, 'origin' => $origin, 'created_at' => now(),
+    ]), Mode::Test))->toThrow(QueryException::class);
+})->with([['vemoa://onboarding'], ['x-safari-https.a://vemoa.app'], ['googlechrome.x://vemoa.app']]);
+
+it('review: a lista és az auditsora egy tranzakció — ha az audit bukik, a lista sem változik', function () {
+    $real = app(AuditLog::class);
+    app()->instance(AuditLog::class, new class($real) implements AuditLog
+    {
+        public function __construct(private readonly AuditLog $inner) {}
+
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            $this->inner->record($action, $resourceType, $resourceId, $actor, $changes);
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void
+        {
+            throw new RuntimeException('audit down');
+        }
+    });
+
+    expect(fn () => $this->artisan('ventpay:set-tenant-return-urls', ['tenant' => 'vemoa', '--add' => ['https://book.vemoa.app']])->run())
+        ->toThrow(RuntimeException::class);
+    expect(return_origins($this->tenant->id))->toBe([]);
 });
