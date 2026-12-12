@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
@@ -12,7 +13,9 @@ use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
+use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -431,6 +434,166 @@ it('S5: a ki sem ment leválasztás emberre vár egyszer — a söprögető nem 
     expect(hx_row('merchant_payment_methods', $this->card)->needs_attention_at)->not->toBeNull()
         ->and($this->gateway->detached)->toHaveCount(1);
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'a person decides'))->once();
+});
+
+// ── Coverage of the remaining V4b paths: behaviour, not lines ────────────
+
+it('B1: ugyanaz a hívó ugyanazzal a kulccsal MÁS kéréssel (a megjegyzett válasz után is) 422 idempotency-key-reused — terhelés és visszatérítés', function () {
+    $payment = (string) hx_charge(key: 'same-key')->assertCreated()->json('data.id');
+    hx_claims_expire();
+    hx_charge(['amount' => ['amount_minor' => 31000, 'currency' => 'HUF']], key: 'same-key')
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
+
+    mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']], key: 'same-refund-key')->assertCreated();
+    hx_claims_expire();
+    mr_refund($payment, ['amount' => ['amount_minor' => 2000, 'currency' => 'HUF']], key: 'same-refund-key')
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
+
+    expect(hx_count('merchant_payments'))->toBe(1)
+        ->and(hx_count('merchant_refunds'))->toBe(1);
+});
+
+it('a fizetni már nem tudó merchant mentett kártyáját sem terheljük: 409, írás nélkül', function () {
+    mr_as_tenant(fn () => DB::table('merchants')->where('id', $this->merchant)->update(['charges_enabled' => false]));
+
+    hx_charge()->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/merchant-cannot-charge');
+    expect(hx_count('merchant_payments'))->toBe(0);
+});
+
+it('SCA az esemény útján: a visszakérdezett requires_action új hosztolt oldalt nyit; utána a lemondott szándék eseménye már nem kérdez', function () {
+    $this->gateway->onMerchantCharge = fn (MerchantChargeRequest $r) => hx_answer($r, MerchantIntentState::Processing, reference: 'null_mpi_event_sca');
+    $id = (string) hx_charge()->assertCreated()->assertJsonPath('data.status', 'processing')->json('data.id');
+    $row = hx_row('merchant_payments', $id);
+    $reads = 0;
+    $this->gateway->onMerchantIntentRead = function (string $account, string $reference) use (&$reads) {
+        $reads++;
+
+        return new MerchantIntentReadback($reference, $account, false, MerchantIntentState::RequiresAction, hx_huf(30000), null, GatewayFailure::AuthenticationRequired);
+    };
+    $settle = fn () => mr_as_tenant(fn () => app(MerchantCharges::class)->settleIntent((string) $row->provider, (string) $row->account_reference, 'null_mpi_event_sca', false));
+
+    expect($settle())->toBe(CheckoutSettlement::Settled)
+        ->and(hx_row('merchant_payments', $id)->status)->toBe('requires_action')
+        ->and(hx_row('merchant_payments', $id)->checkout_reference)->not->toBeNull()
+        ->and($this->gateway->sequence)->toBe(['cancel-intent', 'checkout']);
+
+    expect($settle())->toBe(CheckoutSettlement::Settled)
+        ->and($reads)->toBe(1);
+
+    // The daily reconciliation reads the recovery page, not the canceled intent.
+    expect(mr_as_tenant(fn () => app(MerchantCharges::class)->reconcile(Carbon::now()->subDay())))->toMatchArray(['read' => 1, 'failed' => 0])
+        ->and($reads)->toBe(1);
+});
+
+/** What a read-back does in the reconciliation tests: refused by the provider, or our own failure. */
+function hx_failing(string $how, string $operation): Closure
+{
+    return fn () => throw ($how === 'refused'
+        ? GatewayCallFailed::because($operation, GatewayFailure::RequestRejected)
+        : new RuntimeException('the read-back could not be stored'));
+}
+
+it('az egyeztetés a szolgáltató végleges elutasítását vagy a saját hibáját hibának számolja, és megy tovább', function (string $how) {
+    $this->gateway->onMerchantCharge = fn (MerchantChargeRequest $r) => hx_answer($r, MerchantIntentState::Processing, reference: 'null_mpi_rc_'.substr($r->paymentId, 0, 8));
+    hx_charge()->assertCreated();
+    hx_charge()->assertCreated();
+    $this->gateway->onMerchantIntentRead = hx_failing($how, 'read a merchant charge');
+    Log::spy();
+
+    expect(mr_as_tenant(fn () => app(MerchantCharges::class)->reconcile(Carbon::now()->subDay())))->toMatchArray(['read' => 2, 'failed' => 2]);
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m, array $c) => $c['exception'] === ($how === 'refused' ? GatewayCallFailed::class : RuntimeException::class))->twice();
+})->with(['refused', 'ours']);
+
+it('a visszatérítés-egyeztetés a végleges elutasítást vagy a saját hibát hibának számolja, és megy tovább', function (string $how) {
+    mr_charge($this->merchant, $this->card, 30000);
+    mr_charge($this->merchant, $this->card, 20000);
+    $this->gateway->onRefundList = hx_failing($how, 'list a merchant charge\'s refunds');
+    Log::spy();
+
+    expect(mr_as_tenant(fn () => app(MerchantRefunds::class)->reconcile(Carbon::now()->subDay())))->toMatchArray(['read' => 2, 'failed' => 2]);
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m, array $c) => $c['exception'] === ($how === 'refused' ? GatewayCallFailed::class : RuntimeException::class))->twice();
+})->with(['refused', 'ours']);
+
+it('S2: a ki sem küldhető ISMÉTLÉS nem mond le a terhelésről — az első hívás elmehetett: emberre vár', function () {
+    Log::spy();
+    $this->gateway->onMerchantCharge = fn () => throw GatewayCallFailed::unanswered('charge a saved card');
+    $id = (string) hx_charge()->assertCreated()->json('data.id');
+    $this->gateway->onMerchantCharge = fn () => throw new GatewayRequestNotSent('the replay could not be built');
+
+    Carbon::setTestNow(Carbon::now()->addMinutes(11));
+    hx_sweep();
+
+    expect(hx_row('merchant_payments', $id)->status)->toBe('processing')
+        ->and(hx_row('merchant_payments', $id)->needs_attention_at)->not->toBeNull();
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'could not be sent; a person decides'))->once();
+});
+
+it('S2: a visszatérítés ki sem küldhető ismétlése sem mond le róla — emberre vár', function () {
+    $payment = mr_charge($this->merchant, $this->card, 30000);
+    $this->gateway->onMerchantRefund = fn () => throw GatewayCallFailed::unanswered('refund a merchant payment');
+    $refund = (string) mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']])->assertCreated()->json('data.id');
+    $this->gateway->onMerchantRefund = fn () => throw new GatewayRequestNotSent('the replay could not be built');
+
+    Carbon::setTestNow(Carbon::now()->addMinutes(11));
+    mr_as_tenant(fn () => app(MerchantRefunds::class)->sweep());
+
+    expect(hx_row('merchant_refunds', $refund)->status)->toBe('pending')
+        ->and(hx_row('merchant_refunds', $refund)->needs_attention_at)->not->toBeNull();
+});
+
+it('a más fiókra, világra vagy összegre szóló visszatérítési válasz nem rögzül — pending marad, riasztással', function () {
+    Log::spy();
+    $payment = mr_charge($this->merchant, $this->card, 30000);
+    $this->gateway->onMerchantRefund = fn (MerchantRefundRequest $r) => new MerchantRefundReadback(
+        'null_re_wrong_amount', $r->accountReference, false, null, hx_huf(999), MerchantRefundStatus::Succeeded,
+    );
+
+    $refund = (string) mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']])->assertCreated()->assertJsonPath('data.status', 'pending')->json('data.id');
+
+    expect(hx_row('merchant_refunds', $refund)->provider_reference)->toBeNull();
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'another account, world or amount'))->once();
+});
+
+it('a már törölt kártya újabb törlése új kulccsal 404; a szolgáltatói hiba (nem a szolgáltató szava) újrapróbálásra vár', function () {
+    $guest = (string) hx_row('merchant_payment_methods', $this->card)->customer_id;
+    $url = "/v1/merchants/{$this->merchant}/customers/{$guest}/payment-methods/{$this->card}";
+    $this->gateway->onDetach = fn () => throw new RuntimeException('connection reset');
+
+    test()->withHeaders(mr_headers() + ['Idempotency-Key' => 'del-1'])->deleteJson($url)->assertNoContent();
+    test()->withHeaders(mr_headers() + ['Idempotency-Key' => 'del-2'])->deleteJson($url)->assertNotFound();
+
+    expect(hx_row('merchant_payment_methods', $this->card)->provider_detached_at)->toBeNull();
+
+    $this->gateway->onDetach = null;
+    expect(mr_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweep()))->toBe(['detached' => 1, 'attention' => 0, 'failed' => 0]);
+});
+
+it('ha a szolgáltató egy MÁSIK visszatérítésünk azonosítójával válaszol, az nem íródik rá — pending marad, riasztással', function () {
+    Log::spy();
+    $payment = mr_charge($this->merchant, $this->card, 30000);
+    $this->gateway->onMerchantRefund = fn (MerchantRefundRequest $r) => new MerchantRefundReadback(
+        'null_re_same_answer', $r->accountReference, false, null, $r->amount, MerchantRefundStatus::Succeeded,
+    );
+
+    $first = (string) mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']])->assertCreated()->json('data.id');
+    $second = (string) mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']])->assertCreated()->assertJsonPath('data.status', 'pending')->json('data.id');
+
+    expect(hx_row('merchant_refunds', $first)->provider_reference)->toBe('null_re_same_answer')
+        ->and(hx_row('merchant_refunds', $second)->provider_reference)->toBeNull();
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'could not be recorded after the provider answered'))->once();
+});
+
+it('a másik világból visszaolvasott visszatérítés-lista semmit nem tükröz, és az egyeztetés hibának számolja', function () {
+    $payment = mr_charge($this->merchant, $this->card, 30000);
+    $row = hx_row('merchant_payments', $payment);
+    $this->gateway->onRefundList = fn (string $account, string $charge) => [
+        new MerchantRefundReadback('null_re_live_world', $account, true, $charge, hx_huf(1000), MerchantRefundStatus::Succeeded),
+    ];
+
+    expect(mr_as_tenant(fn () => app(MerchantRefunds::class)->syncChargeRefunds((string) $row->provider, (string) $row->account_reference, (string) $row->charge_reference, false)))
+        ->toBe(CheckoutSettlement::Mismatch)
+        ->and(mr_as_tenant(fn () => app(MerchantRefunds::class)->reconcile(Carbon::now()->subDay())))->toMatchArray(['read' => 1, 'failed' => 1])
+        ->and(hx_count('merchant_refunds'))->toBe(0);
 });
 
 // ── S10, S12 ─────────────────────────────────────────────────────────────
