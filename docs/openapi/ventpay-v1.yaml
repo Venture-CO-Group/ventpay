@@ -2158,6 +2158,149 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchant-payments:
+    post:
+      summary: Vendégfizetés a merchant fiókjára a szolgáltató hosztolt fizetőoldalán
+      description: >
+        Connect V4a (ADR 0012 2., 7.). A terhelés a merchant fizetési fiókján jön létre;
+        a merchant a kereskedő. A `next_action.redirect_url` a ventPay saját, rövid életű
+        címe (`/r/{token}`), ami a szolgáltató hosztolt fizetőoldalára visz (SAQ A); csak
+        az első válaszban van, és ugyanazzal az `Idempotency-Key`-jel megismételt kérés
+        ugyanazt a választ adja, új fizetés nélkül. `save_payment_method_for: off_session`
+        esetén a kártya a merchant fiókjára mentődik: a vendég a hozzájárulás szövegét
+        (`mandate`, legfeljebb 1200 karakter) a hosztolt oldalon, a fizetés gombja mellett
+        látja, és a ventPay a mandátumot a szolgáltató visszakérdezett megerősítéséből
+        rögzíti. Mandátum nélküli mentés 422. A platformdíj a bérlő beállításából jön,
+        kérésben nem adható meg (ADR 0012 2.; a HUMAN-QUEUE 153 döntéséig 0). Off-session
+        terhelés (`off_session`, `payment_method`) a következő bővítéssel érkezik; addig
+        422. Fizetni még nem tudó merchantra 409 `merchant-cannot-charge`; az éles világban
+        a Connect éles kapcsolója nélkül 409 `connect-not-live`. A fizetés kimenetele
+        webhookkal érkezik (`merchant_payment.succeeded`, `merchant_payment.failed`).
+      operationId: createMerchantPayment
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantPaymentCreate'
+      responses:
+        '201':
+          description: Létrejött; `status` = `requires_payment_method`, `next_action.type` = `redirect`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantPayment'
+        '404':
+          description: '`merchant-not-found` — idegen, más app előtagú vagy nem létező merchant.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`merchant-cannot-charge`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Érvénytelen kérés (mandátum nélküli mentés, túl hosszú vagy e-mail-címet tartalmazó
+            mandátum-szöveg, más pénznemű plafon, off-session mezők), `unknown-reference`,
+            `external-ref-prefix-mismatch`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      summary: Merchant-fizetések listája
+      description: >
+        Csak a hívó előtagú merchantjainak fizetései (ADR 0012 14. (b)). A legrégebbivel
+        kezdve; lapozás `cursor`-ral.
+      operationId: listMerchantPayments
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - name: merchant
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: external_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: customer_ref
+          in: query
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422.
+          schema: { type: string, maxLength: 256 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MerchantPayment'
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+        '422':
+          description: Érvénytelen szűrő vagy cursor.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchant-payments/{payment}:
+    get:
+      summary: Egy merchant-fizetés
+      operationId: getMerchantPayment
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+      responses:
+        '200':
+          description: OK; a `next_action` itt mindig null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantPayment'
+        '404':
+          description: '`merchant-payment-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
 components:
   securitySchemes:
     serviceToken:
@@ -2169,6 +2312,139 @@ components:
         tehet — a bérlő megnevezése önmagában semmire nem jogosít.
 
   schemas:
+    MerchantPaymentPurpose:
+      type: string
+      enum: [deposit, balance, full, pass]
+      description: '`deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet.'
+    CardBrand:
+      type: string
+      enum: [visa, mastercard, amex, jcb, unionpay, diners, discover, other]
+    MoneyInput:
+      type: object
+      required: [amount_minor, currency]
+      properties:
+        amount_minor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+    MandateInput:
+      type: object
+      required: [text_version, text, purposes, max_amount]
+      description: >
+        A jövőbeli, merchant által kezdeményezett terhelésekhez adott hozzájárulás szövege
+        (12.3). A VENDÉG a hosztolt oldalon látja és fogadja el; a ventPay a szöveget, a
+        verziót és az időt a visszakérdezett megerősítésből rögzíti. Vendég-PII (név,
+        e-mail) nem kerülhet bele.
+      properties:
+        text_version: { type: string, maxLength: 64 }
+        text: { type: string, maxLength: 1200 }
+        purposes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: A célok, amelyekre a vendég a későbbi terhelést engedi.
+          items:
+            $ref: '#/components/schemas/MerchantPaymentPurpose'
+        max_amount:
+          description: Egy későbbi terhelés felső összege, a fizetés pénznemében.
+          allOf:
+            - $ref: '#/components/schemas/MoneyInput'
+    MerchantPaymentCreate:
+      type: object
+      required: [merchant, customer_ref, amount, purpose, success_url, cancel_url]
+      properties:
+        merchant: { type: string, format: uuid }
+        customer_ref:
+          type: string
+          maxLength: 140
+          description: A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`).
+        amount:
+          $ref: '#/components/schemas/MoneyInput'
+        purpose:
+          $ref: '#/components/schemas/MerchantPaymentPurpose'
+        description:
+          type: string
+          maxLength: 255
+          description: A hosztolt oldalon a tétel neve; hiányában a merchant megjelenített neve.
+        save_payment_method_for: { type: string, enum: [off_session, none], default: none }
+        mandate:
+          $ref: '#/components/schemas/MandateInput'
+        success_url: { type: string, format: uri, maxLength: 2048 }
+        cancel_url: { type: string, format: uri, maxLength: 2048 }
+        metadata:
+          type: object
+          properties:
+            external_ref:
+              type: string
+              maxLength: 255
+              description: A hívó saját hivatkozása (pl. foglalás); vendég-PII nélkül.
+    MerchantPaymentMethod:
+      type: object
+      required: [id, type, brand, last4, exp_month, exp_year, scope, mandate_recorded_at]
+      description: Kártyaadat nincs — márka, utolsó négy számjegy, lejárat hó/év (2. tiltás, D1 kivétel).
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [card] }
+        brand:
+          $ref: '#/components/schemas/CardBrand'
+        last4: { type: string, minLength: 4, maxLength: 4 }
+        exp_month: { type: integer, minimum: 1, maximum: 12 }
+        exp_year: { type: integer }
+        scope:
+          type: string
+          enum: [merchant, platform]
+          description: '`merchant`: a merchant fiókján mentve. `platform`: később (V6).'
+        mandate_recorded_at: { type: string, format: date-time }
+    MerchantPayment:
+      type: object
+      required: [id, merchant_id, customer_id, purpose, status, amount, amount_refunded, platform_fee, provider_fee, off_session, next_action, payment_method, failure_code, disputed, external_ref, created_at, succeeded_at]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        purpose:
+          $ref: '#/components/schemas/MerchantPaymentPurpose'
+        status:
+          type: string
+          enum: [requires_payment_method, requires_action, processing, succeeded, partially_refunded, refunded, failed, canceled, expired]
+        amount:
+          $ref: '#/components/schemas/Money'
+        amount_refunded:
+          $ref: '#/components/schemas/Money'
+        platform_fee:
+          $ref: '#/components/schemas/Money'
+        provider_fee:
+          description: Tájékoztató; a merchant fiókján terhelt szolgáltatói díj, ha már ismert.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        off_session: { type: boolean }
+        next_action:
+          type: object
+          nullable: true
+          description: Csak a létrehozó válaszban; utána null.
+          properties:
+            type: { type: string, enum: [redirect, authenticate] }
+            redirect_url:
+              type: string
+              format: uri
+              nullable: true
+              description: 'A ventPay `/r/{token}` címe a hosztolt fizetőoldalhoz.'
+            action_url:
+              type: string
+              format: uri
+              nullable: true
+            expires_at: { type: string, format: date-time, nullable: true }
+        payment_method:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/MerchantPaymentMethod'
+        failure_code:
+          type: string
+          nullable: true
+          enum: [card_declined, insufficient_funds, expired_card, incorrect_cvc, authentication_failed, processing_error, other]
+        disputed: { type: boolean }
+        external_ref: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        succeeded_at: { type: string, format: date-time, nullable: true }
     MerchantStatus:
       type: string
       enum: [not_started, in_progress, pending_verification, active, restricted, rejected, disconnected]
@@ -2769,6 +3045,11 @@ components:
         format: uuid
     MerchantId:
       name: merchant
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MerchantPaymentId:
+      name: payment
       in: path
       required: true
       schema: { type: string, format: uuid }

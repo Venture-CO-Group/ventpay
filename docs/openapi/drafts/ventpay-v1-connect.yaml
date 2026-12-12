@@ -10,6 +10,8 @@ info:
     mellett. A `/v1` csak bővül: egyetlen meglévő útvonal, mező vagy érték sem változik.
     A közös sémák (`Money`, `Problem`, `IdempotencyKey`) összeolvasztáskor a meglévőkkel
     egyesülnek, nem duplikálódnak.
+    Átemelve: V2a `/merchants*`; V4a `POST/GET /merchant-payments` és `GET /merchant-payments/{payment}`
+    (az off-session mezők nélkül, `mandate.text` ≤ 1200 — PLAN „A V4a eltérései").
 
 
     Konvenciók (a meglévő szerződésből): minden állapotváltoztató kérés `Idempotency-Key`-t

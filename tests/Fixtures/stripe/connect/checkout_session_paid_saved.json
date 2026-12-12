@@ -1,0 +1,29 @@
+{
+  "object": "checkout.session",
+  "url": null,
+  "expires_at": 1765627200,
+  "mode": "payment",
+  "status": "complete",
+  "payment_status": "paid",
+  "amount_total": 1200000,
+  "currency": "huf",
+  "customer": "cus_GuestAlpha0001",
+  "livemode": false,
+  "customer_details": {"email": "guest@example.test", "name": "Vendég Vera", "address": {"country": "HU"}},
+  "custom_text": {"after_submit": null, "shipping_address": null, "submit": {"message": "PLACEHOLDER"}, "terms_of_service_acceptance": null},
+  "payment_intent": {
+    "id": "pi_3MerchantAlpha0001",
+    "object": "payment_intent",
+    "status": "succeeded",
+    "latest_charge": "ch_3MerchantAlpha0001",
+    "setup_future_usage": "off_session",
+    "last_payment_error": null,
+    "payment_method": {
+      "id": "pm_1GuestCardAlpha0001",
+      "object": "payment_method",
+      "type": "card",
+      "customer": "cus_GuestAlpha0001",
+      "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2030, "country": "HU", "funding": "credit"}
+    }
+  }
+}

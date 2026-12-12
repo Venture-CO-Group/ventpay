@@ -1582,3 +1582,28 @@ it('v2: kulcsforgatás alatt a v2 fejléc is két aláírást visz', function ()
 
     Http::assertSent(fn ($request): bool => count(explode(',', $request->header('X-VentPay-Signature-V2')[0] ?? '')) === 3);
 });
+
+/*
+ * Connect V4a (ADR 0012 13.): `merchant_payment.*` carries both references,
+ * and a prefixed endpoint gets it only if both are its own.
+ */
+it('a merchant_payment.succeeded csak akkor megy ki egy előtagos végpontra, ha a merchant_ref és a customer_ref is a sajátja', function () {
+    Http::fake(['https://vemoa.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://vemoa.test/hooks', ['merchant_payment.succeeded'], customerRefPrefix: 'vemoa');
+
+    $event = fn (?string $merchantRef, ?string $customerRef) => [
+        'merchant_payment_id' => 'mp-1', 'merchant_id' => 'm-1', 'status' => 'succeeded', 'purpose' => 'deposit',
+        'amount_minor' => 12000, 'currency' => 'HUF', 'external_ref' => 'booking_1',
+        'customer_ref' => $customerRef, 'merchant_ref' => $merchantRef,
+    ];
+
+    $this->sender->fanOut('merchant_payment.succeeded', $event('vemoa:salon-1', 'vemoa:guest-1'), outbox_event_id('mp-own'));
+    $this->sender->fanOut('merchant_payment.succeeded', $event('other:salon-1', 'vemoa:guest-1'), outbox_event_id('mp-other-merchant'));
+    $this->sender->fanOut('merchant_payment.succeeded', $event('vemoa:salon-1', 'other:guest-1'), outbox_event_id('mp-other-guest'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+
+    $payload = json_decode((string) DB::table('webhook_deliveries')->value('payload'), true);
+    expect(array_keys($payload))->toEqualCanonicalizing(['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref']);
+});

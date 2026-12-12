@@ -29,5 +29,6 @@ final readonly class MerchantPaymentView
         public ?string $externalRef,
         public DateTimeImmutable $createdAt,
         public ?DateTimeImmutable $succeededAt,
+        public ?MerchantPaymentMethodView $paymentMethod = null,
     ) {}
 }

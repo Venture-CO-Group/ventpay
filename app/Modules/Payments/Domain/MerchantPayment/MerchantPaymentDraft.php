@@ -31,5 +31,7 @@ final readonly class MerchantPaymentDraft
         public ?string $checkoutReference = null,
         public ?string $intentReference = null,
         public ?string $chargeReference = null,
+        /** Set when the card is to be saved for off-session use (12.3). */
+        public ?MandateOffer $mandateOffer = null,
     ) {}
 }

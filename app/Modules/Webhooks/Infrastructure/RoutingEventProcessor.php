@@ -6,6 +6,7 @@ namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
@@ -13,6 +14,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectOwner;
+use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
@@ -119,13 +121,26 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
     /**
      * The Connect events V3b acts on: each is about the account, and each is
-     * answered the same way — the account is read back. Every other Connect
-     * type (V4's payments, refunds, disputes) is stored and ignored for now.
+     * answered the same way — the account is read back. The checkout events
+     * are V4a's (below); every other Connect type (V4b's refunds, V4c's
+     * disputes) is stored and ignored for now.
      */
     private const CONNECT_ACCOUNT_EVENTS = [
         'account.updated',
         'account.application.deauthorized',
         'capability.updated',
+    ];
+
+    /**
+     * The Connect payment events V4a acts on (ADR 0012 7.): each names a
+     * hosted checkout ventPay opened on a merchant's account, and each is
+     * answered the same way — the checkout is read back from that account.
+     */
+    private const CONNECT_CHECKOUT_EVENTS = [
+        'checkout.session.completed',
+        'checkout.session.expired',
+        'checkout.session.async_payment_succeeded',
+        'checkout.session.async_payment_failed',
     ];
 
     private const DEAUTHORIZED = 'account.application.deauthorized';
@@ -139,6 +154,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         private TenantContext $tenants,
         private Checkouts $checkouts,
         private Merchants $merchants,
+        private MerchantCheckouts $merchantCheckouts,
     ) {}
 
     /**
@@ -147,9 +163,9 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
      *
      * @return list<string>
      */
-    public static function connectAccountEvents(): array
+    public static function connectEvents(): array
     {
-        return self::CONNECT_ACCOUNT_EVENTS;
+        return [...self::CONNECT_ACCOUNT_EVENTS, ...self::CONNECT_CHECKOUT_EVENTS];
     }
 
     /**
@@ -298,8 +314,16 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             return;
         }
 
-        if (! in_array($event->type, self::CONNECT_ACCOUNT_EVENTS, true)) {
+        $checkout = in_array($event->type, self::CONNECT_CHECKOUT_EVENTS, true);
+
+        if (! $checkout && ! in_array($event->type, self::CONNECT_ACCOUNT_EVENTS, true)) {
             $this->events->markIgnored($event->id);
+
+            return;
+        }
+
+        if ($checkout) {
+            $this->processConnectCheckout($event);
 
             return;
         }
@@ -378,6 +402,72 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         }
 
         $this->settle($event, $owner->tenantId, superseded: false);
+    }
+
+    /**
+     * A Connect checkout event (V4a): the tenant is found only through the
+     * checkout reference ventPay itself stored and claimed — never the
+     * event's metadata (ADR 0012 14., B1) — and the settlement holds the
+     * event's account, the world and the amount against what was stored.
+     */
+    private function processConnectCheckout(StoredEvent $event): void
+    {
+        $reference = $event->objectReference;
+        $account = $event->relatedReference;
+
+        if ($reference === null || $account === null) {
+            $this->events->markFailed($event->id, "A {$event->type} event names no checkout or no account.");
+
+            return;
+        }
+
+        $provider = substr($event->provider, 0, -strlen(self::CONNECT_SUFFIX));
+        $owner = $this->owners->find($provider, $reference);
+
+        if ($owner === null) {
+            // Not a checkout ventPay opened — another platform's, or a merchant's
+            // own Dashboard sale — or one whose claim is still being committed.
+            // The same window as an unknown account, then stored and ignored.
+            if ($this->pastUnknownAccountWindow($event)) {
+                Log::warning('A Connect checkout event names a checkout no merchant payment holds; ignored.', [
+                    'gateway_event_id' => $event->id,
+                    'type' => $event->type,
+                ]);
+                $this->events->markIgnored($event->id);
+
+                return;
+            }
+
+            throw UnresolvedGatewayObject::reference($event->provider, $reference);
+        }
+
+        if ($owner->kind !== GatewayObjectKind::CheckoutSession) {
+            $this->events->markFailed($event->id, "A {$event->type} event names a reference that is not a checkout.");
+
+            return;
+        }
+
+        try {
+            $outcome = $this->tenants->runFor(
+                $owner->tenantId,
+                fn (): CheckoutSettlement => $this->merchantCheckouts->settle($provider, $account, $reference, $event->livemode),
+                Mode::fromLivemode($event->livemode),
+            );
+        } catch (GatewayCallFailed $e) {
+            if ($e->failure === GatewayFailure::TemporarilyUnavailable) {
+                throw $e;
+            }
+
+            $this->events->markFailed($event->id, "The provider refused the checkout read-back ({$e->failure->value}).");
+
+            return;
+        }
+
+        match ($outcome) {
+            CheckoutSettlement::Settled => $this->settle($event, $owner->tenantId, superseded: false),
+            CheckoutSettlement::Unknown => $this->events->markFailed($event->id, 'No merchant payment in this world holds the checkout.'),
+            CheckoutSettlement::Mismatch => $this->events->markFailed($event->id, 'The checkout\'s account, world or amount does not match the merchant payment.'),
+        };
     }
 
     /**

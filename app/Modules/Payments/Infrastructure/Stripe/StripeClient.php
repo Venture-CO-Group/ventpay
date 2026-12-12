@@ -62,10 +62,10 @@ final class StripeClient
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function post(string $path, array $payload, string $endpoint, string $idempotencyKey): array
+    public function post(string $path, array $payload, string $endpoint, string $idempotencyKey, ?string $onAccount = null): array
     {
         try {
-            return $this->send($path, $payload, $endpoint, $idempotencyKey);
+            return $this->send($path, $payload, $endpoint, $idempotencyKey, $onAccount);
         } catch (ConnectionException) {
             // No answer at all: a timeout, a reset connection, a DNS failure.
             // The commonest "we do not know" of the lot, and the one most
@@ -83,7 +83,7 @@ final class StripeClient
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function send(string $path, array $payload, string $endpoint, string $idempotencyKey): array
+    private function send(string $path, array $payload, string $endpoint, string $idempotencyKey, ?string $onAccount): array
     {
         // Before the request leaves, in the one place every request passes
         // through. A live charge made with a test key fails harmlessly; a test
@@ -97,7 +97,7 @@ final class StripeClient
 
         $response = $this->http
             ->withToken($this->secret())
-            ->withHeaders([
+            ->withHeaders($this->onAccount($onAccount) + [
                 'Idempotency-Key' => $this->scopedKey($endpoint, $idempotencyKey),
                 // Pinned: Stripe changes response shapes between versions, and
                 // "whatever the account is set to" means a dashboard click can
@@ -169,7 +169,7 @@ final class StripeClient
      * @param  array<string, string|int|array<string|int, string|int>>  $query
      * @return array<string, mixed>
      */
-    public function get(string $path, array $query): array
+    public function get(string $path, array $query, ?string $onAccount = null): array
     {
         // The same gate as a write. A read does not move money, but "we do not
         // call a provider account nobody wrote down" stops being a rule the
@@ -180,7 +180,7 @@ final class StripeClient
         try {
             $response = $this->http
                 ->withToken($this->secret())
-                ->withHeaders(['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
+                ->withHeaders($this->onAccount($onAccount) + ['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
                 ->get(self::BASE.ltrim($path, '/'), $query);
 
             $body = $response->json();
@@ -199,6 +199,26 @@ final class StripeClient
         } catch (ConnectionException) {
             return $this->unreadable(transient: true);
         }
+    }
+
+    /**
+     * A call made AS a connected account (direct charges, ADR 0012 2.): the
+     * platform's key with the `Stripe-Account` header. Only an account id is
+     * ever put in a header.
+     *
+     * @return array<string, string>
+     */
+    private function onAccount(?string $account): array
+    {
+        if ($account === null) {
+            return [];
+        }
+
+        if (preg_match('/^acct_[A-Za-z0-9]{1,64}\z/', $account) !== 1) {
+            throw new \InvalidArgumentException('Not a connected-account reference.');
+        }
+
+        return ['Stripe-Account' => $account];
     }
 
     private function isTransient(int $status, bool $clientError): bool

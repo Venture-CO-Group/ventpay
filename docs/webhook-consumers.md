@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.2 (2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.3 (2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -438,6 +438,23 @@ A `disconnected` és a `rejected` végleges.
 **A `merchant_ref` az előtag-szűrő alá esik (3.0.4):** egy előtaggal beállított végpont csak a SAJÁT előtagú
 merchant eseményét kapja (`vemoa:…` a `vemoa` végpontra); más előtagú vagy üres `merchant_ref` nem megy ki rá.
 Előtag nélküli végpont mindent megkap. A kézbesítéskori újraellenőrzés ugyanaz, mint a `customer_ref`-nél.
+
+### 3.0.9 `merchant_payment.succeeded` és `merchant_payment.failed` — egy vendég fizetése a merchantnak (Connect V4a, ADR 0012 13., 2026-12-12)
+
+Akkor megy ki, amikor a vendég `POST /v1/merchant-payments`-szel indított fizetése a merchant fiókjáról
+**visszakérdezve** sikeres, illetve végleg sikertelen — a szolgáltatói esemény csak trigger. Ugyanaz az állapot
+másodszor nem küld eseményt. A lejárt (`expired`) és a megszakított fizetésről nincs esemény: azt a
+`GET /v1/merchant-payments/{id}` mutatja. Főkönyvi tétel egyikhez sem tartozik (a merchant bevétele nem a Venture CO-é).
+
+Mezők, pontosan ezek (3.0.0), csak skalárok: `merchant_payment_id`, `merchant_id`, `status` (`succeeded` · `failed`),
+`purpose` (`deposit` · `balance` · `full` · `pass`), `amount_minor`, `currency`, `external_ref` (a hívó saját
+hivatkozása a `metadata.external_ref`-ből, vagy `null`), `customer_ref`, `merchant_ref`; a `failed`-en ezen felül
+`failure_code` (`card_declined` · `insufficient_funds` · `expired_card` · `incorrect_cvc` · `authentication_failed` ·
+`processing_error` · `other` — a ventPay zárt listája, soha a szolgáltató kódja). A mentett kártya nincs benne: a
+`GET /v1/merchant-payments/{id}` `payment_method` mezője adja.
+
+**Mindkét hivatkozás az előtag-szűrő alá esik (3.0.4, 3.0.8):** egy előtaggal beállított végpont csak akkor kapja meg,
+ha a `merchant_ref` ÉS a `customer_ref` is a saját előtagjával kezdődik.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
