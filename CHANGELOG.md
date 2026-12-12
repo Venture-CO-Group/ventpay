@@ -3,6 +3,29 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.27.2] — unreleased — Connect V4c: payment links, the dispute lifecycle
+
+ADR 0012 7., 11., 13., 14. (d)(e)(h), spec 12.6, PLAN V4c. **`CONNECT_LIVE` stays `false`; two migrations (two new
+tables — `merchant_payment_links` with RLS, `public_link_routes` deliberately outside it —, nullable columns on
+`merchant_payments` and `merchant_disputes`); `/v1` extended (two new endpoints); two new outbound events; no ledger
+entry.**
+
+### Added
+- `POST /v1/merchant-payment-links` and `POST /v1/merchant-payment-links/{link}/revoke`: ventPay's own `/m/pay/{token}`
+  page, at most 14 days (default 7), open until its first successful payment. The address comes back once (only the
+  token's SHA-256 is kept; the response is not memoised, a repeat answers the same link with `url: null`).
+- `/m/pay/{token}`: merchant name, amount and purpose only — no guest data; no script, no cookie, no session; CSP
+  `default-src 'none'`, `frame-ancestors 'none'`, `noindex`, `no-referrer`, `no-store`; seven languages. The form's POST
+  opens the hosted Checkout; under the link's row lock the previous one is expired first
+  (`POST checkout/sessions/{id}/expire` on the merchant's account) and nothing new opens if the guest paid it or the
+  provider does not answer. A second successful payment is refunded in full automatically (`reason: duplicate`).
+- Mandate on `/m/pay`: the text (≤ 4000 characters) is shown in full and accepted by the guest there; the Checkout saves
+  the card without repeating it, and the card is kept on that acceptance (`accepted_country` stays `null`).
+- Connect events `charge.dispute.created|updated|closed|funds_withdrawn|funds_reinstated`: read back from the merchant's
+  account, tied to a payment only through the stored charge (B1), mirrored with the evidence deadline and whether money
+  was withdrawn. `deploy/stripe-webhook-endpoint.sh --connect` subscribes to exactly these five more.
+- Outbound events `merchant_payment.disputed` and `merchant_dispute.closed` (`docs/webhook-consumers.md` 1.5, 3.0.11).
+
 ## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
 
 ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; two migrations (nullable columns on

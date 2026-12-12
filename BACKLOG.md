@@ -20,6 +20,7 @@
 - 🟡 **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés, `merchant.updated` — kész a dokumentáció alapján (`v1.26.2`); az eseménytestek és a leválasztás utáni visszakérdezési hiba alakja a #150 után igazolandó, a végpont a #160 szerint.
 - 🟡 **V4a** Checkout direct charge a merchant fiókján, kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed`, `/v1/merchant-payments` — kész a dokumentáció alapján (`v1.27.0`); a Checkout-fixture-ök a #150 után rögzítendők, a `--connect` végpont a #160 szerint (most már a négy Checkout-eseménnyel).
 - ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); ~~a mentett kártyák listája és törlése~~ (kész, V4b).
+- ⬜ **V4c-utó:** a fizetési link lejáratának bérlőnkénti alapértéke; a `public_link_routes` lejárt sorainak takarítása (ma nincs törlési jog); `merchant_payment_link.*` kimenő események, ha a fogyasztó kéri; tartalomszélesség-token a `@venture-co-group/design`-ban.
 - ⬜ **V4b-utó:** (a) az emberre váró merchant-fizetés (`needs_attention_at`: 23 órán túl kimenetel nélkül, a mandátum
   vagy a merchant már nem fedi az ismétlést, vagy a helyreállító oldal egy napja nem nyílik) ma egyetlen `critical` napló
   + egy bukó söprögető-futás — admin-felület vagy outbox-riasztás kell, amelyen egy ember a merchant Dashboardja alapján
@@ -35,7 +36,7 @@
   számít — a runbookba is); (i) a middleware a lejárt, befejezetlen claimet a fingerprint nélkül veszi át: egy
   összeomlás utáni ismétlés MÁS service clienttel (új `clientId`) új rekordot nyitna — átvétel csak azonos
   fingerprint mellett (a #157 rése is).
-- ⬜ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita.
+- ✅ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita (`v1.27.1`, `v1.27.2`).
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
 - ⬜ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer` — a kérésnapló ennek a törzsét se tárolja (`LogApiRequest::BODY_NOT_LOGGED`, az `agent_key`-t a redakció név szerint nem fogja).

@@ -244,6 +244,31 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
     létrehozás), nem üres lista.
 
+### A V4c eltérései (2026-12-12)
+
+1. **Minden megnyitás saját merchant-fizetés**, a Checkout-kulcs a fizetésé (`merchant-payment:<id>:checkout:1`), nem
+   `<link>:<n>`: egy megismételt nyitás a link sorszámával a Stripe-nál más paraméterű kérés volna ugyanazzal a kulccsal.
+   A lejáratás kulcsa `merchant-payment:<id>:checkout-expire`.
+2. A lejáratott fizetést a ventPay **nem** állítja helyben `expired`-re: a `checkout.session.expired` esemény teszi,
+   visszakérdezve (4. tiltás) — így egy mégis kifizetett oldal fizetése is rögzül, és a második automatikusan visszatérül.
+3. A link-létrehozás válasza `idempotency:no-store` (a token az idempotencia-tárba sem kerül); ugyanazzal a kulccsal a
+   megismételt kérés ugyanazt a linket adja `url: null`-lal. Elveszett cím helyett: visszavonás és új link.
+4. A lejárat alapértéke 7 nap a `ventpay.connect.payment_link_default_days`-ből — **bérlőnkénti beállítás nincs még**
+   (BACKLOG „V4c-utó").
+5. **Az `/m/pay` oldal szerveroldali Blade, script nélkül** (CSP `default-src 'none'`), csak `@venture-co-group/design`
+   tokenekkel; `@venture-co-group/ui` (Vue) komponens nincs rajta, mert a tokenes oldalon JS-t nem futtatunk. Hiányzó
+   token: tartalomszélesség (`max-width`) — egyetlen `rem` literál, jelentve. A CSP `form-action` a szolgáltató hosztolt
+   oldalának originjét nevezi (`ventpay.connect.pay_page_form_action`), mert a böngésző az átirányításra is alkalmazza.
+6. Mandátumos linken a vendég elfogadás nélkül is fizethet; akkor kártya nem mentődik. Az `accepted_country` `null`
+   marad: geo-forrás nincs, IP-ből nem képezzük (12. tiltás).
+7. Idegen előtagú vendégre a válasz — a `/merchant-payments`-szel egyezően — 422 `external-ref-prefix-mismatch`, ha az
+   előtag nem a hívóé.
+8. **Vita:** a `merchant_payment.disputed` `status` mezője a FIZETÉS állapota (mint minden `merchant_payment.*`
+   eseményen); a vitáé `dispute_status`, összege `dispute_amount_minor`. Csak az első értesülés és a lezárás megy ki,
+   köztes állapotváltozás nem. Az ismeretlen Stripe-vitaállapot (pl. `prevented`) „nincs válasz” → újrapróbálás.
+9. Az `application_fee.*` események továbbra sincsenek feliratkozva (a díj 0, #153).
+10. Az edge Caddy access-logjában a `/m/pay/{token}` útvonal redakciója a `venture-infra` feladata (HUMAN-QUEUE #162).
+
 ### A V4b eltérései (2026-12-12)
 
 1. **A bizonytalan kimenetelű off-session terhelés 201 `processing`, nem hiba.** Az idempotencia-tár a 4xx/5xx választ
