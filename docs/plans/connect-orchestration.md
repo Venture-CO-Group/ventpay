@@ -294,7 +294,7 @@ A merchant saját Számlázz.hu-kapcsolata — kiállítás nélkül (az a V7b, 
    `VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS`-ben olvasható marad, a `ventpay:rotate-merchant-secrets` minden bérlőn és
    világon átkódol a jelenlegire (a kms megjöttekor ugyanez a parancs viszi át). KAT-szerű rögzített vektorok.
    Kulcs nélkül (`VENTPAY_MERCHANT_SECRETS_KEY` üres) a `PUT` kulcsot nem fogad: `409 invoicer-key-storage-unavailable`.
-3. **`PUT /v1/merchants/{id}/invoicer`** (`merchants.invoicer.write`, `Idempotency-Key`): `agent_key` (első
+3. **`PUT /v1/merchants/{id}/invoicer`** (`merchants.invoicer.write`, `Idempotency-Key`): `api_key` (első
    beállításkor kötelező; nélküle a meglévő kulcs marad), `settings`, `tax_profile` — az OpenAPI-tervezet szerint. Az
    adóprofil: alanyi adómentesnél nincs kulcskód, áfakörösnél a kód (`kind`) a merchant országában ma hatályos sor a
    ventPay adókulcs-táblájában (11. tiltás). A válasz a `MerchantInvoicing` blokk; a kulcs soha. Audit: a tény
@@ -333,6 +333,14 @@ A merchant saját Számlázz.hu-kapcsolata — kiállítás nélkül (az a V7b, 
 - **A teszt világ a valódi adapterrel** (`INVOICING_MERCHANT_DRIVER=szamlazz`) a merchant által megadott kulccsal
   kérdez — a V7a-ban csak lekérdez, de a V7b-nek a teszt világban élő kulccsal kiállított számlát meg kell akadályoznia
   (BACKLOG).
+- **A review nyomán (2026-12-12), kiadás előtt:** a törzs mezője `api_key` (szolgáltató-semleges; a már kiadott
+  `invoicer_agent_api_not_in_plan` hibakód marad), a hiánya `api-key-required`; a teszt eredménye feltételesen íródik
+  (csak a tesztelt rejtjelszövegre — közben érkezett új kulcs `configured` marad, `tested` audit nélkül); az élő
+  világban a Null driver `not_checked`-et ad (új, additív állapot); a rotáció név szerint (azonosítóval) jelenti a
+  nem nyitható kulcsokat; `ventpay:merchant-secrets-status` kulcsazonosítónként számol (jelenlegi / korábbi /
+  ismeretlen); a `verify-deployment` megáll, ha egy kulcs se nem jelenlegi, se nem korábbi kulccsal zárt; a
+  `VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS` csak bővíthető, üríteni csak `set-secret.sh --clear …`-ral lehet, és az is
+  csak akkor, ha a telepített kiadás ops-konténere `previous_rows=0`-t jelent.
 - **A mentésekben a rejtjelszöveg a mentés megőrzéséig él**: közös kulccsal kripto-shred nincs (ADR 14. (f)); a törlés
   a sor törlése. A kms-re költözéskor a kulcsonkénti megsemmisítés megoldja.
 

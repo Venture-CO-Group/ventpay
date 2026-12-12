@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Domain\Contracts;
 
-use App\Modules\Invoicing\Domain\MerchantInvoicer\AgentKeyRequired;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\ApiKeyRequired;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicerKeyStorageUnavailable;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicingMerchantNotLive;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerNotConfigured;
@@ -36,17 +36,19 @@ interface MerchantInvoicers
      *
      * @param  string  $merchantCountry  ISO 3166-1 alpha-2, where the VAT rate code must be in force
      *
-     * @throws AgentKeyRequired when there is no stored key and none is given
+     * @throws ApiKeyRequired when there is no stored key and none is given
      * @throws InvoicerKeyStorageUnavailable when a key is given and no secrets key is configured
      * @throws UnknownVatRateCode
      */
-    public function configure(string $merchantId, string $merchantCountry, MerchantInvoicerSettings $settings, #[SensitiveParameter] ?string $agentKey): MerchantInvoicing;
+    public function configure(string $merchantId, string $merchantCountry, MerchantInvoicerSettings $settings, #[SensitiveParameter] ?string $apiKey): MerchantInvoicing;
 
     /** Deletes the account and its key; nothing to delete is not an error. */
     public function remove(string $merchantId): void;
 
     /**
-     * A connection test with the merchant's key: a query, no document.
+     * A connection test with the merchant's key: a query, no document. In
+     * the live world the Null driver proves nothing: `not_checked`. A result
+     * is written only onto the key that was tested.
      *
      * @throws MerchantInvoicerNotConfigured
      * @throws InvoicingMerchantNotLive in the live world, with a real driver, without INVOICING_MERCHANT_LIVE
@@ -68,9 +70,18 @@ interface MerchantInvoicers
      * key) and sealed again under the current one. One that cannot be opened
      * is left exactly as it is and counted.
      *
-     * @return array{resealed: int, unreadable: int}
+     * @return array{resealed: int, unreadable: int, unreadable_merchant_ids: list<string>}
      *
      * @throws InvoicerKeyStorageUnavailable when no secrets key is configured
      */
     public function resealKeys(): array;
+
+    /**
+     * How many keys in the bound tenant and world are sealed under each
+     * secrets-key id (a fingerprint, never a key) — for rotation status and
+     * `verify-deployment`.
+     *
+     * @return array<string, int>
+     */
+    public function keyIdCounts(): array;
 }

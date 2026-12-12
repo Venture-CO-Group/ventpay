@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\CountsMerchantSecretKeys;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
@@ -14,6 +15,7 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -29,6 +31,8 @@ use Throwable;
  */
 final class VentpayVerifyDeploymentCommand extends Command
 {
+    use CountsMerchantSecretKeys;
+
     /** @var string */
     protected $signature = 'ventpay:verify-deployment {--connection=pgsql_owner : The connection migrations run as}';
 
@@ -119,6 +123,11 @@ final class VentpayVerifyDeploymentCommand extends Command
         $failed += $this->check(
             'The merchant secrets key is set, 32 bytes, and not the APP_KEY (HUMAN-QUEUE #155 (a))',
             fn (): ?string => $this->merchantSecretsKeyIsUsable(),
+        );
+
+        $failed += $this->check(
+            'Every merchant invoicer key is sealed under the current or a previous secrets key (HUMAN-QUEUE #155 (a))',
+            fn (): ?string => $this->noMerchantKeyUnderAnUnknownSecretsKey(),
         );
 
         $failed += $this->check(
@@ -316,12 +325,6 @@ final class VentpayVerifyDeploymentCommand extends Command
     }
 
     /**
-     * Without this, outbound webhooks fail on every attempt — and until the
-     * connection-error fix they failed SILENTLY, retrying for ever with
-     * nothing dead-lettered and nothing raised. It is the default state of a
-     * fresh deployment, which is exactly what this command is for.
-     */
-    /**
      * The merchants' invoicer keys are sealed under it (V7a). Missing, no
      * merchant can set a key; malformed, none can be opened; the APP_KEY,
      * and the two secrets stop being separate. Says nothing about the value.
@@ -352,6 +355,38 @@ final class VentpayVerifyDeploymentCommand extends Command
         }
 
         return null;
+    }
+
+    /**
+     * Without this, outbound webhooks fail on every attempt — and until the
+     * connection-error fix they failed SILENTLY, retrying for ever with
+     * nothing dead-lettered and nothing raised. It is the default state of a
+     * fresh deployment, which is exactly what this command is for.
+     */
+    /**
+     * A key sealed under a secrets key that is neither current nor among the
+     * previous ones cannot be opened by anything: a rotation lost it (the
+     * previous list was cleared too early, or the key was replaced). A count,
+     * never an id or a key. Unconfigured or malformed keys are the check above.
+     */
+    private function noMerchantKeyUnderAnUnknownSecretsKey(): ?string
+    {
+        try {
+            $box = MerchantSecretBox::fromConfig();
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        if ($box === null) {
+            return null;
+        }
+
+        $unknown = $this->merchantSecretKeyCounts($box)['unknown'];
+
+        return $unknown === 0
+            ? null
+            : "{$unknown} merchant invoicer key(s) are sealed under a key that is neither current nor previous; "
+                .'they cannot be opened (ventpay:merchant-secrets-status).';
     }
 
     private function webhookSecretIsUsable(): ?string

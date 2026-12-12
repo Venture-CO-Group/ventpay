@@ -33,7 +33,12 @@
 #                                  Generate it in the pipe, never in argv:
 #                                  echo "base64:$(openssl rand -base64 32)" | ./set-secret.sh VENTPAY_MERCHANT_SECRETS_KEY
 #   VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS  base64:<32 bytes>[,…] — during a rotation only
-#                                  (then: ventpay:rotate-merchant-secrets in the ops container)
+#                                  (then: ventpay:rotate-merchant-secrets in the ops container).
+#                                  APPEND-ONLY: the new value must keep every entry already there.
+#   set-secret.sh --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS
+#                                  empties the list — only when ventpay:merchant-secrets-status (run in
+#                                  the ops container of the deployed release) reports previous_rows=0;
+#                                  otherwise the keys still sealed under them would be lost.
 # The Public Key and the Processor Id NovoPayment also issues are not used (no
 # hosted fields; the API authenticates with alias + private key only).
 # Elavon keys carry no mode in their shape: the SLOT says the world, and the
@@ -43,9 +48,36 @@
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+clear=false
+if [ "${1:-}" = --clear ]; then
+    clear=true
+    shift
+fi
 key="${1:-}"
 cd "$APP_DIR"
 [ -f .env ] || { echo ".env missing (init-env.sh)" >&2; exit 1; }
+
+# The one value that may be emptied, and only when nothing needs it any more.
+if [ "$clear" = true ]; then
+    [ "$key" = VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS ] || { echo "--clear is only for VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS" >&2; exit 2; }
+    tag="$(cat .deployed-tag 2>/dev/null || true)"
+    [ -n "$tag" ] || { echo "no deployed release (.deployed-tag) to ask; nothing changed" >&2; exit 1; }
+    # The deployed release's ops container, with this .env: counts per key id, never a key.
+    status="$(VENTPAY_TAG="$tag" VENTPAY_COLOR=ops docker compose -p ventpay-ops -f compose.prod.yml --profile ops run --rm --no-deps -T ops artisan ventpay:merchant-secrets-status 2>/dev/null | tail -1 | tr -d '\r')" || status=""
+    if ! [[ "$status" =~ ^current_rows=[0-9]+\ previous_rows=0\ unknown_rows=[0-9]+$ ]]; then
+        echo "merchant keys may still be sealed under a previous key (${status:-no status}); run ventpay:rotate-merchant-secrets first; nothing changed" >&2
+        exit 1
+    fi
+    umask 077
+    tmp="$(mktemp .env.XXXXXX)"
+    trap 'rm -f "$tmp"' EXIT
+    K="$key" awk 'BEGIN { k = ENVIRON["K"] } index($0, k "=") == 1 { print k "="; next } { print }' .env >"$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" .env
+    trap - EXIT
+    echo "$key cleared ($status). Redeploy for it to take effect." >&2
+    exit 0
+fi
 
 case "$key" in
     STRIPE_CONNECT_WEBHOOK_SECRET | STRIPE_LIVE_CONNECT_WEBHOOK_SECRET | STRIPE_PUBLISHABLE_KEY | STRIPE_LIVE_PUBLISHABLE_KEY) ;;
@@ -128,6 +160,17 @@ if [ "$key" = VENTPAY_MERCHANT_SECRETS_KEY ]; then
         exit 1
     fi
     unset current previous app_key
+fi
+if [ "$key" = VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS ]; then
+    # Append-only: dropping an entry would lose every key still sealed under it
+    # (the guarded way to empty the list is --clear).
+    existing="$(sed -n 's/^VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=//p' .env | tail -1)"
+    IFS=',' read -ra kept <<<"$existing"
+    for entry in ${kept[@]+"${kept[@]}"}; do
+        [ -z "$entry" ] && continue
+        [[ ",$value," == *",$entry,"* ]] || { echo "the new list drops a key already there (append-only; use --clear after a full rotation); nothing changed" >&2; exit 1; }
+    done
+    unset existing kept entry
 fi
 case "$key" in
     ELAVON_LIVE_*)

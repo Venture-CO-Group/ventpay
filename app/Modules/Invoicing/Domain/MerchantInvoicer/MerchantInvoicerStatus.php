@@ -12,6 +12,11 @@ enum MerchantInvoicerStatus: string
     case Configured = 'configured';
     /** The last test was answered with the merchant's key. */
     case Verified = 'verified';
+    /**
+     * Tested in the live world with the Null driver: nothing was asked, so
+     * nothing is proven (V7a review). Additive `/v1` value.
+     */
+    case NotChecked = 'not_checked';
     /** The last test failed; `last_error_code` says what the merchant can do. */
     case Failing = 'failing';
 }

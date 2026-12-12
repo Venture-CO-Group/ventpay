@@ -20,7 +20,7 @@ use Illuminate\Validation\Rule;
  * `/v1/merchants/{id}/invoicer` (ADR 0012 8., Connect V7a): the merchant's own
  * invoicer account.
  *
- * The agent key is write-only: it is validated by shape, handed to the
+ * The API key (the provider's agent key) is write-only: it is validated by shape, handed to the
  * contract, and never echoed — not in the answer, not in a validation error
  * (the rules below have no message that quotes the value), not in the request
  * log (`LogApiRequest` keeps no body for this path).
@@ -41,9 +41,9 @@ final class MerchantInvoicerController
     public function update(Request $request, string $merchant): JsonResponse
     {
         $validated = $request->validate([
-            // Printable ASCII, no whitespace: every agent key has that shape,
+            // Printable ASCII, no whitespace: every provider key has that shape,
             // and nothing else can smuggle markup into the provider's XML.
-            'agent_key' => ['sometimes', 'string', 'min:16', 'max:255', 'regex:/^[\x21-\x7E]+\z/'],
+            'api_key' => ['sometimes', 'string', 'min:16', 'max:255', 'regex:/^[\x21-\x7E]+\z/'],
             'settings' => ['required', 'array'],
             'settings.language' => ['required', Rule::in(self::LANGUAGES)],
             'settings.send_email' => ['required', 'boolean'],
@@ -76,7 +76,7 @@ final class MerchantInvoicerController
                 vatStatus: MerchantVatStatus::from($validated['tax_profile']['vat_status']),
                 defaultVatRateCode: self::text($validated['tax_profile']['default_vat_rate_code'] ?? null),
             ),
-            isset($validated['agent_key']) ? (string) $validated['agent_key'] : null,
+            isset($validated['api_key']) ? (string) $validated['api_key'] : null,
         );
 
         return response()->json(['data' => $view->toArray()]);

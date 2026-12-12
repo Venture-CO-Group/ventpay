@@ -89,6 +89,16 @@ final class MerchantSecretBox
         return $this->keyId;
     }
 
+    /**
+     * The ids of the previous keys — those that may still open, never seal.
+     *
+     * @return list<string>
+     */
+    public function previousKeyIds(): array
+    {
+        return array_values(array_filter(array_keys($this->keys), fn (string $id): bool => $id !== $this->keyId));
+    }
+
     /** The key id a stored secret names, or null when it is not one of ours. */
     public static function keyIdOf(string $stored): ?string
     {

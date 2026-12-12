@@ -6,7 +6,7 @@ namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicerProbe;
 use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
-use App\Modules\Invoicing\Domain\MerchantInvoicer\AgentKeyRequired;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\ApiKeyRequired;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicerKeyStorageUnavailable;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicingMerchantNotLive;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerErrorCode;
@@ -117,7 +117,7 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
 
             if ($row === null) {
                 if ($sealed === null) {
-                    throw AgentKeyRequired::make();
+                    throw ApiKeyRequired::make();
                 }
 
                 // A concurrent first configuration (another key) may have
@@ -191,12 +191,12 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
     public function resealKeys(): array
     {
         $box = MerchantSecretBox::fromConfig() ?? throw InvoicerKeyStorageUnavailable::make();
-        $counts = ['resealed' => 0, 'unreadable' => 0];
+        $result = ['resealed' => 0, 'unreadable' => 0, 'unreadable_merchant_ids' => []];
 
         $ids = $this->table()->where('key_id', '!=', $box->keyId())->pluck('merchant_id')->all();
 
         foreach ($ids as $merchantId) {
-            $this->database->connection()->transaction(function () use ($box, $merchantId, &$counts): void {
+            $this->database->connection()->transaction(function () use ($box, $merchantId, &$result): void {
                 $row = $this->table()->where('merchant_id', $merchantId)->lockForUpdate()->first(['key_ciphertext', 'key_id']);
 
                 if ($row === null || $box->isCurrent((string) $row->key_ciphertext)) {
@@ -208,7 +208,9 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
                 try {
                     $sealed = $box->seal($binding, $box->open($binding, (string) $row->key_ciphertext));
                 } catch (MerchantSecretUnreadable) {
-                    $counts['unreadable']++;
+                    // Named, so a person can ask that merchant for its key again.
+                    $result['unreadable']++;
+                    $result['unreadable_merchant_ids'][] = (string) $merchantId;
 
                     return;
                 }
@@ -227,8 +229,20 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
                     changes: ['from_key_id' => (string) $row->key_id, 'to_key_id' => $box->keyId()],
                 );
 
-                $counts['resealed']++;
+                $result['resealed']++;
             });
+        }
+
+        return $result;
+    }
+
+    public function keyIdCounts(): array
+    {
+        /** @var array<string, int> $counts */
+        $counts = [];
+
+        foreach ($this->table()->selectRaw('key_id, count(*) as n')->groupBy('key_id')->get() as $row) {
+            $counts[(string) $row->key_id] = (int) $row->n;
         }
 
         return $counts;
@@ -242,29 +256,68 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
             throw MerchantInvoicerNotConfigured::make();
         }
 
-        $probe = $this->probe();
-        $outcome = $this->outcome($probe, $merchantId, (string) $row->key_ciphertext);
-        $error = MerchantInvoicerErrorCode::fromOutcome($outcome);
+        $tested = (string) $row->key_ciphertext;
         $now = Date::now();
 
-        $this->database->connection()->transaction(function () use ($merchantId, $outcome, $error, $now): void {
-            $this->table()->where('merchant_id', $merchantId)->update(array_filter([
-                'status' => $error === null ? MerchantInvoicerStatus::Verified->value : MerchantInvoicerStatus::Failing->value,
+        if ($this->nullDriverInLiveWorld()) {
+            // The Null driver answers every key: in the live world that is no
+            // evidence the merchant's account works, so it is not `verified`.
+            $this->recordTest($merchantId, $tested, [
+                'status' => MerchantInvoicerStatus::NotChecked->value,
                 'last_tested_at' => $now,
-                'last_success_at' => $error === null ? $now : null,
+                'last_error_code' => null,
                 'updated_at' => $now,
-            ], static fn (mixed $v): bool => $v !== null) + ['last_error_code' => $error?->value]);
+            ], 'not_checked');
+
+            return $this->view($merchantId);
+        }
+
+        $outcome = $this->outcome($this->probe(), $merchantId, $tested);
+        $error = MerchantInvoicerErrorCode::fromOutcome($outcome);
+
+        $this->recordTest($merchantId, $tested, array_filter([
+            'status' => $error === null ? MerchantInvoicerStatus::Verified->value : MerchantInvoicerStatus::Failing->value,
+            'last_tested_at' => $now,
+            'last_success_at' => $error === null ? $now : null,
+            'updated_at' => $now,
+        ], static fn (mixed $v): bool => $v !== null) + ['last_error_code' => $error?->value], $outcome->value);
+
+        return $this->view($merchantId);
+    }
+
+    /**
+     * Writes a test's result only onto the key it tested: the UPDATE names
+     * the ciphertext that was read. A key changed (or removed) while the
+     * provider was being asked matches nothing — no status, no audit; the
+     * new key stays `configured`, untested.
+     *
+     * @param  array<string, mixed>  $columns
+     */
+    private function recordTest(string $merchantId, string $tested, array $columns, string $outcome): void
+    {
+        $this->database->connection()->transaction(function () use ($merchantId, $tested, $columns, $outcome): void {
+            $written = $this->table()
+                ->where('merchant_id', $merchantId)
+                ->where('key_ciphertext', $tested)
+                ->update($columns);
+
+            if ($written === 0) {
+                return;
+            }
 
             $this->audit->record(
                 action: 'merchant_invoicer.tested',
                 resourceType: 'merchant',
                 resourceId: $merchantId,
                 actor: $this->actors->actor(),
-                changes: ['outcome' => $outcome->value],
+                changes: ['outcome' => $outcome],
             );
         });
+    }
 
-        return $this->view($merchantId);
+    private function nullDriverInLiveWorld(): bool
+    {
+        return (string) Config::get('ventpay.invoicing.merchant.driver', 'null') === 'null' && $this->tenants->mode()->isLive();
     }
 
     /**

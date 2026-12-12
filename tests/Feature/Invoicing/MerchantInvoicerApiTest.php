@@ -2,9 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicerProbe;
+use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerSettings;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
+use App\Modules\Invoicing\Infrastructure\NullMerchantInvoicerProbe;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -84,7 +90,7 @@ function inv_merchant(string $tenantId, string $ref = 'vemoa:salon_1', string $c
 function inv_body(array $overrides = []): array
 {
     return array_replace_recursive([
-        'agent_key' => INV_KEY,
+        'api_key' => INV_KEY,
         'settings' => ['language' => 'hu', 'send_email' => true, 'invoice_prefix' => 'ANNA', 'block_name' => null],
         'tax_profile' => ['vat_status' => 'subject_exempt', 'default_vat_rate_code' => null],
     ], $overrides);
@@ -134,7 +140,7 @@ it('beállítja a kapcsolatot: configured, a kulcs csak utolsó négy karakterk�
 it('az audit a tényt rögzíti, a kulcsot nem; a kérésnapló a törzset nem tárolja', function () {
     $id = inv_merchant($this->tenant->id);
     inv_put($this->tenant->id, $id, inv_body())->assertOk();
-    inv_put($this->tenant->id, $id, inv_body(['agent_key' => INV_KEY_2]))->assertOk();
+    inv_put($this->tenant->id, $id, inv_body(['api_key' => INV_KEY_2]))->assertOk();
 
     $this->context->bind($this->tenant->id, Mode::Test);
     $audit = DB::table('audit_logs')->where('action', 'merchant_invoicer.configured')->get();
@@ -149,10 +155,10 @@ it('az audit a tényt rögzíti, a kulcsot nem; a kérésnapló a törzset nem t
 it('első beállításkor a kulcs kötelező; utána nélküle a régi marad és csak a beállítás változik', function () {
     $id = inv_merchant($this->tenant->id);
     $body = inv_body();
-    unset($body['agent_key']);
+    unset($body['api_key']);
 
     inv_put($this->tenant->id, $id, $body)->assertStatus(422)
-        ->assertJsonPath('type', 'https://ventpay.app/problems/agent-key-required');
+        ->assertJsonPath('type', 'https://ventpay.app/problems/api-key-required');
     expect(inv_row($this->tenant->id, $id))->toBeNull();
 
     $setAt = inv_put($this->tenant->id, $id, inv_body())->assertOk()->json('data.key_set_at');
@@ -174,8 +180,8 @@ it('a törzs alakja ellenőrzött: kulcs, nyelv, adóprofil', function (array $o
 
     inv_put($this->tenant->id, $id, inv_body($overrides))->assertStatus(422)->assertJsonValidationErrors([$field]);
 })->with([
-    'rövid kulcs' => [['agent_key' => 'rovid'], 'agent_key'],
-    'szóköz a kulcsban' => [['agent_key' => 'van benne szokoz 0123456789'], 'agent_key'],
+    'rövid kulcs' => [['api_key' => 'rovid'], 'api_key'],
+    'szóköz a kulcsban' => [['api_key' => 'van benne szokoz 0123456789'], 'api_key'],
     'ismeretlen nyelv' => [['settings' => ['language' => 'xx']], 'settings.language'],
     'ismeretlen áfastátusz' => [['tax_profile' => ['vat_status' => 'maybe']], 'tax_profile.vat_status'],
     'alanyi mentes kulcskóddal' => [['tax_profile' => ['vat_status' => 'subject_exempt', 'default_vat_rate_code' => 'standard']], 'tax_profile.default_vat_rate_code'],
@@ -327,7 +333,7 @@ it('egy másik merchant sorába másolt rejtjelszöveg nem használható — fai
     $a = inv_merchant($this->tenant->id, 'vemoa:salon_a');
     $b = inv_merchant($this->tenant->id, 'vemoa:salon_b');
     inv_put($this->tenant->id, $a, inv_body())->assertOk();
-    inv_put($this->tenant->id, $b, inv_body(['agent_key' => INV_KEY_2]))->assertOk();
+    inv_put($this->tenant->id, $b, inv_body(['api_key' => INV_KEY_2]))->assertOk();
 
     $this->context->bind($this->tenant->id, Mode::Test);
     $stolen = DB::table('merchant_invoicer_accounts')->where('merchant_id', $a)->value('key_ciphertext');
@@ -399,4 +405,64 @@ it('offboarding: a merchant leválasztásakor a számlázó-kulcs ugyanabban a l
         ->and(DB::table('merchants')->where('id', $id)->value('status'))->toBe('disconnected')
         ->and(DB::table('merchant_invoicer_accounts')->where('merchant_id', $id)->exists())->toBeFalse()
         ->and(DB::table('audit_logs')->where('action', 'merchant_invoicer.forgotten')->count())->toBe(1);
+});
+
+it('a mező neve api_key — a régi agent_key nem kulcs (szolgáltató-semleges /v1)', function () {
+    $id = inv_merchant($this->tenant->id);
+    $body = inv_body();
+    unset($body['api_key']);
+    $body['agent_key'] = INV_KEY;
+
+    inv_put($this->tenant->id, $id, $body)->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/api-key-required');
+    expect(inv_row($this->tenant->id, $id))->toBeNull();
+});
+
+it('ha a teszt közben új kulcs érkezik, a régi kulcs eredménye nem íródik rá — és nincs tested audit', function () {
+    $id = inv_merchant($this->tenant->id);
+    inv_put($this->tenant->id, $id, inv_body())->assertOk();
+
+    // The probe answers for the OLD key; meanwhile a PUT sets a new one.
+    app()->instance(NullMerchantInvoicerProbe::class, new class($id) implements MerchantInvoicerProbe
+    {
+        public function __construct(private readonly string $merchantId) {}
+
+        public function check(string $agentKey): ConnectionOutcome
+        {
+            app(MerchantInvoicers::class)->configure(
+                $this->merchantId,
+                'HU',
+                new MerchantInvoicerSettings('hu', true, null, null, MerchantVatStatus::SubjectExempt, null),
+                INV_KEY_2,
+            );
+
+            return ConnectionOutcome::Ok;
+        }
+    });
+
+    test()->withHeaders(inv_headers($this->tenant->id))->postJson("/v1/merchants/{$id}/invoicer/test")->assertOk()
+        ->assertJsonPath('data.status', 'configured')
+        ->assertJsonPath('data.key_hint', '••••QRST')
+        ->assertJsonPath('data.last_tested_at', null);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(DB::table('audit_logs')->where('action', 'merchant_invoicer.tested')->count())->toBe(0);
+});
+
+it('az élő világban a Null driver nem igazol: not_checked, nem verified', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.live.connect', true);
+
+    $id = inv_merchant($this->tenant->id, 'vlive:salon_1', 'vemoa-live');
+    inv_put($this->tenant->id, $id, inv_body(), 'vemoa-live')->assertOk();
+
+    $response = test()->withHeaders(inv_headers($this->tenant->id, 'vemoa-live'))->postJson("/v1/merchants/{$id}/invoicer/test")->assertOk()
+        ->assertJsonPath('data.status', 'not_checked')
+        ->assertJsonPath('data.last_error_code', null)
+        ->assertJsonPath('data.last_success_at', null);
+
+    expect($response->json('data.last_tested_at'))->not->toBeNull();
+
+    $this->context->bind($this->tenant->id, Mode::Live);
+    expect(DB::table('audit_logs')->where('action', 'merchant_invoicer.tested')->value('changes'))->toContain('not_checked');
 });

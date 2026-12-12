@@ -14,23 +14,29 @@ recorded in `PHASE.md`.
   `key_ciphertext` — AES-256-GCM through the Laravel `Encrypter` under `VENTPAY_MERCHANT_SECRETS_KEY` (never the
   `APP_KEY`), the plaintext bound to purpose, tenant, world and merchant and refused under any other binding;
   stored as `vpms1.<key id>.<payload>`. The last four characters as a hint; settings and tax profile; the test state.
-- `PUT /v1/merchants/{id}/invoicer` (`merchants.invoicer.write`, `Idempotency-Key`): the agent key (required the first
-  time, kept when omitted later), `settings`, `tax_profile` (`subject_exempt` without a rate code; `vat_registered`
+- `PUT /v1/merchants/{id}/invoicer` (`merchants.invoicer.write`, `Idempotency-Key`): `api_key`, provider-neutral
+  (Számlázz.hu's agent key; required the first time — 422 `api-key-required` — kept when omitted later), `settings`, `tax_profile` (`subject_exempt` without a rate code; `vat_registered`
   with a kind in force in the merchant's country in the ventPay tax-rate table — 422 `unknown-vat-rate-code`).
   Without a secrets key on the deployment: 409 `invoicer-key-storage-unavailable`. Closed merchant: 409.
 - `DELETE /v1/merchants/{id}/invoicer`: the row and its ciphertext go, audited; 204 also when nothing was set.
 - `POST /v1/merchants/{id}/invoicer/test`: one authenticated lookup with the merchant's key, no document;
   `verified`, or `failing` with `invoicer_key_invalid` / `invoicer_unavailable` / `invoicer_not_configured` (a key
   that cannot be opened). Driver `INVOICING_MERCHANT_DRIVER` (`null` default: always ok, zero credentials); the live
-  world reaches the real one only with `INVOICING_MERCHANT_LIVE` — else 409 `invoicing-merchant-not-live`.
+  world reaches the real one only with `INVOICING_MERCHANT_LIVE` — else 409 `invoicing-merchant-not-live`. The live
+  world's Null driver proves nothing: `not_checked` (an additive status). A result is written only onto the key that
+  was tested; a key replaced meanwhile stays `configured`, with no `tested` audit.
 - The merchant response's `invoicing` block now real, extended with `key_hint` and `last_tested_at`.
 - `INVOICING_MERCHANT_LIVE` (default false, never from code): config, `.env.example`, `phpunit.xml`, `init-env.sh`,
   the admin switch list; `verify-deployment`: the secrets key is set, 32 bytes, not the `APP_KEY`, the previous keys
   well formed; the switch only with `CONNECT_LIVE`.
 - `ventpay:rotate-merchant-secrets`: every tenant and world, re-seals under the current key what a previous key
-  (`VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS`) still opens; an unreadable key is left alone and fails the run.
+  (`VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS`) still opens; an unreadable key is left alone, named by merchant id, and
+  fails the run. `ventpay:merchant-secrets-status`: counts per key id — current, previous, unknown — never a key;
+  `verify-deployment` stops when any key is sealed under neither the current nor a previous key.
 - `init-env.sh` generates `VENTPAY_MERCHANT_SECRETS_KEY`; `set-secret.sh` takes it (and the previous-key list) from
-  a pipe, and refuses to replace a set key unless the old one is kept among the previous ones.
+  a pipe, and refuses to replace a set key unless the old one is kept among the previous ones. The previous-key list
+  is append-only; `set-secret.sh --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS` empties it only when the deployed
+  release's ops container reports `previous_rows=0`.
 - Offboarding: a merchant reaching `rejected` / `disconnected` loses its invoicer key in the same transaction.
 - The request log keeps no body for `/v1/merchants/{id}/invoicer`.
 

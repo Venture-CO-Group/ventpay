@@ -57,7 +57,7 @@ return new class extends Migration
 
         $checks = [
             'provider' => "provider in ('szamlazz')",
-            'status' => "status in ('configured','verified','failing')",
+            'status' => "status in ('configured','verified','not_checked','failing')",
             'vat_status' => "vat_status in ('subject_exempt','vat_registered')",
             // ADR 0012 8. (b): no rate for a subject-exempt merchant, one for a VAT-registered one.
             'vat_rate' => "(vat_status = 'subject_exempt') = (default_vat_rate_code is null)",

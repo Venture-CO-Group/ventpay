@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 7306973bdd34010de830881a9b41288291accfa48690010f0ccb6d4b1a05b42f
+// Source: a1d87ddf3afb3821f4cc9dfcae925306d705cf1e7b2d1bd389a22b9674118c9c
 
-export const VENTPAY_OPENAPI_SHA256 = '7306973bdd34010de830881a9b41288291accfa48690010f0ccb6d4b1a05b42f'
+export const VENTPAY_OPENAPI_SHA256 = 'a1d87ddf3afb3821f4cc9dfcae925306d705cf1e7b2d1bd389a22b9674118c9c'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -237,7 +237,8 @@ export interface Merchant {
 
 /** A merchant saját számlázója (V7a). A kulcsot soha nem adja vissza: csak az utolsó négy karakterét (`key_hint`, pl. `••••WXYZ`). */
 export interface MerchantInvoicing {
-  status: 'not_configured' | 'configured' | 'verified' | 'failing'
+  /** `not_checked` (V7a): az élő világban a Null driverrel futott teszt — nem kérdeztünk szolgáltatót, tehát nem igazolt. */
+  status: 'not_configured' | 'configured' | 'verified' | 'not_checked' | 'failing'
   last_success_at: string | null
   last_error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | null
   key_set_at: string | null
@@ -1103,8 +1104,8 @@ export interface PutMerchantInvoicerParams {
 
 /** Request body of `putMerchantInvoicer`. */
 export type PutMerchantInvoicerRequest = {
-  /** A merchant számlázó-fiókjának agent-kulcsa. Csak írható. */
-  agent_key?: string
+  /** A merchant számlázó-fiókjának API-kulcsa (Számlázz.hu-nál az agent-kulcs). Csak írható. */
+  api_key?: string
   settings: {
     language: 'hu' | 'en' | 'de'
     /** A számlázó küldje-e ki a saját e-mailjével a vendégnek (a ventPay nem küld). */

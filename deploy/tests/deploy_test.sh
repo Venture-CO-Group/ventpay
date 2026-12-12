@@ -23,6 +23,7 @@ echo "$line" >>"$CALLS"
 if [ -n "${FAKE_FAIL:-}" ] && [[ "$line" =~ $FAKE_FAIL ]]; then exit 1; fi
 if [ -n "${FAKE_RUNNING:-}" ] && [[ "$*" == ps* ]] && [[ "$*" == *"project=$FAKE_RUNNING"* ]]; then echo deadbeef; fi
 case "$*" in *key:generate*) echo "base64:${FAKE_APP_KEY:-x}" ;; esac
+case "$*" in *merchant-secrets-status*) printf 'previous abcdef0123456789 3\n%s\n' "${FAKE_SECRETS_STATUS:-}" ;; esac
 exit 0
 STUB
     chmod +x "$WORK/bin/docker"
@@ -247,6 +248,26 @@ printf '%s\n' "$MS_NEW" | "$SET" VENTPAY_MERCHANT_SECRETS_KEY >/dev/null 2>&1
 expect "rotation: with the old key among the previous ones, the new key is taken" 'grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env" && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY" "$APP_DIR/.env"'
 rc=0; printf 'base64:rovid\n' | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1 || rc=$?
 expect "refuses a merchant secrets key that is not 32 bytes" '[ "$rc" -ne 0 ]'
+MS_OTHER="base64:$(openssl rand -base64 32)"
+rc=0; printf '%s\n' "$MS_OTHER" | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1 || rc=$?
+expect "the previous-key list is append-only: a value dropping an entry is refused" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY" "$APP_DIR/.env"'
+printf '%s\n' "$MS_KEY,$MS_OTHER" | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1
+expect "... and appending keeps every entry" 'grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses without a deployed release to ask" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+echo v1.30.0 >"$APP_DIR/.deployed-tag"
+export FAKE_SECRETS_STATUS="current_rows=2 previous_rows=3 unknown_rows=0"
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses while rows are still sealed under a previous key" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+export FAKE_SECRETS_STATUS="garbage"
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses an unreadable status (fail closed)" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+export FAKE_SECRETS_STATUS="current_rows=5 previous_rows=0 unknown_rows=0"
+out="$("$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null 2>&1)" || true
+expect "--clear empties the list when the deployed release reports previous_rows=0, asking its ops container" 'grep -qx "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=" "$APP_DIR/.env" && grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env" && called "VENTPAY_TAG=v1.30.0 VENTPAY_COLOR=ops compose -p ventpay-ops .*--profile ops run --rm --no-deps -T ops artisan ventpay:merchant-secrets-status" && ! grep -qF "$MS_KEY" <<<"$out"'
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_KEY </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear is refused for any other key" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env"'
+unset FAKE_SECRETS_STATUS
 teardown
 
 setup

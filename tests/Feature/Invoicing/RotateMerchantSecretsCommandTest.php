@@ -38,7 +38,7 @@ function rot_put(string $tenantId, string $merchantId, string $agentKey): void
     test()->withHeaders(['Authorization' => 'Bearer dev.'.base64_encode((string) json_encode([
         'aud' => 'ventpay', 'azp' => 'vemoa', 'tenant_id' => $tenantId, 'scope' => 'merchants.write merchants.invoicer.write',
     ])), 'Accept' => 'application/json', 'Idempotency-Key' => 'rot-'.Str::random(10)])->putJson("/v1/merchants/{$merchantId}/invoicer", [
-        'agent_key' => $agentKey,
+        'api_key' => $agentKey,
         'settings' => ['language' => 'hu', 'send_email' => false],
         'tax_profile' => ['vat_status' => 'subject_exempt'],
     ])->assertOk();
@@ -113,6 +113,7 @@ it('egy olvashatatlan kulcsot nem töröl és nem ír felül — a futás bukik,
 
     $this->artisan('ventpay:rotate-merchant-secrets')
         ->expectsOutputToContain('0 resealed, 1 unreadable')
+        ->expectsOutputToContain($merchant)
         ->doesntExpectOutputToContain('agentkulcs')
         ->assertFailed();
 
@@ -124,4 +125,38 @@ it('titkosító kulcs nélkül nem fut', function () {
     config()->set('ventpay.invoicing.merchant.secrets_key', '');
 
     $this->artisan('ventpay:rotate-merchant-secrets')->assertFailed();
+});
+
+it('a kulcsállapot kulcsazonosítónként számol: jelenlegi, korábbi, ismeretlen — titok nélkül', function () {
+    $old = rot_key();
+    $gone = rot_key();
+    $current = rot_key();
+
+    config()->set('ventpay.invoicing.merchant.secrets_key', $old);
+    $a = rot_setup_merchant($this->tenants[0], 'vemoa:salon_a');
+    rot_put($this->tenants[0], $a, 'agentkulcs-a-0123456789abcdef');
+
+    config()->set('ventpay.invoicing.merchant.secrets_key', $gone);
+    $b = rot_setup_merchant($this->tenants[1], 'vemoa:salon_b');
+    rot_put($this->tenants[1], $b, 'agentkulcs-b-0123456789abcdef');
+
+    config()->set('ventpay.invoicing.merchant.secrets_key', $current);
+    $c = rot_setup_merchant($this->tenants[1], 'vemoa:salon_c');
+    rot_put($this->tenants[1], $c, 'agentkulcs-c-0123456789abcdef');
+
+    config()->set('ventpay.invoicing.merchant.previous_secrets_keys', $old);
+
+    $this->artisan('ventpay:merchant-secrets-status')
+        ->expectsOutputToContain('current_rows=1 previous_rows=1 unknown_rows=1')
+        ->doesntExpectOutputToContain('agentkulcs')
+        ->doesntExpectOutputToContain(substr($old, 7, 16))
+        ->assertSuccessful();
+
+    // verify-deployment: a row on a key that is neither current nor previous stops it.
+    config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+    config()->set('ventpay.metering.reference_key_id', 'v1');
+    config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-testing-usage-digest-key-000']);
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('1 merchant invoicer key(s) are sealed under a key that is neither current nor previous')
+        ->assertFailed();
 });

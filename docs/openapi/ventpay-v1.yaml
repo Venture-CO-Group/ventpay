@@ -2186,11 +2186,12 @@ paths:
     put:
       summary: A merchant saját számlázó-kapcsolata (V7a) — a kulcs CSAK ÍRHATÓ
       description: >
-        Connect V7a (ADR 0012 8., HUMAN-QUEUE #155 (a)). Az agent-kulcs titkosítva tárolódik,
+        Connect V7a (ADR 0012 8., HUMAN-QUEUE #155 (a)). A számlázó API-kulcsa (`api_key`;
+        Számlázz.hu-nál az agent-kulcs) titkosítva tárolódik,
         a sorhoz (bérlő, világ, merchant) és a célhoz kötve; a `/v1` soha nem adja vissza,
         logba, auditba, hibaüzenetbe és a kérésnaplóba nem kerül — a válasz csak az utolsó
-        négy karakterét mutatja (`key_hint`). Első beállításkor az `agent_key` kötelező
-        (`agent-key-required`); később nélküle a meglévő kulcs marad, és csak a beállítások
+        négy karakterét mutatja (`key_hint`). Első beállításkor az `api_key` kötelező
+        (`api-key-required`); később nélküle a meglévő kulcs marad, és csak a beállítások
         változnak. Új kulcs után az állapot `configured`, amíg a kapcsolat-teszt le nem fut.
         Külön scope: aki a merchant kapcsolattartási adatát írhatja, a számlázó kulcsát még nem.
         A kiállítás (bizonylat) a V7b.
@@ -2208,13 +2209,13 @@ paths:
               type: object
               required: [settings, tax_profile]
               properties:
-                agent_key:
+                api_key:
                   type: string
                   minLength: 16
                   maxLength: 255
                   pattern: '^[\x21-\x7E]+$'
                   writeOnly: true
-                  description: A merchant számlázó-fiókjának agent-kulcsa. Csak írható.
+                  description: A merchant számlázó-fiókjának API-kulcsa (Számlázz.hu-nál az agent-kulcs). Csak írható.
                 settings:
                   type: object
                   required: [language, send_email]
@@ -2255,7 +2256,7 @@ paths:
         '422':
           description: >
             Érvénytelen kérés (kulcs alakja, nyelv, adóprofil: alanyi adómentesnél nincs
-            kulcskód, áfakörösnél kötelező), `agent-key-required`, `unknown-vat-rate-code` (a
+            kulcskód, áfakörösnél kötelező), `api-key-required`, `unknown-vat-rate-code` (a
             kód nem hatályos a merchant országában a ventPay adókulcs-táblájában),
             `idempotency-key-reused`.
           content:
@@ -2289,7 +2290,9 @@ paths:
       description: >
         Egy hitelesített lekérdezés a merchant kulcsával, bizonylat kiállítása nélkül. Az
         eredmény az állapotot is frissíti: `verified`, vagy `failing` a teendőkóddal
-        (`last_error_code`). Az élő világban a valódi számlázót csak
+        (`last_error_code`). Az eredmény csak a tesztelt kulcsra íródik: ha közben új kulcs
+        érkezett, az `configured` marad. Az élő világban a Null driver semmit nem igazol:
+        `not_checked`. Az élő világban a valódi számlázót csak
         `INVOICING_MERCHANT_LIVE` mellett éri el — nélküle 409 `invoicing-merchant-not-live`.
       operationId: testMerchantInvoicer
       security:
@@ -3266,7 +3269,12 @@ components:
         karakterét (`key_hint`, pl. `••••WXYZ`).
       required: [status, last_success_at, last_error_code, key_set_at, key_hint, last_tested_at]
       properties:
-        status: { type: string, enum: [not_configured, configured, verified, failing] }
+        status:
+          type: string
+          enum: [not_configured, configured, verified, not_checked, failing]
+          description: >
+            `not_checked` (V7a): az élő világban a Null driverrel futott teszt — nem kérdeztünk
+            szolgáltatót, tehát nem igazolt.
         last_success_at: { type: [string, 'null'], format: date-time }
         last_error_code:
           type: [string, 'null']

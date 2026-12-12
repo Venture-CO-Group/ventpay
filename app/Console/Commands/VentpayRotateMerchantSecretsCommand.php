@@ -36,6 +36,8 @@ final class VentpayRotateMerchantSecretsCommand extends Command
     {
         $only = $this->option('tenant');
         $totals = ['resealed' => 0, 'unreadable' => 0, 'failed' => 0];
+        /** @var list<string> $unreadable */
+        $unreadable = [];
 
         foreach ($tenants->all() as $tenant) {
             if (is_string($only) && $only !== '' && $tenant->id !== $only) {
@@ -58,7 +60,16 @@ final class VentpayRotateMerchantSecretsCommand extends Command
 
                 $totals['resealed'] += $counts['resealed'];
                 $totals['unreadable'] += $counts['unreadable'];
+
+                foreach ($counts['unreadable_merchant_ids'] as $merchantId) {
+                    $unreadable[] = "tenant {$tenant->id} {$mode->value} merchant {$merchantId}";
+                }
             }
+        }
+
+        // Which merchants must be asked for their key again — ids only.
+        foreach ($unreadable as $line) {
+            $this->components->warn("Unreadable: {$line}");
         }
 
         $this->components->info("Merchant invoicer keys: {$totals['resealed']} resealed, {$totals['unreadable']} unreadable, {$totals['failed']} failed.");
