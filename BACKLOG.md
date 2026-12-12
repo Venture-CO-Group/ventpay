@@ -30,7 +30,11 @@
   régebbi terhelések csak eseményből frissülnek — körbejáró cursor (tenantonként tárolt „hol tartok”) kell, hogy a
   30 napos ablak minden terhelése sorra kerüljön; (f) a szolgáltatói visszatérítés, ami csak egy nyitott sorunk miatt
   lépné túl a plafont, auditba és `critical` naplóba kerül, minden egyeztetéskor újra — a nyitott sor rendeződése után
-  tükröződik; (g) a mandátum-plafon gyakoriság-korlátja: HUMAN-QUEUE #161.
+  tükröződik; (g) a mandátum-plafon gyakoriság-korlátja: HUMAN-QUEUE #161; (h) a `needs_attention` jelzésű függő
+  visszatérítésre 23 óra után is fusson le a lista-döntés (ma emberig `pending`, és addig a visszatéríthető maradékba
+  számít — a runbookba is); (i) a middleware a lejárt, befejezetlen claimet a fingerprint nélkül veszi át: egy
+  összeomlás utáni ismétlés MÁS service clienttel (új `clientId`) új rekordot nyitna — átvétel csak azonos
+  fingerprint mellett (a #157 rése is).
 - ⬜ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita.
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
