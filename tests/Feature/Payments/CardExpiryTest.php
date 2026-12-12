@@ -168,11 +168,16 @@ it('a lejárat nincs sem az auditban, sem az outboxban, sem a naplóban, sem a t
     $outbox = json_encode(DB::table('outbox_events')->get()->all(), JSON_THROW_ON_ERROR);
     $webhook = (string) DB::table('gateway_events')->value('payload');
 
+    // The year as a value of its own — not four digits inside a random uuid,
+    // hash or signature, which made this test fail about once in a few
+    // hundred runs (CI, 2026-12-12).
+    $year = '/(?<![0-9a-f-])2027(?![0-9a-f-])/i';
+
     expect($audit)->toContain('payment_method.stored')
-        ->and($audit)->not->toContain('exp_month')->not->toContain('exp_year')->not->toContain('2027')
-        ->and($outbox)->not->toContain('exp_month')->not->toContain('exp_year')->not->toContain('2027')
-        ->and($webhook)->not->toContain('"exp_month":10')->not->toContain('2027')
-        ->and(implode("\n", $logged))->not->toContain('exp_month')->not->toContain('exp_year')->not->toContain('2027');
+        ->and($audit)->not->toContain('exp_month')->not->toContain('exp_year')->not->toMatch($year)
+        ->and($outbox)->not->toContain('exp_month')->not->toContain('exp_year')->not->toMatch($year)
+        ->and($webhook)->not->toContain('"exp_month":10')->not->toMatch($year)
+        ->and(implode("\n", $logged))->not->toContain('exp_month')->not->toContain('exp_year')->not->toMatch($year);
 });
 
 it('az elfeledtetés a lejáratot is törli a kártyáról', function () {
