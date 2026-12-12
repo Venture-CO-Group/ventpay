@@ -46,7 +46,8 @@ stays `false`; two migrations (a new table `tenant_return_urls` with tenant + wo
 ### Review fixes (V5a)
 - Audit on the hosted path: `merchant.onboarding_page_opened` (session, return origin, world; system actor) in one
   transaction with the token's spending and the page nonce; `merchant.onboarding_secret_issued` (session, n) in one
-  transaction with the refresh counter. No secret, nonce, token or address in either.
+  transaction with the refresh counter — an issue **attempt**: written before the provider is asked, so a row does not
+  prove a secret was minted (a failed provider call leaves the row and spends the refresh). No secret, nonce, token or address in either.
 - A refresh re-checks the return origin against the tenant's list (410 once withdrawn), refuses without a provider
   account before the provider is asked, and a missing merchant is 410, not 500; the counter's UPDATE names tenant and
   world.

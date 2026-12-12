@@ -164,6 +164,8 @@ final readonly class DatabaseHostedOnboardings implements HostedOnboardings
                     throw HostedOnboardingGone::make();
                 }
 
+                // An issue ATTEMPT (the name is kept): written before the
+                // provider is asked, so a row does not prove a secret was minted.
                 $this->audit->record(
                     action: 'merchant.onboarding_secret_issued',
                     resourceType: 'merchant',

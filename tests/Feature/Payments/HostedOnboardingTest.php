@@ -469,12 +469,16 @@ it('review: a frissítés is újraellenőrzi a visszatérési origint', function
     expect(ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->value('refreshes')))->toBe(0);
 });
 
-it('review: a feltételes UPDATE egyedül is őriz — a landing után máshol elköltött token 410', function () {
+it('review: a feltételes UPDATE egyedül is őriz — a token az ellenőrzés UTÁN, a költés ELŐTT elköltve: 410, második nonce nélkül', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
     $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
-    $this->withHeaders(['User-Agent' => HO_BROWSER_UA])->get('/m/onboarding/'.$token)->assertOk();
-    ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->update(['consumed_at' => now()]));
+
+    // A concurrent start wins between openable() and the UPDATE.
+    $gateway->onSources = fn () => DB::table('merchant_onboarding_sessions')->update(['consumed_at' => now()]);
 
     ho_start($token)->assertStatus(410);
+    expect(DB::table('public_link_routes')->where('kind', 'merchant_onboarding_refresh')->count())->toBe(0);
 });
 
 it('review: szolgáltatói fiók nélkül a frissítés 410 a szolgáltató hívása előtt; hiányzó merchant 404/410, nem 500', function () {

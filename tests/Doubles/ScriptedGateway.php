@@ -266,8 +266,21 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     /** Answers the page's CSP sources in the adapter's place when set (V5a). */
     public ?EmbeddedComponentSources $sources = null;
 
+    /**
+     * Runs when the page asks for its sources — in `start()`, after the
+     * session was found openable and before the token is spent: a test's
+     * window for a concurrent request (V5a review).
+     *
+     * @var (Closure(): void)|null
+     */
+    public ?Closure $onSources = null;
+
     public function embeddedComponentSources(): EmbeddedComponentSources
     {
+        if ($this->onSources !== null) {
+            ($this->onSources)();
+        }
+
         return $this->sources ?? $this->inner->embeddedComponentSources();
     }
 
