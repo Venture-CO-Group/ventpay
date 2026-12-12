@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
-use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
-use App\Modules\Payments\Domain\Gateway\GatewayFailure;
-use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
+use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeDraft;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use Illuminate\Support\Facades\Log;
