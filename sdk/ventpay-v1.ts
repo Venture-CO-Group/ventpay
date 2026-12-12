@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 65921df3f56c298dc7d059451386f053551d4f3a3961ae94703973e034b11866
+// Source: 8d6b4ab41853e970557c9d108175dbea3f7f60a294b09d8a61b29a0fb3c98f7f
 
-export const VENTPAY_OPENAPI_SHA256 = '65921df3f56c298dc7d059451386f053551d4f3a3961ae94703973e034b11866'
+export const VENTPAY_OPENAPI_SHA256 = '8d6b4ab41853e970557c9d108175dbea3f7f60a294b09d8a61b29a0fb3c98f7f'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -29,7 +29,7 @@ export interface MandateInput {
   purposes: MerchantPaymentPurpose[]
   /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
   max_amount: MoneyInput
-  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő is); a napi korlát fölötti terhelés 422 `mandate-exceeded` (`reason: daily_charges`), írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12; 1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a szolgáltató hívása nélkül; ez nem kérésmező. **A fogyasztó app nevezze meg a napi korlátot a mandátum saját szövegében:** ezen a közvetlen úton a vendég a hosztolt oldalon csak ezt a szöveget látja, a ventPay nem fűz hozzá semmit (a fizetési linknél a `/m/pay` oldal és a helyettesítő mondat megnevezi). 1.28.1 óta. */
+  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő is); a napi korlát fölötti terhelés 422 `mandate-exceeded` (`reason: daily_charges`), írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12; 1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a szolgáltató hívása nélkül; ez nem kérésmező. A még folyamatban lévő kísérlet (`processing`, `requires_payment_method`) is számít, amíg le nem zárul — egy egyidejű sorozat ideiglenesen blokkolja a továbbiakat; a nap a kísérlet létrehozásáé (23:59-kor indított, 00:01-kor elbukott kísérlet az előző napra számít). **A fogyasztó app nevezze meg a napi korlátot a mandátum saját szövegében:** ezen a közvetlen úton a vendég a hosztolt oldalon csak ezt a szöveget látja, a ventPay nem fűz hozzá semmit (a fizetési linknél a `/m/pay` oldal és a helyettesítő mondat megnevezi). 1.28.1 óta. */
   max_charges_per_day?: number
 }
 
@@ -114,7 +114,7 @@ export interface MandatePageInput {
   purposes: MerchantPaymentPurpose[]
   /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
   max_amount: MoneyInput
-  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő is); a napi korlát fölötti terhelés 422 `mandate-exceeded` (`reason: daily_charges`), írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12; 1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a szolgáltató hívása nélkül; ez nem kérésmező. A `/m/pay` oldal a mandátum szövege alatt, a hosszú szöveg helyetti Checkout-mondat a mondatban megnevezi; ha a teljes szöveg a Checkouton is megjelenik (≤ 1200 karakter), a fogyasztó app a saját szövegében is nevezze meg. 1.28.1 óta. */
+  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő is); a napi korlát fölötti terhelés 422 `mandate-exceeded` (`reason: daily_charges`), írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12; 1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a szolgáltató hívása nélkül; ez nem kérésmező. A még folyamatban lévő kísérlet (`processing`, `requires_payment_method`) is számít, amíg le nem zárul — egy egyidejű sorozat ideiglenesen blokkolja a továbbiakat; a nap a kísérlet létrehozásáé (23:59-kor indított, 00:01-kor elbukott kísérlet az előző napra számít). A `/m/pay` oldal a mandátum szövege alatt, a hosszú szöveg helyetti Checkout-mondat a mondatban megnevezi; ha a teljes szöveg a Checkouton is megjelenik (≤ 1200 karakter), a fogyasztó app a saját szövegében is nevezze meg. 1.28.1 óta. */
   max_charges_per_day?: number
 }
 
@@ -314,6 +314,8 @@ export interface Problem {
   title: string
   status: number
   detail?: string
+  /** Csak a 422 `mandate-exceeded` mellett, amikor egy napi korlát utasított el: `daily_charges` — a mandátum napi terhelés-korlátja (`max_charges_per_day`, #161); `failed_attempts` — aznap már három elbukott vagy még folyamatban lévő kísérlet (#168). 1.28.2 óta. */
+  reason?: 'daily_charges' | 'failed_attempts'
 }
 
 /** Vemoa M3.4 (2026-10-23). */

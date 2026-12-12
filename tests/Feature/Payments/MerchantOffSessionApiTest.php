@@ -639,3 +639,69 @@ it('#168: a sikeres terhelések napi korlátja (#161) változatlanul a saját ok
 
     Carbon::setTestNow();
 });
+
+/*
+ * #168 review: a még folyamatban lévő kísérlet (processing,
+ * requires_payment_method) is beleszámít az elbukottak közé, így egy
+ * egyidejű sorozat sem visz háromnál több elutasítást a szolgáltatóhoz.
+ */
+function mo_set_attempt_states(array $states): void
+{
+    mo_as_tenant(function () use ($states) {
+        $ids = DB::table('merchant_payments')->where('off_session', true)->orderBy('created_at')->pluck('id')->all();
+        foreach ($states as $i => $state) {
+            DB::table('merchant_payments')->where('id', $ids[$i])->update(['status' => $state]);
+        }
+    });
+}
+
+it('#168 review: folyamatban lévő kísérletek az elbukottakkal együtt számítanak — 1 processing + 1 requires_payment_method + 1 failed után 422 failed_attempts', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $card] = mo_saved_card($this->merchant, 'vemoa:guest_9', perDay: 10);
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))->assertStatus(402);
+    }
+    mo_set_attempt_states(['processing', 'requires_payment_method', 'failed']);
+    $calls = count($gateway->connectKeys);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))
+        ->assertStatus(422)->assertJsonPath('reason', 'failed_attempts');
+    expect($gateway->connectKeys)->toHaveCount($calls);
+
+    Carbon::setTestNow();
+});
+
+it('#168 review: a megszakított vagy lejárt kísérlet nem számít — 3 canceled/expired után még terhelhető', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $card] = mo_saved_card($this->merchant, 'vemoa:guest_9', perDay: 10);
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))->assertStatus(402);
+    }
+    mo_set_attempt_states(['canceled', 'expired', 'canceled']);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))->assertCreated();
+
+    Carbon::setTestNow();
+});
+
+it('#168 review: a requires_action kísérlet nem számít az elbukottak közé', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $card] = mo_saved_card($this->merchant, 'vemoa:guest_9', perDay: 10);
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))->assertStatus(402);
+    }
+    mo_set_attempt_states(['requires_action', 'failed', 'failed']);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body(['customer_ref' => 'vemoa:guest_9', 'payment_method' => $card]))->assertCreated();
+
+    Carbon::setTestNow();
+});

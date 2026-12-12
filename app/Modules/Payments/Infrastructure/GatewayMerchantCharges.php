@@ -704,9 +704,16 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             ->where('created_at', '<', $dayStart->copy()->addDay()->utc());
 
         // #168: declined attempts first — a card that keeps being declined is
-        // not tried again today, whatever the success cap still allows. A
-        // charge counts here once its state is failed.
-        $declined = $today()->where('status', MerchantPaymentStatus::Failed->value)->count();
+        // not tried again today, whatever the success cap still allows. An
+        // attempt still in flight counts as one that may yet be declined, so a
+        // concurrent burst never takes more than the cap to the provider; it
+        // stops blocking once it settles. The day is the attempt's created_at:
+        // one started at 23:59 and declined at 00:01 counts for the earlier day.
+        $declined = $today()->whereIn('status', [
+            MerchantPaymentStatus::Failed->value,
+            MerchantPaymentStatus::Processing->value,
+            MerchantPaymentStatus::RequiresPaymentMethod->value,
+        ])->count();
 
         if ($declined >= (int) config('ventpay.connect.mandate_failed_attempts_per_day')) {
             throw MandateExceeded::failedAttempts();

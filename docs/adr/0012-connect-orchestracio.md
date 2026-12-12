@@ -302,7 +302,9 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   budapesti napon a mandátum `failed` állapotú off-session terheléseit is megszámolja; ha elérte a hármat
   (`ventpay.connect.mandate_failed_attempts_per_day`), a következő kísérlet 422 `mandate-exceeded`
   (`reason: failed_attempts`), írás és szolgáltatói hívás előtt — a kártyabirtokos zaklatása és a kibocsátói
-  újrapróbálási szabályok ellen. A sikeres terhelések korlátjától független; nem kérésmező. `v1.28.2`.)*
+  újrapróbálási szabályok ellen. A még folyamatban lévő kísérlet (`processing`, `requires_payment_method`) is számít,
+  amíg le nem zárul, így egy egyidejű sorozat sem visz háromnál többet a szolgáltatóhoz (közben ideiglenesen blokkol);
+  a nap a kísérlet létrehozásáé. A sikeres terhelések korlátjától független; nem kérésmező. `v1.28.2`.)*
 - **A tokenes oldalak (`/m/onboarding/{token}`, `/m/pay/{token}`)** az ADR 0007 szabályai szerint: `OpaqueToken`
   (csak a hash tárolva), `public_link_routes`, a token útvonal-redakcióval a Caddy- és a Laravel-naplóban, `noindex`,
   `Referrer-Policy: no-referrer`, süti és harmadik fél követése nélkül, szigorú CSP. **Egy kimondott CSP-kivétel:**

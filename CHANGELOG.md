@@ -12,7 +12,11 @@ recorded in `PHASE.md`.
 - An off-session charge on a mandate that already has three `failed` off-session charges on the same Europe/Budapest
   day is refused: 422 `mandate-exceeded` with `reason: failed_attempts`, counted under the same mandate row lock as the
   daily charge limit, before any write or provider call (`ventpay.connect.mandate_failed_attempts_per_day`, 3). Not a
-  request field. The daily charge limit (#161) now answers with `reason: daily_charges`.
+  request field. An attempt still in flight (`processing`, `requires_payment_method`) counts with the failed ones
+  until it settles, so a concurrent burst at a declined card never takes more than three attempts to the provider;
+  such a burst briefly blocks further attempts. The day is the attempt's `created_at` (started 23:59, declined
+  00:01: the earlier day). The daily charge limit (#161) now answers with `reason: daily_charges`.
+- The `Problem` schema's optional `reason` (`daily_charges`, `failed_attempts`), only on 422 `mandate-exceeded`.
 
 ## [1.28.1] — unreleased — a mandate's daily charge limit (HUMAN-QUEUE #161)
 

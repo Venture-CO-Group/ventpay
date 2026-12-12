@@ -2207,7 +2207,8 @@ paths:
         plafonján belül: mandátum nélkül 422 `mandate-required`, más cél, más pénznem vagy a
         plafon fölött, vagy a mandátum napi terhelés-korlátja (`max_charges_per_day`, budapesti
         naptári nap; 1.28.1; a problémában `reason: daily_charges`), vagy ha a mandátumon aznap
-        már három kísérlet bukott el (HUMAN-QUEUE #168, 1.28.2; `reason: failed_attempts`), 422
+        már három kísérlet bukott el vagy van még folyamatban (HUMAN-QUEUE #168, 1.28.2;
+        `reason: failed_attempts`), 422
         `mandate-exceeded`, írás és a szolgáltató hívása előtt; idegen, más merchantnál mentett vagy törölt
         kártya 422 `unknown-reference`, írás nélkül. Az elutasított kártya 402
         `payment-declined` (`failure_code`, `instance` a fizetésre). Ha a kártyakibocsátó a
@@ -2709,7 +2710,10 @@ components:
             írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb
             három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12;
             1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a
-            szolgáltató hívása nélkül; ez nem kérésmező. **A fogyasztó app nevezze meg a napi korlátot a mandátum saját
+            szolgáltató hívása nélkül; ez nem kérésmező. A még folyamatban lévő kísérlet
+            (`processing`, `requires_payment_method`) is számít, amíg le nem zárul — egy egyidejű
+            sorozat ideiglenesen blokkolja a továbbiakat; a nap a kísérlet létrehozásáé
+            (23:59-kor indított, 00:01-kor elbukott kísérlet az előző napra számít). **A fogyasztó app nevezze meg a napi korlátot a mandátum saját
             szövegében:** ezen a közvetlen úton a vendég a hosztolt oldalon csak ezt a szöveget
             látja, a ventPay nem fűz hozzá semmit (a fizetési linknél a `/m/pay` oldal és a
             helyettesítő mondat megnevezi). 1.28.1 óta.
@@ -2888,7 +2892,10 @@ components:
             írás és a szolgáltató hívása előtt. Ettől függetlenül a mandátumon naponta legfeljebb
             három **elbukott** kísérlet lehet (HUMAN-QUEUE #168, tulajdonosi döntés, 2026-12-12;
             1.28.2): a negyedik kísérlet 422 `mandate-exceeded` (`reason: failed_attempts`), a
-            szolgáltató hívása nélkül; ez nem kérésmező. A `/m/pay` oldal a mandátum szövege alatt, a hosszú szöveg helyetti
+            szolgáltató hívása nélkül; ez nem kérésmező. A még folyamatban lévő kísérlet
+            (`processing`, `requires_payment_method`) is számít, amíg le nem zárul — egy egyidejű
+            sorozat ideiglenesen blokkolja a továbbiakat; a nap a kísérlet létrehozásáé
+            (23:59-kor indított, 00:01-kor elbukott kísérlet az előző napra számít). A `/m/pay` oldal a mandátum szövege alatt, a hosszú szöveg helyetti
             Checkout-mondat a mondatban megnevezi; ha a teljes szöveg a Checkouton is
             megjelenik (≤ 1200 karakter), a fogyasztó app a saját szövegében is nevezze meg.
             1.28.1 óta.
@@ -3239,6 +3246,14 @@ components:
           type: integer
         detail:
           type: string
+        reason:
+          type: string
+          enum: [daily_charges, failed_attempts]
+          description: >
+            Csak a 422 `mandate-exceeded` mellett, amikor egy napi korlát utasított el:
+            `daily_charges` — a mandátum napi terhelés-korlátja (`max_charges_per_day`, #161);
+            `failed_attempts` — aznap már három elbukott vagy még folyamatban lévő kísérlet (#168).
+            1.28.2 óta.
     Subscription:
       type: object
       description: Vemoa M3.4 (2026-10-23).
