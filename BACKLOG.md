@@ -40,7 +40,9 @@
 - ✅ **V5a** `tenant_return_urls`, hosztolt `/m/onboarding/{token}`, session `locale` (`v1.28.0`; a lista feltöltése #165).
 - ⬜ **V5b** `@venture-co-group/sdk` böngészős komponensei (a `client_bootstrap` v1 + `docs/connect-embedded-csp.md` szerint) és a `venture-ui` Vue-wrapper — külön repók.
 - ⬜ **V5a-utó:** a `tenant_return_urls` admin-felülete (a Connectors képernyőn), ha kell; a `Permissions-Policy` `camera=()` mérése a szolgáltató személyazonosító lépésével a #150 utáni sandbox-körben (ha a lépés kamerát kér: szűkített lazítás csak a `/m/onboarding` komponens-oldalán, `camera=(self "https://connect-js.stripe.com" "https://js.stripe.com")` alakban, a szolgáltató forrásaiból — `EmbeddedComponentSources` —, sehol máshol; V5a review); a lejárt `merchant_onboarding`/`_refresh` útvonalak takarítása a V4c-utó takarítójával együtt.
-- ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
+- ✅ **V6a** admin-nézet (merchantok, merchant-fizetések, adatlapok, oldalfiók), CSV, admin-visszatérítés step-uppal (`v1.29.0`).
+- 🔒 **V6b** platform-szintű mentett kártya, klónozás a merchantra — #169 (és a sandbox-tények a #150 után).
+- ⬜ **V6a-utó:** állapotszűrő a merchant-fizetések listáján (a `MerchantPayments::page()` bővítése additív `?status`-szal) és lapozás a merchant-adatlap fizetésein.
 - ⬜ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer` — a kérésnapló ennek a törzsét se tárolja (`LogApiRequest::BODY_NOT_LOGGED`, az `agent_key`-t a redakció név szerint nem fogja).
 - 🔒 **V7b** merchant-számlák kiállítása — #152.
 
