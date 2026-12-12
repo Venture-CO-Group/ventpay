@@ -24,7 +24,7 @@ return [
         'revoked' => 'Ez a fizetési link már nem érvényes. Kérjen újat a szolgáltatótól.',
     ],
     'messages' => [
-        'exhausted' => ['title' => 'A fizetési link elhasználódott', 'body' => 'Ez a link már annyi fizetési oldalt nyitott, amennyit nyithat. Kérj új linket a kereskedőtől.'],
+        'exhausted' => ['title' => 'A fizetési link elhasználódott', 'body' => 'Ez a link már annyi fizetési oldalt nyitott, amennyit nyithat. Kérjen új linket a szolgáltatótól.'],
         'done' => ['title' => 'Fizetés fogadva', 'body' => 'Köszönjük. Az oldalt bezárhatja.'],
         'canceled' => ['title' => 'A fizetés nem fejeződött be', 'body' => 'Terhelés nem történt. A fizetéshez nyissa meg újra a kapott linket.'],
         'unavailable' => ['title' => 'A fizetés most nem indítható', 'body' => 'Terhelés nem történt. Kérjük, próbálja újra néhány perc múlva.'],
