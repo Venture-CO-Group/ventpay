@@ -43,8 +43,10 @@ final class MerchantBillingDetailsController
             'address.postal_code' => ['required', 'string', 'min:1', 'max:20'],
             'address.city' => ['required', 'string', 'min:1', 'max:100'],
             'address.line1' => ['required', 'string', 'min:1', 'max:200'],
-            'tax_number' => ['sometimes', 'nullable', 'string', 'max:32'],
-            'eu_vat_number' => ['sometimes', 'nullable', 'string', 'max:32'],
+            // Shapes, not registry lookups: the number of a Hungarian taxpayer is 8-1-2 digits; a
+            // Community VAT number is a country prefix and 2-12 alphanumerics.
+            'tax_number' => ['sometimes', 'nullable', 'string', 'regex:/^[0-9A-Za-z][0-9A-Za-z\-\/. ]{3,31}\z/'],
+            'eu_vat_number' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z]{2}[0-9A-Za-z]{2,12}\z/'],
             'email' => ['sometimes', 'nullable', 'email', 'max:254'],
         ]);
 
@@ -65,9 +67,7 @@ final class MerchantBillingDetailsController
         ));
 
         // The guest's invoices that were waiting for exactly this go out now.
-        if ($this->issuance->requeue($merchant, [MerchantFiscalFailure::BuyerDataMissing->value], $customer) > 0) {
-            IssueMerchantFiscalDocuments::forDocuments($this->tenants, $this->issuance->due());
-        }
+        IssueMerchantFiscalDocuments::forDocuments($this->tenants, $this->issuance->requeue($merchant, [MerchantFiscalFailure::BuyerDataMissing->value], $customer));
 
         // Nothing of the details in the answer.
         return response()->json(['data' => ['merchant_id' => $merchant, 'customer_id' => $customer, 'stored' => true]]);

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Application\ForgetCustomer;
+use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Invoicing\Application\IssueMerchantFiscalDocuments;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
@@ -320,13 +322,23 @@ it('a visszatérítés dokumentuma vár, amíg az eredeti ki nem állt; kiállí
 
     expect(mf_doc($correction)->state)->toBe('issued');
 
-    // A payment whose invoice FAILED has no invoice to correct.
+    // A payment whose invoice FAILED has no invoice to correct — yet. The refund is not lost:
+    // it waits for the invoice, and the invoice's issue opens it (B3).
     $other = mf_payment(MerchantPaymentPurpose::Full, 9_000, 'vemoa:no-buyer', customer: mf_parents()[1]);
     $failed = $this->issuance->openForPayment($other);
     $this->issuance->issue($failed);
     expect(mf_doc($failed)->state)->toBe('failed');
 
-    expect($this->issuance->openForRefund(mf_refund($other, 9_000)))->toBeNull();
+    $refund = mf_refund($other, 9_000);
+    expect($this->issuance->openForRefund($refund))->toBeNull();
+
+    $guest = mf_doc($failed)->customer_id;
+    mf_buyer($this->merchant, $guest);
+    expect($this->issuance->requeue($this->merchant, ['buyer_data_missing'], $guest))->toBe([$failed]);
+    $this->issuance->issue($failed);
+
+    $storno = DB::table('merchant_fiscal_documents')->where('merchant_refund_id', $refund)->first();
+    expect($storno)->not->toBeNull()->and($storno->kind)->toBe('storno')->and($storno->state)->toBe('issued');
 });
 
 it('alanyi adómentes merchant: AAM kulcs, nulla áfa, a kötelező szöveg a konfigurációból — a szöveg nem kódban él', function () {
@@ -377,7 +389,7 @@ it('fiók nélkül a bizonylat failed/invoicer_not_configured és kimegy a merch
     expect($failed)->toHaveCount(1)->and($failed[0])->toMatchArray(['kind' => 'invoice', 'error_code' => 'invoicer_not_configured', 'retryable' => true]);
 
     mf_configure($merchant, MerchantVatStatus::VatRegistered, 'standard');
-    expect($this->issuance->requeue($merchant, ['invoicer_not_configured']))->toBe(1);
+    expect($this->issuance->requeue($merchant, ['invoicer_not_configured']))->toHaveCount(1);
     $this->issuance->issue($id);
 
     expect(mf_doc($id)->state)->toBe('issued')->and(mf_doc($id)->last_error_code)->toBeNull()
@@ -392,7 +404,7 @@ it('vevőadat nélkül buyer_data_missing — a vevőadat megadása a vendég hi
     expect(mf_doc($id)->last_error_code)->toBe('buyer_data_missing')->and($this->invoicer->issueCalls)->toBe(0);
 
     mf_buyer($merchant, $customer);
-    expect($this->issuance->requeue($merchant, ['buyer_data_missing'], $customer))->toBe(1);
+    expect($this->issuance->requeue($merchant, ['buyer_data_missing'], $customer))->toHaveCount(1);
     $this->issuance->issue($id);
 
     expect(mf_doc($id)->state)->toBe('issued')
@@ -589,7 +601,7 @@ it('nem rendezett fizetéshez és ismeretlen visszatérítéshez nincs bizonylat
     expect($this->issuance->openForPayment($pending))->toBeNull()
         ->and($this->issuance->openForPayment((string) Str::uuid()))->toBeNull()
         ->and($this->issuance->openForRefund((string) Str::uuid()))->toBeNull()
-        ->and($this->issuance->requeue($this->merchant, []))->toBe(0);
+        ->and($this->issuance->requeue($this->merchant, []))->toBe([]);
 
     $this->issuance->issue((string) Str::uuid());
     expect(DB::table('merchant_fiscal_documents')->count())->toBe(0);
@@ -665,4 +677,132 @@ it('a feladat újrapróbálási rendje a belső ütemezést követi, a végső b
     Log::spy();
     $job->failed(new RuntimeException('x'));
     Log::shouldHaveReceived('error')->once();
+});
+
+it('B3: a visszatérítés a fizetés bizonylata ELŐTT érkezik: előbb az eredeti, aztán a sztornó — semmi nem vész el', function () {
+    $payment = mf_payment(MerchantPaymentPurpose::Full, 12_700);
+    $refund = mf_refund($payment, 12_700);
+    app(MerchantPayments::class)->moveTo($payment, MerchantPaymentStatus::Refunded);
+
+    // The refund job runs first: no primary exists.
+    $child = $this->issuance->openForRefund($refund);
+    expect($child)->not->toBeNull()
+        ->and(DB::table('merchant_fiscal_documents')->where('merchant_payment_id', $payment)->count())->toBe(2);
+
+    $this->issuance->issue($child);
+    expect(mf_doc($child)->state)->toBe('pending');
+
+    $primary = DB::table('merchant_fiscal_documents')->where('merchant_payment_id', $payment)->whereIn('kind', ['invoice'])->value('id');
+    $this->issuance->issue($primary);
+    DB::table('merchant_fiscal_documents')->where('id', $child)->update(['next_attempt_at' => now()->subMinute()]);
+    $this->issuance->issue($child);
+
+    expect(mf_doc($primary)->state)->toBe('issued')->and(mf_doc($child)->state)->toBe('issued')->and(mf_doc($child)->kind)->toBe('storno');
+});
+
+it('B3: a már visszatérített fizetés bizonylata: kiállítás, utána a sztornó/helyesbítő minden visszatérítéshez', function () {
+    $payment = mf_payment(MerchantPaymentPurpose::Full, 12_700);
+    $r1 = mf_refund($payment, 2_000);
+    $r2 = mf_refund($payment, 3_000);
+    app(MerchantPayments::class)->moveTo($payment, MerchantPaymentStatus::PartiallyRefunded);
+
+    $primary = $this->issuance->openForPayment($payment);
+    $this->issuance->issue($primary);
+
+    $children = DB::table('merchant_fiscal_documents')->whereNotNull('merchant_refund_id')->orderBy('created_at')->get();
+    expect(mf_doc($primary)->state)->toBe('issued')->and($children)->toHaveCount(2)
+        ->and($children->pluck('merchant_refund_id')->sort()->values()->all())->toBe(collect([$r1, $r2])->sort()->values()->all())
+        ->and($children->pluck('kind')->unique()->all())->toBe(['correction'])
+        ->and($children->pluck('state')->unique()->all())->toBe(['issued']);
+});
+
+it('B1: a lejárt bérletű, lassú visszakérdezés után a másik worker a tulajdonos — az első már nem küld', function () {
+    $id = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Full, 12_700));
+    DB::table('merchant_fiscal_documents')->where('id', $id)->update(['attempts' => 1]);
+
+    $nested = false;
+    $second = new ScriptedInvoicer(
+        onIssue: fn () => mf_result(++$this->seq),
+        onFetchPdf: fn (string $i): PdfResult => new PdfResult('%PDF'),
+        onLookup: function () use (&$nested, $id) {
+            if (! $nested) {
+                $nested = true;
+                // The first worker's lookup is so slow that its lease lapsed and another worker took over.
+                DB::table('merchant_fiscal_documents')->where('id', $id)->update(['claimed_at' => now()->subHour()]);
+                $this->issuance->issue($id);
+            }
+
+            return null;
+        },
+    );
+    app()->instance(MerchantInvoicerAdapters::class, new ScriptedMerchantAdapters($second));
+
+    $this->issuance->issue($id);
+
+    expect($second->issueCalls)->toBe(1)->and(mf_doc($id)->state)->toBe('issued');
+});
+
+it('B1: a merchant-bérlet hosszabb, mint a legrosszabb kísérlet (két hívás időtúllépéssel és kapcsolódással)', function () {
+    expect((int) config('ventpay.invoicing.merchant.claim_lease_seconds'))->toBeGreaterThan(2 * (30 + 10));
+});
+
+it('B2: a vendég elfelejtése törli a vevőadat-sort, a bizonylat pillanatképe marad; élő bizonylat mellett megtagadja', function () {
+    $payment = mf_payment(MerchantPaymentPurpose::Full, 12_700);
+    $open = $this->issuance->openForPayment($payment);
+
+    expect(fn () => app(ForgetCustomer::class)->handle($this->customer))
+        ->toThrow(CustomerNotForgettable::class);
+    expect(DB::table('merchant_fiscal_buyers')->where('customer_id', $this->customer)->count())->toBe(1);
+
+    $this->issuance->issue($open);
+    app(ForgetCustomer::class)->handle($this->customer);
+
+    expect(DB::table('merchant_fiscal_buyers')->where('customer_id', $this->customer)->count())->toBe(0)
+        ->and(mf_doc($open)->state)->toBe('issued')
+        ->and(json_decode((string) mf_doc($open)->buyer, true)['name'])->toBe('Vendég Vera');
+
+    // A failed (not issued) document blocks too.
+    [, $other] = mf_parents();
+    $failed = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Full, 5_000, 'vemoa:x', customer: $other));
+    $this->issuance->issue($failed);
+    expect(mf_doc($failed)->state)->toBe('failed')
+        ->and(fn () => app(ForgetCustomer::class)->handle($other))
+        ->toThrow(CustomerNotForgettable::class);
+});
+
+it('a második hátralék ugyanahhoz a foglaláshoz sima számla (az előleget az első vonta le) — soha nem null', function () {
+    mf_issue_payment(mf_payment(MerchantPaymentPurpose::Deposit, 10_000, 'vemoa:race'));
+    $first = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Balance, 5_000, 'vemoa:race'));
+    // The first balance took the advance; a second, racing balance saw it open a moment earlier.
+    $second = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Balance, 5_000, 'vemoa:race'));
+
+    expect(mf_doc($first)->kind)->toBe('final_invoice')->and($second)->not->toBeNull()->and(mf_doc($second)->kind)->toBe('invoice');
+});
+
+it('SHOULD: részben visszatérített előleg mellett a végszámla emberre vár (a levonás módja könyvelői kérdés)', function () {
+    $deposit = mf_payment(MerchantPaymentPurpose::Deposit, 10_000, 'vemoa:part');
+    mf_issue_payment($deposit);
+    mf_refund($deposit, 1_000);
+    app(MerchantPayments::class)->moveTo($deposit, MerchantPaymentStatus::PartiallyRefunded);
+
+    $final = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Balance, 5_000, 'vemoa:part'));
+
+    expect(mf_doc($final)->state)->toBe('failed')->and(mf_doc($final)->last_error_code)->toBe('advance_invoice_ambiguous');
+});
+
+it('SHOULD: az advance_invoice_ambiguous nem nyitható újra — világos hibával', function () {
+    mf_issue_payment(mf_payment(MerchantPaymentPurpose::Deposit, 10_000, 'vemoa:amb'));
+    mf_issue_payment(mf_payment(MerchantPaymentPurpose::Deposit, 10_000, 'vemoa:amb'));
+    $final = $this->issuance->openForPayment(mf_payment(MerchantPaymentPurpose::Balance, 5_000, 'vemoa:amb'));
+
+    expect(fn () => $this->issuance->reopen($final, 'javítva', 'anna'))->toThrow(InvalidArgumentException::class, 'advance_invoice_ambiguous')
+        ->and(mf_doc($final)->state)->toBe('failed');
+});
+
+it('SHOULD: kiállítás után a vevő és a sor szövege is fagyott', function () {
+    $id = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700));
+    $tamper = fn (array $change) => fn () => DB::transaction(fn () => DB::table('merchant_fiscal_documents')->where('id', $id)->update($change));
+
+    expect($tamper(['buyer' => json_encode(['name' => 'Más'])]))->toThrow(QueryException::class)
+        ->and($tamper(['line_description' => 'Más']))->toThrow(QueryException::class);
 });

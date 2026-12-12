@@ -131,7 +131,7 @@ it('a teljes úton: élő fiók kulcsa a teszt világban invoicer_key_not_test_a
         ->push('', 200, ['szlahu_error_code' => '7'])
         ->push($issued, 200, ['szlahu_szamlaszam' => 'TEST-1', 'szlahu_id' => '9'])
         ->push($issued.'', 200, ['szlahu_szamlaszam' => 'TEST-1'])]);
-    expect($issuance->requeue($merchant, ['invoicer_key_not_test_account']))->toBe(1);
+    expect($issuance->requeue($merchant, ['invoicer_key_not_test_account']))->toBe([$id]);
     $issuance->issue($id);
 
     expect(DB::table('merchant_fiscal_documents')->where('id', $id)->value('state'))->toBe('issued');

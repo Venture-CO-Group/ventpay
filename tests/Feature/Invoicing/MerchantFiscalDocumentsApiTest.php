@@ -245,6 +245,8 @@ it('a vevőadat: név és teljes cím kötelező (a számlázó ezt kéri); a t�
     'utca nélkül' => [['address' => ['line1' => '']], 'address.line1'],
     'országkód nélkül' => [['address' => ['country' => 'Magyarország']], 'address.country'],
     'rossz e-mail' => [['email' => 'nem-email'], 'email'],
+    'adószám markuppal' => [['tax_number' => '<b>12345678</b>'], 'tax_number'],
+    'közösségi adószám országkód nélkül' => [['eu_vat_number' => '12345678'], 'eu_vat_number'],
 ]);
 
 it('a vevőadat PUT: Idempotency-Key kell, a válasz nem tükrözi a személyes adatot, az audit és a kérésnapló sem tárolja', function () {

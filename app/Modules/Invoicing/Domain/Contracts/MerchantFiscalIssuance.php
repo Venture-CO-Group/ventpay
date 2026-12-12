@@ -54,8 +54,9 @@ interface MerchantFiscalIssuance
      * the fix clears back in the queue.
      *
      * @param  list<string>  $errorCodes
+     * @return list<string> the ids put back
      */
-    public function requeue(string $merchantId, array $errorCodes, ?string $customerId = null): int;
+    public function requeue(string $merchantId, array $errorCodes, ?string $customerId = null): array;
 
     /**
      * A person established what the system could not, or fixed what it cannot:

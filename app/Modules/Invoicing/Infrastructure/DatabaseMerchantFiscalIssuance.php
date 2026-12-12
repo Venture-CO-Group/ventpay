@@ -30,6 +30,7 @@ use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -100,19 +101,27 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return $found;
         }
 
-        try {
-            return $this->database->connection()->transaction(fn (): string => $this->insertPrimary($payment));
-        } catch (UniqueConstraintViolationException) {
-            // A concurrent opening won: the same payment, the same row.
-            return $existing();
+        // Twice: a concurrent opening of the SAME payment wins the first time (its row is ours to
+        // return); a concurrent final invoice that took the advance first makes the second pass
+        // recompute — a plain invoice, or the ambiguity — never a payment with no document.
+        for ($pass = 0; $pass < 2; $pass++) {
+            try {
+                return $this->database->connection()->transaction(fn (): string => $this->insertPrimary($payment));
+            } catch (UniqueConstraintViolationException) {
+                if (($found = $existing()) !== null) {
+                    return $found;
+                }
+            }
         }
+
+        throw new \RuntimeException('The merchant payment could not be given a fiscal document after a recompute.');
     }
 
     public function openForRefund(string $merchantRefundId): ?string
     {
         $refund = $this->payments->findRefund($merchantRefundId);
 
-        if ($refund === null) {
+        if ($refund === null || $refund->status !== MerchantRefundStatus::Succeeded) {
             return null;
         }
 
@@ -122,7 +131,18 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return $found;
         }
 
-        $parent = $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->first();
+        $primary = fn (): ?object => $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->first();
+        $parent = $primary();
+
+        if ($parent === null) {
+            // The refund job ran before the payment's: the supply happened, so the invoice for it is
+            // opened now — the reversal waits behind it. (A fully refunded, never invoiced payment
+            // gets an invoice AND a storno: the performance, if it took place, is invoiced; the
+            // legally safe side. An accountant may still narrow this — HUMAN-QUEUE #155.)
+            $this->openForPayment($refund->paymentId);
+            $parent = $primary();
+        }
+
         $payment = $this->payments->find($refund->paymentId);
 
         if ($parent === null || $payment === null || ! in_array((string) $parent->state, ['pending', 'issued'], true)) {
@@ -169,7 +189,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $from = (int) $doc->attempts;
         $attempt = $from + 1;
 
-        if (! $this->claim((string) $doc->id, $from)) {
+        $token = $this->claim((string) $doc->id, $from);
+
+        if ($token === null) {
             return;
         }
 
@@ -182,7 +204,16 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         }
 
         try {
-            $result = ($from > 0 ? $lookup() : null) ?? $send();
+            $result = $from > 0 ? $lookup() : null;
+
+            if ($result === null) {
+                if (! $this->stillMine((string) $doc->id, $token)) {
+                    // The lookup outlived the lease: another worker owns this document now.
+                    return;
+                }
+
+                $result = $send();
+            }
         } catch (InvoicerRejected $e) {
             $this->fail($doc, $attempt, $this->failureFor($e));
 
@@ -205,12 +236,40 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
         $this->recordIssued($doc, $attempt, $result);
         $this->archive($this->documents()->where('id', $documentId)->first(), $invoicer);
+        $this->openWaitingReversals($doc);
+    }
+
+    /**
+     * A primary document is issued: every refund of its payment that has no document yet (it came
+     * while the invoice was failed, pending or not yet opened) gets its storno or correction now —
+     * and is tried at once, in the order the refunds were made.
+     */
+    private function openWaitingReversals(object $doc): void
+    {
+        if (! in_array((string) $doc->kind, self::PRIMARY, true)) {
+            return;
+        }
+
+        $refunds = $this->payments->refundsOf((string) $doc->merchant_payment_id);
+        usort($refunds, fn ($a, $b): int => $a->createdAt <=> $b->createdAt);
+
+        foreach ($refunds as $refund) {
+            if ($refund->status !== MerchantRefundStatus::Succeeded) {
+                continue;
+            }
+
+            $child = $this->openForRefund($refund->id);
+
+            if ($child !== null) {
+                $this->issue($child);
+            }
+        }
     }
 
     public function due(): array
     {
         $now = Date::now();
-        $lease = $now->copy()->subSeconds((int) Config::get('ventpay.invoicing.claim_lease_seconds', 50));
+        $lease = $now->copy()->subSeconds($this->leaseSeconds());
         $free = fn (Builder $q) => $q->whereNull('claimed_at')->orWhere('claimed_at', '<=', $lease);
 
         return $this->documents()
@@ -226,10 +285,10 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             ->all();
     }
 
-    public function requeue(string $merchantId, array $errorCodes, ?string $customerId = null): int
+    public function requeue(string $merchantId, array $errorCodes, ?string $customerId = null): array
     {
         if ($errorCodes === []) {
-            return 0;
+            return [];
         }
 
         $ids = $this->documents()
@@ -241,11 +300,15 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             ->pluck('id')
             ->all();
 
+        $back = [];
+
         foreach ($ids as $id) {
-            $this->putBack((string) $id, 'merchant_fiscal_document.requeued', []);
+            if ($this->putBack((string) $id, 'merchant_fiscal_document.requeued', [])) {
+                $back[] = (string) $id;
+            }
         }
 
-        return count($ids);
+        return $back;
     }
 
     public function reopen(string $documentId, string $reason, string $operator): void
@@ -254,15 +317,24 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             throw new \InvalidArgumentException('Reopening a fiscal document needs a reason and an operator: a step only a database history knows about is a defect.');
         }
 
+        $code = $this->documents()->where('id', $documentId)->value('last_error_code');
+
+        if ($code === MerchantFiscalFailure::AdvanceAmbiguous->value) {
+            // A dead end by design: a final invoice without a single advance to deduct cannot exist
+            // pending (the schema says so). Which advance counts is the accountant's call — the
+            // booking's documents are settled by hand, with a new payment document, not by this.
+            throw new \InvalidArgumentException('A document that failed with advance_invoice_ambiguous cannot be reopened: it has no single advance to deduct. Settle the booking\'s advances first.');
+        }
+
         $this->putBack($documentId, 'merchant_fiscal_document.reopened', ['reason' => Str::limit($reason, 200, ''), 'operator' => Str::limit($operator, 100, '')]);
     }
 
     /**
      * @param  array<string, mixed>  $changes
      */
-    private function putBack(string $id, string $action, array $changes): void
+    private function putBack(string $id, string $action, array $changes): bool
     {
-        $this->database->connection()->transaction(function () use ($id, $action, $changes): void {
+        return (bool) $this->database->connection()->transaction(function () use ($id, $action, $changes): bool {
             $moved = $this->documents()
                 ->where('id', $id)
                 ->whereIn('state', ['failed', 'abandoned'])
@@ -276,6 +348,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             if ($moved === 1) {
                 $this->audit->record(action: $action, resourceType: 'merchant_fiscal_document', resourceId: $id, actor: $this->actors->actor(), changes: $changes);
             }
+
+            return $moved === 1;
         });
     }
 
@@ -286,9 +360,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $ambiguous = false;
 
         if ($purpose === 'balance' && $payment->externalRef !== null) {
-            $open = $this->openAdvances($payment);
-            $ambiguous = count($open) > 1;
-            $advance = count($open) === 1 ? $open[0] : null;
+            [$open, $partial] = $this->openAdvances($payment);
+            $ambiguous = count($open) > 1 || $partial;
+            $advance = count($open) === 1 && ! $partial ? $open[0] : null;
         }
 
         $kind = MerchantFiscalKind::forPurpose($purpose, $advance !== null || $ambiguous);
@@ -323,24 +397,35 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
     }
 
     /**
-     * @return list<object> the advance documents of this booking (same merchant, guest and external reference)
-     *                      that no final invoice has deducted yet and that were not given back whole
+     * @return array{0: list<object>, 1: bool} the advance documents of this booking (same merchant, guest and external reference)
+     *                                         that no final invoice has deducted yet and that were not given back whole
      */
     private function openAdvances(MerchantPaymentView $balance): array
     {
         $deposits = [];
+        $partial = false;
 
         foreach ($this->payments->page($balance->merchantId, $balance->externalRef, $balance->customerId, null, 200)->payments as $candidate) {
-            if ($candidate->purpose->value === 'deposit' && in_array($candidate->status, [MerchantPaymentStatus::Succeeded, MerchantPaymentStatus::PartiallyRefunded], true)) {
+            if ($candidate->purpose->value !== 'deposit' || $candidate->amount->currency->code !== $balance->amount->currency->code) {
+                continue;
+            }
+
+            if ($candidate->status === MerchantPaymentStatus::PartiallyRefunded) {
+                // Deduct the advance net of its corrections? HUMAN-QUEUE #155/#3: an accountant's
+                // question. Until then it is not ours to guess — the document waits for a person.
+                $partial = true;
+            }
+
+            if (in_array($candidate->status, [MerchantPaymentStatus::Succeeded, MerchantPaymentStatus::PartiallyRefunded], true)) {
                 $deposits[] = $candidate->id;
             }
         }
 
         if ($deposits === []) {
-            return [];
+            return [[], $partial];
         }
 
-        return $this->documents()
+        $open = $this->documents()
             ->where('kind', 'advance_invoice')
             ->whereIn('merchant_payment_id', $deposits)
             ->whereIn('state', ['pending', 'issued'])
@@ -349,6 +434,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             ->orderBy('created_at')
             ->get()
             ->all();
+
+        return [$open, $partial];
     }
 
     private function insertReversal(string $refundId, Money $refunded, MerchantPaymentView $payment, object $parent): string
@@ -633,17 +720,45 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         };
     }
 
-    private function claim(string $id, int $from): bool
+    /**
+     * Longer than the worst attempt (a query-back and a send, each up to the adapter's
+     * timeout plus its connect timeout): a slow attempt must not read as a dead worker.
+     */
+    private function leaseSeconds(): int
+    {
+        return (int) Config::get('ventpay.invoicing.merchant.claim_lease_seconds', 150);
+    }
+
+    /**
+     * The claim: the attempt counter and a token only this worker holds.
+     *
+     * @return string|null the token, or null when another worker holds the document
+     */
+    private function claim(string $id, int $from): ?string
     {
         $now = Date::now();
-        $lease = $now->copy()->subSeconds((int) Config::get('ventpay.invoicing.claim_lease_seconds', 50));
+        $lease = $now->copy()->subSeconds($this->leaseSeconds());
+        $token = (string) Str::uuid();
 
-        return $this->documents()
+        $won = $this->documents()
             ->where('id', $id)
             ->where('state', 'pending')
             ->where('attempts', $from)
             ->where(fn (Builder $q) => $q->whereNull('claimed_at')->orWhere('claimed_at', '<=', $lease))
-            ->update(['attempts' => $from + 1, 'claimed_at' => $now, 'updated_at' => $now]) === 1;
+            ->update(['attempts' => $from + 1, 'claimed_at' => $now, 'claim_token' => $token, 'updated_at' => $now]) === 1;
+
+        return $won ? $token : null;
+    }
+
+    /**
+     * Re-asserted immediately before the send (and after the query-back, which may have
+     * taken a minute): 0 rows means the lease lapsed and another worker owns the document
+     * — nothing is sent. It also renews the lease for the send itself.
+     */
+    private function stillMine(string $id, string $token): bool
+    {
+        return $this->documents()->where('id', $id)->where('state', 'pending')->where('claim_token', $token)
+            ->update(['claimed_at' => Date::now()]) === 1;
     }
 
     private function release(string $id, int $attempt): void

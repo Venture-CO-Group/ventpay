@@ -2596,7 +2596,7 @@ paths:
     get:
       summary: A fizetéshez a merchant nevében kiállított számlák (V7b)
       description: >
-        Connect V7b (ADR 0012 8.). A merchant saját Számlázz.hu-fiókjából kiállított bizonylatok:
+        Connect V7b (ADR 0012 8.). A merchant saját számlázó-fiókjából kiállított bizonylatok:
         előlegszámla, végszámla, számla, sztornó, helyesbítő — a fizetés életciklusától
         függetlenül (a fizetés sikere nem vár a számlára). A sorszámot a számlázó adta: a
         ventPay nem oszt (6. tiltás). A vevő adata a válaszban nincs. `failed` esetén az
@@ -3470,8 +3470,8 @@ components:
             postal_code: { type: string, minLength: 1, maxLength: 20 }
             city: { type: string, minLength: 1, maxLength: 100 }
             line1: { type: string, minLength: 1, maxLength: 200 }
-        tax_number: { type: [string, 'null'], maxLength: 32 }
-        eu_vat_number: { type: [string, 'null'], maxLength: 32 }
+        tax_number: { type: [string, 'null'], pattern: '^[0-9A-Za-z][0-9A-Za-z\-/. ]{3,31}$' }
+        eu_vat_number: { type: [string, 'null'], pattern: '^[A-Z]{2}[0-9A-Za-z]{2,12}$', description: 'Közösségi adószám, országkóddal.' }
         email: { type: [string, 'null'], format: email, maxLength: 254 }
     MerchantTaxProfile:
       type: object

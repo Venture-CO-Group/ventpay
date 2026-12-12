@@ -129,9 +129,7 @@ final class MerchantInvoicerController
      */
     private function releaseWaitingDocuments(string $merchantId): void
     {
-        if ($this->issuance->requeue($merchantId, MerchantFiscalFailure::clearedByAccountFix()) > 0) {
-            IssueMerchantFiscalDocuments::forDocuments($this->tenants, $this->issuance->due());
-        }
+        IssueMerchantFiscalDocuments::forDocuments($this->tenants, $this->issuance->requeue($merchantId, MerchantFiscalFailure::clearedByAccountFix()));
     }
 
     /**

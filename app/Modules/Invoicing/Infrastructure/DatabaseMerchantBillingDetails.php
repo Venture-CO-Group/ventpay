@@ -65,4 +65,28 @@ final readonly class DatabaseMerchantBillingDetails implements MerchantBillingDe
     {
         return $this->database->connection()->table('merchant_fiscal_buyers');
     }
+
+    public function unfinishedDocumentsFor(string $customerId): int
+    {
+        return $this->database->connection()->table('merchant_fiscal_documents')
+            ->where('customer_id', $customerId)->whereIn('state', ['pending', 'failed'])->count();
+    }
+
+    public function forget(string $customerId): void
+    {
+        $this->database->connection()->transaction(function () use ($customerId): void {
+            $deleted = $this->table()->where('customer_id', $customerId)->delete();
+
+            if ($deleted > 0) {
+                // The fact, never the content.
+                $this->audit->record(
+                    action: 'merchant_fiscal_buyer.forgotten',
+                    resourceType: 'customer',
+                    resourceId: $customerId,
+                    actor: $this->actors->actor(),
+                    changes: ['rows_deleted' => $deleted],
+                );
+            }
+        });
+    }
 }

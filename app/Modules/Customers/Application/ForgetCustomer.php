@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
+use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -42,6 +43,7 @@ final readonly class ForgetCustomer
         private MerchantPaymentLinks $paymentLinks,
         private FiscalRecords $fiscalRecords,
         private FiscalIssuance $fiscal,
+        private MerchantBillingDetails $merchantBilling,
         private DatabaseManager $database,
     ) {}
 
@@ -73,6 +75,14 @@ final readonly class ForgetCustomer
                 throw CustomerNotForgettable::unsettledDocuments($customerId, $unsettled);
             }
 
+            // A guest's invoice in a merchant's name that is not issued yet needs the very
+            // name and address being erased (Connect V7b).
+            $merchantUnissued = $this->merchantBilling->unfinishedDocumentsFor($customerId);
+
+            if ($merchantUnissued > 0) {
+                throw CustomerNotForgettable::unissuedInvoices($customerId, $merchantUnissued);
+            }
+
             $documents = $this->documents->documentIdsFor($customerId);
             $unissued = $this->fiscalRecords->unfinishedAmong($documents);
 
@@ -98,6 +108,10 @@ final readonly class ForgetCustomer
 
             // A link's text is the caller's, and may name the guest anyway.
             $this->paymentLinks->forgetCustomer($customerId);
+
+            // The details kept for the merchants' future invoices; the issued documents'
+            // own snapshots stay (retention).
+            $this->merchantBilling->forget($customerId);
 
             $this->customers->forget($customerId);
 

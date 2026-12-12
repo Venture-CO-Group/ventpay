@@ -107,6 +107,8 @@ return new class extends Migration
             $table->string('last_archive_error', 200)->nullable();
             $table->smallInteger('attempts')->default(0);
             $table->timestampTz('claimed_at')->nullable();
+            // Who holds the claim: re-asserted right before the send, so a worker whose lease lapsed cannot send.
+            $table->uuid('claim_token')->nullable();
             $table->timestampTz('next_attempt_at')->nullable();
             $table->string('last_error_code', 40)->nullable();
             $table->timestampsTz();
@@ -177,17 +179,20 @@ return new class extends Migration
                 if old.state = 'issued' and (new.state <> 'issued' or new.number is distinct from old.number
                     or new.external_id is distinct from old.external_id
                     or new.net_minor is distinct from old.net_minor or new.vat_minor is distinct from old.vat_minor
-                    or new.rate_bps is distinct from old.rate_bps or new.tax_rate_id is distinct from old.tax_rate_id) then
-                    raise exception 'An issued merchant fiscal document cannot change its figures or its number, or leave the issued state.';
+                    or new.rate_bps is distinct from old.rate_bps or new.tax_rate_id is distinct from old.tax_rate_id
+                    or new.buyer is distinct from old.buyer or new.line_description is distinct from old.line_description) then
+                    raise exception 'An issued merchant fiscal document cannot change its figures, buyer snapshot, line text or number, or leave the issued state.';
                 end if;
                 return new;
             end \$\$");
         DB::statement('create trigger merchant_fiscal_documents_freeze before update on merchant_fiscal_documents
             for each row execute function merchant_fiscal_documents_freeze()');
 
-        // No delete: retention is ten years.
-        foreach (['merchant_fiscal_documents', 'merchant_fiscal_buyers'] as $table) {
-            TenantPolicy::apply($table, ['select', 'insert', 'update']);
+        // No delete on the documents: retention is ten years. The guest's details are
+        // the one exception (GDPR art. 17: forgetting a guest deletes them; the issued
+        // document keeps its own `buyer` snapshot for the retention).
+        foreach (['merchant_fiscal_documents' => ['select', 'insert', 'update'], 'merchant_fiscal_buyers' => ['select', 'insert', 'update', 'delete']] as $table => $privileges) {
+            TenantPolicy::apply($table, $privileges);
             ModePolicy::apply($table);
         }
     }

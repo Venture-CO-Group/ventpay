@@ -519,8 +519,8 @@ az archiválás még nem ért véget, az 409 `invoice-pdf-not-ready` — későb
 `invoicer_key_not_test_account` · `buyer_data_missing` · `tax_profile_incomplete` · `advance_invoice_ambiguous`), a
 `retryable` pedig megmondja, hogy a hiba elmúlhat-e: `true` esetén a teendő a merchanté vagy a fogyasztó appé (új kulcs,
 vevőadat a `PUT /v1/merchants/{id}/customers/{id}/billing`-en), és a javítás után a bizonylat magától újrasorba áll és
-kiállítódik — erről új `merchant_invoice.issued` jön. `false` (`invoicer_rejected`): a számlázó elutasította, a
-bizonylatot csak ember nyitja újra. Egy bizonylatról több `failed` is jöhet (minden új hiba újra), `issued` legfeljebb egy.
+kiállítódik — erről új `merchant_invoice.issued` jön. `false` (`invoicer_rejected`: a számlázó elutasította; `advance_invoice_ambiguous`: a foglaláshoz nincs egyetlen levonható előleg — vagy az előleg részben vissza van térítve): a
+bizonylatot csak ember kezeli, az `advance_invoice_ambiguous` újranyitása el is utasított (zsákutca, a foglalás előlegeit kell rendezni). Egy bizonylatról több `failed` is jöhet (minden új hiba újra), `issued` legfeljebb egy.
 Mezők: `merchant_fiscal_document_id`, `merchant_payment_id`, `merchant_id`, `kind`, `error_code`, `retryable`,
 `external_ref`, `merchant_ref`, `customer_ref`. A vevő neve, címe és adószáma egyik eseményen sincs.
 

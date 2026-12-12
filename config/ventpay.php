@@ -989,8 +989,8 @@ return [
             'previous_secrets_keys' => env('VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS', ''),
 
             /*
-             * Connect V7b (ADR 0012 8., HUMAN-QUEUE #152): issuing in the
-             * merchant's name.
+             * Connect V7b (ADR 0012 8., HUMAN-QUEUE #152, owner decisions
+             * 2026-12-12): issuing in the merchant's name.
              *
              * `subject_exempt_note` — the text an alanyi adómentes merchant's
              * document must carry (owner decision (d), 2026-12-12). It comes
@@ -1031,6 +1031,11 @@ return [
             // What the document's one line is called, by what the payment was
             // for. Hungarian, like the platform's own line; an accountant owns
             // the wording (#152 (c): the missed-appointment fee is a service).
+            // How long a merchant document's attempt counts as in flight. The merchant
+            // adapter's worst attempt is a query-back plus the send, each up to its timeout
+            // plus its connect timeout (2 x 40 s): the lease must outlast both, or a slow
+            // attempt is mistaken for a dead worker and the document is sent twice.
+            'claim_lease_seconds' => (int) env('INVOICING_MERCHANT_CLAIM_LEASE_SECONDS', 150),
             // The reason a storno or a correction states (the invoicer prints it).
             'reversal_reason' => env('INVOICING_MERCHANT_REVERSAL_REASON', 'Visszatérítés a vendég részére'),
             'line_descriptions' => [
