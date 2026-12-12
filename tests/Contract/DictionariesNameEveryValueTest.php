@@ -14,6 +14,12 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
 use App\Modules\Ledger\Domain\LedgerAccountType;
 use App\Modules\Metering\Domain\TokenTransactionKind;
 use App\Modules\Payments\Domain\Gateway\DisputeReason;
+use App\Modules\Payments\Domain\Merchant\DisabledReason;
+use App\Modules\Payments\Domain\Merchant\MerchantStatus;
+use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -59,6 +65,13 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['tokenKind', TokenTransactionKind::class],
     ['pricingModel', PricingModel::class],
     ['couponDuration', CouponDuration::class],
+    // Connect V6a: the merchant screens.
+    ['merchantStatus', MerchantStatus::class],
+    ['merchantPaymentStatus', MerchantPaymentStatus::class],
+    ['merchantRefundStatus', MerchantRefundStatus::class],
+    ['merchantPurpose', MerchantPaymentPurpose::class],
+    ['disabledReason', DisabledReason::class],
+    ['requirementCode', RequirementCode::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {

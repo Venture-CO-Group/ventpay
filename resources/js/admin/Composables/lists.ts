@@ -2,7 +2,7 @@
 // `ListDrawer` send, in one place so the toolbar, the drawer and the six pages
 // agree on them.
 
-export type ListKind = 'customers' | 'subscriptions' | 'payments' | 'documents' | 'dunning' | 'tokens'
+export type ListKind = 'customers' | 'subscriptions' | 'payments' | 'documents' | 'dunning' | 'tokens' | 'merchants' | 'merchant_payments'
 
 /** The query string's own shape: key → value, already normalised by the server. */
 export type ListFilters = Record<string, string>
@@ -52,4 +52,6 @@ export const STATE_KEY: Record<ListKind, string | null> = {
   documents: 'status',
   dunning: 'state',
   tokens: null,
+  merchants: 'state',
+  merchant_payments: null,
 }

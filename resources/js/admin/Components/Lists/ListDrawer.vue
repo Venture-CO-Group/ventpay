@@ -28,6 +28,8 @@ const FIELD_STATE: Partial<Record<ListKind, string>> = {
   payments: 'paymentState',
   documents: 'documentStatus',
   dunning: 'dunningState',
+  merchants: 'merchantStatus',
+  merchant_payments: 'merchantPaymentStatus',
 }
 
 const EVENT_STATE: Record<string, string> = {
@@ -37,6 +39,7 @@ const EVENT_STATE: Record<string, string> = {
   'payment.dispute': 'disputeState',
   'dunning.attempt': 'dunningOutcome',
   'dunning.ended': 'dunningState',
+  'merchant_payment.refund': 'merchantRefundStatus',
 }
 
 const DETAIL: Partial<Record<ListKind, string>> = {
@@ -45,6 +48,8 @@ const DETAIL: Partial<Record<ListKind, string>> = {
   documents: '/admin/documents/',
   dunning: '/admin/dunning/',
   tokens: '/admin/tokens/',
+  merchants: '/admin/merchants/',
+  merchant_payments: '/admin/merchant-payments/',
 }
 
 const DANGER = new Set(['failed', 'past_due', 'unpaid', 'exhausted', 'lost', 'needs_response', 'warning_needs_response', 'canceled', 'void', 'uncollectible'])
