@@ -7,6 +7,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -17,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use DateTimeImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -270,3 +272,22 @@ it('review B2: a warning_ állapot megkeresés, a többi chargeback', function (
 
     expect(smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'))->inquiry)->toBe($inquiry);
 })->with([['warning_needs_response', true], ['warning_under_review', true], ['needs_response', false], ['lost', false]]);
+
+it('review B1/SHOULD 3: a mentő Checkout a gomb melletti szöveget és a lejáratot küldi; szöveg nélkül kártyát nem ment', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/v1/checkout/sessions')
+        ? Http::response(smm_fixture('checkout_session_created', ['id' => SMM_SESSION]))
+        : null;
+    $request = fn (bool $save, ?string $text) => new MerchantCheckoutRequest(
+        accountReference: SMM_ACCOUNT, paymentId: 'pay-1', amount: smm_huf(12000), platformFee: smm_huf(0),
+        description: 'Foglaló', successUrl: 'https://pay.test/m/pay/done', cancelUrl: 'https://pay.test/m/pay/canceled',
+        saveCard: $save, mandateText: $text, customerReference: null, idempotencyKey: 'merchant-payment:pay-1:checkout:1',
+        expiresAt: new DateTimeImmutable('@1798300000'),
+    );
+
+    smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(true, 'Hozzájárulok.')));
+    $sent = Http::recorded()[0][0]->data();
+
+    expect($sent['custom_text']['submit']['message'] ?? null)->toBe('Hozzájárulok.')
+        ->and((int) $sent['expires_at'])->toBe(1798300000)
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(true, null))))->toThrow(InvalidArgumentException::class);
+});

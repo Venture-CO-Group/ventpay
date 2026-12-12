@@ -27,9 +27,10 @@ use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkView;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
-use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Domain\PublicLink\OpaqueToken;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Contracts\Config\Repository;
@@ -59,6 +60,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
         private readonly Repository $config,
+        private readonly PublicLinkRoutes $routes,
     ) {}
 
     public function create(MerchantPaymentLinkDraft $draft): IssuedMerchantPaymentLink
@@ -71,7 +73,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         }
 
         $id = (string) Str::uuid();
-        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $token = OpaqueToken::generate();
         $now = Carbon::now();
         $offer = $draft->mandateOffer;
 
@@ -102,15 +104,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     'updated_at' => $now,
                 ]);
 
-                $this->table('public_link_routes')->insert([
-                    'token_hash' => hash('sha256', $token),
-                    'kind' => self::KIND,
-                    'tenant_id' => $this->tenants->id(),
-                    'livemode' => $this->tenants->mode()->isLive(),
-                    'resource_id' => $id,
-                    'expires_at' => $draft->expiresAt,
-                    'created_at' => $now,
-                ]);
+                $this->routes->register(self::KIND, $token, $id, $draft->expiresAt);
 
                 // Amount and purpose; no token, no guest reference.
                 $this->audit->record(
@@ -140,7 +134,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
         return new IssuedMerchantPaymentLink(
             $this->view($this->table('merchant_payment_links')->where('id', $id)->first() ?? throw MerchantPaymentLinkNotFound::make()),
-            rtrim((string) $this->config->get('app.url'), '/').'/m/pay/'.$token,
+            rtrim((string) $this->config->get('app.url'), '/').'/m/pay/'.$token->value,
         );
     }
 
@@ -328,6 +322,12 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         };
     }
 
+    public function forgetCustomer(string $customerId): void
+    {
+        $this->table('merchant_payment_links')->where('customer_id', $customerId)
+            ->update(['description' => null, 'external_ref' => null, 'updated_at' => Carbon::now()]);
+    }
+
     /**
      * The hosted page lives no longer than the link, nor than a day, nor less
      * than the provider's floor of half an hour (review SHOULD 3).
@@ -350,24 +350,13 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
      */
     private function onLink(string $token, callable $run): mixed
     {
-        if (preg_match('/^[A-Za-z0-9_-]{43}\z/', $token) !== 1) {
-            return null;
-        }
-
-        $route = $this->table('public_link_routes')
-            ->where('token_hash', hash('sha256', $token))
-            ->where('kind', self::KIND)
-            ->first(['tenant_id', 'livemode', 'resource_id']);
+        $route = $this->routes->resolve(self::KIND, $token);
 
         if ($route === null) {
             return null;
         }
 
-        return $this->tenants->runFor(
-            (string) $route->tenant_id,
-            fn () => $run((string) $route->resource_id),
-            (bool) $route->livemode ? Mode::Live : Mode::Test,
-        );
+        return $this->tenants->runFor($route->tenantId, fn () => $run($route->resourceId), $route->mode);
     }
 
     private function byRequestKey(string $requestKey, ?string $requestHash): ?MerchantPaymentLinkView

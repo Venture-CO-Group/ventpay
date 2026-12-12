@@ -278,7 +278,10 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   ⚠️ a pontos paramétert a V4a igazolja a doksiból; **V4a, 2026-12-12:** `custom_text[submit][message]`, ≤ 1200
   karakter, mert a `consent_collection[terms_of_service]` a merchant Dashboardján beállított ÁSZF-URL-t követeli meg —
   PLAN „A V4a eltérései") —, és a ventPay a **visszakérdezett megerősítésből** rögzíti:
-  szöveg, verzió, idő, és a vendég kérésének országkódja a ventPay saját oldalán (nem a hívó szerveréé). A fogyasztó
+  szöveg, verzió, idő, és a vendég kérésének országkódja a ventPay saját oldalán (nem a hívó szerveréé).
+  *(Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #164: a mandátum országkódot NEM rögzít — az `accepted_country`
+  véglegesen `null`; geo-forrás nincs, IP-ből nem képezzük (12. tiltás). A vendéghez a hosztolt oldal visszhangja köti.)*
+  A fogyasztó
   backendje csak a szöveget és a verziót adja. Ha a Checkout a szöveget nem tudja megmutatni és visszaigazolni, a
   mentés a `/m/pay` oldalon át megy — a #143 (Elavon) gyengesége itt nem ismétlődhet meg.
 - **A tokenes oldalak (`/m/onboarding/{token}`, `/m/pay/{token}`)** az ADR 0007 szabályai szerint: `OpaqueToken`

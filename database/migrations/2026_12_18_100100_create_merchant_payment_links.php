@@ -99,6 +99,21 @@ return new class extends Migration
             $table->foreign('tenant_id')->references('id')->on('tenants')->cascadeOnDelete();
         });
 
+        // Review SHOULD 9: read by token from anywhere — the request has no
+        // tenant yet — but written only for the tenant bound: a route can
+        // never be planted on another tenant's resource. No update, no delete.
+        $variable = (string) Config::get('ventpay.tenancy.session_variable');
+
+        if (preg_match('/^[a-z_][a-z0-9_.]*$/', $variable) !== 1) {
+            throw new RuntimeException("Refusing to use '{$variable}' as a setting name.");
+        }
+
+        DB::statement('alter table public_link_routes enable row level security');
+        DB::statement('alter table public_link_routes force row level security');
+        DB::statement('create policy public_link_resolve on public_link_routes for select using (true)');
+        DB::statement("create policy public_link_register on public_link_routes for insert
+            with check (tenant_id = nullif(current_setting('{$variable}', true), '')::uuid)");
+
         foreach (['merchant_id' => 'merchants', 'customer_id' => 'customers'] as $column => $parent) {
             DB::statement("alter table merchant_payment_links add constraint merchant_payment_links_{$column}_same_mode
                 foreign key (tenant_id, livemode, {$column}) references {$parent} (tenant_id, livemode, id) on delete restrict");

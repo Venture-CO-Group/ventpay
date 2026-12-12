@@ -2778,20 +2778,50 @@ components:
         description:
           type: string
           maxLength: 255
-          description: Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne.
+          description: >
+            Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne,
+            és a vendég neve sem (a link továbbítható; GDPR — az ügyfél törlése ezt a mezőt is üríti).
         expires_at:
           type: string
           format: date-time
           description: A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap.
         save_payment_method_for: { type: string, enum: [off_session, none], default: none }
         mandate:
-          description: Mint a `MandateInput`, de a szöveg legfeljebb 4000 karakter — a `/m/pay` oldalon látszik, teljes egészében.
-          allOf:
-            - $ref: '#/components/schemas/MandateInput'
+          $ref: '#/components/schemas/MandatePageInput'
         metadata:
           type: object
           properties:
-            external_ref: { type: string, maxLength: 255 }
+            external_ref:
+              type: string
+              maxLength: 255
+              description: A hívó saját hivatkozása (például foglalásazonosító). Vendég neve vagy más PII nem lehet benne.
+    MandatePageInput:
+      type: object
+      required: [text_version, text, purposes, max_amount]
+      description: >
+        A `MandateInput` fizetési linkes változata: a VENDÉG a `/m/pay` oldalon látja teljes
+        egészében és ott fogadja el. A hosztolt oldal gombja mellett is megjelenik — legfeljebb
+        1200 karakterig a teljes szöveg, hosszabbnál egy verziózott, a merchantot nevező mondat,
+        ami az előző oldalon mutatott feltételekre utal. A ventPay a kártyát csak akkor menti, ha a
+        hosztolt oldal visszakérdezve pontosan ezt a szöveget mutatta. Vendég-PII nem kerülhet bele.
+      properties:
+        text_version: { type: string, maxLength: 64 }
+        text:
+          type: string
+          maxLength: 4000
+          description: >
+            A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII kiszűrése
+            a hívó felelőssége.
+        purposes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/MerchantPaymentPurpose'
+        max_amount:
+          description: Egy későbbi terhelés felső összege, a fizetés pénznemében.
+          allOf:
+            - $ref: '#/components/schemas/MoneyInput'
     MerchantPaymentLink:
       type: object
       required: [id, merchant_id, status, amount, purpose, merchant_payment_id, expires_at, url]

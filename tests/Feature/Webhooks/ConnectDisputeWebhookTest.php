@@ -276,7 +276,7 @@ it('charge.dispute.created a mi terhelésünkön: a merchant fiókjáról vissza
             'customer_ref' => 'vemoa:guest-1',
             'merchant_ref' => 'vemoa:salon-1',
         ])
-        ->and($out[0]['evidence_due_by'])->toBe('2026-12-26T00:00:00+00:00')
+        ->and($out[0]['evidence_due_by'])->toBe('2026-12-26T00:00:00Z')
         ->and(dx_outbox('merchant_dispute.closed'))->toBe([])
         ->and(DB::table('journal_entries')->count())->toBe($journal);
 });
@@ -425,7 +425,7 @@ it('review B2: a megkeresés (warning_under_review) chargebackké eszkalálódik
         ->and(Carbon::parse($dispute->evidence_due_by)->getTimestamp())->toBe(1798243200)
         ->and($out)->toHaveCount(2)
         ->and([$out[0]['inquiry'], $out[1]['inquiry']])->toBe([true, false])
-        ->and($out[1]['evidence_due_by'])->toBe('2026-12-26T00:00:00+00:00');
+        ->and($out[1]['evidence_due_by'])->toBe('2026-12-26T00:00:00Z');
 
     // The escalation is announced once, however often its event comes.
     dx_deliver(dx_event('charge.dispute.updated', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));

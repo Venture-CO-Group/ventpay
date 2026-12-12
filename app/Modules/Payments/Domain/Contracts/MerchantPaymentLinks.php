@@ -45,4 +45,10 @@ interface MerchantPaymentLinks
      * `locale` is the page's language, for what the hosted page says of it.
      */
     public function open(string $token, bool $acceptMandate, string $locale = 'en'): ?MerchantPaymentLinkOpening;
+
+    /**
+     * GDPR (V4c review SHOULD 11): the free text of this customer's links
+     * (`description`, `external_ref`) is erased; amounts and states stay.
+     */
+    public function forgetCustomer(string $customerId): void;
 }

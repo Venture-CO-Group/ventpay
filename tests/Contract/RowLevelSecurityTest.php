@@ -132,6 +132,27 @@ it('a szándékosan RLS-en kívüli táblák listája rövid és indokolt', func
         ->toEqualCanonicalizing(['provider', 'object_reference', 'object_kind', 'tenant_id', 'created_at']);
 });
 
+it('review SHOULD 9: a public_link_routes olvasása nyitott (a token keres), a beszúrás a kötött bérlőre szűr; frissítés és törlés nincs', function () {
+    $table = DB::selectOne("select relrowsecurity, relforcerowsecurity from pg_class where relname = 'public_link_routes'");
+    expect([(bool) $table->relrowsecurity, (bool) $table->relforcerowsecurity])->toBe([true, true]);
+
+    $policies = collect(DB::select("select policyname, cmd, qual, with_check from pg_policies where tablename = 'public_link_routes'"))
+        ->keyBy('cmd');
+    $variable = (string) config('ventpay.tenancy.session_variable');
+
+    expect($policies->keys()->sort()->values()->all())->toBe(['INSERT', 'SELECT'])
+        ->and((string) $policies['SELECT']->qual)->toBe('true')
+        ->and((string) $policies['INSERT']->with_check)->toContain($variable)
+        ->and((string) $policies['INSERT']->with_check)->toContain('tenant_id');
+
+    $role = (string) config('ventpay.tenancy.app_role');
+    $granted = array_map(fn (object $r): string => strtolower((string) $r->privilege_type), DB::select(
+        "select privilege_type from information_schema.role_table_grants where table_name = 'public_link_routes' and grantee = ?",
+        [$role],
+    ));
+    expect($granted)->toEqualCanonicalizing(['select', 'insert']);
+});
+
 it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
     // relkind 'r': valódi tábla. A nézetek külön kérdés — rájuk nem az RLS
     // vonatkozik, hanem az alábbi két teszt.

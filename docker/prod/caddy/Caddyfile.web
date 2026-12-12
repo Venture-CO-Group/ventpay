@@ -33,8 +33,19 @@ import snippets/security-headers.caddy
 	php_fastcgi unix//run/php/fpm.sock
 	file_server
 
+	# ADR 0007 / V4c review: a token in a path is a credential — the payment
+	# link page (/m/pay/{token}) and the provider redirect (/r/{token}) are
+	# logged with the token replaced. The trust-box edge does the same for its
+	# own log (HUMAN-QUEUE #162).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>uri multi_regexp {
+				regexp ^/m/pay/[A-Za-z0-9_-]+ /m/pay/[redacted]
+				regexp ^/r/[A-Za-z0-9_-]+ /r/[redacted]
+			}
+			request>headers>Referer delete
+		}
 	}
 }

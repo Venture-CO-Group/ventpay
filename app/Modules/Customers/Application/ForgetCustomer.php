@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Database\DatabaseManager;
@@ -38,6 +39,7 @@ final readonly class ForgetCustomer
         private Subscriptions $subscriptions,
         private BillingDocumentBrowse $documents,
         private Payments $payments,
+        private MerchantPaymentLinks $paymentLinks,
         private FiscalRecords $fiscalRecords,
         private FiscalIssuance $fiscal,
         private DatabaseManager $database,
@@ -93,6 +95,9 @@ final readonly class ForgetCustomer
             // stands — an inconsistency, never a charge (the token is dead),
             // and the rerun finishes it.
             $unreached = $this->payments->forgetPaymentMethods($customerId);
+
+            // A link's text is the caller's, and may name the guest anyway.
+            $this->paymentLinks->forgetCustomer($customerId);
 
             $this->customers->forget($customerId);
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
+use App\Modules\Platform\Domain\PublicLink\OpaqueToken;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -26,7 +27,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
     {
         $now = Date::now();
         // 32 random bytes, URL-safe base64 without padding: 43 characters.
-        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $token = OpaqueToken::generate();
 
         // The expired ones go as new ones arrive; a day's grace so a link that
         // just expired still answers 410, not 404.
@@ -34,7 +35,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
 
         $this->table()->insert([
             'id' => (string) Str::uuid(),
-            'token_hash' => hash('sha256', $token),
+            'token_hash' => $token->hash(),
             'payment_id' => $paymentId,
             'url_encrypted' => $this->encrypter->encryptString($providerUrl),
             'single_use' => $singleUse,
@@ -42,12 +43,18 @@ final readonly class DatabaseActionLinks implements ActionLinks
             'created_at' => $now,
         ]);
 
-        return rtrim((string) Config::get('app.url'), '/').'/r/'.$token;
+        return rtrim((string) Config::get('app.url'), '/').'/r/'.$token->value;
     }
 
     public function resolve(string $token): string|false|null
     {
-        $hash = hash('sha256', $token);
+        $parsed = OpaqueToken::parse($token);
+
+        if ($parsed === null) {
+            return null;
+        }
+
+        $hash = $parsed->hash();
         $row = $this->table()->where('token_hash', $hash)->first(['url_encrypted', 'expires_at', 'single_use']);
 
         if ($row === null) {

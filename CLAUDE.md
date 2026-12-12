@@ -117,6 +117,10 @@ látszik.)
 Kizárólag `@venture-co-group/design` tokenek és `@venture-co-group/ui` komponensek. Hardcode-olt szín, spacing
 vagy font nincs. Hiányzó komponenst **jelenteni** kell, nem lokálisan legyártani.
 Pénzt a frontend nem számol — minden összeg a backendtől jön, formázva is.
+*(Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #163: a JavaScript nélküli tokenes oldalak (Blade, ADR 0007 —
+például `/m/pay/{token}`) Vue-komponenst nem használhatnak; CSS-ből épített gombjuk, kártyájuk, sávjuk és
+jelölőnégyzetük maradhat, kizárólag `@venture-co-group/design` tokenekkel — a `32rem` tartalomszélesség is. A CSS-only
+`@venture-co-group/ui` változatok kérése a BACKLOG-ban.)*
 
 ## 12. Dev környezet
 

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Application\ForgetCustomer;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Gateway\ConfirmedSetup;
@@ -675,6 +676,7 @@ it('review SHOULD 2: a token-oldal tokenenként fojtott, és címenként — a k
 });
 
 it('review SHOULD 3: a Checkout lejárata max(most+30 perc, min(most+24 óra, a link lejárata))', function (int $linkMinutes, int $expectMinutes) {
+    $this->freezeSecond();
     [, $token] = pl_link(['expires_at' => Carbon::now()->addMinutes($linkMinutes)->toIso8601String()]);
     pl_record_checkouts();
 
@@ -786,4 +788,16 @@ it('review SHOULD 10: ha a második fizetés már nem téríthető vissza (vitat
         ->and(pl_as_tenant(fn () => DB::table('merchant_payments')->where('id', $second->id)->value('status')))->toBe('succeeded')
         ->and($this->gateway->merchantRefunds)->toBe([]);
     Log::shouldHaveReceived('critical')->withArgs(fn (string $message, array $context) => ($context['merchant_payment_id'] ?? null) === $second->id)->once();
+});
+
+it('review SHOULD 11: az ügyfél elfelejtése a linkjei szabad szövegét (leírás, external_ref) is üríti', function () {
+    [$linkId] = pl_link();
+    [$otherLink] = pl_link(['customer_ref' => 'vemoa:guest_2']);
+    $customer = pl_link_row($linkId)->customer_id;
+
+    pl_as_tenant(fn () => app(ForgetCustomer::class)->handle($customer));
+
+    $forgotten = pl_link_row($linkId);
+    expect([$forgotten->description, $forgotten->external_ref])->toBe([null, null])
+        ->and(pl_link_row($otherLink)->description)->toBe('Foglaló — hajvágás');
 });

@@ -1343,7 +1343,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'dispute_status' => (string) $dispute->status,
                 'reason_code' => (string) $dispute->reason_code,
                 'dispute_amount_minor' => (int) $dispute->amount_minor,
-                'evidence_due_by' => $dispute->evidence_due_by === null ? null : Carbon::parse((string) $dispute->evidence_due_by)->utc()->toIso8601String(),
+                'evidence_due_by' => $dispute->evidence_due_by === null ? null : Carbon::parse((string) $dispute->evidence_due_by)->toIso8601ZuluString(),
                 'inquiry' => (bool) $dispute->is_inquiry,
             ]),
             'merchant_payment.disputed:'.$disputeId.($stage === null ? '' : ':'.$stage),

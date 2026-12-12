@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 8126ff30c86f5e33727960350ae0e56f5953d2177d6101c9ffee3e4df4c554a8
+// Source: c0c7e46e26231efe8e5aa5002e489e971febe43a7fcea78bd14d65c57b52f324
 
-export const VENTPAY_OPENAPI_SHA256 = '8126ff30c86f5e33727960350ae0e56f5953d2177d6101c9ffee3e4df4c554a8'
+export const VENTPAY_OPENAPI_SHA256 = 'c0c7e46e26231efe8e5aa5002e489e971febe43a7fcea78bd14d65c57b52f324'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -92,16 +92,26 @@ export interface MerchantPaymentLinkCreate {
   customer_ref: string
   amount: MoneyInput
   purpose: MerchantPaymentPurpose
-  /** Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne. */
+  /** Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne, és a vendég neve sem (a link továbbítható; GDPR — az ügyfél törlése ezt a mezőt is üríti). */
   description?: string
   /** A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap. */
   expires_at?: string
   save_payment_method_for?: 'off_session' | 'none'
-  /** Mint a `MandateInput`, de a szöveg legfeljebb 4000 karakter — a `/m/pay` oldalon látszik, teljes egészében. */
-  mandate?: MandateInput
+  mandate?: MandatePageInput
   metadata?: {
+    /** A hívó saját hivatkozása (például foglalásazonosító). Vendég neve vagy más PII nem lehet benne. */
     external_ref?: string
   }
+}
+
+/** A `MandateInput` fizetési linkes változata: a VENDÉG a `/m/pay` oldalon látja teljes egészében és ott fogadja el. A hosztolt oldal gombja mellett is megjelenik — legfeljebb 1200 karakterig a teljes szöveg, hosszabbnál egy verziózott, a merchantot nevező mondat, ami az előző oldalon mutatott feltételekre utal. A ventPay a kártyát csak akkor menti, ha a hosztolt oldal visszakérdezve pontosan ezt a szöveget mutatta. Vendég-PII nem kerülhet bele. */
+export interface MandatePageInput {
+  text_version: string
+  /** A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII kiszűrése a hívó felelőssége. */
+  text: string
+  purposes: MerchantPaymentPurpose[]
+  /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
+  max_amount: MoneyInput
 }
 
 export interface MerchantPaymentLink {

@@ -25,6 +25,7 @@ use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxDeadLetters;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\OutboxMoments;
+use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\RoleLimits;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -51,6 +52,7 @@ use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxDeadLetters;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
+use App\Modules\Platform\Infrastructure\PublicLink\DatabasePublicLinkRoutes;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
@@ -132,6 +134,9 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             FileStore::class,
             fn ($app): FileStore => $app->make(FileStoreFactory::class)->make()
         );
+
+        // ADR 0007: the one store a token page finds its tenant in.
+        $this->app->scoped(PublicLinkRoutes::class, DatabasePublicLinkRoutes::class);
     }
 
     /**
