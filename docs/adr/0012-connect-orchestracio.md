@@ -298,6 +298,11 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   `mandate-exceeded`-del utasít el, írás és szolgáltatói hívás előtt. A korlát a vendéget védi (a merchant jogát
   szűkíti): a `/m/pay` oldal és a Checkout helyetti mondat megnevezi; a fogyasztó saját, ≤ 1200 karakteres szövege
   változatlanul visszhangzik, a ventPay nem fűz hozzá. A meglévő mandátumok az oszlop alapértékét, 1-et kapják. `v1.28.1`.)*
+  *(Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #168: **igen, napi 3 elbukott kísérlet.** Ugyanazon zár alatt, ugyanazon
+  budapesti napon a mandátum `failed` állapotú off-session terheléseit is megszámolja; ha elérte a hármat
+  (`ventpay.connect.mandate_failed_attempts_per_day`), a következő kísérlet 422 `mandate-exceeded`
+  (`reason: failed_attempts`), írás és szolgáltatói hívás előtt — a kártyabirtokos zaklatása és a kibocsátói
+  újrapróbálási szabályok ellen. A sikeres terhelések korlátjától független; nem kérésmező. `v1.28.2`.)*
 - **A tokenes oldalak (`/m/onboarding/{token}`, `/m/pay/{token}`)** az ADR 0007 szabályai szerint: `OpaqueToken`
   (csak a hash tárolva), `public_link_routes`, a token útvonal-redakcióval a Caddy- és a Laravel-naplóban, `noindex`,
   `Referrer-Policy: no-referrer`, süti és harmadik fél követése nélkül, szigorú CSP. **Egy kimondott CSP-kivétel:**

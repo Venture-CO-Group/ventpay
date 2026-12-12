@@ -536,3 +536,106 @@ it('#161 review: ugyanazzal a kulccsal versenyző kérés a zár után újra ker
         ->and($gateway->connectKeys)->toHaveCount(1)
         ->and(mo_counts()['payments'])->toBe(1);
 });
+
+/*
+ * HUMAN-QUEUE #168 — TULAJDONOSI DÖNTÉS (Tamás, 2026-12-12): igen, napi 3
+ * elbukott kísérlet. Mandátumonként, a budapesti naptári napon legfeljebb
+ * három elbukott off-session terhelés; a negyedik kísérlet 422
+ * mandate-exceeded (`reason: failed_attempts`), a szolgáltató hívása és
+ * bármilyen írás előtt. A sikeres terhelések napi korlátjától (#161) független.
+ */
+function mo_fail_charges(ScriptedGateway $gateway): void
+{
+    // Each declined attempt is its own intent at the provider.
+    $gateway->onMerchantCharge = fn (MerchantChargeRequest $request) => mo_answer($request, MerchantIntentState::Failed, GatewayFailure::InsufficientFunds, 'null_mpi_declined_'.bin2hex(random_bytes(6)));
+}
+
+it('#168: három elbukott kísérlet után a negyedik 422 mandate-exceeded (failed_attempts), hívás és írás nélkül', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['amount' => ['amount_minor' => 1000 * $n, 'currency' => 'HUF']]))->assertStatus(402);
+    }
+    $before = mo_counts();
+    $calls = count($gateway->connectKeys);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body())
+        ->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/mandate-exceeded')
+        ->assertJsonPath('reason', 'failed_attempts');
+
+    expect(mo_counts())->toBe($before)
+        ->and($gateway->connectKeys)->toHaveCount($calls);
+
+    Carbon::setTestNow();
+});
+
+it('#168: két elbukott kísérlet még nem zár — a harmadik próba elmegy, és sikerülhet', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+
+    mo_post(mo_body())->assertStatus(402);
+    mo_post(mo_body())->assertStatus(402);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body())->assertCreated()->assertJsonPath('data.status', 'succeeded');
+
+    Carbon::setTestNow();
+});
+
+it('#168: a tegnapi (budapesti nap szerinti) elbukott kísérletek nem számítanak', function () {
+    // 23:30 Budapest = 22:30Z: UTC szerint ugyanaz a nap, mint a másnapi 00:10.
+    Carbon::setTestNow(Carbon::parse('2026-12-12 23:30:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body())->assertStatus(402);
+    }
+
+    Carbon::setTestNow(Carbon::parse('2026-12-13 00:10:00', 'Europe/Budapest'));
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body())->assertCreated();
+
+    Carbon::setTestNow();
+});
+
+it('#168: mandátumonként számol — egy másik vendég elbukott kísérletei ezt a mandátumot nem zárják', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $otherGuestCard] = mo_saved_card($this->merchant, 'vemoa:guest_2');
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['customer_ref' => 'vemoa:guest_2', 'payment_method' => $otherGuestCard]))->assertStatus(402);
+    }
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body())->assertCreated();
+
+    Carbon::setTestNow();
+});
+
+it('#168: a határ a konfigurációból jön (connect.mandate_failed_attempts_per_day)', function () {
+    config(['ventpay.connect.mandate_failed_attempts_per_day' => 1]);
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+    mo_fail_charges($gateway);
+
+    mo_post(mo_body())->assertStatus(402);
+    mo_post(mo_body())->assertStatus(422)->assertJsonPath('reason', 'failed_attempts');
+
+    Carbon::setTestNow();
+});
+
+it('#168: a sikeres terhelések napi korlátja (#161) változatlanul a saját okával utasít el', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    mo_scripted();
+
+    mo_post(mo_body())->assertCreated();
+    mo_post(mo_body())->assertStatus(422)->assertJsonPath('reason', 'daily_charges');
+
+    Carbon::setTestNow();
+});

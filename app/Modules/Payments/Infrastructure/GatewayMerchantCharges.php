@@ -677,6 +677,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
      * money (failed, canceled, expired); one still in flight counts. Must run
      * inside a transaction: the mandate's row is locked until the new charge
      * is written, so a concurrent charge waits and then counts this one.
+     * Declined attempts have their own cap (#168), counted under the same lock.
      *
      * @param  Closure(): string  $record
      * @return string|MerchantPaymentView the new charge's id, or the one a same-key request recorded
@@ -695,17 +696,28 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
         $dayStart = Carbon::now('Europe/Budapest')->startOfDay();
 
-        $charged = $this->table('merchant_payments')
+        $today = fn () => $this->table('merchant_payments')
             ->whereIn('payment_method_id', $this->table('merchant_payment_methods')->where('mandate_id', $mandateId)->select('id'))
             ->where('off_session', true)
             // Bound in UTC: the query binds a bare date-time, without its zone.
             ->where('created_at', '>=', $dayStart->copy()->utc())
-            ->where('created_at', '<', $dayStart->copy()->addDay()->utc())
+            ->where('created_at', '<', $dayStart->copy()->addDay()->utc());
+
+        // #168: declined attempts first — a card that keeps being declined is
+        // not tried again today, whatever the success cap still allows. A
+        // charge counts here once its state is failed.
+        $declined = $today()->where('status', MerchantPaymentStatus::Failed->value)->count();
+
+        if ($declined >= (int) config('ventpay.connect.mandate_failed_attempts_per_day')) {
+            throw MandateExceeded::failedAttempts();
+        }
+
+        $charged = $today()
             ->whereNotIn('status', [MerchantPaymentStatus::Failed->value, MerchantPaymentStatus::Canceled->value, MerchantPaymentStatus::Expired->value])
             ->count();
 
         if ($charged >= (int) $mandate->max_charges_per_day) {
-            throw MandateExceeded::make();
+            throw MandateExceeded::dailyCharges();
         }
 
         return $record();
