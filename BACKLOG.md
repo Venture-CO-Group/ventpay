@@ -220,7 +220,7 @@ Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2
 - **Ügyfél-idővonal:** nincs ügyféltörténet-lekérdezés, a drawer csak a létrehozást mutatja.
 - **Számlázz.hu kapcsolat-teszt:** az adapter minden elutasítást `InvoicerUnavailable`-be fordít, `auth_failed` nem jön elő — a hitelesítési hiba megkülönböztetése (tulajdonos, 2026-10-16: oké).
 - **ventMail / ventVault kapcsolat-teszt:** a gazda oldalán kell egy lekérdezhető állapot-képesség (tulajdonos, 2026-10-16: BACKLOG).
-- **ventMail sablon-deep-link útvonala** (`VENTMAIL_TEMPLATES_URL` + `/templates/{key}` helykitöltő) — M7, a ventMail-lel egyeztetve.
+- **ventMail sablon-deep-link útvonala** (`VENTMAIL_TEMPLATES_URL` + `/templates/{key}` helykitöltő) — M7, a ventMail-lel egyeztetve. — kész: #127, `v1.26.1` (`/stored-templates?template=<kulcs>&workspace=<uuid>`).
 - **Ügyfél-értesítések:** ma egy valódi értesítés van (`dunning.customer_action_required`); a mockup többi kulcsa M7, mind új `NotificationSource`.
 - **Kérésnapló `country`:** üres, mert nincs IP→ország feloldó a repóban; ha lesz, a `LogApiRequest`-be kötendő.
 - **Admin értesítések `read_at`:** tenantonként közös, nem adminonkénti; megőrzési szabály nincs rá.

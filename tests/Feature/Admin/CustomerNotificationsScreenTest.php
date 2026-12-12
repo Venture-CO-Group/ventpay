@@ -73,6 +73,7 @@ it('a ventMail deep link a ventMail tárolt-sablon képernyőjére mutat, a sabl
     // ventMail: `GET /stored-templates?template=<name>` — the name is the stable,
     // workspace-unique key, and ventMail offers no rename.
     config()->set('ventpay.mail.ventmail.templates_url', 'https://mail.example/');
+    config()->set('ventpay.mail.ventmail.workspace', '');
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
             ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required')
