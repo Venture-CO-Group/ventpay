@@ -176,7 +176,7 @@ expect "owner.env holds the owner for migrations" 'grep -qx "DB_OWNER_USERNAME=v
 expect "test mode: every live switch false, Null drivers" 'for s in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE FACILITATOR_LIVE CONNECT_LIVE VENTVAULT_ENABLED VENTMAIL_ENABLED WIZARD_ENABLED; do grep -qx "$s=false" "$APP_DIR/.env" || exit 1; done; grep -qx "PAYMENTS_DRIVER=null" "$APP_DIR/.env" && grep -qx "INVOICING_DRIVER=null" "$APP_DIR/.env"'
 expect "the production example exists and names the onboarding origin" '[ -f "$HERE/../.env.production.example" ] && grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=" "$HERE/../.env.production.example"'
 expect "sets every key the production example lists" \
-    'missing=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../.env.production.example"); do grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$missing" = 0 ]'
+    'missing=0; n=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../.env.production.example"); do n=$((n+1)); grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$n" -gt 10 ] && [ "$missing" = 0 ]'
 expect "production values" 'grep -qx "APP_ENV=production" "$APP_DIR/.env" && grep -qx "APP_DEBUG=false" "$APP_DIR/.env" && grep -qx "VENTPAY_DEV_TOKENS=false" "$APP_DIR/.env" && grep -qx "VENTSSO_ISSUER=https://sso.ventureco.app" "$APP_DIR/.env" && grep -qx "APP_URL=https://pay.ventureco.app" "$APP_DIR/.env"'
 expect "the hosted onboarding on its own origin (owner decision 2026-12-12)" 'grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app" "$APP_DIR/.env"'
 expect "provider keys start empty (set-secret.sh)" 'grep -qx "STRIPE_SECRET=" "$APP_DIR/.env" && grep -qx "VENTSSO_CLIENT_SECRET=" "$APP_DIR/.env"'
