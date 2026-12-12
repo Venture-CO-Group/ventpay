@@ -38,7 +38,10 @@ import snippets/security-headers.caddy
 	# hosted onboarding page (/m/onboarding/{token}, V5a) are logged with the
 	# token replaced. The onboarding page's refresh carries its nonce in the
 	# body, which is never logged. The trust-box edge does the same for its
-	# own log (HUMAN-QUEUE #162).
+	# own log (HUMAN-QUEUE #162). One listener for both hosts: pay.ventureco.app
+	# and the hosted onboarding's own origin, onboard.ventureco.app (owner
+	# decision 2026-12-12; the application splits them, deploy/onboard.caddy is
+	# the edge's site block) — so this redaction covers both.
 	log {
 		output stdout
 		format filter {

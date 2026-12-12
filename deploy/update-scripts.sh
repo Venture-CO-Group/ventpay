@@ -20,7 +20,7 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 REPO="${REPO:-Venture-CO-Group/ventpay}"
 FILES=(deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh
-    update-scripts.sh compose.prod.yml compose.data.yml pay.caddy)
+    update-scripts.sh compose.prod.yml compose.data.yml pay.caddy onboard.caddy)
 
 die() { echo "update-scripts: $*" >&2; exit 1; }
 
