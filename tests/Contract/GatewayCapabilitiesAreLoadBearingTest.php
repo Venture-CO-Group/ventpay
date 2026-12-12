@@ -112,7 +112,7 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
     // vissza tudja kérdezni, a másik kettő nem.
     // A `hosted_checkout` 2026-10-13 óta (HUMAN-QUEUE #119): ügyfél, hosztolt
     // kártyaoldal és kártyacsere-oldal a szolgáltatónál.
-    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting', 'disputes', 'hosted_checkout']],
+    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting', 'disputes', 'hosted_checkout', 'connect']],
     // A MÁSODIK adapter, és a lista a lényeg: nincs benne `payout_reporting`.
     // A szolgáltatónak nincs a rekonciliáció által olvasott alakú főkönyvi
     // exportja, és ezt a magnak tudnia kell — ez az a különbség, amiért az
@@ -187,4 +187,9 @@ it('amit az adapter a vitáról TAGAD, azt a visszakérdezése is elutasítja �
 it('a connect képesség nélküli adapter HANGOSAN utasít el — a merchant-út nem kap csendes semmit', function (string $driver) {
     expect(fn () => gateway_for($driver)->capabilities()->require('connect'))->toThrow(UnsupportedCapability::class)
         ->and(gateway_for($driver))->not->toBeInstanceOf(ConnectGateway::class);
-})->with(['stripe', 'simplepay', 'elavon']);
+})->with(['simplepay', 'elavon']);
+
+it('a Stripe adapter a connect képességgel együtt a szerződést is teljesíti (Connect V3a)', function () {
+    expect(gateway_for('stripe')->capabilities()->supports('connect'))->toBeTrue()
+        ->and(gateway_for('stripe'))->toBeInstanceOf(ConnectGateway::class);
+});

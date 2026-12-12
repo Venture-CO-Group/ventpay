@@ -1,0 +1,23 @@
+{
+  "id": "acct_1ProbePending000",
+  "object": "account",
+  "business_type": "company",
+  "capabilities": { "card_payments": "pending" },
+  "charges_enabled": false,
+  "country": "HU",
+  "default_currency": "huf",
+  "details_submitted": true,
+  "external_accounts": { "object": "list", "data": [], "has_more": false, "total_count": 1 },
+  "payouts_enabled": false,
+  "requirements": {
+    "alternatives": [],
+    "current_deadline": 1767225600,
+    "currently_due": [],
+    "disabled_reason": "requirements.pending_verification",
+    "errors": [],
+    "eventually_due": [ "representative.verification.additional_document" ],
+    "past_due": [],
+    "pending_verification": [ "company.tax_id", "representative.verification.document" ]
+  },
+  "tos_acceptance": { "date": 1765584000, "ip": null, "user_agent": null }
+}

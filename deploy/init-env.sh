@@ -121,6 +121,10 @@ STRIPE_LIVE_SECRET=
 STRIPE_LIVE_WEBHOOK_SECRET=
 # stripe-portal-configuration.sh --live (the live world's card page).
 STRIPE_LIVE_PORTAL_CONFIGURATION=
+# Connect V3a: the publishable keys the embedded onboarding loads with
+# (public by design; pk_test_ / pk_live_, each held to its world).
+STRIPE_PUBLISHABLE_KEY=
+STRIPE_LIVE_PUBLISHABLE_KEY=
 
 # Elavon (owner decision, 2026-11-01): a gateway a tenant may choose
 # (ventpay:activate-gateway). The SANDBOX slots, then the PRODUCTION ones —

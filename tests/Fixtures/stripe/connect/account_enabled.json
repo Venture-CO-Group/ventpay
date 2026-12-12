@@ -1,0 +1,23 @@
+{
+  "id": "acct_1ProbeEnabled000",
+  "object": "account",
+  "business_type": "individual",
+  "capabilities": { "card_payments": "active" },
+  "charges_enabled": true,
+  "country": "HU",
+  "default_currency": "huf",
+  "details_submitted": true,
+  "external_accounts": { "object": "list", "data": [], "has_more": false, "total_count": 1 },
+  "payouts_enabled": true,
+  "requirements": {
+    "alternatives": [],
+    "current_deadline": null,
+    "currently_due": [],
+    "disabled_reason": null,
+    "errors": [],
+    "eventually_due": [],
+    "past_due": [],
+    "pending_verification": []
+  },
+  "tos_acceptance": { "date": 1765584000, "ip": null, "user_agent": null }
+}
