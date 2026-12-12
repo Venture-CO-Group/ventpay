@@ -50,12 +50,12 @@ import snippets/security-headers.caddy
 			# `/index.php`-prefixed forms; the app answers only the
 			# canonical one (404 otherwise), this is belt and braces.
 			request>uri multi_regexp {
-				regexp "(?i)^(/index\.php)?/m(/|%2f)pay(/|%2f)[^?]*" "/m/pay/[redacted]"
-				regexp "(?i)^(/index\.php)?/m(/|%2f)onboarding(/|%2f)[^?]*" "/m/onboarding/[redacted]"
-				regexp "(?i)^(/index\.php)?/r(/|%2f)[^?]*" "/r/[redacted]"
-				regexp "(?i)^(/index\.php)?(/|%2f)(m|%6d)(/|%2f)(p|%70)(a|%61)(y|%79)(/|%2f)[^?]*" "/m/pay/[redacted]"
-				regexp "(?i)^(/index\.php)?(/|%2f)(r|%72)(/|%2f)[^?]*" "/r/[redacted]"
-				regexp "(?i)^(/index\.php)?(/|%2f)(m|%6d)(/|%2f)(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)[^?]*" "/m/onboarding/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*/m(/|%2f)+pay(/|%2f)+[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*/m(/|%2f)+onboarding(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*/r(/|%2f)+[^?]*" "/r/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*(/|%2f)+(m|%6d)(/|%2f)+(p|%70)(a|%61)(y|%79)(/|%2f)+[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*(/|%2f)+(r|%72)(/|%2f)+[^?]*" "/r/[redacted]"
+				regexp "(?i)^(/index\.php)?(/\.?)*(/|%2f)+(m|%6d)(/|%2f)+(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
 			}
 			request>headers>Referer delete
 			# The 303 from /m/pay carries /r/{token}; the 302 from /r the
