@@ -25,10 +25,12 @@ final readonly class MerchantPaymentLinkPage
         public ?string $description,
         public ?string $mandateText,
         public bool $livemode,
+        // How many charges a day the mandate allows (#161); null without one.
+        public ?int $mandateChargesPerDay = null,
     ) {}
 
     public function withState(string $state): self
     {
-        return new self($state, $this->merchantName, $this->amount, $this->purpose, $this->description, $this->mandateText, $this->livemode);
+        return new self($state, $this->merchantName, $this->amount, $this->purpose, $this->description, $this->mandateText, $this->livemode, $this->mandateChargesPerDay);
     }
 }

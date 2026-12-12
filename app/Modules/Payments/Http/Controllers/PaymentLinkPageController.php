@@ -14,6 +14,7 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response as BaseResponse;
 
 /**
@@ -113,6 +114,9 @@ final class PaymentLinkPageController
             'purpose' => __('pay.purposes.'.$page->purpose->value, [], $locale),
             'description' => $page->description,
             'mandateText' => $page->state === 'open' ? $page->mandateText : null,
+            'mandateDailyLimit' => $page->state === 'open' && $page->mandateText !== null && $page->mandateChargesPerDay !== null
+                ? Str::ucfirst(trans_choice('pay.mandate_daily_limit', $page->mandateChargesPerDay, ['count' => $page->mandateChargesPerDay], $locale)).'.'
+                : null,
             'testMode' => ! $page->livemode,
         ], self::STATUS[$page->state] ?? 200)->withHeaders($this->headers($locale));
     }

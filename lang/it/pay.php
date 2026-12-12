@@ -10,7 +10,8 @@ return [
     'test_mode' => 'Modalità test: nessun denaro reale viene addebitato.',
     'mandate_heading' => 'Salvataggio della carta',
     'mandate_accept' => 'Acconsento che :merchant addebiti questa carta in seguito, come descritto sopra.',
-    'mandate_checkout' => 'Acconsento che :merchant salvi questa carta e la addebiti in seguito per :purposes, al massimo :cap per addebito, secondo le condizioni (versione :version) mostrate per intero nella pagina precedente.',
+    'mandate_checkout' => 'Acconsento che :merchant salvi questa carta e la addebiti in seguito per :purposes, al massimo :cap per addebito e :per_day, secondo le condizioni (versione :version) mostrate per intero nella pagina precedente.',
+    'mandate_daily_limit' => 'al massimo :count addebito al giorno|al massimo :count addebiti al giorno',
     'purposes' => [
         'deposit' => 'Acconto',
         'balance' => 'Saldo',

@@ -9,7 +9,8 @@ use DomainException;
 
 /**
  * The charge is outside what the guest agreed to: another purpose, more than
- * the ceiling, or another currency (ADR 0012 14. (a)).
+ * the ceiling, another currency, or more charges in a day than it allows
+ * (ADR 0012 14. (a); HUMAN-QUEUE #161).
  */
 final class MandateExceeded extends DomainException implements Unprocessable
 {

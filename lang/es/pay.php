@@ -10,7 +10,8 @@ return [
     'test_mode' => 'Modo de prueba: no se mueve dinero real.',
     'mandate_heading' => 'Guardar la tarjeta',
     'mandate_accept' => 'Acepto que :merchant cargue esta tarjeta más adelante, según lo descrito arriba.',
-    'mandate_checkout' => 'Acepto que :merchant guarde esta tarjeta y la cargue más adelante por :purposes, como máximo :cap por cargo, según las condiciones (versión :version) mostradas íntegramente en la página anterior.',
+    'mandate_checkout' => 'Acepto que :merchant guarde esta tarjeta y la cargue más adelante por :purposes, como máximo :cap por cargo y :per_day, según las condiciones (versión :version) mostradas íntegramente en la página anterior.',
+    'mandate_daily_limit' => 'como máximo :count cargo al día|como máximo :count cargos al día',
     'purposes' => [
         'deposit' => 'Depósito',
         'balance' => 'Saldo pendiente',

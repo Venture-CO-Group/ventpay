@@ -16,6 +16,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\MerchantPayment\CardBrand;
 use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
+use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
@@ -120,6 +121,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'mandate_text' => $draft->mandateOffer?->text,
                 'mandate_purposes' => $draft->mandateOffer === null ? null : json_encode($draft->mandateOffer->purposeValues(), JSON_THROW_ON_ERROR),
                 'mandate_max_amount_minor' => $draft->mandateOffer?->maxAmount->amountMinor,
+                'mandate_max_charges_per_day' => $draft->mandateOffer->maxChargesPerDay ?? MandateOffer::DEFAULT_CHARGES_PER_DAY,
                 'description' => $draft->description,
                 'success_url' => $draft->successUrl,
                 'cancel_url' => $draft->cancelUrl,
@@ -1008,6 +1010,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'text' => (string) $row->mandate_text,
             'purposes' => (string) $row->mandate_purposes,
             'max_amount_minor' => (int) $row->mandate_max_amount_minor,
+            'max_charges_per_day' => (int) $row->mandate_max_charges_per_day,
             'currency' => (string) $row->currency,
             'accepted_at' => $acceptedOnOurPage ? Carbon::parse((string) $row->mandate_accepted_at) : $now,
             // No geo source, and never from the IP (12th prohibition).
@@ -1058,6 +1061,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'merchant_id' => $merchantId,
                 'text_version' => (string) $row->mandate_text_version,
                 'max_amount_minor' => (int) $row->mandate_max_amount_minor,
+                'max_charges_per_day' => (int) $row->mandate_max_charges_per_day,
                 'currency' => (string) $row->currency,
             ],
         );

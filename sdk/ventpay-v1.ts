@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: c6a93ce37976de835939dcb8d74a91455e6b89bd2282d1bd0a4ededa4a179f45
+// Source: 848438fee67cde091bae49b4536a134377138c0cae1ada8c421b20c843e3f23e
 
-export const VENTPAY_OPENAPI_SHA256 = 'c6a93ce37976de835939dcb8d74a91455e6b89bd2282d1bd0a4ededa4a179f45'
+export const VENTPAY_OPENAPI_SHA256 = '848438fee67cde091bae49b4536a134377138c0cae1ada8c421b20c843e3f23e'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -29,6 +29,8 @@ export interface MandateInput {
   purposes: MerchantPaymentPurpose[]
   /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
   max_amount: MoneyInput
+  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). A nem elbukott (failed / canceled / expired) terhelések számítanak; a napi korlát fölötti terhelés 422 `mandate-exceeded`, a szolgáltató hívása előtt. 1.28.1 óta. */
+  max_charges_per_day?: number
 }
 
 export interface MerchantPaymentCreate {
@@ -112,6 +114,8 @@ export interface MandatePageInput {
   purposes: MerchantPaymentPurpose[]
   /** Egy későbbi terhelés felső összege, a fizetés pénznemében. */
   max_amount: MoneyInput
+  /** Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest). Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). A nem elbukott (failed / canceled / expired) terhelések számítanak; a napi korlát fölötti terhelés 422 `mandate-exceeded`, a szolgáltató hívása előtt. 1.28.1 óta. */
+  max_charges_per_day?: number
 }
 
 export interface MerchantPaymentLink {

@@ -25,6 +25,9 @@
 @if ($mandateText !== null)
 <h2 class="pay__note">{{ __('pay.mandate_heading', [], $locale) }}</h2>
 <p class="pay__mandate">{{ $mandateText }}</p>
+@if ($mandateDailyLimit !== null)
+<p class="pay__mandate">{{ $mandateDailyLimit }}</p>
+@endif
 <label class="pay__accept"><input type="checkbox" name="accept_mandate" value="1"> <span>{{ __('pay.mandate_accept', ['merchant' => $merchantName], $locale) }}</span></label>
 @endif
 <button class="pay__button" type="submit">{{ __('pay.button', ['amount' => $amount], $locale) }}</button>

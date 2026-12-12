@@ -84,6 +84,7 @@ final class MerchantPaymentController
             'mandate.max_amount' => ['required_with:mandate', 'array'],
             'mandate.max_amount.amount_minor' => ['required_with:mandate', 'integer', 'min:1'],
             'mandate.max_amount.currency' => ['required_with:mandate', 'string', 'size:3'],
+            'mandate.max_charges_per_day' => ['sometimes', 'integer', 'min:1', 'max:'.MandateOffer::MAX_CHARGES_PER_DAY],
             'success_url' => ['required', 'string', 'url:https', 'max:2048'],
             'cancel_url' => ['required', 'string', 'url:https', 'max:2048'],
             'metadata' => ['sometimes', 'array'],
@@ -122,6 +123,7 @@ final class MerchantPaymentController
                 text: $validated['mandate']['text'],
                 purposes: array_values(array_map(fn (string $p): MerchantPaymentPurpose => MerchantPaymentPurpose::from($p), $validated['mandate']['purposes'])),
                 maxAmount: $ceiling,
+                maxChargesPerDay: (int) ($validated['mandate']['max_charges_per_day'] ?? MandateOffer::DEFAULT_CHARGES_PER_DAY),
             );
         } elseif (isset($validated['mandate'])) {
             throw ValidationException::withMessages(['mandate' => 'A mandate is given only with save_payment_method_for: off_session.']);

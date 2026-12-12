@@ -10,7 +10,8 @@ return [
     'test_mode' => 'Testmodus: Es wird kein echtes Geld bewegt.',
     'mandate_heading' => 'Karte speichern',
     'mandate_accept' => 'Ich stimme zu, dass :merchant diese Karte später wie oben beschrieben belasten darf.',
-    'mandate_checkout' => 'Ich stimme zu, dass :merchant diese Karte speichert und später für :purposes belastet, höchstens :cap pro Belastung, gemäß den auf der vorherigen Seite vollständig angezeigten Bedingungen (Version :version).',
+    'mandate_checkout' => 'Ich stimme zu, dass :merchant diese Karte speichert und später für :purposes belastet, höchstens :cap pro Belastung und :per_day, gemäß den auf der vorherigen Seite vollständig angezeigten Bedingungen (Version :version).',
+    'mandate_daily_limit' => 'höchstens :count Belastung pro Tag|höchstens :count Belastungen pro Tag',
     'purposes' => [
         'deposit' => 'Anzahlung',
         'balance' => 'Restbetrag',

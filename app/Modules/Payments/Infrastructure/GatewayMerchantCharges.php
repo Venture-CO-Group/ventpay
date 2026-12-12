@@ -36,6 +36,7 @@ use App\Modules\Payments\Domain\MerchantPayment\UnknownMerchantReference;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
@@ -114,7 +115,9 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         $context = $this->context($start);
 
         try {
-            $id = $this->payments->record(new MerchantPaymentDraft(
+            // HUMAN-QUEUE #161: the count and the new row under the mandate's
+            // row lock, so two charges at once cannot both fit in the day.
+            $id = $this->database->connection()->transaction(fn (): string => $this->withinDailyLimit($context['mandate'], fn (): string => $this->payments->record(new MerchantPaymentDraft(
                 merchantId: $start->merchantId,
                 customerId: $start->customerId,
                 purpose: $start->purpose,
@@ -131,7 +134,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 initialStatus: MerchantPaymentStatus::Processing,
                 accountReference: $context['account'],
                 requestKey: $start->requestKey,
-            ));
+            ))));
         } catch (UniqueConstraintViolationException $race) {
             // A concurrent request with the same key recorded first.
             $existing = $start->requestKey === null ? null : $this->payments->findByRequestKey($start->requestKey);
@@ -597,7 +600,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     /**
      * Every refusal, before anything is written (ADR 0012 14. (a)).
      *
-     * @return array{provider: string, account: string, customer: string, method: string}
+     * @return array{provider: string, account: string, customer: string, method: string, mandate: string}
      */
     private function context(MerchantChargeStart $start): array
     {
@@ -655,7 +658,45 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             'account' => (string) $link->account_reference,
             'customer' => $customer,
             'method' => (string) $method->provider_reference,
+            'mandate' => (string) $mandate->id,
         ];
+    }
+
+    /**
+     * HUMAN-QUEUE #161 (owner decision, 2026-12-12: (b), default 1): a
+     * mandate allows so many off-session charges a calendar day — the
+     * Europe/Budapest day, the one the guest and the merchant live by. Every
+     * charge on the mandate's cards counts unless it ended without taking
+     * money (failed, canceled, expired); one still in flight counts. Must run
+     * inside a transaction: the mandate's row is locked until the new charge
+     * is written, so a concurrent charge waits and then counts this one.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $record
+     * @return T
+     */
+    private function withinDailyLimit(string $mandateId, Closure $record): mixed
+    {
+        $mandate = $this->table('merchant_mandates')->where('id', $mandateId)->whereNull('revoked_at')->lockForUpdate()->first(['id', 'max_charges_per_day'])
+            ?? throw MandateRequired::make();
+
+        $dayStart = Carbon::now('Europe/Budapest')->startOfDay();
+
+        $charged = $this->table('merchant_payments')
+            ->whereIn('payment_method_id', $this->table('merchant_payment_methods')->where('mandate_id', $mandateId)->select('id'))
+            ->where('off_session', true)
+            // Bound in UTC: the query binds a bare date-time, without its zone.
+            ->where('created_at', '>=', $dayStart->copy()->utc())
+            ->where('created_at', '<', $dayStart->copy()->addDay()->utc())
+            ->whereNotIn('status', [MerchantPaymentStatus::Failed->value, MerchantPaymentStatus::Canceled->value, MerchantPaymentStatus::Expired->value])
+            ->count();
+
+        if ($charged >= (int) $mandate->max_charges_per_day) {
+            throw MandateExceeded::make();
+        }
+
+        return $record();
     }
 
     /**

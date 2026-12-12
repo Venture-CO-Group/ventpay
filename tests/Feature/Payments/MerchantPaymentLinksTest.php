@@ -459,7 +459,7 @@ it('a második sikeres fizetés automatikusan visszatérül — egyszer, akárh�
         ->and($refund->reason)->toBe('duplicate');
 });
 
-function pl_mandate_link(string $text): array
+function pl_mandate_link(string $text, ?int $perDay = null): array
 {
     return pl_link([
         'save_payment_method_for' => 'off_session',
@@ -468,7 +468,7 @@ function pl_mandate_link(string $text): array
             'text' => $text,
             'purposes' => ['balance', 'pass'],
             'max_amount' => ['amount_minor' => 50000, 'currency' => 'HUF'],
-        ],
+        ] + ($perDay === null ? [] : ['max_charges_per_day' => $perDay]),
     ]);
 }
 
@@ -541,6 +541,38 @@ it('review B1 (b): hosszú mandátum — a Checkout egy verziózott, a merchanto
     // The mandate is the full text the guest accepted, not the sentence.
     expect($mandate->text)->toBe($long);
 });
+
+it('#161: a link napi korlátja az oldalon és a Checkout mondatában is ott van, és a rögzített mandátumra száll', function () {
+    $long = PL_MANDATE.str_repeat(' Részletes feltételek.', 80);
+    [$linkId, $token] = pl_mandate_link($long, 2);
+    pl_record_checkouts();
+
+    expect(pl_link_row($linkId)->mandate_max_charges_per_day)->toBe(2)
+        ->and((string) $this->get('/m/pay/'.$token, ['Accept-Language' => 'hu'])->getContent())->toContain('Naponta legfeljebb 2 terhelés.');
+
+    $this->post('/m/pay/'.$token, ['accept_mandate' => '1'], ['Accept-Language' => 'hu'])->assertStatus(303);
+    [$payment] = pl_payments($linkId);
+    $sentence = (string) $this->requests[0]->mandateText;
+
+    expect($sentence)->toContain('naponta legfeljebb 2 terhelés')
+        ->and($payment->mandate_max_charges_per_day)->toBe(2);
+
+    $this->gateway->onMerchantCheckoutRead = fn () => pl_paid($payment, pl_card(), $sentence);
+    pl_settle($payment);
+
+    expect(pl_as_tenant(fn () => DB::table('merchant_mandates')->value('max_charges_per_day')))->toBe(2);
+});
+
+it('#161: a Checkout mondata minden termék-nyelven elfér az 1200 karakterben, a legnagyobb korláttal is', function (string $locale) {
+    $long = PL_MANDATE.str_repeat(' Részletes feltételek.', 80);
+    [, $token] = pl_mandate_link($long, 10);
+    pl_record_checkouts();
+
+    $this->post('/m/pay/'.$token, ['accept_mandate' => '1'], ['Accept-Language' => $locale])->assertStatus(303);
+
+    expect((string) $this->requests[0]->mandateText)->toContain('10')
+        ->and(mb_strlen((string) $this->requests[0]->mandateText))->toBeLessThanOrEqual(1200);
+})->with(['en', 'hu', 'de', 'fr', 'it', 'es', 'ru']);
 
 it('review B1: az oldalon elfogadott mandátum visszhang nélkül vagy más szöveggel NEM rögzít kártyát', function (?string $echo, bool $long) {
     $text = $long ? PL_MANDATE.str_repeat(' Részletes feltételek.', 80) : PL_MANDATE;
