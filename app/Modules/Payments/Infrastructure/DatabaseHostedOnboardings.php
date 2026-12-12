@@ -16,11 +16,14 @@ use App\Modules\Payments\Domain\Merchant\MerchantClosed;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
 use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\PublicLink\OpaqueToken;
 use App\Modules\Platform\Domain\PublicLink\PublicLinkRoute;
+use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use Closure;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
@@ -42,6 +45,7 @@ final readonly class DatabaseHostedOnboardings implements HostedOnboardings
         private GatewayProviders $providers,
         private GatewayFactory $gateways,
         private Repository $config,
+        private AuditLog $audit,
     ) {}
 
     public function landing(string $token): ?HostedOnboardingPage
@@ -69,24 +73,43 @@ final readonly class DatabaseHostedOnboardings implements HostedOnboardings
             $page = $this->openable($session, $route);
             $sources = $this->gateway()->embeddedComponentSources();
 
-            // The one request that spends the token; a second, even a
-            // concurrent one, finds it spent.
-            $spent = $this->table('merchant_onboarding_sessions')
-                ->where('id', $session->id)
-                ->whereNull('consumed_at')
-                ->update(['consumed_at' => Carbon::now(), 'updated_at' => Carbon::now()]);
-
-            if ($spent !== 1) {
-                throw HostedOnboardingGone::make();
-            }
-
             $nonce = OpaqueToken::generate();
-            $this->routes->register(
-                HostedOnboardingKinds::REFRESH,
-                $nonce,
-                $session->id,
-                Carbon::now()->addMinutes((int) $this->config->get('ventpay.connect.hosted_onboarding_nonce_minutes', 60)),
-            );
+
+            // One transaction: the token spent, the nonce issued and the audit
+            // row — all three or none (a failed audit leaves the link usable).
+            $this->database->connection()->transaction(function () use ($session, $route, $nonce): void {
+                // The one request that spends the token; a second, even a
+                // concurrent one, finds it spent.
+                $spent = $this->table('merchant_onboarding_sessions')
+                    ->where('id', $session->id)
+                    ->whereNull('consumed_at')
+                    ->update(['consumed_at' => Carbon::now(), 'updated_at' => Carbon::now()]);
+
+                if ($spent !== 1) {
+                    throw HostedOnboardingGone::make();
+                }
+
+                $this->routes->register(
+                    HostedOnboardingKinds::REFRESH,
+                    $nonce,
+                    (string) $session->id,
+                    Carbon::now()->addMinutes((int) $this->config->get('ventpay.connect.hosted_onboarding_nonce_minutes', 60)),
+                );
+
+                // The page is the merchant's, through a bearer link: no caller
+                // identity, no address — the session, the origin, the world.
+                $this->audit->record(
+                    action: 'merchant.onboarding_page_opened',
+                    resourceType: 'merchant',
+                    resourceId: (string) $session->merchant_id,
+                    actor: AuditActor::system(),
+                    changes: [
+                        'session' => (string) $session->id,
+                        'return_origin' => ReturnOrigin::ofUrl((string) $session->return_url)?->value(),
+                        'world' => $route->mode->value,
+                    ],
+                );
+            });
 
             return new HostedOnboardingPage(
                 merchantName: $page->merchantName,
@@ -109,26 +132,55 @@ final readonly class DatabaseHostedOnboardings implements HostedOnboardings
                 return null;
             }
 
+            // Refused before the budget is touched or the provider asked: the
+            // merchant closed, the world not open, the return origin since
+            // withdrawn, or no provider account to open a session on.
             $this->assertMerchantOpen((string) $session->merchant_id);
 
-            // The count is taken before the provider is asked: a failed call
-            // spends one of the budget, never opens a way round it.
-            $count = $this->database->connection()->selectOne(
-                'update merchant_onboarding_sessions set refreshes = refreshes + 1, updated_at = ?
-                 where id = ? and refreshes < ? returning refreshes',
-                [Carbon::now(), $session->id, (int) $this->config->get('ventpay.connect.hosted_onboarding_refresh_limit', 20)],
-            );
-
-            if ($count === null) {
+            if ($session->return_url === null || ! $this->returnOrigins->allows((string) $session->return_url)) {
                 throw HostedOnboardingGone::make();
             }
 
+            $account = $this->table('merchant_gateway_accounts')->where('merchant_id', $session->merchant_id)->value('account_reference');
+
+            if (! is_string($account) || $account === '') {
+                throw HostedOnboardingGone::make();
+            }
+
+            // The count is taken before the provider is asked: a failed call
+            // spends one of the budget, never opens a way round it. Counter
+            // and audit row together, or neither.
+            $n = $this->database->connection()->transaction(function () use ($session): int {
+                $count = $this->database->connection()->selectOne(
+                    'update merchant_onboarding_sessions set refreshes = refreshes + 1, updated_at = ?
+                     where id = ? and tenant_id = ? and livemode = ? and refreshes < ? returning refreshes',
+                    [
+                        Carbon::now(), $session->id, $this->tenants->id(), $this->tenants->mode()->isLive(),
+                        (int) $this->config->get('ventpay.connect.hosted_onboarding_refresh_limit', 20),
+                    ],
+                );
+
+                if ($count === null) {
+                    throw HostedOnboardingGone::make();
+                }
+
+                $this->audit->record(
+                    action: 'merchant.onboarding_secret_issued',
+                    resourceType: 'merchant',
+                    resourceId: (string) $session->merchant_id,
+                    actor: AuditActor::system(),
+                    changes: ['session' => (string) $session->id, 'mode' => 'hosted', 'refresh' => (int) $count->refreshes],
+                );
+
+                return (int) $count->refreshes;
+            });
+
             $result = $this->gateway()->createAccountSession(new AccountSessionRequest(
-                accountReference: (string) $this->table('merchant_gateway_accounts')->where('merchant_id', $session->merchant_id)->value('account_reference'),
+                accountReference: $account,
                 components: $this->components($session),
                 // From the record: this session's n-th secret, so a retry of
                 // the same refresh never mints a second one at the provider.
-                idempotencyKey: 'merchant:'.$session->merchant_id.':hosted:'.$session->id.':'.(int) $count->refreshes,
+                idempotencyKey: 'merchant:'.$session->merchant_id.':hosted:'.$session->id.':'.$n,
             ));
 
             return ClientBootstrap::encode($result, $session->locale === null ? null : (string) $session->locale);
@@ -185,13 +237,17 @@ final readonly class DatabaseHostedOnboardings implements HostedOnboardings
         }
 
         $merchant = $this->table('merchants')->where('id', $merchantId)->first(['status', 'display_name']);
-        $status = MerchantStatus::from((string) $merchant?->status);
+        $status = $merchant === null ? null : MerchantStatus::tryFrom((string) $merchant->status);
+
+        if ($merchant === null || $status === null) {
+            throw HostedOnboardingGone::make();
+        }
 
         if ($status->isFinal()) {
             throw MerchantClosed::of($status);
         }
 
-        return (string) $merchant?->display_name;
+        return (string) $merchant->display_name;
     }
 
     /** @return list<OnboardingComponent> */

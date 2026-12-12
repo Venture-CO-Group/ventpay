@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Schema;
  * `embedded` (the caller's page holds the component) or `hosted` (ventPay's
  * own `/m/onboarding/{token}` does). A hosted one names where the merchant
  * returns — checked against `tenant_return_urls` when issued and again when
- * opened — and is used once: `consumed_at` is set by the one request that
+ * opened, and kept only while the page can still use it (GDPR: pruned) — and is used once: `consumed_at` is set by the one request that
  * opens the page. `refreshes` counts the secrets the page has asked for; it
  * also makes each provider idempotency key (`…:hosted:<id>:<n>`).
  *
@@ -37,8 +37,9 @@ return new class extends Migration
 
         $checks = [
             'mode' => "mode in ('embedded','hosted')",
-            // A hosted session always says where it returns; an embedded one never.
-            'return_url' => "(mode = 'hosted') = (return_url is not null)",
+            // An embedded session never names a return; a hosted one does
+            // until its retention ends (`ventpay:prune-onboarding-return-urls`).
+            'return_url' => "return_url is null or mode = 'hosted'",
             'consumed' => "consumed_at is null or mode = 'hosted'",
             'refreshes' => 'refreshes >= 0 and (refreshes = 0 or consumed_at is not null)',
             'locale' => "locale is null or locale ~ '^[a-z]{2}\$'",

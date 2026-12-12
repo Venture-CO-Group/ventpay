@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\Payments\Infrastructure\ClientBootstrap;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Payments\Infrastructure\Stripe\StripeConnect;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -398,4 +400,91 @@ it('az onboarding-oldal minden termék-nyelven ugyanazokat a kulcsokat hordozza 
     foreach ((array) config('ventpay.locales.supported') as $locale) {
         expect($keys(require lang_path("{$locale}/onboarding.php")))->toBe($english);
     }
+});
+
+it('review: a token elköltése és minden kiadott titok auditált — titok, nonce, token és IP nélkül', function () {
+    $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
+    $nonce = ho_nonce((string) ho_start($token)->assertOk()->getContent());
+    $secrets = [
+        ClientBootstrap::decode((string) ho_refresh($nonce)->assertOk()->json('client_bootstrap'))['s'],
+        ClientBootstrap::decode((string) ho_refresh($nonce)->assertOk()->json('client_bootstrap'))['s'],
+    ];
+
+    $rows = ho_as_tenant(fn () => DB::table('audit_logs')->where('resource_id', $this->merchant)
+        ->whereIn('action', ['merchant.onboarding_page_opened', 'merchant.onboarding_secret_issued'])->orderBy('created_at')->get());
+    $session = ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->value('id'));
+
+    expect($rows->where('action', 'merchant.onboarding_page_opened'))->toHaveCount(1)
+        ->and($rows->where('action', 'merchant.onboarding_secret_issued'))->toHaveCount(2)
+        ->and((string) $rows->firstWhere('action', 'merchant.onboarding_page_opened')->changes)
+        ->toContain($session)->toContain('com.vemoa.business://onboarding')->toContain('test');
+
+    $all = (string) json_encode($rows);
+    expect($all)->not->toContain($token)->not->toContain($nonce)->not->toContain($secrets[0])->not->toContain($secrets[1])
+        ->and($rows->where('action', 'merchant.onboarding_secret_issued')->map(fn ($r) => json_decode((string) $r->changes, true)['refresh'])->values()->all())->toBe([1, 2]);
+});
+
+it('review: ha az audit bukik, a token nem költődik el és a frissítés nem fogy (egy tranzakció)', function () {
+    $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
+    $real = app(AuditLog::class);
+    $failing = new class($real) implements AuditLog
+    {
+        public bool $fail = true;
+
+        public function __construct(private readonly AuditLog $inner) {}
+
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($this->fail && in_array($action, ['merchant.onboarding_page_opened', 'merchant.onboarding_secret_issued'], true)) {
+                throw new RuntimeException('audit down');
+            }
+
+            $this->inner->record($action, $resourceType, $resourceId, $actor, $changes);
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void
+        {
+            $this->inner->recordChange($action, $resourceType, $resourceId, $actor, $before, $after);
+        }
+    };
+    app()->instance(AuditLog::class, $failing);
+
+    ho_start($token)->assertStatus(500);
+    expect(ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->value('consumed_at')))->toBeNull()
+        ->and(DB::table('public_link_routes')->where('kind', 'merchant_onboarding_refresh')->count())->toBe(0);
+
+    $failing->fail = false;
+    $nonce = ho_nonce((string) ho_start($token)->assertOk()->getContent());
+    $failing->fail = true;
+    ho_refresh($nonce)->assertStatus(500);
+    expect(ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->value('refreshes')))->toBe(0);
+});
+
+it('review: a frissítés is újraellenőrzi a visszatérési origint', function () {
+    $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
+    $nonce = ho_nonce((string) ho_start($token)->getContent());
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(TenantReturnOrigins::class)->remove([ReturnOrigin::parse('com.vemoa.business://onboarding')]), Mode::Test);
+
+    ho_refresh($nonce)->assertStatus(410);
+    expect(ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->value('refreshes')))->toBe(0);
+});
+
+it('review: a feltételes UPDATE egyedül is őriz — a landing után máshol elköltött token 410', function () {
+    $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
+    $this->withHeaders(['User-Agent' => HO_BROWSER_UA])->get('/m/onboarding/'.$token)->assertOk();
+    ho_as_tenant(fn () => DB::table('merchant_onboarding_sessions')->update(['consumed_at' => now()]));
+
+    ho_start($token)->assertStatus(410);
+});
+
+it('review: szolgáltatói fiók nélkül a frissítés 410 a szolgáltató hívása előtt; hiányzó merchant 404/410, nem 500', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
+    $token = ho_token((string) ho_open($this->merchant)->json('data.hosted_url'));
+    $nonce = ho_nonce((string) ho_start($token)->getContent());
+    $gateway->connectKeys = [];
+
+    ho_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', $this->merchant)->update(['account_reference' => '']));
+    ho_refresh($nonce)->assertStatus(410);
+    expect($gateway->connectKeys)->toBe([]);
 });

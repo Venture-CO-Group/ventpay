@@ -283,7 +283,7 @@ final class DatabaseMerchants implements Merchants
             $codes = json_decode((string) $issued->components, true, 2, JSON_THROW_ON_ERROR);
 
             if ($codes !== $values || (string) $issued->mode !== ($hosted ? 'hosted' : 'embedded')
-                || $issued->return_url !== $returnUrl || $issued->locale !== $locale) {
+                || ($issued->return_url !== null && $issued->return_url !== $returnUrl) || $issued->locale !== $locale) {
                 throw OnboardingKeyReused::make();
             }
 
