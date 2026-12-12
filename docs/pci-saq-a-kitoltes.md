@@ -96,6 +96,10 @@ az ASV-vizsgálat kell (4. rész, 11.3.2).
 - A ventPay oldalain **nincs kártyamező, és nem töltődik be Stripe.js** (a `resources/` alatt nincs
   Stripe-szkript; a CSP `script-src 'self'`: `docker/prod/caddy/snippets/security-headers.caddy`;
   a nyilvános ÁSZF-oldalaké `default-src 'none'`).
+  *Megjegyzés (Connect V5a, `v1.28.0`, 2026-12-12):* egyetlen oldal tölt szolgáltatói szkriptet, a merchant
+  hosztolt onboardingja (`/m/onboarding`, ADR 0012 7.): a Stripe Connect.js-t, kizárólag azon az útvonalon, saját
+  CSP-vel. Az onboarding-komponens **kártyaadatot nem kezel** (cégadat, képviselő, bankszámla), így a fenti válaszokat
+  nem érinti; a fizetési oldalakon (`/m/pay`, Checkout-átirányítás) továbbra sincs szolgáltatói szkript.
 - A ventPay admin és API **soha nem kap kártyaszámot (PAN)**. Amit tárol: kártyamárka, utolsó négy
   számjegy, lejárati hó/év (a Stripe visszakérdezett válaszából, PAN nélkül — `CLAUDE.md` 4.,
   2. tiltás), a Stripe azonosítója.
