@@ -59,16 +59,19 @@ final class CustomerNotificationsController
     }
 
     /**
-     * The template in ventMail's editor — null when no base is configured, so
-     * the screen shows a disabled link rather than a guessed address.
+     * The template in ventMail's stored-template screen — null when no base is
+     * configured, so the screen shows a disabled link rather than a guessed
+     * address.
      *
-     * TODO ventMail: the `/templates/{key}` path is a placeholder until ventMail
-     * publishes its template keys and editor routes (M7).
+     * HUMAN-QUEUE #127: ventMail's stored template is keyed by its name —
+     * unique per workspace, `^[a-z0-9][a-z0-9._-]*$`, and never renamed — so
+     * the ventPay template key IS that name, and the screen selects a
+     * template by it: `GET /stored-templates?template=<name>`.
      */
     private static function templateUrl(string $template): ?string
     {
         $base = trim((string) Config::get('ventpay.mail.ventmail.templates_url', ''));
 
-        return $base === '' ? null : rtrim($base, '/').'/templates/'.rawurlencode($template);
+        return $base === '' ? null : rtrim($base, '/').'/stored-templates?'.http_build_query(['template' => $template]);
     }
 }

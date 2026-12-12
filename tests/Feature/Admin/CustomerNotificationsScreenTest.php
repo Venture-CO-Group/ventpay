@@ -65,16 +65,25 @@ it('az előnézet a küldendő payload — nem renderelt levél', function () {
             ->etc());
 });
 
-it('a ventMail deep link a konfigurált alapból épül, üresen nincs link', function () {
+it('a ventMail deep link a ventMail tárolt-sablon képernyőjére mutat, a sablon nevével; üresen nincs link (#127)', function () {
     config()->set('ventpay.mail.ventmail.templates_url', '');
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page->where('notifications.0.templateUrl', null)->etc());
 
-    config()->set('ventpay.mail.ventmail.templates_url', 'https://mail.example/app/');
+    // ventMail: `GET /stored-templates?template=<name>` — the name is the stable,
+    // workspace-unique key, and ventMail offers no rename.
+    config()->set('ventpay.mail.ventmail.templates_url', 'https://mail.example/');
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
-            ->where('notifications.0.templateUrl', 'https://mail.example/app/templates/dunning.customer_action_required')
+            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required')
             ->etc());
+});
+
+it('a sablonkulcs a ventMail névszabályának megfelel — különben a ventMail nem tudná ilyen néven tárolni', function () {
+    foreach (app(\App\Modules\Platform\Domain\Contracts\NotificationCatalogue::class)->all() as $notification) {
+        expect($notification->template)->toMatch('/^[a-z0-9][a-z0-9._-]*$/')
+            ->and(strlen($notification->template))->toBeLessThanOrEqual(128);
+    }
 });
 
 it('a tulajdonos kikapcsol egy értesítést — auditálva, a kapcsolt állapot a mátrixban látszik', function () {

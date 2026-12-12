@@ -1076,9 +1076,9 @@ return [
             // SendVentMailMessage's own ceiling — the same relationship
             // invoicing.max_attempts has to IssueFiscalDocument.
             'max_attempts' => (int) env('VENTMAIL_MAX_ATTEMPTS', 5),
-            // Where ventMail's template editor lives, for the notifications
-            // screen's deep link. Empty = no link (disabled).
-            // TODO ventMail: confirm the path scheme once M7 publishes the keys.
+            // ventMail's web address (e.g. https://ventmail.app), for the
+            // notifications screen's deep link to `/stored-templates?template=`
+            // (HUMAN-QUEUE #127). Empty = no link (disabled).
             'templates_url' => env('VENTMAIL_TEMPLATES_URL', ''),
         ],
     ],

@@ -3,6 +3,16 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+
+## [1.26.1] — unreleased — ventMail template keys and the deep link (HUMAN-QUEUE #127)
+
+### Changed
+- The notifications screen's "edit in ventMail" link opens ventMail's stored-template screen with the template
+  selected: `{VENTMAIL_TEMPLATES_URL}/stored-templates?template=<key>`. A ventPay template key is the ventMail stored
+  template's name — unique per workspace, never renamed — so no separate key scheme is needed; a contract test holds
+  every key to ventMail's name rule. `VENTMAIL_TEMPLATES_URL` is now ventMail's web address (was a placeholder
+  `/templates/{key}` base); new installs get `https://ventmail.app`.
+
 ## [1.26.0] — unreleased — Connect V3a: the Stripe Connect adapter
 
 ADR 0012 3.–4., PLAN V3a. **`CONNECT_LIVE` stays `false`; no migration, no `/v1` change.**
