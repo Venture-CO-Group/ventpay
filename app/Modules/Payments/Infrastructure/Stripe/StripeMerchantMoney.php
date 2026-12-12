@@ -438,7 +438,8 @@ final class StripeMerchantMoney
             throw $this->failed('read a merchant dispute', $failure);
         }
 
-        $status = match ($body['status'] ?? null) {
+        $stripeStatus = $body['status'] ?? null;
+        $status = match ($stripeStatus) {
             'warning_needs_response', 'needs_response' => MerchantDisputeStatus::NeedsResponse,
             'warning_under_review', 'under_review' => MerchantDisputeStatus::UnderReview,
             'warning_closed', 'won' => MerchantDisputeStatus::Won,
@@ -471,7 +472,7 @@ final class StripeMerchantMoney
             reason: is_string($reason) ? (self::DISPUTE_REASONS[$reason] ?? DisputeReasonCode::Other) : DisputeReasonCode::Other,
             evidenceDueBy: is_int($evidence['due_by'] ?? null) ? new DateTimeImmutable('@'.$evidence['due_by']) : null,
             fundsWithdrawn: $this->withdrawn($body['balance_transactions'] ?? null),
-            inquiry: is_string($body['status'] ?? null) && str_starts_with($body['status'], 'warning_'),
+            inquiry: str_starts_with($stripeStatus, 'warning_'),
         );
     }
 
