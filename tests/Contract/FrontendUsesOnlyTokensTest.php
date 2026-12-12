@@ -85,13 +85,14 @@ function scannable_template(string $source): string
 $vueFiles = function (): array {
     $files = [];
 
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator(base_path('resources/js/admin'))
-    );
+    // V5a: the hosted onboarding page (/m/onboarding) is held to the same rule.
+    foreach (['resources/js/admin', 'resources/js/onboarding'] as $root) {
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path($root)));
 
-    foreach ($iterator as $file) {
-        if ($file->isFile() && $file->getExtension() === 'vue') {
-            $files[] = $file->getPathname();
+        foreach ($iterator as $file) {
+            if ($file->isFile() && $file->getExtension() === 'vue') {
+                $files[] = $file->getPathname();
+            }
         }
     }
 

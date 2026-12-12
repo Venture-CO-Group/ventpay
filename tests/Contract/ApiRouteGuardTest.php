@@ -259,6 +259,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // a token az egyetlen hitelesítő; munkamenet, süti és CSRF nélkül,
         // ütemkorlátos; a visszatérési oldalakban token nincs. A POST nyitja a
         // hosztolt oldalt — a link előnézete vagy egy prefetch soha.
+        // Connect V5a: a hosztolt onboarding oldala (GET csak mutat, mint a /m/pay).
+        'GET m/onboarding/{token}',
         'GET m/pay/canceled',
         'GET m/pay/done',
         'GET m/pay/{token}',
@@ -360,6 +362,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/views',
         'POST auth/logout',
         // Connect V4c: a fizetési link megnyitása (lásd a GET-et fent).
+        // Connect V5a: a hosztolt onboarding — a token egyszeri elköltése és az
+        // oldal nonce-szal védett titok-frissítése. Munkamenet, süti nélkül,
+        // ütemkorlátos (token/nonce és cím szerint, HMAC-kulccsal).
+        'POST m/onboarding/session',
+        'POST m/onboarding/{token}',
         'POST m/pay/{token}',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',

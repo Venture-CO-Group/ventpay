@@ -2103,8 +2103,18 @@ paths:
         bitre azonos ismétlés alól (a `checkout-sessions.url` precedense): ugyanazzal a
         kulccsal megismételt kérés ugyanazt a sessiont adja, de `client_bootstrap` = null —
         új sessionhöz új kulcs kell; ugyanaz a kulcs más `components`-szel 422
-        `idempotency-key-reused`. Lezárt merchanton 409. A `hosted` mód (natív appoknak)
-        a V5-ben érkezik; addig csak `embedded`.
+        `idempotency-key-reused`. Lezárt merchanton 409.
+
+        `hosted` mód (V5a, natív appoknak; ADR 0012 4.): a válasz `hosted_url`-t ad a
+        ventPay saját oldalára (`/m/onboarding/{token}`), amit az app a RENDSZERBÖNGÉSZŐBEN
+        nyit meg (iOS `ASWebAuthenticationSession`, Android Custom Tabs), nem WebView-ban. A
+        link egyszer használható és 30 percig él; bearer-jog, a fogyasztó backend nem
+        naplózza. Ugyanazzal a kulccsal az ismétlés `hosted_url` = null. A `return_url`
+        kötelező, és az originje (séma, hoszt, port — `https` vagy az app saját sémája) a
+        bérlő engedélyezett visszatérési listáján kell legyen (`tenant_return_urls`, az
+        üzemeltető állítja); üres lista mellett minden visszatérési cím 422.
+
+        `locale` (V5a, opcionális): a komponens nyelve; nélküle a böngészőé.
       operationId: createMerchantOnboardingSession
       security:
         - serviceToken: [merchants.write]
@@ -2121,13 +2131,24 @@ paths:
               properties:
                 mode:
                   type: string
-                  enum: [embedded]
+                  enum: [embedded, hosted]
                 components:
                   type: array
                   minItems: 1
                   uniqueItems: true
                   items:
                     $ref: '#/components/schemas/OnboardingComponent'
+                return_url:
+                  type: [string, 'null']
+                  maxLength: 2048
+                  description: >
+                    Csak `hosted` módban, ott kötelező: ide tér vissza a merchant (https cím vagy
+                    az app deep linkje). Originje a bérlő engedélyezett listáján kell legyen.
+                  example: com.vemoa.business://onboarding/done
+                locale:
+                  type: [string, 'null']
+                  enum: [en, hu, de, fr, it, es, ru, null]
+                  description: A komponens nyelve; nélküle a böngészőé.
       responses:
         '201':
           description: OK
@@ -2152,7 +2173,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Érvénytelen kérés (ismeretlen mód vagy komponens), `idempotency-key-reused`.
+          description: >
+            Érvénytelen kérés (ismeretlen mód, komponens vagy nyelv; `hosted` `return_url` nélkül,
+            `embedded` `return_url`-lel; a `return_url` originje nincs a bérlő listáján),
+            `idempotency-key-reused`.
           content:
             application/problem+json:
               schema:
@@ -2700,12 +2724,15 @@ components:
           type: string
           format: uri
           maxLength: 2048
-          description: Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után.
+          description: >
+            Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. V5a: az
+            originje (séma, hoszt, port) a bérlő engedélyezett visszatérési listáján kell legyen
+            (`tenant_return_urls`, világonként) — különben, és üres listánál mindig, 422.
         cancel_url:
           type: string
           format: uri
           maxLength: 2048
-          description: Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja.
+          description: Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. Originje a bérlő listáján (lásd `success_url`).
         metadata:
           type: object
           properties:
@@ -3057,9 +3084,9 @@ components:
         key_set_at: { type: [string, 'null'], format: date-time }
     OnboardingSession:
       type: object
-      required: [mode, components, client_bootstrap, expires_at]
+      required: [mode, components, client_bootstrap, hosted_url, expires_at]
       properties:
-        mode: { type: string, enum: [embedded] }
+        mode: { type: string, enum: [embedded, hosted] }
         components:
           type: array
           items:
@@ -3072,7 +3099,14 @@ components:
             base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét
             töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az
             `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa,
-            NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet).
+            NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet). `hosted` módban mindig null.
+        hosted_url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            Csak `hosted` módban, és csak az első válaszban (idempotens ismétlésen null): a
+            ventPay saját onboarding-oldala. Egyszer használható, 30 percig él; bearer-jog —
+            nem naplózandó, nem tárolandó. `embedded` módban null.
         expires_at: { type: string, format: date-time }
     CheckoutSession:
       type: object

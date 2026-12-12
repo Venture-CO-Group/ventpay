@@ -382,3 +382,20 @@ it('a komponens oldalának CSP-je pontosan az adapter által nevezett originöke
         ->and($page->headers->get('Cross-Origin-Opener-Policy'))->toBe('unsafe-none')
         ->and((string) $page->getContent())->toContain('data-loader="https://connect-js.stripe.com/v1.0/connect.js"');
 });
+
+it('az onboarding-oldal minden termék-nyelven ugyanazokat a kulcsokat hordozza (HostedOnboardingTranslationsTest)', function () {
+    $keys = function (array $tree, string $prefix = '') use (&$keys): array {
+        $out = [];
+        foreach ($tree as $key => $value) {
+            $out = [...$out, ...(is_array($value) ? $keys($value, $prefix.$key.'.') : [$prefix.$key])];
+        }
+        sort($out);
+
+        return $out;
+    };
+    $english = $keys(require lang_path('en/onboarding.php'));
+
+    foreach ((array) config('ventpay.locales.supported') as $locale) {
+        expect($keys(require lang_path("{$locale}/onboarding.php")))->toBe($english);
+    }
+});

@@ -17,6 +17,9 @@ export default defineConfig({
                 // The guest's payment-link page (/m/pay): styles only, no
                 // script — its CSP allows none.
                 'resources/css/pay.css',
+                // The hosted onboarding page (/m/onboarding, Connect V5a):
+                // Vue + the component library, and the provider's glue.
+                'resources/js/onboarding/main.ts',
             ],
             refresh: true,
         }),
