@@ -200,6 +200,40 @@ it('S11: a szolgáltató korlátozása (429) halasztás — semmit nem jelöl hi
         ->and(mr_as_tenant(fn () => DB::table('merchant_payments')->whereNotNull('needs_attention_at')->count()))->toBe(0);
 });
 
+it('S11 (charge side): a terhelés-egyeztetés is plafonnal, a legújabbtól olvas', function () {
+    config()->set('ventpay.connect.reconcile_ceiling', 1);
+    $this->gateway->onMerchantCharge = fn (MerchantChargeRequest $r) => new MerchantIntentReadback('null_mpi_'.substr($r->paymentId, 0, 8), $r->accountReference, false, MerchantIntentState::Processing, $r->amount, null, null);
+    sw_charge()->assertCreated()->assertJsonPath('data.status', 'processing');
+    Carbon::setTestNow(Carbon::now()->addMinute());
+    $newest = (string) sw_charge()->assertCreated()->json('data.id');
+    $reads = [];
+    $this->gateway->onMerchantIntentRead = function (string $account, string $reference) use (&$reads) {
+        $reads[] = $reference;
+
+        return $this->inner->retrieveMerchantIntent($account, $reference);
+    };
+
+    $this->artisan('ventpay:reconcile-merchant-payments');
+
+    expect($reads)->toBe(['null_mpi_'.substr($newest, 0, 8)]);
+});
+
+it('S11 (charge side): a szolgáltató hallgatása (429) a terhelés-egyeztetést csendben megállítja', function () {
+    $this->gateway->onMerchantCharge = fn (MerchantChargeRequest $r) => new MerchantIntentReadback('null_mpi_'.substr($r->paymentId, 0, 8), $r->accountReference, false, MerchantIntentState::Processing, $r->amount, null, null);
+    sw_charge()->assertCreated();
+    sw_charge()->assertCreated();
+    $reads = 0;
+    $this->gateway->onMerchantIntentRead = function () use (&$reads) {
+        $reads++;
+
+        throw GatewayCallFailed::unanswered('read a merchant charge');
+    };
+
+    $this->artisan('ventpay:reconcile-merchant-payments')->assertSuccessful();
+
+    expect($reads)->toBe(1);
+});
+
 it('mindkettő ütemezve: a söprögető 15 percenként, az egyeztetés naponta', function () {
     $events = collect(app(Schedule::class)->events());
     $sweep = $events->first(fn ($e) => str_contains((string) $e->command, 'ventpay:sweep-merchant-payments'));

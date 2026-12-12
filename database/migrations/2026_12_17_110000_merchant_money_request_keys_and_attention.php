@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Schema;
  * Connect V4b, the review's fixes.
  *
  * - `request_key` on merchant payments and refunds: the caller's
- *   `Idempotency-Key`, bound to the record. A request whose process died
+ *   `Idempotency-Key`, hashed with the caller's identity (as the idempotency
+ *   store's fingerprint is, HUMAN-QUEUE #157), bound to the record. A request whose process died
  *   mid-call leaves its key's claim behind; the claim is taken over after it
  *   expires, and the retry then finds THIS record — and its provider key —
  *   instead of opening a second one (a second charge). Unique per tenant and
@@ -23,9 +24,16 @@ use Illuminate\Support\Facades\Schema;
  *   past the provider's memory of the key, a replay the guest's mandate no
  *   longer covers — waits for a person; the sweeper skips it.
  * - `provider_called_at` on a refund: the provider call left. Only such a row
- *   may adopt a refund read back from the provider by amount.
+ *   may adopt a refund read back from the provider by amount. A refund's own
+ *   `needs_attention_at`: a replay the provider refused.
  * - `provider_detached_at` on a saved card: the provider side of a detach,
- *   which the sweeper retries with the card's own key.
+ *   which the sweeper retries with the card's own key; `needs_attention_at`
+ *   when it cannot be sent at all.
+ *
+ * No backfill: nothing before this packet ever set a merchant card's
+ * `detached_at` (V2b only wrote `null`; detaching ships with V4b), so no
+ * existing row can look like an unfinished detach. A definitive refusal from
+ * the provider also closes one after a single alert.
  */
 return new class extends Migration
 {
@@ -45,26 +53,25 @@ return new class extends Migration
         Schema::table('merchant_refunds', function (Blueprint $table): void {
             $table->string('request_key', 255)->nullable();
             $table->timestampTz('provider_called_at')->nullable();
+            $table->timestampTz('needs_attention_at')->nullable();
         });
         DB::statement('create unique index merchant_refunds_request_key_unique on merchant_refunds (tenant_id, livemode, request_key) where request_key is not null');
 
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
             $table->timestampTz('provider_detached_at')->nullable();
+            $table->timestampTz('needs_attention_at')->nullable();
         });
-        // A card detached before this column existed went through the old
-        // path, whose provider call is long over: not the sweeper's to repeat.
-        DB::statement('update merchant_payment_methods set provider_detached_at = detached_at where detached_at is not null');
     }
 
     public function down(): void
     {
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
-            $table->dropColumn('provider_detached_at');
+            $table->dropColumn(['provider_detached_at', 'needs_attention_at']);
         });
 
         DB::statement('drop index if exists merchant_refunds_request_key_unique');
         Schema::table('merchant_refunds', function (Blueprint $table): void {
-            $table->dropColumn(['request_key', 'provider_called_at']);
+            $table->dropColumn(['request_key', 'provider_called_at', 'needs_attention_at']);
         });
 
         DB::statement('alter table merchant_payments drop constraint merchant_payments_account_check');

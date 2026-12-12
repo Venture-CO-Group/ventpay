@@ -20,6 +20,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
@@ -56,6 +57,7 @@ final class MerchantPaymentController
         private readonly Merchants $merchants,
         private readonly Customers $customers,
         private readonly Currencies $currencies,
+        private readonly CurrentActor $actors,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -180,7 +182,7 @@ final class MerchantPaymentController
             successUrl: $validated['success_url'],
             cancelUrl: $validated['cancel_url'],
             externalRef: $validated['metadata']['external_ref'] ?? null,
-            requestKey: self::requestKey($request),
+            requestKey: $this->requestKey($request),
         ));
 
         $payment = $charged->payment;
@@ -305,7 +307,7 @@ final class MerchantPaymentController
         $amount = $validated['amount'] ?? null;
         $reason = isset($validated['reason']) ? MerchantRefundReason::from((string) $validated['reason']) : null;
 
-        $refund = $this->refunds->refund($found->id, $amount === null ? null : $this->money($amount, 'amount'), $reason, self::requestKey($request));
+        $refund = $this->refunds->refund($found->id, $amount === null ? null : $this->money($amount, 'amount'), $reason, $this->requestKey($request));
 
         return response()->json(['data' => $this->refundShape($refund)], 201);
     }
@@ -328,15 +330,24 @@ final class MerchantPaymentController
     }
 
     /**
-     * The caller's Idempotency-Key, hashed: bound to the record it made, so a
-     * retry after a crash finds that record (V4b review, B1). The middleware
-     * has already required it on every write.
+     * The caller's Idempotency-Key, bound to the record it made, so a retry
+     * after a crash finds that record (V4b review, B1). Hashed with the
+     * caller, as the idempotency store's fingerprint is (HUMAN-QUEUE #157):
+     * two apps of one tenant sending the same deterministic key each get
+     * their own record, never the other's. The middleware has already
+     * required the key on every write.
      */
-    private static function requestKey(Request $request): ?string
+    private function requestKey(Request $request): ?string
     {
         $key = $request->header('Idempotency-Key');
 
-        return is_string($key) && $key !== '' ? hash('sha256', $key) : null;
+        if (! is_string($key) || $key === '') {
+            return null;
+        }
+
+        $actor = $this->actors->actor();
+
+        return hash('sha256', $actor->type.':'.($actor->id ?? '').'|'.$key);
     }
 
     /**

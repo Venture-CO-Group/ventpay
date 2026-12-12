@@ -2185,8 +2185,10 @@ paths:
         válasz 201 `processing` (a kulcs megjegyezve, ismétlés nem terhel kétszer), és a
         ventPay ugyanazzal a kulccsal kérdez újra. Az `Idempotency-Key` a fizetéshez kötődik: ha
         a hívás közben a kiszolgáló leállt, ugyanazzal a kulccsal megismételt kérés ugyanazt a
-        fizetést kapja vissza, új terhelés nélkül; másik hívó vagy más törzs ugyanazzal a kulccsal
-        422 `idempotency-key-reused`. Ellopott vagy csalárdnak jelölt kártyánál (402,
+        fizetést kapja vissza, új terhelés nélkül. A kötés túléli a 24 órás idempotencia-ablakot:
+        ugyanaz a hívó ugyanazzal a kulccsal később is mindig ugyanazt a fizetést kapja (más törzzsel
+        422 `idempotency-key-reused`); új terheléshez új kulcs kell. A kötés hívónként szól: egy
+        másik app ugyanazzal a kulccsal a saját fizetését kapja, soha ezt. Ellopott vagy csalárdnak jelölt kártyánál (402,
         `failure_code` = `card_declined`) a kártya azonnal leválik és a mandátum visszavonódik.
         Fizetni még nem tudó merchantra 409 `merchant-cannot-charge`; az éles világban
         a Connect éles kapcsolója nélkül 409 `connect-not-live`. A fizetés kimenetele
@@ -2338,8 +2340,10 @@ paths:
         merchant fiókján, a rekord saját kulcsával történik; a platformdíj arányos része vele
         megy vissza (amíg a díj 0, 0). Ha a szolgáltató nem válaszol, a válasz 201 `pending`
         (a kulcs megjegyezve), és a ventPay ugyanazzal a kulccsal kérdez újra. Az
-        `Idempotency-Key` a visszatérítéshez kötődik: elhalt hívás után a megismételt kérés
-        ugyanazt a sort kapja, második kifizetés nélkül. A pénz visszaérkezését a
+        `Idempotency-Key` (hívónként) a visszatérítéshez kötődik: elhalt hívás után a megismételt
+        kérés ugyanazt a sort kapja, második kifizetés nélkül. A kötés túléli a 24 órás
+        idempotencia-ablakot: ugyanaz a kulcs később is ugyanazt a visszatérítést adja; új
+        visszatérítéshez új kulcs kell. A pénz visszaérkezését a
         `merchant_payment.refunded` webhook jelzi; a sikertelen visszatérítésről esemény nincs —
         a `GET /merchant-payments/{payment}/refunds` mutatja.
       operationId: createMerchantRefund

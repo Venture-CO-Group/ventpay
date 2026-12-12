@@ -137,6 +137,7 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
             ->where('origin', RefundOrigin::Api->value)
             ->where('status', MerchantRefundStatus::Pending->value)
             ->whereNull('provider_reference')
+            ->whereNull('needs_attention_at')
             ->where('created_at', '<', $now->copy()->subMinutes($after))
             ->orderBy('created_at')
             ->orderBy('id')
@@ -237,6 +238,29 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
     }
 
     /**
+     * Hands a pending refund to a person: flagged once, alerted once, and
+     * skipped by the sweeper after (like a charge, S6).
+     */
+    private function attention(string $id, string $why): void
+    {
+        $flagged = $this->table('merchant_refunds')->where('id', $id)->whereNull('needs_attention_at')
+            ->update(['needs_attention_at' => Carbon::now(), 'updated_at' => Carbon::now()]) === 1;
+
+        if (! $flagged) {
+            return;
+        }
+
+        $this->audit->record(
+            action: 'merchant_refund.needs_attention',
+            resourceType: 'merchant_refund',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            changes: ['by' => 'sweeper'],
+        );
+        Log::critical("{$why}; left pending, a person decides.", ['merchant_refund_id' => $id]);
+    }
+
+    /**
      * The refund a request with the same key already opened — for this
      * payment, amount and reason — or key reuse.
      */
@@ -279,9 +303,8 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
 
             if ($replay) {
                 // A replay refused: the provider may be refusing the replay,
-                // not the refund. Pending; past the key's memory the charge's
-                // refund list decides (S1).
-                Log::critical('A replay of an unanswered merchant refund was refused; left pending, a person decides.', ['merchant_refund_id' => $id]);
+                // not the refund. Pending, and a person's (S1).
+                $this->attention($id, 'A replay of an unanswered merchant refund was refused');
 
                 return;
             }
@@ -292,7 +315,7 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
         } catch (GatewayRequestNotSent $notSent) {
             if ($replay) {
                 // The replay did not leave; the first call may have.
-                Log::critical('A replay of an unanswered merchant refund could not be sent; left pending, a person decides.', ['merchant_refund_id' => $id]);
+                $this->attention($id, 'A replay of an unanswered merchant refund could not be sent');
 
                 return;
             }
@@ -377,7 +400,7 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
                     resourceType: 'merchant_payment',
                     resourceId: $owner->id,
                     actor: $this->actors->actor(),
-                    changes: ['provider_reference' => $read->reference, 'amount_minor' => $read->amount->amountMinor, 'currency' => $read->amount->currency->code],
+                    changes: ['amount_minor' => $read->amount->amountMinor, 'currency' => $read->amount->currency->code],
                 );
                 Log::critical('A provider refund on a merchant charge would take the mirror over the payment with our pending refunds; recorded for a person.', [
                     'merchant_payment_id' => $owner->id,

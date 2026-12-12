@@ -6,6 +6,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Merchant\BusinessCategory;
@@ -518,6 +519,17 @@ it('S2: a megérkezett, de nem olvasható válasz (ismeretlen pénznem) után a 
     $id = mx_charge();
 
     expect(mx_payment($id)->status)->toBe('processing');
+});
+
+it('NIT: a kliens indulás előtti ellenőrzése (nincs rögzített szolgáltatói fiók) ki sem ment kérés — canceled, a kulcs szabad', function () {
+    $gone = mx_as_tenant(fn () => DB::table('gateway_accounts')->where('provider', 'stripe')->delete());
+    expect($gone)->toBe(1);
+
+    expect(fn () => mx_charge())->toThrow(GatewayRequestNotSent::class);
+
+    expect(mx_as_tenant(fn () => DB::table('merchant_payments')->pluck('status')->all()))->toBe(['canceled'])
+        ->and(mx_as_tenant(fn () => DB::table('merchant_payments')->whereNotNull('request_key')->count()))->toBe(0)
+        ->and(mx_requests('POST', '/v1/payment_intents', exact: true))->toBe([]);
 });
 
 it('S13: nem nulla díjnál a díj a terhelésen megy, és visszatérítéskor arányosan vissza (az adapter)', function () {

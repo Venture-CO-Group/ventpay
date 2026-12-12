@@ -38,10 +38,11 @@ interface MerchantPaymentMethods
     public function revokeForFraud(string $paymentMethodId): void;
 
     /**
-     * The sweeper: a card detached here whose provider side failed is
-     * detached again with the same key.
+     * The sweeper: a card detached here whose provider side did not answer
+     * is detached again with the same key. One whose detach cannot be sent
+     * at all is flagged for a person once (`attention`) and skipped after.
      *
-     * @return array{detached: int, failed: int}
+     * @return array{detached: int, attention: int, failed: int}
      */
     public function sweep(): array;
 }

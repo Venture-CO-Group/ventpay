@@ -65,7 +65,7 @@ final class VentpaySweepMerchantPaymentsCommand extends Command
                 $totals['detached'] += $cards['detached'];
                 // A payment newly handed to a person fails this run once —
                 // the alert — and is skipped after.
-                $totals['attention'] += $charges['attention'];
+                $totals['attention'] += $charges['attention'] + $cards['attention'];
                 $totals['failed'] += $charges['failed'] + $refunds['failed'] + $cards['failed'];
             }
         }

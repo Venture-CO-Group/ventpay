@@ -295,8 +295,11 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             ])
             ->where(fn (Builder $q) => $q->whereNotNull('checkout_reference')->orWhere(fn (Builder $q) => $q->where('off_session', true)->whereNotNull('intent_reference')))
             ->where('created_at', '>=', $since)
-            ->orderBy('created_at')
-            ->orderBy('id')
+            // Newest first, a bounded number a run: the provider's rate limit
+            // is shared with every live call (S11, like the refunds').
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(max(1, (int) $this->config->get('ventpay.connect.reconcile_ceiling', 500)))
             ->get(['id', 'provider', 'account_reference', 'checkout_reference', 'intent_reference', 'off_session', 'status']);
 
         foreach ($open as $row) {
@@ -313,6 +316,17 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                     $counts['failed']++;
                     Log::error('A merchant payment did not reconcile with its read-back.', ['merchant_payment_id' => (string) $row->id, 'outcome' => $outcome->name]);
                 }
+            } catch (GatewayCallFailed $e) {
+                if (in_array($e->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
+                    // Rate-limited or unreachable: nothing is wrong with the
+                    // payment. The rest waits for the next run.
+                    Log::warning('Reconciling merchant payments stopped: the provider did not answer; the next run continues.', ['merchant_payment_id' => (string) $row->id]);
+
+                    break;
+                }
+
+                $counts['failed']++;
+                Log::error('A merchant payment could not be reconciled.', ['merchant_payment_id' => (string) $row->id, 'exception' => $e::class]);
             } catch (Throwable $e) {
                 $counts['failed']++;
                 Log::error('A merchant payment could not be reconciled.', ['merchant_payment_id' => (string) $row->id, 'exception' => $e::class]);

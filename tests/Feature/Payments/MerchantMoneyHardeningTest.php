@@ -94,13 +94,25 @@ function hx_answer(MerchantChargeRequest $r, MerchantIntentState $state, ?Gatewa
         $state === MerchantIntentState::Succeeded ? 'null_mch_hx' : null, $failure);
 }
 
-/** As if the process holding the caller's key died: its claim expired and is gone. */
+/**
+ * As if the process holding the caller's key died mid-call: its claim was
+ * never completed, and its lock ran out. On the SAME connection and tenant as
+ * the middleware — the test's own transaction holds the row — and then
+ * proven: the next request with the key is a takeover, not a memoised replay.
+ */
 function hx_claims_expire(): void
 {
-    // The process died before the answer was memoised and the orphan claim
-    // was taken over: as far as the middleware knows, the key is new. The
-    // app role may not delete claims; the schema owner may.
-    DB::connection('pgsql_owner')->table('idempotency_keys')->delete();
+    $affected = mr_as_tenant(fn () => DB::table('idempotency_keys')->update([
+        'response_status' => null,
+        'response_body' => null,
+        'response_headers' => null,
+        'completed_at' => null,
+        'locked_until' => Carbon::now()->subSecond(),
+        'updated_at' => Carbon::now(),
+    ]));
+
+    expect($affected)->toBeGreaterThan(0)
+        ->and(mr_as_tenant(fn () => DB::table('idempotency_keys')->whereNotNull('completed_at')->count()))->toBe(0);
 }
 
 function hx_huf(int $minor): Money
@@ -151,13 +163,26 @@ it('B1: a hívás közben elhaló folyamat után a /v1 kulccsal megismételt ké
         ->and(hx_row('merchant_payments', $first->json('data.id'))->status)->toBe('succeeded');
 });
 
-it('B1: más hívó ugyanazzal a kulccsal nem kapja meg a rekordot: 422 idempotency-key-reused', function () {
-    $this->gateway->onMerchantCharge = fn () => throw GatewayCallFailed::unanswered('charge a saved card');
-    hx_charge(key: 'shared')->assertCreated();
-    hx_claims_expire();
+it('B1: a kulcs a hívóé — két app ugyanazzal a kulccsal a saját rekordját kapja, a másikét soha (terhelés és visszatérítés)', function () {
+    $otherMerchant = mr_merchant('other:salon', 'other');
+    $otherCard = mr_saved_card($otherMerchant, 'other:guest_1');
 
-    hx_charge(key: 'shared', client: 'other')->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
-    expect(hx_count('merchant_payments'))->toBe(1);
+    $mine = (string) hx_charge(key: 'shared')->assertCreated()->json('data.id');
+    hx_claims_expire();
+    $theirs = (string) hx_charge(['merchant' => $otherMerchant, 'customer_ref' => 'other:guest_1', 'payment_method' => $otherCard], key: 'shared', client: 'other')
+        ->assertCreated()->json('data.id');
+
+    expect($theirs)->not->toBe($mine)
+        ->and(hx_count('merchant_payments'))->toBe(2)
+        ->and(hx_charge_keys())->toHaveCount(2);
+
+    $myRefund = (string) mr_refund($mine, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']], key: 'r-shared')->assertCreated()->json('data.id');
+    hx_claims_expire();
+    $theirRefund = (string) mr_refund($theirs, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']], client: 'other', key: 'r-shared')->assertCreated()->json('data.id');
+
+    expect($theirRefund)->not->toBe($myRefund)
+        ->and(hx_count('merchant_refunds'))->toBe(2)
+        ->and($this->gateway->merchantRefunds)->toHaveCount(2);
 });
 
 it('B1: visszatérítés — a megismételt kérés az elhalt hívás után ugyanazt a sort kapja, második kifizetés nélkül', function () {
@@ -375,6 +400,39 @@ it('S5: a szolgáltató végleges elutasítását (pl. már leválasztott kárty
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'refused the detach'))->once();
 });
 
+it('S1: a visszatérítés ismétlését elutasító szolgáltató: egyszeri riasztás és emberre vár, nem 15 percenként', function () {
+    Log::spy();
+    $payment = mr_charge($this->merchant, $this->card, 30000);
+    $this->gateway->onMerchantRefund = fn () => throw GatewayCallFailed::unanswered('refund a merchant payment');
+    $refund = (string) mr_refund($payment, ['amount' => ['amount_minor' => 1000, 'currency' => 'HUF']])->assertCreated()->json('data.id');
+    $this->gateway->onMerchantRefund = fn () => throw GatewayCallFailed::because('refund a merchant payment', GatewayFailure::RequestRejected);
+
+    Carbon::setTestNow(Carbon::now()->addMinutes(11));
+    mr_as_tenant(fn () => app(MerchantRefunds::class)->sweep());
+    Carbon::setTestNow(Carbon::now()->addMinutes(15));
+    mr_as_tenant(fn () => app(MerchantRefunds::class)->sweep());
+
+    expect(hx_row('merchant_refunds', $refund)->needs_attention_at)->not->toBeNull()
+        ->and(hx_row('merchant_refunds', $refund)->status)->toBe('pending')
+        ->and($this->gateway->merchantRefunds)->toHaveCount(2);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'a person decides'))->once();
+});
+
+it('S5: a ki sem ment leválasztás emberre vár egyszer — a söprögető nem bukik minden futáskor', function () {
+    Log::spy();
+    $guest = (string) hx_row('merchant_payment_methods', $this->card)->customer_id;
+    $this->gateway->onDetach = fn () => throw new GatewayRequestNotSent('not sent');
+
+    test()->withHeaders(mr_headers() + ['Idempotency-Key' => 'del-notsent'])
+        ->deleteJson("/v1/merchants/{$this->merchant}/customers/{$guest}/payment-methods/{$this->card}")->assertNoContent();
+    $this->artisan('ventpay:sweep-merchant-payments')->assertSuccessful();
+    $this->artisan('ventpay:sweep-merchant-payments')->assertSuccessful();
+
+    expect(hx_row('merchant_payment_methods', $this->card)->needs_attention_at)->not->toBeNull()
+        ->and($this->gateway->detached)->toHaveCount(1);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'a person decides'))->once();
+});
+
 // ── S10, S12 ─────────────────────────────────────────────────────────────
 
 it('S10: a mentett kártyák listája lapozható; értelmezhetetlen cursor 422', function () {
@@ -443,7 +501,8 @@ it('a plafont csak egy nyitott sorunk miatt túllépő Dashboard-visszatéríté
     $sync();
 
     expect(hx_count('merchant_refunds'))->toBe(1)
-        ->and(mr_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_refund.provider_refund_unrecorded')->count()))->toBe(1);
+        ->and(mr_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_refund.provider_refund_unrecorded')->count()))->toBe(1)
+        ->and(mr_as_tenant(fn () => (string) DB::table('audit_logs')->where('action', 'merchant_refund.provider_refund_unrecorded')->value('changes')))->not->toContain('provider_reference');
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, 'over the payment'))->once();
 
     mr_as_tenant(fn () => app(MerchantPayments::class)->moveRefundTo($open, MerchantRefundStatus::Canceled));

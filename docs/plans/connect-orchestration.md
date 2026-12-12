@@ -280,8 +280,9 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 #### A V4b review utáni javítások (2026-12-12)
 
 11. **A rekord a hívás ELŐTT véglegesített.** Az off-session fizetés `processing`-ként, a fiókjával születik és
-    commitolódik, mielőtt a szolgáltatói hívás elindul; a `/v1` `Idempotency-Key` (sha256-ja) a rekordhoz kötődik
-    (`request_key`, bérlő + világ szerint egyedi), a visszatérítésnél is. A hívás közben elhaló folyamat után a
+    commitolódik, mielőtt a szolgáltatói hívás elindul; a `/v1` `Idempotency-Key` a hívóval együtt hash-elve (mint a
+    #157 ujjlenyomata) a rekordhoz kötődik (`request_key`, bérlő + világ szerint egyedi), a visszatérítésnél is. A kötés
+    túléli a 24 órás idempotencia-ablakot. A hívás közben elhaló folyamat után a
     megismételt kérés ugyanazt a rekordot és ugyanazt a szolgáltatói kulcsot kapja; a söprögető a hívás nélkül maradt
     sort is ugyanazzal a kulccsal rendezi. A 3. pontbeli `canceled` csak a **ki sem ment** kérésé
     (`GatewayRequestNotSent`: rossz azonosító, kifejezhetetlen összeg) — ilyenkor a kulcs felszabadul. Minden más, a
@@ -296,9 +297,10 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 14. Az SCA-helyreállító Checkout előtt a declined PaymentIntent lemondva (`merchant-payment:<id>:cancel-intent`): egyszerre
     egy terhelni képes objektum él. A Checkout, a link és az esemény egy tranzakcióban rögzül.
 15. A leválasztás szolgáltatói hibáját (nincs válasz) a söprögető ugyanazzal a kulccsal pótolja (`provider_detached_at`);
-    a szolgáltató végleges elutasítása (pl. már leválasztott kártya) egy `critical` után lezárt, nem ismétlődik.
+    a szolgáltató végleges elutasítása (pl. már leválasztott kártya) egy `critical` után lezárt, nem ismétlődik; a ki
+    sem küldhető leválasztás és az elutasított visszatérítés-ismétlés emberre vár (`needs_attention_at`, egy riasztás).
 16. A mentett kártyák listája lapozott (`limit`, `cursor`, `meta.next_cursor`); a `payment_method` uuid.
-17. A napi visszatérítés-egyeztetés futásonként legfeljebb `ventpay.connect.reconcile_ceiling` (500) terhelést olvas, a
+17. A napi egyeztetés (terhelés és visszatérítés) futásonként legfeljebb `ventpay.connect.reconcile_ceiling` (500) terhelést olvas, a
     legújabbtól; a szolgáltató korlátozása (429) vagy hallgatása a futást megállítja, semmit nem jelöl hibásnak.
 18. Az `appointment_canceled_by_merchant` ok a Stripe felé nem megy ki (egyik Stripe-ok sem igaz rá). A Dashboardon adott
     visszatérítés csak olyan nyitott sorunkat veheti át összeg szerint, amelynek a hívása ténylegesen elment; a

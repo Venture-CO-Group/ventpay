@@ -45,8 +45,9 @@ entry.**
 
 ### Fixed (review, before release)
 - **No second charge or payout after a crash mid-call.** An off-session payment is written `processing` with its account
-  and committed BEFORE the provider call, and the caller's `Idempotency-Key` (hashed) is bound to the payment or refund
-  (`request_key`, unique per tenant and world): a retry after the process died finds the same record and the same
+  and committed BEFORE the provider call, and the caller's `Idempotency-Key` (hashed with the caller, as #157's
+  fingerprint) is bound to the payment or refund (`request_key`, unique per tenant and world; it outlives the 24-hour
+  idempotency window): a retry after the process died finds the same record and the same
   provider key; the sweeper settles a record whose call never came back with that key.
 - A stolen or fraudulent card: zero retries — the mandate is revoked and the card detached in one transaction, then at
   the provider. The public `failure_code` stays `card_declined`.
@@ -60,8 +61,10 @@ entry.**
   event are recorded in one transaction.
 - An unanswered provider detach is retried by the sweeper with the same key (`provider_detached_at`); a definitive
   refusal (e.g. already detached) is alerted once and not retried.
-- The daily refund reconciliation reads at most `ventpay.connect.reconcile_ceiling` (500) charges, newest first, and
-  stops without failing on a rate limit.
+- The daily reconciliation (charges and refunds) reads at most `ventpay.connect.reconcile_ceiling` (500) payments,
+  newest first, and stops without failing on a rate limit.
+- A refused refund replay, or a card detach that cannot be sent, is flagged for a person once (`needs_attention_at`),
+  not alerted every 15 minutes. The Stripe client's own pre-send checks count as "not sent".
 - A fresh intent event for an off-session charge still being recorded is retried, not dropped. A Dashboard refund is
   adopted onto a pending row of ours only if that row's call was sent; one over the ceiling only because of our pending
   row is audited and alerted, not thrown. `appointment_canceled_by_merchant` sends no reason to Stripe.

@@ -83,6 +83,9 @@ final class StripeMerchantMoney
             $payload['application_fee_amount'] = $this->notSent(fn (): int => $this->amounts->toStripe($request->platformFee));
         }
 
+        // The client's own checks (the tenant's account on record, the
+        // key's world, the account's shape) run before anything leaves.
+        $this->notSent(fn () => $this->client->assertSendable($request->accountReference));
         $body = $this->client->post('payment_intents', $payload, 'merchant-charge', $request->idempotencyKey, $request->accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
 
@@ -154,6 +157,9 @@ final class StripeMerchantMoney
             $payload['refund_application_fee'] = 'true';
         }
 
+        // The client's own checks (the tenant's account on record, the
+        // key's world, the account's shape) run before anything leaves.
+        $this->notSent(fn () => $this->client->assertSendable($request->accountReference));
         $body = $this->client->post('refunds', $payload, 'merchant-refund', $request->idempotencyKey, $request->accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
 
@@ -249,6 +255,9 @@ final class StripeMerchantMoney
             throw new GatewayRequestNotSent('Not a saved-card reference.');
         }
 
+        // The client's own checks (the tenant's account on record, the
+        // key's world, the account's shape) run before anything leaves.
+        $this->notSent(fn () => $this->client->assertSendable($accountReference));
         $body = $this->client->post("payment_methods/{$reference}/detach", [], 'merchant-card-detach', $idempotencyKey, $accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
 
@@ -263,6 +272,9 @@ final class StripeMerchantMoney
             throw new GatewayRequestNotSent('Not a payment-intent reference.');
         }
 
+        // The client's own checks (the tenant's account on record, the
+        // key's world, the account's shape) run before anything leaves.
+        $this->notSent(fn () => $this->client->assertSendable($accountReference));
         $body = $this->client->post("payment_intents/{$reference}/cancel", [], 'merchant-intent-cancel', $idempotencyKey, $accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
 

@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\MerchantPayment\CardBrand;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentMethodPage;
@@ -132,17 +133,18 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
 
     public function sweep(): array
     {
-        $counts = ['detached' => 0, 'failed' => 0];
+        $counts = ['detached' => 0, 'attention' => 0, 'failed' => 0];
 
         $pending = $this->table('merchant_payment_methods')
             ->whereNotNull('detached_at')
             ->whereNull('provider_detached_at')
+            ->whereNull('needs_attention_at')
             ->orderBy('detached_at')
             ->orderBy('id')
             ->get();
 
         foreach ($pending as $card) {
-            $this->detachAtProvider($card) ? $counts['detached']++ : $counts['failed']++;
+            $counts[$this->detachAtProvider($card)]++;
         }
 
         return $counts;
@@ -187,15 +189,16 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
      * The provider side, with the card's own key. A failure is logged for
      * the sweeper, never undone here: the card is revoked either way.
      */
-    private function detachAtProvider(object $card): bool
+    /**
+     * @return 'detached'|'attention'|'failed'
+     */
+    private function detachAtProvider(object $card): string
     {
         $id = (string) $card->id;
         $link = $this->table('merchant_gateway_accounts')->where('merchant_id', $card->merchant_id)->first(['provider', 'account_reference']);
 
         if ($link === null) {
-            Log::critical('A saved card was detached here, but its merchant has no provider account to detach it from.', ['merchant_payment_method_id' => $id]);
-
-            return false;
+            return $this->attention($id, 'A saved card was revoked here, but its merchant has no provider account to detach it from');
         }
 
         try {
@@ -204,6 +207,9 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
                 (string) $card->provider_reference,
                 "merchant-payment-method:{$id}:detach",
             );
+        } catch (GatewayRequestNotSent) {
+            // Ours, before anything left — the same next time.
+            return $this->attention($id, 'The provider detach of a saved card revoked here cannot be sent');
         } catch (GatewayCallFailed $e) {
             if (! in_array($e->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
                 // The provider's definitive word — typically the card is not
@@ -216,7 +222,7 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
                 ]);
                 $this->markDetached($id);
 
-                return true;
+                return 'detached';
             }
 
             Log::error('A saved card was revoked here but not detached at the provider; the sweeper tries again.', [
@@ -224,19 +230,35 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
                 'exception' => $e::class,
             ]);
 
-            return false;
+            return 'failed';
         } catch (Throwable $e) {
             Log::error('A saved card was revoked here but not detached at the provider; the sweeper tries again.', [
                 'merchant_payment_method_id' => $id,
                 'exception' => $e::class,
             ]);
 
-            return false;
+            return 'failed';
         }
 
         $this->markDetached($id);
 
-        return true;
+        return 'detached';
+    }
+
+    /**
+     * Not the machine's to finish: flagged once, alerted once, skipped by the
+     * sweeper after. The card stays revoked here either way.
+     */
+    private function attention(string $id, string $why): string
+    {
+        $flagged = $this->table('merchant_payment_methods')->where('id', $id)->whereNull('needs_attention_at')
+            ->update(['needs_attention_at' => Carbon::now(), 'updated_at' => Carbon::now()]) === 1;
+
+        if ($flagged) {
+            Log::critical("{$why}; a person decides.", ['merchant_payment_method_id' => $id]);
+        }
+
+        return $flagged ? 'attention' : 'failed';
     }
 
     private function markDetached(string $id): void
