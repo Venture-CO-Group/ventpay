@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
@@ -27,7 +30,23 @@ final readonly class GatewayMerchantDisputes implements MerchantDisputes
 
     public function sync(string $provider, string $accountReference, string $disputeReference, bool $livemode): CheckoutSettlement
     {
-        $read = $this->gatewayFor($provider)->retrieveMerchantDispute($accountReference, $disputeReference);
+        try {
+            $read = $this->gatewayFor($provider)->retrieveMerchantDispute($accountReference, $disputeReference);
+        } catch (GatewayCallFailed $failed) {
+            if ($failed->failure === GatewayFailure::TemporarilyUnavailable) {
+                throw $failed;
+            }
+
+            // The provider's own answer, and not one ventPay can record (an
+            // unknown state, a refusal): failed once, with one alert —
+            // never retried forever (review B2).
+            Log::critical('A merchant dispute could not be read back in a state ventPay knows; the event fails.', [
+                'provider' => $provider,
+                'failure' => $failed->failure->value,
+            ]);
+
+            return CheckoutSettlement::Mismatch;
+        }
 
         if ($read->accountReference !== $accountReference || $read->livemode !== $livemode) {
             Log::critical('A merchant dispute read back in another world or account; nothing recorded.', ['provider' => $provider]);
@@ -50,14 +69,25 @@ final readonly class GatewayMerchantDisputes implements MerchantDisputes
             return CheckoutSettlement::Mismatch;
         }
 
-        $this->payments->recordDispute($payment->id, new MerchantDisputeDraft(
-            amount: $read->amount,
-            reason: $read->reason,
-            status: $read->status,
-            providerReference: $read->reference,
-            evidenceDueBy: $read->evidenceDueBy,
-            fundsWithdrawn: $read->fundsWithdrawn,
-        ));
+        try {
+            $this->payments->recordDispute($payment->id, new MerchantDisputeDraft(
+                amount: $read->amount,
+                reason: $read->reason,
+                status: $read->status,
+                providerReference: $read->reference,
+                evidenceDueBy: $read->evidenceDueBy,
+                fundsWithdrawn: $read->fundsWithdrawn,
+                inquiry: $read->inquiry,
+            ));
+        } catch (ForbiddenMerchantTransition $backwards) {
+            // A closed dispute reopening, a chargeback turning back into an
+            // inquiry: not a move the mirror makes. Failed, with one alert.
+            Log::critical('A merchant dispute read back in a state it cannot move to; nothing recorded.', [
+                'merchant_payment_id' => $payment->id,
+            ]);
+
+            return CheckoutSettlement::Mismatch;
+        }
 
         return CheckoutSettlement::Settled;
     }

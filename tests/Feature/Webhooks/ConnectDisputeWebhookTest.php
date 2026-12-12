@@ -20,6 +20,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
@@ -406,4 +407,62 @@ it('a tárolt esemény-törzsben nincs vita-bizonyíték (vendég neve, e-mail, 
         ->and($stored)->not->toContain('Teszt Vendég')
         ->and($stored)->not->toContain('Példa utca')
         ->and($stored)->not->toContain('203.0.113.7');
+});
+
+it('review B2: a megkeresés (warning_under_review) chargebackké eszkalálódik — needs_response, a valódi határidővel, és egy második merchant_payment.disputed inquiry=false-szal', function () {
+    $this->disputeRead = dx_fixture('dispute_needs_response', ['status' => 'warning_under_review', 'evidence_details' => ['due_by' => null], 'balance_transactions' => []]);
+    $first = dx_deliver(dx_event('charge.dispute.created', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    $this->disputeRead = dx_fixture('dispute_needs_response');
+    $second = dx_deliver(dx_event('charge.dispute.updated', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    $dispute = dx_disputes()[0];
+    $out = dx_outbox('merchant_payment.disputed');
+
+    expect([dx_state($first), dx_state($second)])->toBe(['processed', 'processed'])
+        ->and($dispute->status)->toBe('needs_response')
+        ->and((bool) $dispute->is_inquiry)->toBeFalse()
+        ->and(Carbon::parse($dispute->evidence_due_by)->getTimestamp())->toBe(1798243200)
+        ->and($out)->toHaveCount(2)
+        ->and([$out[0]['inquiry'], $out[1]['inquiry']])->toBe([true, false])
+        ->and($out[1]['evidence_due_by'])->toBe('2026-12-26T00:00:00+00:00');
+
+    // The escalation is announced once, however often its event comes.
+    dx_deliver(dx_event('charge.dispute.updated', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+    expect(dx_outbox('merchant_payment.disputed'))->toHaveCount(2);
+});
+
+it('review B2: egy chargeback nem válhat vissza megkereséssé, és lezárt vita sem nyílik újra', function () {
+    $this->disputeRead = dx_fixture('dispute_needs_response', ['status' => 'under_review']);
+    dx_deliver(dx_event('charge.dispute.created', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    $this->disputeRead = dx_fixture('dispute_needs_response', ['status' => 'warning_needs_response']);
+    $event = dx_deliver(dx_event('charge.dispute.updated', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    expect(dx_state($event))->toBe('failed')
+        ->and(dx_disputes()[0]->status)->toBe('under_review');
+});
+
+it('review B2: a lezáró esemény érkezik előbb — a visszakérdezés a mai állapotot adja, a késve jövő created semmit nem ír át', function () {
+    $this->disputeRead = dx_fixture('dispute_needs_response', ['status' => 'lost']);
+
+    $closed = dx_deliver(dx_event('charge.dispute.closed', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+    $created = dx_deliver(dx_event('charge.dispute.created', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    expect([dx_state($closed), dx_state($created)])->toBe(['processed', 'processed'])
+        ->and(dx_disputes())->toHaveCount(1)
+        ->and(dx_disputes()[0]->status)->toBe('lost')
+        ->and(dx_outbox('merchant_payment.disputed'))->toHaveCount(1)
+        ->and(dx_outbox('merchant_dispute.closed'))->toHaveCount(1);
+});
+
+it('review B2: ismeretlen vita-állapot (prevented) — az esemény elbukik egy riasztással, nem próbálkozik a végtelenségig', function () {
+    $this->disputeRead = dx_fixture('dispute_needs_response', ['status' => 'prevented']);
+    Log::spy();
+
+    $event = dx_deliver(dx_event('charge.dispute.created', ['id' => 'du_1DisputeAlpha0001', 'object' => 'dispute']));
+
+    expect(dx_state($event))->toBe('failed')
+        ->and(dx_disputes())->toBe([]);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $message) => str_contains($message, 'dispute'))->once();
 });

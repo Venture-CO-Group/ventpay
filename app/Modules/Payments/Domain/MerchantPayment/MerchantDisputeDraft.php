@@ -21,5 +21,7 @@ final readonly class MerchantDisputeDraft
         public string $providerReference,
         public ?DateTimeImmutable $evidenceDueBy = null,
         public bool $fundsWithdrawn = false,
+        /** An inquiry, not (yet) a chargeback: it may escalate (review B2). */
+        public bool $inquiry = false,
     ) {}
 }

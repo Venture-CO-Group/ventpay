@@ -446,6 +446,12 @@ final class StripeMerchantMoney
             default => null,
         };
 
+        if (($body['id'] ?? null) === $reference && $status === null) {
+            // A state ventPay has no word for (`prevented`, a new one): the
+            // provider's answer, not a missing one — failed, not retried.
+            throw GatewayCallFailed::because('read a merchant dispute', GatewayFailure::Unknown);
+        }
+
         if (($body['id'] ?? null) !== $reference || $status === null
             || ! is_int($body['amount'] ?? null) || ! is_string($body['currency'] ?? null) || ! is_bool($body['livemode'] ?? null)) {
             throw GatewayCallFailed::unanswered('read a merchant dispute');
@@ -465,6 +471,7 @@ final class StripeMerchantMoney
             reason: is_string($reason) ? (self::DISPUTE_REASONS[$reason] ?? DisputeReasonCode::Other) : DisputeReasonCode::Other,
             evidenceDueBy: is_int($evidence['due_by'] ?? null) ? new DateTimeImmutable('@'.$evidence['due_by']) : null,
             fundsWithdrawn: $this->withdrawn($body['balance_transactions'] ?? null),
+            inquiry: is_string($body['status'] ?? null) && str_starts_with($body['status'], 'warning_'),
         );
     }
 

@@ -27,13 +27,16 @@ return new class extends Migration
         Schema::table('merchant_disputes', function (Blueprint $table): void {
             $table->timestampTz('evidence_due_by')->nullable();
             $table->boolean('funds_withdrawn')->default(false);
+            // An inquiry (the card network's question, no chargeback yet) may
+            // escalate to a chargeback under the same id (review B2).
+            $table->boolean('is_inquiry')->default(false);
         });
     }
 
     public function down(): void
     {
         Schema::table('merchant_disputes', function (Blueprint $table): void {
-            $table->dropColumn(['evidence_due_by', 'funds_withdrawn']);
+            $table->dropColumn(['evidence_due_by', 'funds_withdrawn', 'is_inquiry']);
         });
     }
 };

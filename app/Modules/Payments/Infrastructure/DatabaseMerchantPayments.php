@@ -353,8 +353,13 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 }
 
                 $from = MerchantDisputeStatus::from((string) $existing->status);
+                $wasInquiry = (bool) $existing->is_inquiry;
+                // An open inquiry may become a chargeback under the same id —
+                // from any open state to any (review B2); never the reverse.
+                $escalates = $wasInquiry && ! $draft->inquiry && ! $from->isClosed();
 
-                if ($from !== $draft->status && ! $from->canMoveTo($draft->status)) {
+                if ((! $wasInquiry && $draft->inquiry)
+                    || ($from !== $draft->status && ! $escalates && ! $from->canMoveTo($draft->status))) {
                     throw ForbiddenMerchantTransition::between('dispute', $from->value, $draft->status->value);
                 }
 
@@ -391,11 +396,16 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     $changes['funds_withdrawn'] = ['from' => false, 'to' => true];
                 }
 
+                if ($escalates) {
+                    $changes['is_inquiry'] = ['from' => true, 'to' => false];
+                }
+
                 if ($changes === []) {
                     return (string) $existing->id;
                 }
 
                 $this->table('merchant_disputes')->where('id', $existing->id)->update([
+                    'is_inquiry' => $wasInquiry && ! $escalates,
                     'status' => $draft->status->value,
                     'amount_minor' => $draft->amount->amountMinor,
                     'reason_code' => $draft->reason->value,
@@ -412,6 +422,12 @@ final class DatabaseMerchantPayments implements MerchantPayments
                     actor: $this->actors->actor(),
                     changes: $changes,
                 );
+
+                if ($escalates) {
+                    // The chargeback the inquiry became: announced once more,
+                    // `inquiry: false`, with the deadline it carries.
+                    $this->announceDispute((string) $existing->id, 'chargeback');
+                }
 
                 if (! $from->isClosed() && $draft->status->isClosed()) {
                     $this->announceDisputeClosed((string) $existing->id);
@@ -434,6 +450,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'provider_reference' => $draft->providerReference,
                 'evidence_due_by' => $draft->evidenceDueBy === null ? null : Carbon::instance($draft->evidenceDueBy),
                 'funds_withdrawn' => $draft->fundsWithdrawn,
+                'is_inquiry' => $draft->inquiry,
                 'closed_at' => $draft->status->isClosed() ? $now : null,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -1312,7 +1329,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
      * travel as `dispute_status`, `reason_code` and `dispute_amount_minor` —
      * ventPay's closed lists, never the provider's words.
      */
-    private function announceDispute(string $disputeId): void
+    private function announceDispute(string $disputeId, ?string $stage = null): void
     {
         $dispute = $this->table('merchant_disputes')->where('id', $disputeId)->first() ?? throw MerchantPaymentNotFound::for('dispute');
         $payment = $this->table('merchant_payments')->where('id', $dispute->merchant_payment_id)->first() ?? throw MerchantPaymentNotFound::for('payment');
@@ -1324,8 +1341,9 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'reason_code' => (string) $dispute->reason_code,
                 'dispute_amount_minor' => (int) $dispute->amount_minor,
                 'evidence_due_by' => $dispute->evidence_due_by === null ? null : Carbon::parse((string) $dispute->evidence_due_by)->utc()->toIso8601String(),
+                'inquiry' => (bool) $dispute->is_inquiry,
             ]),
-            'merchant_payment.disputed:'.$disputeId,
+            'merchant_payment.disputed:'.$disputeId.($stage === null ? '' : ':'.$stage),
         );
     }
 

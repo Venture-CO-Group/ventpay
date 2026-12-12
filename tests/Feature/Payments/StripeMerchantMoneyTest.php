@@ -210,7 +210,6 @@ it('V4c: ismeretlen vita-állapot, más objektum vagy hiányzó összeg nem vál
 
     expect($call)->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable));
 })->with([
-    'ismeretlen állapot' => [['status' => 'prevented']],
     'más vita' => [['id' => 'du_1DisputeOther0002']],
     'összeg nélkül' => [['amount' => null]],
 ]);
@@ -281,3 +280,16 @@ it('V4c: a ventPay oldalán elfogadott mandátumnál a Checkout a kártyát ment
         ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request('szöveg', true))))->toThrow(InvalidArgumentException::class)
         ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(null, false))))->toThrow(InvalidArgumentException::class);
 });
+
+it('review B2: ismeretlen vita-állapot (prevented) a szolgáltató szava — nem „nincs válasz”, nem próbálkozik újra', function () {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', ['status' => 'prevented']));
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->toBe(GatewayFailure::Unknown));
+});
+
+it('review B2: a warning_ állapot megkeresés, a többi chargeback', function (string $status, bool $inquiry) {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', ['status' => $status]));
+
+    expect(smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'))->inquiry)->toBe($inquiry);
+})->with([['warning_needs_response', true], ['warning_under_review', true], ['needs_response', false], ['lost', false]]);

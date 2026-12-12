@@ -488,9 +488,12 @@ vitájáról jön esemény; a merchant ventPay-en kívüli fizetéseinek vitáj�
 `won` · `lost`). Egy megkeresés (inquiry, még nem chargeback) is így indul. A `reason_code` a ventPay zárt listája
 (`fraudulent` · `not_received` · `not_as_described` · `duplicate` · `canceled` · `credit_not_processed` · `unrecognized`
 · `other`), soha a szolgáltató kódja. Az `evidence_due_by` (ISO 8601, UTC, vagy `null`) a merchant bizonyíték-határideje.
-Mezők: `merchant_payment_id`, `merchant_id`, `status`, `purpose`, `amount_minor`, `currency`, `merchant_dispute_id`,
-`dispute_status`, `reason_code`, `dispute_amount_minor`, `evidence_due_by`, `external_ref`, `customer_ref`,
-`merchant_ref`.
+Az `inquiry` `true`, ha ez még megkeresés (a kártyatársaság kérdése, chargeback nélkül). **Eszkaláció:** ha egy
+megkeresés ugyanazzal az azonosítóval chargebackké válik, a `merchant_payment.disputed` még EGYSZER kimegy, ugyanazzal a
+`merchant_dispute_id`-vel, `inquiry: false`-szal és a chargeback `evidence_due_by`-jával — vitánként tehát legfeljebb két
+`disputed` esemény jön, és a második mindig a chargeback. Mezők: `merchant_payment_id`, `merchant_id`, `status`, `purpose`,
+`amount_minor`, `currency`, `merchant_dispute_id`, `dispute_status`, `reason_code`, `dispute_amount_minor`,
+`evidence_due_by`, `inquiry`, `external_ref`, `customer_ref`, `merchant_ref`.
 
 **`merchant_dispute.closed`:** a vita lezárult — vitánként egyszer. `outcome`: `won` · `lost`. A `funds_withdrawn`
 `false` egy chargeback nélkül lezárt megkeresés: pénz sosem ment el (a 3.0.2 `dispute.won.funds_withdrawn` jelentésével).

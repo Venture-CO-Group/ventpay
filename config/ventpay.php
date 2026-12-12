@@ -796,7 +796,7 @@ return [
             // ours, and its close. Reason and status are ventPay's closed
             // lists; `status` stays the payment's, the dispute's own is
             // `dispute_status`; `outcome` is won/lost. No ledger behind them.
-            'merchant_payment.disputed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_dispute_id', 'dispute_status', 'reason_code', 'dispute_amount_minor', 'evidence_due_by', 'external_ref', 'customer_ref', 'merchant_ref'],
+            'merchant_payment.disputed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_dispute_id', 'dispute_status', 'reason_code', 'dispute_amount_minor', 'evidence_due_by', 'inquiry', 'external_ref', 'customer_ref', 'merchant_ref'],
             'merchant_dispute.closed' => ['merchant_dispute_id', 'merchant_payment_id', 'merchant_id', 'outcome', 'funds_withdrawn', 'dispute_amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],

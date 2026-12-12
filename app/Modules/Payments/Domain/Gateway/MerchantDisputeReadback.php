@@ -29,5 +29,7 @@ final readonly class MerchantDisputeReadback
         public DisputeReasonCode $reason,
         public ?DateTimeImmutable $evidenceDueBy,
         public bool $fundsWithdrawn,
+        /** An inquiry, not (yet) a chargeback: it may escalate (review B2). */
+        public bool $inquiry = false,
     ) {}
 }
