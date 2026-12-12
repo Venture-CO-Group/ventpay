@@ -17,9 +17,8 @@ unchanged; one new outbound event.**
   creates the merchant — the only route from an event to a tenant; metadata is never read.
 - `account.updated`, `capability.updated`, `account.application.deauthorized`: the account is read back and the
   merchant brought to it (`Merchants::syncAccount`), audited (`merchant.account_synced`) and announced
-  (`merchant.updated`) only on an actual change. A deauthorization whose read-back is refused
-  (`invalid_request_error` / `permission_error`) ends in `disconnected` (final); a transient failure retries; the
-  platform key's `authentication_error` never disconnects. Unknown accounts retry, then dead-letter. Live events
+  (`merchant.updated`) only on an actual change. A transient failure retries; the platform key's
+  `authentication_error` never disconnects. Live events
   wait for `CONNECT_LIVE` as well as `PAYMENTS_LIVE`. The V4 types (payments, refunds, disputes, checkout,
   application fees) are stored and ignored. Only the provider's own word disconnects (`permission_error`, or
   `invalid_request_error` with `account_invalid`); a non-JSON 4xx from a proxy or any other request error does not.

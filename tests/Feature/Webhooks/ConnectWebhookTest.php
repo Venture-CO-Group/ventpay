@@ -524,6 +524,9 @@ it('a platform végpontján érkező, másik fiókot nevező esemény figyelmen 
         'HTTP_STRIPE_SIGNATURE' => connect_signature($payload, PLATFORM_SIGNING),
     ], $payload)->assertOk();
 
+    // Stored and ignored at the door: never queued for processing.
+    Queue::assertNotPushed(ProcessGatewayEvent::class);
+
     $id = (string) DB::table('gateway_events')->where('provider', 'stripe')->value('id');
     app(GatewayEventProcessor::class)->process($id);
 
