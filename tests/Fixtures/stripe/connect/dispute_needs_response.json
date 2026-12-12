@@ -1,0 +1,26 @@
+{
+  "id": "du_1DisputeAlpha0001",
+  "object": "dispute",
+  "amount": 3000000,
+  "currency": "huf",
+  "charge": "ch_3OffSessionAlpha0001",
+  "payment_intent": "pi_3OffSessionAlpha0001",
+  "status": "needs_response",
+  "reason": "product_not_received",
+  "livemode": false,
+  "is_charge_refundable": false,
+  "created": 1797076800,
+  "evidence_details": {"due_by": 1798243200, "has_evidence": false, "past_due": false, "submission_count": 0},
+  "evidence": {
+    "customer_name": "Teszt Vendég",
+    "customer_email_address": "guest@example.com",
+    "billing_address": "1051 Budapest, Példa utca 1.",
+    "customer_purchase_ip": "203.0.113.7",
+    "product_description": "Hajvágás",
+    "uncategorized_text": null
+  },
+  "balance_transactions": [
+    {"id": "txn_1DisputeAlpha0001", "object": "balance_transaction", "amount": -3000000, "currency": "huf", "fee": 1500000, "created": 1797076900, "reporting_category": "dispute"}
+  ],
+  "metadata": {}
+}

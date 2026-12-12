@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -310,6 +311,11 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
         $this->sequence[] = 'cancel-intent';
         $this->intentCancels[] = [$accountReference, $reference, $idempotencyKey];
         $this->inner->cancelMerchantIntent($accountReference, $reference, $idempotencyKey);
+    }
+
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        return $this->inner->retrieveMerchantDispute($accountReference, $reference);
     }
 
     public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void

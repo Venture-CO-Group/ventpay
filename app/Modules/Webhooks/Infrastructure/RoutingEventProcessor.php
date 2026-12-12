@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -169,6 +170,19 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'refund.failed',
     ];
 
+    /**
+     * V4c: disputes on a merchant's account. Each names the dispute, read
+     * back from that account and tied to a payment only through the charge
+     * ventPay stored (ADR 0012 11.).
+     */
+    private const CONNECT_DISPUTE_EVENTS = [
+        'charge.dispute.created',
+        'charge.dispute.updated',
+        'charge.dispute.closed',
+        'charge.dispute.funds_withdrawn',
+        'charge.dispute.funds_reinstated',
+    ];
+
     private const DEAUTHORIZED = 'account.application.deauthorized';
 
     private const UNKNOWN_ACCOUNT_WINDOW_MINUTES = 15;
@@ -183,6 +197,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         private MerchantCheckouts $merchantCheckouts,
         private MerchantCharges $merchantCharges,
         private MerchantRefunds $merchantRefunds,
+        private MerchantDisputes $merchantDisputes,
     ) {}
 
     /**
@@ -193,7 +208,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
      */
     public static function connectEvents(): array
     {
-        return [...self::CONNECT_ACCOUNT_EVENTS, ...self::CONNECT_CHECKOUT_EVENTS, ...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS];
+        return [...self::CONNECT_ACCOUNT_EVENTS, ...self::CONNECT_CHECKOUT_EVENTS, ...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS, ...self::CONNECT_DISPUTE_EVENTS];
     }
 
     /**
@@ -342,7 +357,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             return;
         }
 
-        if (in_array($event->type, [...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS], true)) {
+        if (in_array($event->type, [...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS, ...self::CONNECT_DISPUTE_EVENTS], true)) {
             $this->processConnectMoney($event);
 
             return;
@@ -554,6 +569,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
                 $owner->tenantId,
                 fn (): CheckoutSettlement => match (true) {
                     in_array($event->type, self::CONNECT_INTENT_EVENTS, true) => $this->merchantCharges->settleIntent($provider, $account, $reference, $event->livemode),
+                    in_array($event->type, self::CONNECT_DISPUTE_EVENTS, true) => $this->merchantDisputes->sync($provider, $account, $reference, $event->livemode),
                     $event->type === 'charge.refunded' => $this->merchantRefunds->syncChargeRefunds($provider, $account, $reference, $event->livemode),
                     default => $this->merchantRefunds->syncRefund($provider, $account, $reference, $event->livemode),
                 },

@@ -51,3 +51,14 @@ nem a szolgáltató szava — egy rögzítéskor talált eltérés az adaptert j
   2. the Refund object has no `livemode`: the adapter takes the world of the key it asked with (a test key cannot read a
      live object);
   3. HUF amounts in the two-decimal API form on a connected account (#148).
+
+## Connect V4c (2026-12-12)
+
+- `dispute_*.json`: a dispute on a connected account's charge, as the [Dispute object](https://docs.stripe.com/api/disputes/object)
+  and [Disputes on Connect](https://docs.stripe.com/connect/disputes) describe it (direct charge: the dispute lives on the
+  merchant's account and is read with `Stripe-Account`). The `evidence` block carries guest PII on purpose — the
+  redaction test proves it never reaches `gateway_events`. **Documentation-derived until #150**, with open points to
+  check against the recording:
+  1. the `du_…` id shape on a connected account (the platform's own sandbox issued `du_…`, HUMAN-QUEUE #21);
+  2. `balance_transactions` expanded on the dispute object as on the platform (the withdrawal is read from it);
+  3. a HUF `amount` in the two-decimal API form (#148).

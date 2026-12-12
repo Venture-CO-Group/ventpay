@@ -781,6 +781,12 @@ return [
             // or on the provider's dashboard on a charge of ours (`provider`).
             'merchant_payment.requires_action' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'action_url', 'external_ref', 'customer_ref', 'merchant_ref'],
             'merchant_payment.refunded' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_refund_id', 'refund_amount_minor', 'amount_refunded_minor', 'origin', 'external_ref', 'customer_ref', 'merchant_ref'],
+            // Connect V4c (ADR 0012 13., spec 12.6): a dispute on a payment of
+            // ours, and its close. Reason and status are ventPay's closed
+            // lists; `status` stays the payment's, the dispute's own is
+            // `dispute_status`; `outcome` is won/lost. No ledger behind them.
+            'merchant_payment.disputed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_dispute_id', 'dispute_status', 'reason_code', 'dispute_amount_minor', 'evidence_due_by', 'external_ref', 'customer_ref', 'merchant_ref'],
+            'merchant_dispute.closed' => ['merchant_dispute_id', 'merchant_payment_id', 'merchant_id', 'outcome', 'funds_withdrawn', 'dispute_amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
@@ -853,6 +859,9 @@ return [
             // Connect V4b (ADR 0012 13.).
             'merchant_payment.requires_action',
             'merchant_payment.refunded',
+            // Connect V4c (ADR 0012 13.).
+            'merchant_payment.disputed',
+            'merchant_dispute.closed',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a

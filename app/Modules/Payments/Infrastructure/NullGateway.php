@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
@@ -369,6 +370,15 @@ final class NullGateway implements ConnectGateway, PaymentGateway
                 failure: $found->failure,
             );
         }
+    }
+
+    /**
+     * Nobody can dispute a charge the Null driver made: there is no card
+     * network behind it, so there is no dispute to read.
+     */
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        throw GatewayCallFailed::unanswered('read a merchant dispute');
     }
 
     private function freshAccount(string $reference): ConnectedAccountState

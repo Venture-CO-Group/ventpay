@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -87,4 +88,11 @@ interface ConnectGateway
      * (V4b review, S4).
      */
     public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void;
+
+    /**
+     * A dispute as the provider reports it now, read on the merchant's
+     * account (V4c). Throws `GatewayCallFailed` — unanswered when the answer
+     * cannot be read, so the event is retried.
+     */
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback;
 }

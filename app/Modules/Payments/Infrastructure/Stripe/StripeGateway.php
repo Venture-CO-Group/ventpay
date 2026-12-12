@@ -32,6 +32,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantDisputeReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -1830,6 +1831,11 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
     public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void
     {
         $this->merchantMoney->cancelIntent($accountReference, $reference, $idempotencyKey);
+    }
+
+    public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
+    {
+        return $this->merchantMoney->retrieveDispute($accountReference, $reference);
     }
 
     /**

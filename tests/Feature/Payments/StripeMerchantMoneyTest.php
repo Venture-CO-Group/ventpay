@@ -185,3 +185,44 @@ it('a leválasztás és a lemondás a merchant fiókján, a kártya / a terhelé
     Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/payment_intents/pi_3OffSessionAlpha0001/cancel')
         && $r->header('Stripe-Account') === [SMM_ACCOUNT]);
 });
+
+it('V4c: a vita visszakérdezése a merchant fiókján megy; hibás hivatkozással el sem indul', function () {
+    $this->answer = fn (Request $r) => str_contains($r->url(), '/v1/disputes/du_1DisputeAlpha0001')
+        ? Http::response(smm_fixture('dispute_needs_response'))
+        : null;
+
+    $read = smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'));
+
+    expect($read->accountReference)->toBe(SMM_ACCOUNT)
+        ->and($read->chargeReference)->toBe('ch_3OffSessionAlpha0001')
+        ->and($read->amount->amountMinor)->toBe(30000)
+        ->and($read->fundsWithdrawn)->toBeTrue()
+        ->and(Http::recorded()[0][0]->header('Stripe-Account')[0] ?? null)->toBe(SMM_ACCOUNT)
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, '../accounts')))->toThrow(GatewayRequestNotSent::class);
+});
+
+it('V4c: ismeretlen vita-állapot, más objektum vagy hiányzó összeg nem válasz — a feldolgozó újrapróbál', function (array $overrides) {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('dispute_needs_response', $overrides));
+
+    $call = fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001'));
+
+    expect($call)->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable));
+})->with([
+    'ismeretlen állapot' => [['status' => 'prevented']],
+    'más vita' => [['id' => 'du_1DisputeOther0002']],
+    'összeg nélkül' => [['amount' => null]],
+]);
+
+it('V4c: a szolgáltató elutasítása a vita olvasásakor az ő szava, nem „nincs válasz”', function () {
+    $this->answer = fn (Request $r) => Http::response(['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'message' => 'No such dispute']], 404);
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(fn (GatewayCallFailed $e) => expect($e->failure)->not->toBe(GatewayFailure::TemporarilyUnavailable));
+});
+
+it('V4c: a Null driver terhelésén nincs vita, amit olvasni lehetne', function () {
+    config()->set('ventpay.payments.driver', 'null');
+
+    expect(fn () => smm_as_tenant(fn () => app(GatewayFactory::class)->make('null')->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
+        ->toThrow(GatewayCallFailed::class);
+});
