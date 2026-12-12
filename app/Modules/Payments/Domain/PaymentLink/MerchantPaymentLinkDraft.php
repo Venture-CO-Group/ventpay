@@ -26,5 +26,10 @@ final readonly class MerchantPaymentLinkDraft
         public ?MandateOffer $mandateOffer,
         public DateTimeImmutable $expiresAt,
         public ?string $requestKey,
+        /**
+         * What the request asked for, hashed (review SHOULD 4): the same key
+         * with another body is a reused key, not a retry.
+         */
+        public ?string $requestHash = null,
     ) {}
 }

@@ -30,10 +30,11 @@ final class PaymentLinkPageController
     /** Each state's HTTP status: a page that will take no money is gone (410). */
     private const STATUS = [
         'open' => 200,
-        'paid' => 200,
         'processing' => 200,
+        // ADR 0007: expired or used → 410 with a friendly page; a revoked
+        // token answers as an unknown one (see render()).
+        'paid' => 410,
         'expired' => 410,
-        'revoked' => 410,
     ];
 
     public function __construct(
@@ -51,7 +52,7 @@ final class PaymentLinkPageController
     public function open(Request $request, string $token): BaseResponse
     {
         try {
-            $opening = $this->links->open($token, $request->input('accept_mandate') === '1');
+            $opening = $this->links->open($token, $request->input('accept_mandate') === '1', $this->locale($request));
         } catch (GatewayCallFailed|Conflict $unavailable) {
             // No answer from the provider, or the merchant cannot take money
             // now: nothing opened, and the guest may try again later.
@@ -84,6 +85,12 @@ final class PaymentLinkPageController
 
     private function render(Request $request, MerchantPaymentLinkPage $page): Response
     {
+        if ($page->state === 'revoked') {
+            // ADR 0007: revoked and unknown cannot be told apart — no
+            // existence oracle for whoever holds a withdrawn address.
+            return $this->notFound($request);
+        }
+
         $locale = $this->locale($request);
 
         return response()->view('pay.link', [

@@ -262,7 +262,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         return new MerchantCheckoutSession(
             reference: $reference,
             url: 'https://checkout.null.invalid/'.$reference,
-            expiresAt: Carbon::now()->addDay(),
+            expiresAt: $request->expiresAt === null ? Carbon::now()->addDay() : Carbon::instance($request->expiresAt),
         );
     }
 

@@ -11,8 +11,11 @@ namespace App\Modules\Payments\Domain\Contracts;
  */
 interface ActionLinks
 {
-    /** The public address that leads to `$providerUrl` until it expires. */
-    public function issue(string $paymentId, string $providerUrl): string;
+    /**
+     * The public address that leads to `$providerUrl` until it expires — or,
+     * `$singleUse`, until its first visit.
+     */
+    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false): string;
 
     /**
      * The provider's address for a token: a string while the link lives,

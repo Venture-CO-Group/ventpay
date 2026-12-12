@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Teszt mód: valódi pénz nem mozdul.',
     'mandate_heading' => 'A kártya mentése',
     'mandate_accept' => 'Hozzájárulok, hogy :merchant a fent leírtak szerint később megterhelje ezt a kártyát.',
+    'mandate_checkout' => 'Hozzájárulok, hogy :merchant elmentse ezt a kártyát, és később megterhelje az előző oldalon teljes egészében mutatott kártyamentési feltételek (:version verzió) szerint.',
     'purposes' => [
         'deposit' => 'Foglaló',
         'balance' => 'Hátralék',

@@ -3,19 +3,31 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Gateway\ConfirmedSetup;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotRefundable;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use DateTimeInterface;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Doubles\ScriptedGateway;
@@ -387,7 +399,7 @@ it('ha a szolgáltató nem nyit Checkoutot, a fizetés canceled marad (nem tűni
     expect($this->gateway->sequence)->toBe(['checkout', 'checkout']);
 });
 
-it('lejárt, visszavont vagy kifizetett linken nincs új megnyitás — az oldal az állapotot mondja', function (string $state) {
+it('lejárt, visszavont vagy kifizetett linken nincs új megnyitás — lejárt/kifizetett 410, a visszavont 404 mint az ismeretlen', function (string $state) {
     [$linkId, $token] = pl_link();
 
     match ($state) {
@@ -397,8 +409,11 @@ it('lejárt, visszavont vagy kifizetett linken nincs új megnyitás — az oldal
     };
     $before = count(pl_payments($linkId));
 
-    $this->get('/m/pay/'.$token)->assertStatus($state === 'paid' ? 200 : 410)->assertSee('data-state="'.$state.'"', false);
-    $this->post('/m/pay/'.$token)->assertStatus($state === 'paid' ? 200 : 410);
+    // ADR 0007: a revoked token answers as an unknown one (404); an expired
+    // or used one 410, with its friendly page (review SHOULD 7).
+    $code = $state === 'revoked' ? 404 : 410;
+    $this->get('/m/pay/'.$token)->assertStatus($code)->assertSee('data-state="'.($state === 'revoked' ? 'not_found' : $state).'"', false);
+    $this->post('/m/pay/'.$token)->assertStatus($code);
 
     expect(count(pl_payments($linkId)))->toBe($before)
         ->and($this->gateway->sequence)->toBe([]);
@@ -442,46 +457,114 @@ it('a második sikeres fizetés automatikusan visszatérül — egyszer, akárh�
         ->and($refund->reason)->toBe('duplicate');
 });
 
-it('mandátumos link: a vendég a /m/pay oldalon látja és fogadja el a szöveget — a Checkoutnak nem kell visszhangoznia', function () {
-    [$linkId, $token] = pl_link([
+function pl_mandate_link(string $text): array
+{
+    return pl_link([
         'save_payment_method_for' => 'off_session',
         'mandate' => [
             'text_version' => 'salon-2026-12',
-            'text' => PL_MANDATE.str_repeat(' Részletes feltételek.', 80),
+            'text' => $text,
             'purposes' => ['balance', 'pass'],
             'max_amount' => ['amount_minor' => 50000, 'currency' => 'HUF'],
         ],
     ]);
+}
 
-    $html = (string) $this->get('/m/pay/'.$token)->assertOk()->getContent();
-    expect($html)->toContain(PL_MANDATE)->and($html)->toContain('name="accept_mandate"');
-
-    $requests = [];
-    $this->gateway->onMerchantCheckout = function (MerchantCheckoutRequest $request) use (&$requests) {
+/** The checkout requests the gateway receives, in order, as `$this->requests`. */
+function pl_record_checkouts(): void
+{
+    $requests = new ArrayObject;
+    test()->gateway->onMerchantCheckout = function (MerchantCheckoutRequest $request) use ($requests) {
         $requests[] = $request;
 
         return test()->null->createMerchantCheckout($request);
     };
+    test()->requests = $requests;
+}
+
+function pl_card(): ConfirmedSetup
+{
+    return new ConfirmedSetup('seti_x', true, true, 'cus_merchant_guest', 'pm_saved_1', 'visa', '4242', null, null, 12, 2030);
+}
+
+it('review B1 (a): rövid mandátum — a teljes szöveg a Checkout gombja mellett is ott van, és visszhanggal rögzül', function () {
+    [$linkId, $token] = pl_mandate_link(PL_MANDATE);
+    pl_record_checkouts();
+
+    $html = (string) $this->get('/m/pay/'.$token)->assertOk()->getContent();
+    expect($html)->toContain(PL_MANDATE)->and($html)->toContain('name="accept_mandate"');
 
     $this->post('/m/pay/'.$token, ['accept_mandate' => '1'])->assertStatus(303);
     [$payment] = pl_payments($linkId);
 
-    expect($requests[0]->saveCard)->toBeTrue()
-        ->and($requests[0]->mandateText)->toBeNull()
-        ->and($requests[0]->consentOnVentPayPage)->toBeTrue()
-        ->and($payment->save_for)->toBe('off_session')
+    expect($this->requests[0]->saveCard)->toBeTrue()
+        ->and($this->requests[0]->mandateText)->toBe(PL_MANDATE)
         ->and($payment->mandate_accepted_at)->not->toBeNull();
 
-    $card = new ConfirmedSetup('seti_x', true, true, 'cus_merchant_guest', 'pm_saved_1', 'visa', '4242', null, null, 12, 2030);
-    $this->gateway->onMerchantCheckoutRead = fn () => pl_paid($payment, $card);
+    $this->gateway->onMerchantCheckoutRead = fn () => pl_paid($payment, pl_card(), PL_MANDATE);
     pl_settle($payment);
 
     $mandate = pl_as_tenant(fn () => DB::table('merchant_mandates')->first());
     expect($mandate)->not->toBeNull()
-        ->and($mandate->text_version)->toBe('salon-2026-12')
+        ->and($mandate->text)->toBe(PL_MANDATE)
         ->and($mandate->accepted_country)->toBeNull()
-        ->and(Carbon::parse($mandate->accepted_at)->equalTo(Carbon::parse($payment->mandate_accepted_at)))->toBeTrue()
-        ->and(pl_as_tenant(fn () => DB::table('merchant_payment_methods')->count()))->toBe(1);
+        ->and(Carbon::parse($mandate->accepted_at)->equalTo(Carbon::parse($payment->mandate_accepted_at)))->toBeTrue();
+});
+
+it('review B1 (b): hosszú mandátum — a Checkout egy verziózott, a merchantot nevező mondatot mutat, és azt kell visszhangoznia', function () {
+    $long = PL_MANDATE.str_repeat(' Részletes feltételek.', 80);
+    [$linkId, $token] = pl_mandate_link($long);
+    pl_record_checkouts();
+
+    expect((string) $this->get('/m/pay/'.$token, ['Accept-Language' => 'hu'])->getContent())->toContain(PL_MANDATE);
+
+    $this->post('/m/pay/'.$token, ['accept_mandate' => '1'], ['Accept-Language' => 'hu'])->assertStatus(303);
+    [$payment] = pl_payments($linkId);
+    $sentence = $this->requests[0]->mandateText;
+
+    expect($sentence)->toContain('Anna Szalon')
+        ->and($sentence)->toContain('salon-2026-12')
+        ->and(mb_strlen((string) $sentence))->toBeLessThanOrEqual(1200)
+        ->and($payment->mandate_checkout_text)->toBe($sentence);
+
+    $this->gateway->onMerchantCheckoutRead = fn () => pl_paid($payment, pl_card(), $sentence);
+    pl_settle($payment);
+
+    $mandate = pl_as_tenant(fn () => DB::table('merchant_mandates')->first());
+    // The mandate is the full text the guest accepted, not the sentence.
+    expect($mandate->text)->toBe($long);
+});
+
+it('review B1: az oldalon elfogadott mandátum visszhang nélkül vagy más szöveggel NEM rögzít kártyát', function (?string $echo, bool $long) {
+    $text = $long ? PL_MANDATE.str_repeat(' Részletes feltételek.', 80) : PL_MANDATE;
+    [$linkId, $token] = pl_mandate_link($text);
+
+    $this->post('/m/pay/'.$token, ['accept_mandate' => '1'])->assertStatus(303);
+    [$payment] = pl_payments($linkId);
+
+    $this->gateway->onMerchantCheckoutRead = fn () => pl_paid($payment, pl_card(), $echo);
+    pl_settle($payment);
+
+    expect(pl_as_tenant(fn () => [DB::table('merchant_mandates')->count(), DB::table('merchant_payment_methods')->count()]))->toBe([0, 0])
+        ->and(pl_as_tenant(fn () => DB::table('merchant_payments')->where('id', $payment->id)->value('status')))->toBe('succeeded');
+})->with([
+    'rövid, visszhang nélkül' => [null, false],
+    'hosszú, visszhang nélkül' => [null, true],
+    'hosszú, más szöveggel' => ['Valami más.', true],
+]);
+
+it('review B1 (c): a mandátumos megnyitás /r linkje egyszer használható; a mandátum nélkülié nem', function () {
+    [, $token] = pl_mandate_link(PL_MANDATE);
+    $redirect = (string) $this->post('/m/pay/'.$token, ['accept_mandate' => '1'])->headers->get('Location');
+    $path = (string) parse_url($redirect, PHP_URL_PATH);
+
+    $this->get($path)->assertStatus(302);
+    $this->get($path)->assertStatus(404);
+
+    [, $plain] = pl_link();
+    $plainPath = (string) parse_url((string) $this->post('/m/pay/'.$plain)->headers->get('Location'), PHP_URL_PATH);
+    $this->get($plainPath)->assertStatus(302);
+    $this->get($plainPath)->assertStatus(302);
 });
 
 it('mandátumos link: elfogadás nélkül a vendég fizethet, de kártya nem mentődik', function () {
@@ -538,4 +621,169 @@ it('mind a hét nyelv fordítása ugyanazokat a kulcsokat hordozza', function ()
     foreach ((array) config('ventpay.locales.supported') as $locale) {
         expect($keys(require lang_path("{$locale}/pay.php")))->toBe($english);
     }
+});
+
+it('review SHOULD 1: a válasz nélkül maradt lejáratás után a következő kísérlet ÚJ kulccsal kérdez — a tárolt hiba nem ragasztja be a linket', function () {
+    [$linkId, $token] = pl_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    [$first] = pl_payments($linkId);
+
+    $this->gateway->onMerchantCheckoutExpire = fn () => throw GatewayCallFailed::because('expire a merchant checkout', GatewayFailure::TemporarilyUnavailable);
+    $this->post('/m/pay/'.$token)->assertStatus(503);
+
+    $this->gateway->onMerchantCheckoutExpire = null;
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+
+    $keys = array_values(array_filter($this->gateway->connectKeys, fn (string $k) => str_contains($k, 'checkout-expire')));
+    expect($keys)->toHaveCount(2)
+        ->and($keys[0])->not->toBe($keys[1])
+        ->and($keys[0])->toStartWith("merchant-payment:{$first->id}:checkout-expire:")
+        ->and(count(pl_payments($linkId)))->toBe(2);
+});
+
+it('review SHOULD 2: egy link legfeljebb a beállított számú Checkoutot nyitja', function () {
+    config()->set('ventpay.connect.payment_link_max_openings', 2);
+    [$linkId, $token] = pl_link();
+
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    $this->post('/m/pay/'.$token)->assertStatus(409)->assertSee('data-state="unavailable"', false);
+
+    expect(count(pl_payments($linkId)))->toBe(2)
+        ->and((int) pl_link_row($linkId)->openings)->toBe(2);
+});
+
+it('review SHOULD 2: a token-oldal tokenenként fojtott, és címenként — a kulcs HMAC, nyers IP nincs benne', function () {
+    config()->set('ventpay.connect.payment_link_rate_limit_per_minute', 3);
+    [, $token] = pl_link();
+    [, $other] = pl_link();
+
+    foreach (range(1, 3) as $_) {
+        $this->get('/m/pay/'.$token)->assertOk();
+    }
+    $this->get('/m/pay/'.$token)->assertStatus(429);
+    $this->get('/m/pay/'.$other)->assertOk();
+
+    $request = Request::create('/m/pay/'.$token, 'GET', server: ['REMOTE_ADDR' => '203.0.113.7']);
+    $request->setRouteResolver(fn () => app('router')->getRoutes()->match($request));
+    $limits = RateLimiter::limiter('ventpay-pay-link')($request);
+    $keys = array_map(fn ($limit) => $limit->key, is_array($limits) ? $limits : [$limits]);
+
+    expect($keys)->toContain('pay-link:'.hash_hmac('sha256', $token, (string) config('app.key')))
+        ->and(implode(' ', $keys))->not->toContain('203.0.113.7')
+        ->and(implode(' ', $keys))->not->toContain($token);
+});
+
+it('review SHOULD 3: a Checkout lejárata max(most+30 perc, min(most+24 óra, a link lejárata))', function (int $linkMinutes, int $expectMinutes) {
+    [, $token] = pl_link(['expires_at' => Carbon::now()->addMinutes($linkMinutes)->toIso8601String()]);
+    pl_record_checkouts();
+
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+
+    expect($this->requests[0]->expiresAt?->getTimestamp())->toBe(Carbon::now()->addMinutes($expectMinutes)->getTimestamp());
+})->with([
+    'a link 11 perc múlva jár le → 30 perc' => [11, 30],
+    'a link 2 óra múlva jár le → 2 óra' => [120, 120],
+    'a link 3 nap múlva jár le → 24 óra' => [3 * 24 * 60, 24 * 60],
+]);
+
+it('review SHOULD 3: lejárt linket, aminek még él a Checkoutja, a visszavonás lezárja (nem 409)', function () {
+    [$linkId, $token] = pl_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    [$payment] = pl_payments($linkId);
+    $this->travel(8)->days();
+
+    $this->withHeaders(pl_headers() + ['Idempotency-Key' => 'rv-exp'])->postJson("/v1/merchant-payment-links/{$linkId}/revoke")
+        ->assertOk()->assertJsonPath('data.status', 'revoked');
+
+    expect($this->gateway->expiredCheckouts)->toBe([$payment->checkout_reference]);
+});
+
+it('review NIT: feldolgozás alatt álló fizetésű link visszavonása nem mondja, hogy kifizetett', function () {
+    [$linkId, $token] = pl_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    $this->gateway->onMerchantCheckoutExpire = fn () => MerchantCheckoutState::Processing;
+
+    $this->withHeaders(pl_headers() + ['Idempotency-Key' => 'rv-pr'])->postJson("/v1/merchant-payment-links/{$linkId}/revoke")
+        ->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/merchant-payment-link-not-open')
+        ->assertJsonMissing(['detail' => 'The payment link is paid.']);
+
+    expect(pl_link_row($linkId)->status)->toBe('open');
+});
+
+it('review SHOULD 4: ugyanaz az Idempotency-Key más törzzsel 422 idempotency-key-reused', function (array $change) {
+    pl_create(pl_body($this->merchant), key: 'pl-same')->assertCreated();
+
+    pl_create(array_replace_recursive(pl_body($this->merchant), $change), key: 'pl-same')
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/idempotency-key-reused');
+
+    pl_create(pl_body($this->merchant), key: 'pl-same')->assertSuccessful()->assertJsonPath('data.url', null);
+})->with([
+    'összeg' => [['amount' => ['amount_minor' => 9999]]],
+    'cél' => [['purpose' => 'balance']],
+    'ügyfél' => [['customer_ref' => 'vemoa:guest-other']],
+]);
+
+it('review NIT: idegen előtagú customer_ref a keresés ELŐTT elutasítva — létezés nem szivárog', function () {
+    pl_create(pl_body($this->merchant), 'other')->assertStatus(404);
+    $queries = [];
+    DB::listen(function ($q) use (&$queries) {
+        $queries[] = $q->sql;
+    });
+
+    pl_create(pl_body($this->merchant, ['customer_ref' => 'other:guest-1']))
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/external-ref-prefix-mismatch');
+
+    expect(array_filter($queries, fn (string $sql) => str_contains($sql, 'from "customers"')))->toBe([]);
+});
+
+it('review SHOULD 10: ha a második fizetés már nem téríthető vissza (vitatott), az esemény rendeződik egy kritikus naplóval', function () {
+    [$linkId, $token] = pl_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    $this->gateway->onMerchantCheckoutExpire = fn () => MerchantCheckoutState::Expired;
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    [$first, $second] = pl_payments($linkId);
+    $this->gateway->onMerchantCheckoutRead = fn (string $account, string $reference) => pl_paid($reference === $first->checkout_reference ? $first : $second);
+
+    $real = app(MerchantRefunds::class);
+    app()->instance(MerchantRefunds::class, new class($real) implements MerchantRefunds
+    {
+        public function __construct(private readonly MerchantRefunds $inner) {}
+
+        public function refund(string $paymentId, ?Money $amount, ?MerchantRefundReason $reason, ?string $requestKey = null): MerchantRefundView
+        {
+            throw MerchantPaymentNotRefundable::in(MerchantPaymentStatus::Succeeded);
+        }
+
+        public function syncRefund(string $provider, string $accountReference, string $refundReference, bool $livemode): CheckoutSettlement
+        {
+            return $this->inner->syncRefund($provider, $accountReference, $refundReference, $livemode);
+        }
+
+        public function syncChargeRefunds(string $provider, string $accountReference, string $chargeReference, bool $livemode): CheckoutSettlement
+        {
+            return $this->inner->syncChargeRefunds($provider, $accountReference, $chargeReference, $livemode);
+        }
+
+        public function sweep(): array
+        {
+            return $this->inner->sweep();
+        }
+
+        public function reconcile(DateTimeInterface $since): array
+        {
+            return $this->inner->reconcile($since);
+        }
+    });
+    // Built anew, with the refusing refunds.
+    app()->forgetInstance(MerchantCheckouts::class);
+    Log::spy();
+
+    pl_settle($first);
+    pl_settle($second);
+
+    expect(pl_link_row($linkId)->merchant_payment_id)->toBe($first->id)
+        ->and(pl_as_tenant(fn () => DB::table('merchant_payments')->where('id', $second->id)->value('status')))->toBe('succeeded')
+        ->and($this->gateway->merchantRefunds)->toBe([]);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $message, array $context) => ($context['merchant_payment_id'] ?? null) === $second->id)->once();
 });

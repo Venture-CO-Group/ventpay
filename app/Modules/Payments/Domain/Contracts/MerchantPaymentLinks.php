@@ -41,7 +41,8 @@ interface MerchantPaymentLinks
 
     /**
      * The guest opens the link: `null` for a token that names nothing. With
-     * `acceptMandate`, the guest accepted the link's mandate text on the page.
+     * `acceptMandate`, the guest accepted the link's mandate text on the page;
+     * `locale` is the page's language, for what the hosted page says of it.
      */
-    public function open(string $token, bool $acceptMandate): ?MerchantPaymentLinkOpening;
+    public function open(string $token, bool $acceptMandate, string $locale = 'en'): ?MerchantPaymentLinkOpening;
 }

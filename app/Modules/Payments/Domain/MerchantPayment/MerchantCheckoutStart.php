@@ -31,5 +31,13 @@ final readonly class MerchantCheckoutStart
          * own page at this moment; the hosted page does not repeat the text.
          */
         public ?DateTimeImmutable $mandateAcceptedAt = null,
+        /**
+         * Review B1: what the hosted page shows beside its button in place of
+         * a text too long for it — a versioned sentence naming the merchant.
+         * Null: the offer's own text.
+         */
+        public ?string $mandateCheckoutText = null,
+        /** When the hosted page stops taking payment; null: the provider's default. */
+        public ?DateTimeImmutable $expiresAt = null,
     ) {}
 }

@@ -59,6 +59,8 @@ return new class extends Migration
             // The caller's Idempotency-Key, hashed with the caller (as the
             // refunds' is): a retry finds this link, never a second one.
             $table->char('request_key', 64)->nullable();
+            // The body the key was first used with (review SHOULD 4).
+            $table->char('request_hash', 64)->nullable();
             $table->timestampsTz();
 
             $table->unique(['tenant_id', 'livemode', 'id']);
@@ -72,7 +74,17 @@ return new class extends Migration
             // (`/m/pay`): the confirmation the card is kept on when the hosted
             // page could not echo the text (ADR 0012 7.).
             $table->timestampTz('mandate_accepted_at')->nullable();
+            // What the hosted page shows beside its button and must echo back
+            // (review B1): the full text, or — for a text too long for it — a
+            // versioned sentence naming the merchant. Null: the full text.
+            $table->text('mandate_checkout_text')->nullable();
             $table->index(['tenant_id', 'livemode', 'payment_link_id']);
+        });
+
+        // A mandate-bearing opening's `/r/` link is good for one visit (review
+        // B1 (c)): consumed by deleting it — the grant the table already has.
+        Schema::table('payment_action_links', function (Blueprint $table): void {
+            $table->boolean('single_use')->default(false);
         });
 
         Schema::create('public_link_routes', function (Blueprint $table): void {
@@ -137,9 +149,12 @@ return new class extends Migration
         DB::statement('alter table merchant_payments drop constraint if exists merchant_payments_payment_link_id_same_mode');
         Schema::table('merchant_payments', function (Blueprint $table): void {
             $table->dropIndex(['tenant_id', 'livemode', 'payment_link_id']);
-            $table->dropColumn(['payment_link_id', 'mandate_accepted_at']);
+            $table->dropColumn(['payment_link_id', 'mandate_accepted_at', 'mandate_checkout_text']);
         });
         Schema::dropIfExists('public_link_routes');
+        Schema::table('payment_action_links', function (Blueprint $table): void {
+            $table->dropColumn('single_use');
+        });
         Schema::dropIfExists('merchant_payment_links');
     }
 };

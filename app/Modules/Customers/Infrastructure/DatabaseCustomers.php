@@ -527,6 +527,11 @@ final class DatabaseCustomers implements Customers
      * same way `Authorization::require()` trusts it. Any other actor type is
      * refused: a new kind of caller is decided here, not let through.
      */
+    public function assertExternalRefAllowed(string $externalRef): void
+    {
+        $this->assertPrefixAllowed($externalRef);
+    }
+
     private function assertPrefixAllowed(?string $externalRef): void
     {
         if ($externalRef === null) {

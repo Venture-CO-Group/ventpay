@@ -127,6 +127,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'request_key' => $draft->requestKey,
                 'payment_link_id' => $draft->paymentLinkId,
                 'mandate_accepted_at' => $draft->mandateOffer === null ? null : $draft->mandateAcceptedAt,
+                'mandate_checkout_text' => $draft->mandateOffer === null ? null : $draft->mandateCheckoutText,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -916,13 +917,15 @@ final class DatabaseMerchantPayments implements MerchantPayments
         }
 
         // The confirmation the mandate stands on is the hosted page's own text
-        // read back (12.3) — or, on a payment link, the guest's acceptance on
-        // ventPay's own page (`/m/pay`, V4c; ADR 0012 7.), where the text was
-        // shown in full and the hosted page did not repeat it. Otherwise no
-        // echo is no confirmation — the same as another text.
-        $acceptedOnOurPage = $row->mandate_accepted_at !== null;
+        // read back (12.3): whoever entered the card saw it beside the button.
+        // On a payment link whose text is too long for that, the page shows a
+        // versioned sentence naming the merchant and the text the guest
+        // accepted on `/m/pay` — and THAT is what must come back (review B1).
+        // No echo is no confirmation — the same as another text.
+        $expected = $row->mandate_checkout_text !== null ? (string) $row->mandate_checkout_text : (string) $row->mandate_text;
+        $acceptedOnOurPage = $row->payment_link_id !== null && $row->mandate_accepted_at !== null;
 
-        if (! $acceptedOnOurPage && $readback->shownMandateText === null) {
+        if ($readback->shownMandateText === null) {
             Log::warning('The provider did not read back the mandate text the guest saw; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);
@@ -930,7 +933,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
             return null;
         }
 
-        if (! $acceptedOnOurPage && $readback->shownMandateText !== (string) $row->mandate_text) {
+        if ($readback->shownMandateText !== $expected) {
             Log::critical('The hosted page showed a mandate text other than the one offered; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);

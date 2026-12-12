@@ -7,7 +7,6 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
-use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
@@ -257,28 +256,6 @@ it('V4c: válasz nélküli lejáratás nem engedély — kivétel, nem állapot'
 
     expect(fn () => smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'k')))
         ->toThrow(GatewayCallFailed::class);
-});
-
-it('V4c: a ventPay oldalán elfogadott mandátumnál a Checkout a kártyát menti, a szöveget nem ismétli', function () {
-    $this->answer = fn (Request $r) => Http::response(smm_fixture('checkout_session_created', [
-        'id' => SMM_SESSION, 'url' => 'https://checkout.stripe.com/c/pay/'.SMM_SESSION,
-    ]));
-
-    $request = fn (?string $text, bool $consent) => new MerchantCheckoutRequest(
-        accountReference: SMM_ACCOUNT, paymentId: (string) Str::uuid(), amount: smm_huf(12000), platformFee: smm_huf(0),
-        description: 'Foglaló', successUrl: 'https://pay.test/m/pay/done', cancelUrl: 'https://pay.test/m/pay/canceled',
-        saveCard: true, mandateText: $text, customerReference: null, idempotencyKey: 'merchant-payment:y:checkout:1',
-        consentOnVentPayPage: $consent,
-    );
-
-    smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(null, true)));
-    $body = Http::recorded()[0][0]->data();
-
-    expect($body['payment_intent_data']['setup_future_usage'] ?? null)->toBe('off_session')
-        ->and($body)->not->toHaveKey('custom_text')
-        // Never both, and never neither.
-        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request('szöveg', true))))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(null, false))))->toThrow(InvalidArgumentException::class);
 });
 
 it('review B2: ismeretlen vita-állapot (prevented) a szolgáltató szava — nem „nincs válasz”, nem próbálkozik újra', function () {

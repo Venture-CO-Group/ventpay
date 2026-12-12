@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Testmodus: Es wird kein echtes Geld bewegt.',
     'mandate_heading' => 'Karte speichern',
     'mandate_accept' => 'Ich stimme zu, dass :merchant diese Karte später wie oben beschrieben belasten darf.',
+    'mandate_checkout' => 'Ich stimme zu, dass :merchant diese Karte speichert und später gemäß den auf der vorherigen Seite vollständig angezeigten Bedingungen (Version :version) belastet.',
     'purposes' => [
         'deposit' => 'Anzahlung',
         'balance' => 'Restbetrag',

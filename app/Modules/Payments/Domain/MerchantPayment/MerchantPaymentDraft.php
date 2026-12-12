@@ -57,5 +57,7 @@ final readonly class MerchantPaymentDraft
          * ventPay's own page — the confirmation the card is kept on.
          */
         public ?DateTimeImmutable $mandateAcceptedAt = null,
+        /** What the hosted page shows and must echo; null: the offer's text. */
+        public ?string $mandateCheckoutText = null,
     ) {}
 }

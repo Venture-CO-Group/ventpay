@@ -416,6 +416,10 @@ return [
         // the caller says otherwise, and never longer than the ceiling.
         'payment_link_default_days' => 7,
         'payment_link_max_days' => 14,
+        // Review SHOULD 2: how many hosted pages one link may open, and the
+        // page's per-token rate (per address: twice that).
+        'payment_link_max_openings' => 20,
+        'payment_link_rate_limit_per_minute' => 30,
         // The hosted page `/m/pay` sends the guest on to (through ventPay's
         // own `/r/` link): the one origin its form may lead to. CSP
         // `form-action` follows redirects, so it names the provider's page.

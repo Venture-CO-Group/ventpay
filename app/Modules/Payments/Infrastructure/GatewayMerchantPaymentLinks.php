@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\PaymentLink\IssuedMerchantPaymentLink;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkDraft;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotFound;
@@ -29,6 +30,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
@@ -64,7 +66,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         // The same checks a payment opens with, before anything is written.
         $this->checkouts->assertCanStart($draft->merchantId);
 
-        if ($draft->requestKey !== null && ($existing = $this->byRequestKey($draft->requestKey)) !== null) {
+        if ($draft->requestKey !== null && ($existing = $this->byRequestKey($draft->requestKey, $draft->requestHash)) !== null) {
             return new IssuedMerchantPaymentLink($existing, null);
         }
 
@@ -95,6 +97,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     'openings' => 0,
                     'expires_at' => $draft->expiresAt,
                     'request_key' => $draft->requestKey,
+                    'request_hash' => $draft->requestHash,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
@@ -126,7 +129,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                 );
             });
         } catch (UniqueConstraintViolationException $race) {
-            $existing = $draft->requestKey === null ? null : $this->byRequestKey($draft->requestKey);
+            $existing = $draft->requestKey === null ? null : $this->byRequestKey($draft->requestKey, $draft->requestHash);
 
             if ($existing === null) {
                 throw $race;
@@ -152,15 +155,18 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
         $this->database->connection()->transaction(function () use ($linkId): void {
             $link = $this->locked($linkId);
-            $status = $this->status($link);
+            $stored = MerchantPaymentLinkStatus::from((string) $link->status);
 
-            if ($status !== MerchantPaymentLinkStatus::Open) {
-                throw MerchantPaymentLinkNotOpen::in($status);
+            // An expired link still `open` in storage may hold a live hosted
+            // page (its own lifetime runs a little past the link's): revoking
+            // ends it, rather than refusing (review SHOULD 3).
+            if ($stored !== MerchantPaymentLinkStatus::Open) {
+                throw MerchantPaymentLinkNotOpen::in($stored);
             }
 
             // The live hosted page first: a revoked link takes no money.
             if ($this->endCurrent($link) !== null) {
-                throw MerchantPaymentLinkNotOpen::in(MerchantPaymentLinkStatus::Paid);
+                throw MerchantPaymentLinkNotOpen::processing();
             }
 
             $now = Carbon::now();
@@ -191,12 +197,12 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         });
     }
 
-    public function open(string $token, bool $acceptMandate): ?MerchantPaymentLinkOpening
+    public function open(string $token, bool $acceptMandate, string $locale = 'en'): ?MerchantPaymentLinkOpening
     {
-        return $this->onLink($token, function (string $linkId) use ($acceptMandate): ?MerchantPaymentLinkOpening {
+        return $this->onLink($token, function (string $linkId) use ($acceptMandate, $locale): ?MerchantPaymentLinkOpening {
             $failure = null;
 
-            $opening = $this->database->connection()->transaction(function () use ($linkId, $acceptMandate, &$failure): ?MerchantPaymentLinkOpening {
+            $opening = $this->database->connection()->transaction(function () use ($linkId, $acceptMandate, $locale, &$failure): ?MerchantPaymentLinkOpening {
                 // ADR 0012 14. (e): one opening at a time, and the same lock
                 // a payment takes to mark the link paid.
                 $link = $this->table('merchant_payment_links')->where('id', $linkId)->lockForUpdate()->first();
@@ -211,12 +217,19 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     return new MerchantPaymentLinkOpening(null, $this->pageOf($link, $status->value));
                 }
 
+                // A ceiling on what one forwarded address can open at the
+                // provider (review SHOULD 2); the live page, if any, stays.
+                if ((int) $link->openings >= (int) $this->config->get('ventpay.connect.payment_link_max_openings', 20)) {
+                    throw MerchantPaymentLinkNotOpen::exhausted();
+                }
+
                 // A hosted page the guest already paid on: no second one.
                 if ($this->endCurrent($link) !== null) {
                     return new MerchantPaymentLinkOpening(null, $this->pageOf($link, 'processing'));
                 }
 
                 $offer = $acceptMandate ? $this->offerOf($link) : null;
+                $merchantName = $this->merchantName((string) $link->merchant_id);
 
                 try {
                     $started = $this->checkouts->start(new MerchantCheckoutStart(
@@ -224,7 +237,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                         customerId: (string) $link->customer_id,
                         purpose: MerchantPaymentPurpose::from((string) $link->purpose),
                         amount: $this->amountOf($link),
-                        description: (string) ($link->description ?? $this->merchantName((string) $link->merchant_id)),
+                        description: (string) ($link->description ?? $merchantName),
                         // The token never leaves in a return address: the
                         // provider's page and its referrers never see it.
                         successUrl: $this->pageUrl('done'),
@@ -233,6 +246,13 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                         mandateOffer: $offer,
                         paymentLinkId: $linkId,
                         mandateAcceptedAt: $offer === null ? null : new DateTimeImmutable,
+                        expiresAt: $this->checkoutExpiry($link),
+                        mandateCheckoutText: $offer === null || mb_strlen($offer->text) <= MandateOffer::TEXT_LIMIT
+                            ? null
+                            // Review B1 (b): the hosted page cannot show this
+                            // text; it shows — and must echo — a sentence
+                            // naming the merchant and the version accepted.
+                            : (string) trans('pay.mandate_checkout', ['merchant' => $merchantName, 'version' => $offer->textVersion], $locale),
                     ));
                 } catch (Throwable $failed) {
                     // `start()` has already ended the payment it recorded; the
@@ -293,7 +313,9 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         $after = $this->gatewayFor((string) $current->provider)->expireMerchantCheckout(
             (string) $current->account_reference,
             (string) $current->checkout_reference,
-            "merchant-payment:{$current->id}:checkout-expire",
+            // Per attempt (review SHOULD 1): a stored answer of a failed try
+            // must not stand in for the next one for a whole day.
+            "merchant-payment:{$current->id}:checkout-expire:".Str::uuid(),
         );
 
         return match ($after) {
@@ -304,6 +326,18 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
             MerchantCheckoutState::Open => throw GatewayCallFailed::because('expire a merchant checkout', GatewayFailure::TemporarilyUnavailable),
             MerchantCheckoutState::Paid, MerchantCheckoutState::Processing => MerchantCheckoutState::Processing,
         };
+    }
+
+    /**
+     * The hosted page lives no longer than the link, nor than a day, nor less
+     * than the provider's floor of half an hour (review SHOULD 3).
+     */
+    private function checkoutExpiry(object $link): DateTimeImmutable
+    {
+        $now = CarbonImmutable::now();
+        $until = CarbonImmutable::parse((string) $link->expires_at)->min($now->addDay());
+
+        return $until->max($now->addMinutes(30))->toDateTimeImmutable();
     }
 
     /**
@@ -336,9 +370,13 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         );
     }
 
-    private function byRequestKey(string $requestKey): ?MerchantPaymentLinkView
+    private function byRequestKey(string $requestKey, ?string $requestHash): ?MerchantPaymentLinkView
     {
         $row = $this->table('merchant_payment_links')->where('request_key', $requestKey)->first();
+
+        if ($row !== null && $row->request_hash !== $requestHash) {
+            throw RequestKeyReused::make();
+        }
 
         return $row === null ? null : $this->view($row);
     }

@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Mode test : aucun argent réel n’est débité.',
     'mandate_heading' => 'Enregistrement de votre carte',
     'mandate_accept' => 'J’accepte que :merchant débite cette carte ultérieurement, comme décrit ci-dessus.',
+    'mandate_checkout' => 'J’accepte que :merchant enregistre cette carte et la débite ultérieurement selon les conditions (version :version) affichées en entier sur la page précédente.',
     'purposes' => [
         'deposit' => 'Acompte',
         'balance' => 'Solde',

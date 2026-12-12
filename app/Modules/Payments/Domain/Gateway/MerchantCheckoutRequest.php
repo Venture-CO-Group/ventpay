@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\Gateway;
 
 use App\Modules\Platform\Domain\Money\Money;
+use DateTimeImmutable;
 
 /**
  * A hosted checkout on a MERCHANT'S provider account (ADR 0012 2., 7.): a
@@ -32,11 +33,7 @@ final readonly class MerchantCheckoutRequest
         public ?string $mandateText,
         public ?string $customerReference,
         public string $idempotencyKey,
-        /**
-         * V4c (ADR 0012 7.): the guest accepted the mandate on ventPay's own
-         * page (`/m/pay`), so the hosted page saves the card without showing
-         * the text again — `saveCard` with no `mandateText`.
-         */
-        public bool $consentOnVentPayPage = false,
+        /** When the hosted page stops taking payment; null: the provider's default. */
+        public ?DateTimeImmutable $expiresAt = null,
     ) {}
 }

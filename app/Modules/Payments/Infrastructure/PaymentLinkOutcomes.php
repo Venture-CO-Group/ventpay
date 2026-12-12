@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotRefundable;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundExceedsPayment;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundRefused;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -97,13 +99,16 @@ final class PaymentLinkOutcomes
                 MerchantRefundReason::Duplicate,
                 hash('sha256', "merchant-payment-link:{$linkId}:duplicate:{$paymentId}"),
             );
-        } catch (MerchantRefundRefused $refused) {
-            // The provider's word, final: the merchant must give it back. The
-            // refused refund is on record (`GET …/refunds`); a retried event
-            // finds it by its key and does not ask again.
-            Log::critical('A second payment on a payment link was refused an automatic refund; the merchant must refund it.', [
+        } catch (MerchantRefundRefused|MerchantPaymentNotRefundable|MerchantRefundExceedsPayment $refused) {
+            // The provider's word, final — or the payment is no longer ours to
+            // refund whole (disputed, refunded in part meanwhile; review SHOULD
+            // 10): the merchant must give it back. The event settles; a
+            // refused refund is on record (`GET …/refunds`), and a retried
+            // event finds it by its key and does not ask again.
+            Log::critical('A second payment on a payment link could not be refunded automatically; the merchant must refund it.', [
                 'merchant_payment_link_id' => $linkId,
                 'merchant_payment_id' => $paymentId,
+                'reason' => $refused::class,
             ]);
         }
     }

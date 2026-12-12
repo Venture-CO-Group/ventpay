@@ -65,6 +65,10 @@ use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 
 /**
@@ -131,6 +135,17 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        RateLimiter::for('ventpay-pay-link', function (Request $request): array {
+            $secret = (string) Config::get('app.key');
+            $perMinute = (int) Config::get('ventpay.connect.payment_link_rate_limit_per_minute', 30);
+            $token = $request->route('token');
+
+            return array_values(array_filter([
+                is_string($token) ? Limit::perMinute($perMinute)->by('pay-link:'.hash_hmac('sha256', $token, $secret)) : null,
+                Limit::perMinute($perMinute * 2)->by('pay-link-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
+            ]));
+        });
 
         // Test mode never boots with live provider credentials
         // (deploy-test-mode, rule 1): the deploy preflight fails instead.

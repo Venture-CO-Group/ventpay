@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Modalità test: nessun denaro reale viene addebitato.',
     'mandate_heading' => 'Salvataggio della carta',
     'mandate_accept' => 'Acconsento che :merchant addebiti questa carta in seguito, come descritto sopra.',
+    'mandate_checkout' => 'Acconsento che :merchant salvi questa carta e la addebiti in seguito secondo le condizioni (versione :version) mostrate per intero nella pagina precedente.',
     'purposes' => [
         'deposit' => 'Acconto',
         'balance' => 'Saldo',

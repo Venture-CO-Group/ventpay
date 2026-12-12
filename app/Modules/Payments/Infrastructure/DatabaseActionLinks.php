@@ -22,7 +22,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
         private StringEncrypter $encrypter,
     ) {}
 
-    public function issue(string $paymentId, string $providerUrl): string
+    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false): string
     {
         $now = Date::now();
         // 32 random bytes, URL-safe base64 without padding: 43 characters.
@@ -37,6 +37,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
             'token_hash' => hash('sha256', $token),
             'payment_id' => $paymentId,
             'url_encrypted' => $this->encrypter->encryptString($providerUrl),
+            'single_use' => $singleUse,
             'expires_at' => $now->copy()->addHours(max(1, (int) Config::get('ventpay.payments.action_link_hours', 24))),
             'created_at' => $now,
         ]);
@@ -46,9 +47,16 @@ final readonly class DatabaseActionLinks implements ActionLinks
 
     public function resolve(string $token): string|false|null
     {
-        $row = $this->table()->where('token_hash', hash('sha256', $token))->first(['url_encrypted', 'expires_at']);
+        $hash = hash('sha256', $token);
+        $row = $this->table()->where('token_hash', $hash)->first(['url_encrypted', 'expires_at', 'single_use']);
 
         if ($row === null) {
+            return null;
+        }
+
+        // A single-use link is consumed by its first visit: whoever deletes
+        // the row is the one visit, a concurrent second one finds nothing.
+        if ((bool) $row->single_use && $this->table()->where('token_hash', $hash)->delete() === 0) {
             return null;
         }
 

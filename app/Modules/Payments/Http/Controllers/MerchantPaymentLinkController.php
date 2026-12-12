@@ -109,6 +109,9 @@ final class MerchantPaymentLinkController
         // Before anything of ours is written — the guest included.
         $this->checkouts->assertCanStart($merchant->id);
 
+        // The prefix first: a foreign reference is refused before it is
+        // looked up, whether or not it exists.
+        $this->customers->assertExternalRefAllowed($validated['customer_ref']);
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
 
         if ($customer !== null && ! $this->customers->visibleToCaller($customer->id)) {
@@ -127,6 +130,7 @@ final class MerchantPaymentLinkController
             mandateOffer: $offer,
             expiresAt: $expiresAt->toDateTimeImmutable(),
             requestKey: $this->requestKey($request),
+            requestHash: $this->requestHash($validated),
         ));
 
         return response()->json(['data' => $this->shape($issued->link, $issued->url)], 201);
@@ -177,6 +181,29 @@ final class MerchantPaymentLinkController
         $actor = $this->actors->actor();
 
         return hash('sha256', $actor->type.':'.($actor->id ?? '').'|'.$key);
+    }
+
+    /**
+     * The validated body, key order aside (review SHOULD 4): merchant,
+     * customer, amount, purpose, text, mandate and expiry as asked.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function requestHash(array $validated): string
+    {
+        $canonical = function (mixed $value) use (&$canonical): mixed {
+            if (! is_array($value)) {
+                return $value;
+            }
+
+            if (! array_is_list($value)) {
+                ksort($value);
+            }
+
+            return array_map($canonical, $value);
+        };
+
+        return hash('sha256', (string) json_encode($canonical($validated), JSON_THROW_ON_ERROR));
     }
 
     /** @return array<string, mixed> */

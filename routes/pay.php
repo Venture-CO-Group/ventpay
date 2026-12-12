@@ -8,8 +8,9 @@ use Illuminate\Support\Facades\Route;
 // Connect V4c (ADR 0012 7., ADR 0007): the guest's payment-link page. No
 // middleware group: no session, no cookie, no CSRF token — the token is the
 // whole credential. The return pages carry no token at all, and come first,
-// so neither is ever read as one.
-Route::middleware('throttle:60,1')->group(function (): void {
+// so neither is ever read as one. Throttled per token and per address, both
+// keyed by an HMAC — never the raw address (ADR 0007, 12th prohibition).
+Route::middleware('throttle:ventpay-pay-link')->group(function (): void {
     Route::get('/m/pay/done', [PaymentLinkPageController::class, 'done'])->name('pay.done');
     Route::get('/m/pay/canceled', [PaymentLinkPageController::class, 'canceled'])->name('pay.canceled');
     Route::get('/m/pay/{token}', [PaymentLinkPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link');

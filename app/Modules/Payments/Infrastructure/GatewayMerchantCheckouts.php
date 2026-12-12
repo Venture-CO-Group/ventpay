@@ -72,6 +72,7 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
             mandateOffer: $start->mandateOffer,
             paymentLinkId: $start->paymentLinkId,
             mandateAcceptedAt: $start->mandateAcceptedAt,
+            mandateCheckoutText: $start->mandateCheckoutText,
         ));
 
         $payment = $this->payments->find($id) ?? throw MerchantPaymentNotFound::for('payment');
@@ -86,14 +87,15 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
                 successUrl: $start->successUrl,
                 cancelUrl: $start->cancelUrl,
                 saveCard: $start->mandateOffer !== null,
-                // Accepted on ventPay's own page (V4c): not shown again.
-                mandateText: $start->mandateAcceptedAt === null ? $start->mandateOffer?->text : null,
+                // The text beside the button; for a link's text too long for
+                // it, the versioned sentence the guest is shown instead.
+                mandateText: $start->mandateOffer === null ? null : ($start->mandateCheckoutText ?? $start->mandateOffer->text),
                 customerReference: $start->mandateOffer === null ? null : $this->knownCustomer($merchant->id, $start->customerId),
                 // From the record, never from the caller (ADR 0012 12.): the
                 // first and only checkout of this payment. A link's later
                 // openings (V4c) count up.
                 idempotencyKey: "merchant-payment:{$id}:checkout:1",
-                consentOnVentPayPage: $start->mandateOffer !== null && $start->mandateAcceptedAt !== null,
+                expiresAt: $start->expiresAt,
             ));
         } catch (Throwable $failed) {
             // An unanswered call may still have opened a session, which
@@ -105,7 +107,9 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
 
         try {
             $this->payments->attachCheckout($id, $session->reference, $account);
-            $redirect = $this->links->issue($id, $session->url);
+            // A link's mandate-bearing opening: one visit (review B1 (c)), so a
+            // forwarded address cannot take a second card under that consent.
+            $redirect = $this->links->issue($id, $session->url, $start->paymentLinkId !== null && $start->mandateOffer !== null);
         } catch (Throwable $failed) {
             $this->cancel($id, $failed);
 

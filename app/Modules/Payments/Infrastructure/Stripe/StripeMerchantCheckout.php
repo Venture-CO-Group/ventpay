@@ -46,11 +46,8 @@ final class StripeMerchantCheckout
 
     public function create(MerchantCheckoutRequest $request): MerchantCheckoutSession
     {
-        // The text is shown on the hosted page unless the guest already
-        // accepted it on ventPay's own page (V4c) — then it is not repeated.
-        if ($request->saveCard !== ($request->mandateText !== null || $request->consentOnVentPayPage)
-            || ($request->consentOnVentPayPage && $request->mandateText !== null)) {
-            throw new InvalidArgumentException('A saved card needs the mandate text or the guest\'s consent on ventPay\'s page, and only a saved card has either.');
+        if ($request->saveCard !== ($request->mandateText !== null)) {
+            throw new InvalidArgumentException('A saved card needs the mandate text, and only a saved card has one.');
         }
 
         if ($request->mandateText !== null && mb_strlen($request->mandateText) > self::MANDATE_TEXT_LIMIT) {
@@ -91,9 +88,11 @@ final class StripeMerchantCheckout
                 $payload['customer_creation'] = 'always';
             }
 
-            if ($request->mandateText !== null) {
-                $payload['custom_text'] = ['submit' => ['message' => $request->mandateText]];
-            }
+            $payload['custom_text'] = ['submit' => ['message' => $request->mandateText]];
+        }
+
+        if ($request->expiresAt !== null) {
+            $payload['expires_at'] = $request->expiresAt->getTimestamp();
         }
 
         $body = $this->client->post('checkout/sessions', $payload, 'merchant-checkout', $request->idempotencyKey, $request->accountReference);

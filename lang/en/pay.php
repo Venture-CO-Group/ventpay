@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Test mode: no real money moves.',
     'mandate_heading' => 'Saving your card',
     'mandate_accept' => 'I agree that :merchant may charge this card later, as described above.',
+    'mandate_checkout' => 'I agree that :merchant may save this card and charge it later under the card-saving terms (version :version) shown in full on the previous page.',
     'purposes' => [
         'deposit' => 'Deposit',
         'balance' => 'Balance',

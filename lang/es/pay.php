@@ -10,6 +10,7 @@ return [
     'test_mode' => 'Modo de prueba: no se mueve dinero real.',
     'mandate_heading' => 'Guardar la tarjeta',
     'mandate_accept' => 'Acepto que :merchant cargue esta tarjeta más adelante, según lo descrito arriba.',
+    'mandate_checkout' => 'Acepto que :merchant guarde esta tarjeta y la cargue más adelante según las condiciones (versión :version) mostradas íntegramente en la página anterior.',
     'purposes' => [
         'deposit' => 'Depósito',
         'balance' => 'Saldo pendiente',
