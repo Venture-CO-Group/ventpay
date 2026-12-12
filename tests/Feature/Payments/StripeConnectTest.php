@@ -13,10 +13,7 @@ use App\Modules\Payments\Domain\Merchant\LegalForm;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
-use App\Modules\Payments\Infrastructure\Stripe\StripeAccountStateMapper;
-use App\Modules\Payments\Infrastructure\Stripe\StripeClient;
 use App\Modules\Payments\Infrastructure\Stripe\StripeConnect;
-use App\Modules\Payments\Infrastructure\Stripe\StripeErrorMapper;
 use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -301,32 +298,8 @@ it('a publikus kulcs a világhoz kötött, és a session ELŐTT ellenőrzött: r
 
 it('az éles világban csak az élő publikus kulcs megy át', function () {
     config()->set('ventpay.payments.stripe.live_publishable_key', 'pk_'.'test_placeholder');
-    $guard = new StripeConnect(
-        app(StripeClient::class),
-        app(StripeErrorMapper::class),
-        app(StripeAccountStateMapper::class),
-        new class implements TenantContext
-        {
-            public function has(): bool
-            {
-                return true;
-            }
-
-            public function id(): string
-            {
-                return 'x';
-            }
-
-            public function mode(): Mode
-            {
-                return Mode::Live;
-            }
-
-            public function bind(string $tenantId, Mode $mode): void {}
-
-            public function forget(): void {}
-        },
-    );
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
+    $guard = app(StripeConnect::class);
     $method = new ReflectionMethod($guard, 'publishableKey');
 
     expect(fn () => $method->invoke($guard))->toThrow(RuntimeException::class);
