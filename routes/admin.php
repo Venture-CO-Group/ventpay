@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Domain\ListKind;
 use App\Modules\Admin\Http\Controllers\AdminCreditController;
+use App\Modules\Admin\Http\Controllers\AdminMerchantRefundController;
 use App\Modules\Admin\Http\Controllers\AdminRefundController;
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
@@ -33,6 +34,10 @@ use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
 use App\Modules\Admin\Http\Controllers\ListExportController;
 use App\Modules\Admin\Http\Controllers\MembersController;
+use App\Modules\Admin\Http\Controllers\MerchantController;
+use App\Modules\Admin\Http\Controllers\MerchantPaymentController;
+use App\Modules\Admin\Http\Controllers\MerchantPaymentsController;
+use App\Modules\Admin\Http\Controllers\MerchantsController;
 use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
@@ -186,6 +191,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 foreach (['documents', 'payments', 'dunning', 'tokens'] as $list) {
                     Route::post("/{$list}/export", [ListExportController::class, 'store'])->defaults('list', $list)->name("{$list}.export");
                 }
+                Route::post('/merchants/export', [ListExportController::class, 'store'])->defaults('list', 'merchants')->name('merchants.export');
+                Route::post('/merchant-payments/export', [ListExportController::class, 'store'])->defaults('list', 'merchant_payments')->name('merchant-payments.export');
             });
             // THE HUMAN MONEY ACTIONS (UI v2 U9, ADR 0005): a refund and a
             // credit note, from the admin. `finance` is the floor; the person's
@@ -196,6 +203,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 Route::post('/payments/{payment}/refund', AdminRefundController::class)->whereUuid('payment')->name('payments.refund');
                 Route::post('/documents/{document}/credit', AdminCreditController::class)->whereUuid('document')->name('documents.credit');
+                // Connect V6a: a merchant payment's refund, on the merchant's
+                // account — the same door, the V4b Domain call behind it.
+                Route::post('/merchant-payments/{payment}/refund', AdminMerchantRefundController::class)->whereUuid('payment')->name('merchant-payments.refund');
             });
             // THE STEP-UP (ADR 0005, HUMAN-QUEUE #125): to ventSSO for a fresh
             // second factor, and back. Reads the session's tenant and world;
@@ -208,6 +218,12 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
             Route::get('/tokens', TokensController::class)->defaults('list', 'tokens')->name('tokens');
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
+            // Connect V6a: the merchants and their payments, read-only. The
+            // world switch is the livemode filter (RLS); no provider field.
+            Route::get('/merchants', MerchantsController::class)->defaults('list', 'merchants')->name('merchants');
+            Route::get('/merchants/{merchant}', MerchantController::class)->whereUuid('merchant')->name('merchant');
+            Route::get('/merchant-payments', MerchantPaymentsController::class)->defaults('list', 'merchant_payments')->name('merchant-payments');
+            Route::get('/merchant-payments/{payment}', MerchantPaymentController::class)->whereUuid('payment')->name('merchant-payment');
             // Prices, and coupon codes — a live code is a redeemable discount.
             Route::get('/catalog', CatalogueController::class)->name('catalog');
             // The wizards (UI v2, U7). The `new` pages come BEFORE the

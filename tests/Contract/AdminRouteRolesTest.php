@@ -95,6 +95,11 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // `finance` at the door and the person's limit inside; limits and the
         // restore after a lost dispute are the owner's.
         'GET admin/members' => 'admin',
+        // Connect V6a: the merchants and their payments, read-only, money.
+        'GET admin/merchants' => 'finance',
+        'GET admin/merchants/{merchant}' => 'finance',
+        'GET admin/merchant-payments' => 'finance',
+        'GET admin/merchant-payments/{payment}' => 'finance',
         'GET admin/settings/role-limits' => 'owner',
         // The step-up round trip (ADR 0005, #125): `finance`, the floor of the money actions it serves.
         'GET admin/step-up/complete' => 'finance',
@@ -123,6 +128,10 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/integrations/{setup}/client' => 'admin',
         'POST admin/integrations/{setup}/endpoint' => 'admin',
         'POST admin/integrations/{setup}/signing-key' => 'admin',
+        // Connect V6a: the merchant lists' CSV and the merchant refund.
+        'POST admin/merchants/export' => 'finance',
+        'POST admin/merchant-payments/export' => 'finance',
+        'POST admin/merchant-payments/{payment}/refund' => 'finance',
         'POST admin/integrations/{setup}/probe' => 'admin',
         'POST admin/integrations/{setup}/awaiting' => 'admin',
         'POST admin/integrations/{setup}/complete' => 'admin',

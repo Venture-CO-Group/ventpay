@@ -3,6 +3,25 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.29.0] — unreleased — Connect V6a: the merchants in the admin, and the admin merchant refund
+
+`CONNECT_LIVE` stays `false`; no migration; `/v1` unchanged (no OpenAPI or SDK change). The platform-card clone (V6b)
+waits for the owner's decision on consent (HUMAN-QUEUE #169).
+
+### Added
+- Admin, `finance` and above, read-only: `/admin/merchants` (state, charges/payouts, requirement counts, a state
+  filter), `/admin/merchants/{id}` (ventPay's requirement codes, the disabled reason, the deadline, the oldest 50
+  payments), `/admin/merchant-payments` and `/admin/merchant-payments/{id}` (amounts, platform fee, purpose,
+  off-session, dispute, the card's brand and last four, the refunds). The world switch is the livemode filter (RLS).
+  No provider name, account id or reference anywhere.
+- Both lists in the U5 frame: saved views, the side drawer, and the CSV export (`merchants`, `merchant_payments`) —
+  audited request, signed short-lived link, money as formatted text and minor units, the guest by id only.
+- `POST /admin/merchant-payments/{id}/refund`: through `AuthorizeSensitiveOperation` (role limit; above the
+  100 000 Ft reference amount a step-up; another currency at the MNB rate, one rounding, fail-closed), executed by the
+  V4b `MerchantRefunds::refund()` with the admin's Idempotency-Key bound as the refund's request key. Ceiling first
+  (422 `refund_too_large`), the live world without `CONNECT_LIVE` a 409 `connect_not_live` before anything is asked;
+  audit `admin.merchant_refund.performed` with the reason's reference, never its words.
+
 ## [1.28.2] — unreleased — a cap on declined attempts per mandate (HUMAN-QUEUE #168)
 
 **Owner decision, 2026-12-12 (#168): yes, three declined attempts a day.** `CONNECT_LIVE` stays `false`; no migration;

@@ -246,6 +246,54 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
     létrehozás), nem üres lista.
 
+### A V6 terve (2026-12-12)
+
+A V6 két részre vált, mert a platform-kártya klónozásának hozzájárulási modellje tulajdonosi döntés (#169):
+
+- **V6a (`v1.29.0`, ez): admin-nézet és admin-visszatérítés.**
+  1. **Merchant-lista** (`/admin/merchants`, `finance`): állapot, fizetési és kifizetési képesség, a követelmények
+     darabszáma (esedékes / lejárt / később / ellenőrzés alatt), létrehozás; állapotszűrő; a megosztott lista-keret
+     (U5: mentett nézet, oldalfiók, export). A `livemode`-szűrő az admin meglévő világválasztója (ADR 0004 7., RLS) —
+     külön szűrő nincs, mert az RLS a rossz világ sorát meg sem mutatja.
+  2. **Merchant-adatlap** (`/admin/merchants/{id}`): állapot, követelménykódok a ventPay zárt listájával
+     (`RequirementCode`), a letiltás oka, határidő, és a merchant fizetései (lap, kurzorral).
+  3. **Merchant-fizetés adatlapja** (`/admin/merchant-payments/{id}`): összeg, visszatérített rész, platformdíj, cél,
+     off-session jelző, vita, a kártya márkája és utolsó négy számjegye (D1), a visszatérítések.
+  4. **CSV:** a merchant-lista és a merchant-fizetések listája (`ListKind::Merchants`, `ListKind::MerchantPayments`) a
+     meglévő exportkereten át — auditált kérés, aláírt rövid életű link, pénz két oszlopban (formázott + minor), PSP-név
+     és -azonosító nélkül, vendég-PII nélkül (a vendég azonosítója igen, a neve nem: a merchant-fizetések képernyője sem
+     mutat nevet).
+  5. **Admin-visszatérítés** merchant-fizetésre (`POST /admin/merchant-payments/{id}/refund`, `finance`): a meglévő
+     `AuthorizeSensitiveOperation` ajtaján — szerep, limit, és **a 100 000 Ft-os referenciaösszeg fölött step-up**
+     (`ventpay.identity.step_up.threshold_minor`; nem HUF pénznemnél az Fx modul MNB-átváltásával, egy kerekítéssel,
+     árfolyam nélkül fail-closed — ugyanaz a szabály, mint a platform-fizetések admin-visszatérítésénél, ez a
+     legkevésbé meglepő). A végrehajtás a V4b `MerchantRefunds::refund()` — szolgáltatói kulcs a rekordból
+     (`merchant-refund:<id>`), az admin `Idempotency-Key`-je a kérés-kulcs (`request_key`), audit a kód és az ok
+     hivatkozása (a szöveg a `reasons`-ben). `CONNECT_LIVE=false` mellett az élő világban 409 (a meglévő szabály).
+- **V6b (a #169 után): platform-szintű mentett kártya, klónozás a merchantra.** A platform-kártya a meglévő
+  `payment_methods` sora (a bérlő platform-ügyfele, a platform fiókján). A klónozás (`POST /v1/payment_methods` +
+  `Stripe-Account`) a merchant fiókján új PaymentMethodot ad, amelyet csatolás nélkül csak egyszer lehet használni;
+  ismételt off-session terheléshez a merchant fiókján lévő ügyfélhez kell csatolni — onnan viszont a merchant a saját
+  Dashboardjáról mandátum nélkül is terhelhetné. Ezért a hozzájárulás módja a tulajdonosé (#169); addig a V6b nem épül.
+
+### A V6a eltérései (2026-12-12)
+
+- **Külön lista a merchant-fizetésekre** (`/admin/merchant-payments`, `ListKind::MerchantPayments`) — a terv csak az
+  adatlapot és a CSV-t nevezte; a U5-keret (mentett nézet, oldalfiók, export) lista-útvonalat kér, és a pénzügynek
+  egy helyen kell látnia a merchant-pénzt. Állapotszűrő nincs rajta: a Domain `MerchantPayments::page()` nem szűr
+  állapotra, és ezért nem bővítettük a Payments szerződését (BACKLOG).
+- **A merchant-adatlap a legrégebbi 50 fizetést mutatja**, kurzor helyett egy mutatóval a teljes listára — a
+  „lap, kurzorral" helyett. A Domain-olvasás (`page()`) a legrégebbit adja előre; mindkét új lista így rendez.
+- **A CSV-ben a követelmények darabszámként** állnak (négy oszlop); a kódok az adatlapon. A merchant-fizetés CSV-je a
+  visszatérített részt és a platformdíjat minor egészként adja (a pénznem a sor `currency` oszlopa).
+- **Az indokkódok a `/v1` zárt listája** (`MerchantRefundReason`: `customer_request`, `duplicate`, `suspected_fraud`,
+  `appointment_canceled_by_merchant`) — nem a platform-visszatérítés kódjai, mert a szolgáltatónak ez megy át.
+- **A kérés-kulcs** `sha256("member:<sub>|<Idempotency-Key>")` — a `/v1` sémája (#157) az admin mint szereplő
+  mellett; szolgáltatói kliens kulcsa nem nevezheti meg.
+- **A 409 a lookup ELŐTT** áll: az élő világban `CONNECT_LIVE=false` mellett nem kérünk step-upot olyan
+  visszatérítésre, ami nem történhet meg. (Az élő világ admin-írása a `PAYMENTS_LIVE` nélkül már előtte 409
+  `live-mode-unavailable` — ADR 0004 10.)
+
 ### A V5a eltérései (2026-12-12)
 
 A V5 két részre vált: **V5a** a ventPay oldala (`v1.28.0`, ez), **V5b** az `@venture-co-group/sdk` böngészős
