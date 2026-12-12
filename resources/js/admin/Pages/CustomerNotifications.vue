@@ -103,7 +103,6 @@ const variableColumns = computed<VtDataColumn<Variable>[]>(() => [
         <VtKeyValue :label="t('customerNotifications.templateKey')"><code class="not__code">{{ n.template }}</code></VtKeyValue>
         <VtKeyValue :label="t('customerNotifications.subject')" :value="n.subject" />
         <VtKeyValue :label="t('customerNotifications.template')">
-          <!-- TODO ventMail: the editor's address comes from VENTMAIL_TEMPLATES_URL once ventMail publishes it. -->
           <a v-if="n.templateUrl" class="not__link" :href="n.templateUrl" target="_blank" rel="noopener noreferrer">
             {{ t('customerNotifications.editInVentmail') }}
           </a>

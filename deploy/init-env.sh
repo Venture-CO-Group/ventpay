@@ -142,6 +142,12 @@ ELAVON_LIVE_WEBHOOK_SECRET=
 # is the owner's switch: VENTPAY_MAIL_DRIVER=ventmail + VENTMAIL_ENABLED=true.
 VENTMAIL_URL=
 VENTMAIL_API_KEY=
+# The "edit in ventMail" link on the notifications screen (#127): ventMail's
+# application host (NOT the ventmail.app landing, which 404s every app path),
+# and ventPay's own ventMail workspace uuid. Neither is a secret. Empty URL =
+# the link is disabled; empty workspace = ventMail's session decides.
+VENTMAIL_TEMPLATES_URL=https://app.ventmail.app
+VENTMAIL_WORKSPACE=
 # Where the operator alerts go (alarms, failed scheduled jobs). Empty: log only.
 VENTPAY_ALERT_EMAIL=
 
