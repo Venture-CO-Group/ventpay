@@ -10,6 +10,7 @@ use App\Modules\Admin\Http\Middleware\RequireActiveTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Integrations\Http\Middleware\RequireWizardEnabled;
+use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Http\Middleware\ChooseReportingWorld;
@@ -67,6 +68,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Every request gets its own trace id, before anything else can fail.
         $middleware->prepend(StartTrace::class);
+        // The hosted onboarding on its own origin, and nothing else there
+        // (owner decision 2026-12-12, ADR 0012 7.): before routing and sessions.
+        $middleware->append(SeparateHostedOnboardingOrigin::class);
         // The response's language, before anything writes a message.
         $middleware->append(SetRequestLocale::class);
         // The language picker writes this cookie from the browser, so it is

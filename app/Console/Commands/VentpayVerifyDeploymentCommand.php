@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
+use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Payments\Providers\PaymentsServiceProvider;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
@@ -107,6 +108,11 @@ final class VentpayVerifyDeploymentCommand extends Command
         $failed += $this->check(
             'The Connect webhook secret differs from the platform webhook secret, per world (ADR 0012 11.)',
             fn (): ?string => $this->connectWebhookSecretIsItsOwn(),
+        );
+
+        $failed += $this->check(
+            'The hosted onboarding has its own origin, and the session cookie does not reach it (owner decision 2026-12-12)',
+            fn (): ?string => $this->hostedOnboardingHasItsOwnOrigin(),
         );
 
         if ($failed > 0) {
@@ -247,6 +253,28 @@ final class VentpayVerifyDeploymentCommand extends Command
      * The two endpoints are told apart by their secrets alone: one secret for
      * both would let a platform event pass as a Connect event and back.
      */
+    private function hostedOnboardingHasItsOwnOrigin(): ?string
+    {
+        $onboarding = SeparateHostedOnboardingOrigin::host((string) Config::get('ventpay.connect.hosted_onboarding_url'));
+        $app = SeparateHostedOnboardingOrigin::host((string) Config::get('app.url'));
+
+        if ($onboarding === null) {
+            return 'VENTPAY_HOSTED_ONBOARDING_URL names no host.';
+        }
+
+        if ($onboarding === $app) {
+            return "VENTPAY_HOSTED_ONBOARDING_URL is on the application's own host ({$app}); the provider's script must not run on the admin's origin.";
+        }
+
+        $domain = ltrim(strtolower((string) Config::get('session.domain')), '.');
+
+        if ($domain !== '' && ($onboarding === $domain || str_ends_with($onboarding, '.'.$domain))) {
+            return "SESSION_DOMAIN ({$domain}) would send the admin session cookie to {$onboarding}; leave it empty (host-only).";
+        }
+
+        return null;
+    }
+
     private function connectWebhookSecretIsItsOwn(): ?string
     {
         foreach (['' => 'test', 'live_' => 'live'] as $prefix => $world) {

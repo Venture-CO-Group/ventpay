@@ -432,6 +432,12 @@ return [
         // long from the moment the link is spent, and buys at most this many
         // secrets. The page's per-token and per-nonce rate (per address: twice).
         'hosted_onboarding_token_minutes' => 30,
+        // Owner decision 2026-12-12 (ADR 0012 4., 7.): the hosted onboarding
+        // has its own origin — a sibling of pay.ventureco.app, never the
+        // admin's origin, because its page runs the provider's script. The
+        // `hosted_url` is built from it; `/m/onboarding/*` is answered on its
+        // host only, and that host answers nothing else.
+        'hosted_onboarding_url' => env('VENTPAY_HOSTED_ONBOARDING_URL', 'https://onboard.ventureco.app'),
         'hosted_onboarding_nonce_minutes' => 60,
         'hosted_onboarding_refresh_limit' => 20,
         'hosted_onboarding_rate_limit_per_minute' => 30,

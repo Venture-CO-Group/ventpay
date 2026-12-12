@@ -344,7 +344,7 @@ final class DatabaseMerchants implements Merchants
             clientBootstrap: null,
             expiresAt: $expiresAt,
             hosted: true,
-            hostedUrl: rtrim((string) $this->config->get('app.url'), '/').'/m/onboarding/'.$token->value,
+            hostedUrl: rtrim((string) $this->config->get('ventpay.connect.hosted_onboarding_url'), '/').'/m/onboarding/'.$token->value,
         );
     }
 
