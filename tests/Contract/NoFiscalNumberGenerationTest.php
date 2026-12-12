@@ -52,7 +52,10 @@ it('a fiskális sorszámot egyetlen hely írja, és a szolgáltató válaszábó
         // Named, not a directory: this controller's `number` is a RESPONSE
         // field (`GET /v1/invoices`, Vemoa M3.4), the invoicer's number read
         // back — it writes no table.
-        if (! str_contains($path, '/Modules/Invoicing/') || str_ends_with($path, 'Modules/Invoicing/Http/Controllers/InvoiceController.php')) {
+        $isResponseField = str_ends_with($path, 'Modules/Invoicing/Http/Controllers/InvoiceController.php')
+            || str_ends_with($path, 'Modules/Invoicing/Http/Controllers/MerchantFiscalDocumentController.php');
+
+        if (! str_contains($path, '/Modules/Invoicing/') || $isResponseField) {
             // Más modul sorszámozott tételsora nem ennek a tesztnek a dolga;
             // a fiskális szám az Invoicingban él.
             continue;
@@ -63,12 +66,17 @@ it('a fiskális sorszámot egyetlen hely írja, és a szolgáltató válaszábó
         }
     }
 
-    expect($writers)->toBe(['app/Modules/Invoicing/Infrastructure/DatabaseFiscalIssuance.php']);
+    // The platform's own issuance and — V7b — the merchants' (a document issued in the merchant's
+    // name, from the merchant's own invoicer account): two writers, and the same rule for each.
+    expect($writers)->toBe([
+        'app/Modules/Invoicing/Infrastructure/DatabaseFiscalIssuance.php',
+        'app/Modules/Invoicing/Infrastructure/DatabaseMerchantFiscalIssuance.php',
+    ]);
 
-    $source = (string) file_get_contents(base_path($writers[0]));
-
-    // És abból, ami visszajött — nem egy számlálóból, nem egy véletlenből.
-    expect($source)->toContain("'number' => \$result->number");
+    foreach ($writers as $writer) {
+        // És abból, ami visszajött — nem egy számlálóból, nem egy véletlenből.
+        expect((string) file_get_contents(base_path($writer)))->toContain("'number' => \$result->number");
+    }
 });
 
 it('az Invoicing modul nem tart sorszámlálót', function () {

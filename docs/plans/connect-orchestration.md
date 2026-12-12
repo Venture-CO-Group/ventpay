@@ -122,7 +122,7 @@ venture-reviewer → pénzügyi modulnál pr-review-toolkit + **venture-security
 | **V5b** | `@venture-co-group/sdk`: onboarding-, kezelő-, értesítő- és fizetőkomponens (a `client_bootstrap` fejléce alapján; CSP-domainlista a fogyasztóknak), Vue-wrapper a `venture-ui` repóban; hosztolt `/m/onboarding/{token}` és fizetőoldal (süti és követés nélkül, a bérlő tokenjeivel); `make sdk-types` | **#149** | `v1.28.0` + SDK + venture-ui |
 | **V6** | platform-szintű mentett kártya, klónozás a merchantra terheléskor; admin-nézet (lista, állapot, követelmények, fizetések; csak olvasható, `livemode`-szűrő); 100 000 Ft feletti admin-visszatérítés step-uppal; CSV | V4c | `v1.29.0` |
 | **V7a** | `merchant_invoicer_accounts`, kulcstárolás a #155 (a) döntése szerint (saját kripto nélkül), `PUT/DELETE /merchants/{id}/invoicer`, `/invoicer/test`, `invoicing` a merchant-válaszban, `INVOICING_MERCHANT_LIVE` | V2a | `v1.30.0` |
-| **V7b** | kiállítás a merchant-eseményekből (outbox + újrapróbálás), előleg-/végszámla, sztornó/helyesbítő, `DocumentArchive`, `/fiscal-documents`, PDF, `merchant_invoice.*`; aranyminták | **#152** | `v1.30.x` |
+| **V7b** | kiállítás a merchant-eseményekből (outbox + újrapróbálás), előleg-/végszámla, sztornó/helyesbítő, `DocumentArchive`, `/fiscal-documents`, PDF, `merchant_invoice.*`; aranyminták | ~~#152~~ ✅ | `v1.31.0` ✅ |
 
 A V7a a V2a után párhuzamosan mehet a V3–V4-gyel. A V7b az életciklus jóváhagyására vár.
 
@@ -314,6 +314,35 @@ A merchant saját Számlázz.hu-kapcsolata — kiállítás nélkül (az a V7b, 
    `set-secret.sh VENTPAY_MERCHANT_SECRETS_KEY` (csőből, és csak ha üres vagy a régi már a `PREVIOUS_KEYS`-ben van).
 8. **Offboarding:** a merchant végső állapotba lépésekor (elutasítva / leválasztva) a számlázó-kulcs ugyanabban a
    tranzakcióban törlődik; bérlőtörléskor kaszkád.
+
+### A V7b terve és eltérései (2026-12-12)
+
+A #152 (a)–(f) döntései szerint (lásd HUMAN-QUEUE #152). Ami eltér a tervtől vagy új döntés:
+
+1. **A sor a kimenő postaláda.** `merchant_fiscal_documents` (`pending` → `issued` / `failed` / `abandoned`), egy elsődleges
+   bizonylat fizetésenként, egy sztornó/helyesbítő visszatérítésenként, egy végszámla előlegenként (egyedi részleges
+   indexek). Hivatkozás = idempotencia-kulcs = a bizonylat azonosítója. A nettó/ÁFA bontás kiállításkor számolódik (a
+   teljesítés napján hatályos kulcs), kiállítás után a séma (trigger) védi; törlési jog az alkalmazás-szerepnek nincs.
+2. **A teszt világ őre (a V7a blokkoló).** Nincs szolgáltatói teszt-mód próba, a fogyasztói jelző pedig öntanúsítás —
+   ezért az üzemeltető által deklarált SHA-256 ujjlenyomat-lista (`INVOICING_MERCHANT_TEST_KEY_FINGERPRINTS`): a teszt
+   világ valódi adaptere csak listás kulccsal indul, különben `invoicer_key_not_test_account` és hívás nélkül. Az élő
+   világ valódi adaptere `INVOICING_MERCHANT_LIVE` nélkül nem épül (a bizonylat vár, kísérlet nélkül). A Null driver
+   mindkét világban Null.
+3. **Végszámla.** A maradék terhelésekor áll ki, ha a foglaláshoz (azonos merchant + vendég + `external_ref`)
+   pontosan egy nyitott előlegszámla tartozik; több: `advance_invoice_ambiguous`. A végszámla a TELJES összeget
+   (előleg + maradék) mondja és hivatkozik az előlegszámlára. Az „időpont után" kiváltó (csak előleget fizetett
+   foglalás) fogyasztói végpontot kér — nyitott (BACKLOG).
+4. **Sztornó/helyesbítő.** A szülő a fizetés elsődleges bizonylata; a sztornó a szülő adatait állítja, a helyesbítő a
+   visszatérített bruttót a szülő kulcsán; a szülő kiállására vár (kísérlet nélkül), ha az elbukott, a gyerek örökli a
+   hibakódját. A végszámla sztornója a maradék visszatérítésekor: a szülő a fizetés saját bizonylata — pontosítás a
+   szolgáltatói sandboxban (#3).
+5. **Vevőadat:** `PUT …/customers/{id}/billing` (külön scope nélkül a `merchant_payments.write`), a bizonylat a
+   kiállításkor pillanatképet vesz.
+6. **Kimaradt / nem a terv szerint:** az `reduced` kulcsfajta két magyar kulcsot jelent, a tábla országonként egyet
+   enged — ma a merchant `reduced` kódja az éppen hatályos egyetlen sort kapja (BACKLOG); a két hibakód-lista üres
+   a #3 megerősítéséig; a merchant PDF-jei a `PendingVaultArchive`-ban várnak a ventVaultra.
+7. **Aranyminták:** négy új, kézzel írt Számlázz.hu-törzs (előleg, vég, alanyi mentes, előleg-helyesbítő) — külön review
+   kell; a meglévőkhöz nem nyúltunk.
 
 ### A V7a eltérései (2026-12-12)
 

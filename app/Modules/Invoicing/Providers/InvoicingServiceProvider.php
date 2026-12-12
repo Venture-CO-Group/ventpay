@@ -6,6 +6,7 @@ namespace App\Modules\Invoicing\Providers;
 
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
+use App\Modules\Invoicing\Application\IssueMerchantFiscalDocuments;
 use App\Modules\Invoicing\Domain\Contracts\CustomerInvoices;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
@@ -17,6 +18,9 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
+use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
+use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalDocuments;
+use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
 use App\Modules\Invoicing\Domain\Contracts\SearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
@@ -28,6 +32,9 @@ use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerConnectionTest;
+use App\Modules\Invoicing\Infrastructure\DatabaseMerchantBillingDetails;
+use App\Modules\Invoicing\Infrastructure\DatabaseMerchantFiscalDocuments;
+use App\Modules\Invoicing\Infrastructure\DatabaseMerchantFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseMerchantInvoicers;
 use App\Modules\Invoicing\Infrastructure\DatabaseSearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
@@ -61,6 +68,10 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             CustomerInvoices::class => DatabaseCustomerInvoices::class,
             // Connect V7a (ADR 0012 8.): the merchants' own invoicer accounts.
             MerchantInvoicers::class => DatabaseMerchantInvoicers::class,
+            // Connect V7b: the documents issued in a merchant's name, and the guests' details.
+            MerchantFiscalIssuance::class => DatabaseMerchantFiscalIssuance::class,
+            MerchantFiscalDocuments::class => DatabaseMerchantFiscalDocuments::class,
+            MerchantBillingDetails::class => DatabaseMerchantBillingDetails::class,
         ];
     }
 
@@ -86,6 +97,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
 
         $this->issueOnFinalisation();
         $this->correctOnCreditNote();
+        $this->invoiceMerchantMoney();
     }
 
     /**
@@ -151,6 +163,31 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             }
 
             CorrectFiscalDocument::dispatch($tenantId, $creditId, $event->mode ?? $this->app->make(TenantContext::class)->mode());
+        });
+    }
+
+    /**
+     * Connect V7b (ADR 0012 8.): what a merchant's guest paid, and what was
+     * given back, is invoiced in the merchant's name — from the events, on the
+     * `invoicing` queue. The payment never waits for it (the two lifecycles are
+     * separate, 13.2); a payment event is the trigger and the mirror's own
+     * record the truth (4th prohibition: the event's payload is not read for
+     * anything but the id).
+     */
+    private function invoiceMerchantMoney(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            $subject = match ($event->name) {
+                'merchant_payment.succeeded' => ['payment', $event->payload['merchant_payment_id'] ?? null],
+                'merchant_payment.refunded' => ['refund', $event->payload['merchant_refund_id'] ?? null],
+                default => null,
+            };
+
+            if ($subject === null || ! is_string($subject[1]) || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            IssueMerchantFiscalDocuments::dispatch($event->tenantId, $event->mode ?? $this->app->make(TenantContext::class)->mode(), $subject[0], $subject[1]);
         });
     }
 }

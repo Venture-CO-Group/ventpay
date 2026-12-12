@@ -373,6 +373,11 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   újrapróbálás-minta).
 - A merchant Számlázz.hu-csomagja tartalmazza-e az Agent API-t: könyvelői és tulajdonosi kérdés (#152).
 
+**V7b megvalósítás (2026-12-12, `v1.31.0`; a #152 (a)–(f) tulajdonosi döntései szerint).** A merchant-bizonylat a merchant-esemény
+következménye, nem a fizetésé: külön életciklus, saját sor (`merchant_fiscal_documents`), outbox-esemény + újrapróbálás,
+kiállítás előtt visszakérdezés. A teszt világ a valódi számlázóval csak az üzemeltető által teszt-fiókként deklarált
+kulccsal (SHA-256 ujjlenyomat) állít ki. Főkönyvi tétel nincs; a ventPay nem oszt sorszámot.
+
 ### 9. Mit **nem** csinál
 
 - Pénzt nem tart, nem továbbít, payoutot nem ütemez. A merchant kifizetéseit a Stripe automatikusan intézi a merchant

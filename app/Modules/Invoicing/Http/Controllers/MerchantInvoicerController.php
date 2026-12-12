@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Http\Controllers;
 
 use App\Http\Problem\Problem;
+use App\Modules\Invoicing\Application\IssueMerchantFiscalDocuments;
+use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
+use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalFailure;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerSettings;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerStatus;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Merchant\Merchant;
 use App\Modules\Payments\Domain\Merchant\MerchantClosed;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -36,6 +41,8 @@ final class MerchantInvoicerController
     public function __construct(
         private readonly Merchants $merchants,
         private readonly MerchantInvoicers $invoicers,
+        private readonly MerchantFiscalIssuance $issuance,
+        private readonly TenantContext $tenants,
     ) {}
 
     public function update(Request $request, string $merchant): JsonResponse
@@ -79,6 +86,10 @@ final class MerchantInvoicerController
             isset($validated['api_key']) ? (string) $validated['api_key'] : null,
         );
 
+        // V7b: what waited for a working account (or a corrected tax profile)
+        // goes out now, off this request.
+        $this->releaseWaitingDocuments($found->id);
+
         return response()->json(['data' => $view->toArray()]);
     }
 
@@ -102,7 +113,25 @@ final class MerchantInvoicerController
             return self::notFound();
         }
 
-        return response()->json(['data' => $this->invoicers->test($found->id)->toArray()]);
+        $result = $this->invoicers->test($found->id);
+
+        if ($result->status === MerchantInvoicerStatus::Verified) {
+            $this->releaseWaitingDocuments($found->id);
+        }
+
+        return response()->json(['data' => $result->toArray()]);
+    }
+
+    /**
+     * Documents that failed for a cause the merchant has just had the chance to
+     * fix go back in the queue. Documents that were rejected by the provider
+     * stay: nothing here changes what the provider said.
+     */
+    private function releaseWaitingDocuments(string $merchantId): void
+    {
+        if ($this->issuance->requeue($merchantId, MerchantFiscalFailure::clearedByAccountFix()) > 0) {
+            IssueMerchantFiscalDocuments::forDocuments($this->tenants, $this->issuance->due());
+        }
     }
 
     /**

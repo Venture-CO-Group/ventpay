@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlszamla xmlns="http://www.szamlazz.hu/xmlszamla">
+  <beallitasok>
+    <szamlaagentkulcs>merchant-agent-kulcs</szamlaagentkulcs>
+    <eszamla>true</eszamla>
+    <szamlaLetoltes>true</szamlaLetoltes>
+    <valaszVerzio>2</valaszVerzio>
+    <szamlaKulsoAzon>mfd-1</szamlaKulsoAzon>
+  </beallitasok>
+  <fejlec>
+    <teljesitesDatum>2026-12-12</teljesitesDatum>
+    <fizetesiHataridoDatum>2026-12-12</fizetesiHataridoDatum>
+    <fizmod>Bankkártya</fizmod>
+    <penznem>HUF</penznem>
+    <szamlaNyelve>hu</szamlaNyelve>
+    <rendelesSzam>mfd-1</rendelesSzam>
+    <elolegszamla>true</elolegszamla>
+    <szamlaszamElotag>ANNA</szamlaszamElotag>
+    <fizetve>true</fizetve>
+  </fejlec>
+  <elado></elado>
+  <vevo>
+    <nev>Vendég Vera</nev>
+    <orszag>HU</orszag>
+    <irsz>1114</irsz>
+    <telepules>Budapest</telepules>
+    <cim>Bartók Béla út 1.</cim>
+  </vevo>
+  <tetelek>
+    <tetel>
+      <megnevezes>Előleg</megnevezes>
+      <mennyiseg>1</mennyiseg>
+      <mennyisegiEgyseg>db</mennyisegiEgyseg>
+      <nettoEgysegar>10000</nettoEgysegar>
+      <afakulcs>27</afakulcs>
+      <nettoErtek>10000</nettoErtek>
+      <afaErtek>2700</afaErtek>
+      <bruttoErtek>12700</bruttoErtek>
+    </tetel>
+  </tetelek>
+</xmlszamla>
