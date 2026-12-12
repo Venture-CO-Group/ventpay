@@ -43,6 +43,23 @@ stays `false`; two migrations (a new table `tenant_return_urls` with tenant + wo
   `Cross-Origin-Opener-Policy` and `Referrer-Policy` are defaults (`?`) so the token pages' own values win (the deferred
   header block had overwritten the pages' `no-referrer`). The trust-box edge needs the same redaction (HUMAN-QUEUE #162).
 
+### Review fixes (V5a)
+- Audit on the hosted path: `merchant.onboarding_page_opened` (session, return origin, world; system actor) in one
+  transaction with the token's spending and the page nonce; `merchant.onboarding_secret_issued` (session, n) in one
+  transaction with the refresh counter. No secret, nonce, token or address in either.
+- A refresh re-checks the return origin against the tenant's list (410 once withdrawn), refuses without a provider
+  account before the provider is asked, and a missing merchant is 410, not 500; the counter's UPDATE names tenant and
+  world.
+- `ventpay:prune-onboarding-return-urls` (hourly): a hosted session's `return_url` is emptied once the link and its
+  nonce can no longer use it (token + nonce minutes; GDPR). The CHECK now allows an emptied hosted session.
+- Return origins: an app scheme must be reverse-DNS (has a dot); browser and store trampolines (`x-safari-*`,
+  `googlechrome*`, `firefox*`, `microsoft-edge*`, `opera*`, `itms*`) are refused, in the value object and the table's
+  CHECK. `ventpay:set-tenant-return-urls` writes the list and its audit row in one transaction.
+- The hosted page: a failed provider script is removed and a retry loads it afresh; a tag already on the page counts
+  only once its loader global exists; a retry reuses the unspent secret instead of spending a refresh. Node unit tests
+  (`make js-test`, `npm run test:js`, in CI's frontend job).
+- The landing's way back is a secondary `pay__button`; the SDK generator writes a nullable enum's `null` once.
+
 ## [1.27.2] — unreleased — Connect V4c: payment links, the dispute lifecycle
 
 ADR 0012 7., 11., 13., 14. (d)(e)(h), spec 12.6, PLAN V4c. **`CONNECT_LIVE` stays `false`; two migrations (two new
