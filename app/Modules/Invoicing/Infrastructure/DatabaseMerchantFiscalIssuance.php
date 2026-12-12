@@ -95,9 +95,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return null;
         }
 
-        $existing = fn (): ?string => ($id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->whereIn('kind', self::PRIMARY)->value('id')) === null ? null : (string) $id;
-
-        if (($found = $existing()) !== null) {
+        if (($found = $this->primaryIdOf($merchantPaymentId)) !== null) {
             return $found;
         }
 
@@ -108,13 +106,28 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             try {
                 return $this->database->connection()->transaction(fn (): string => $this->insertPrimary($payment));
             } catch (UniqueConstraintViolationException) {
-                if (($found = $existing()) !== null) {
-                    return $found;
+                // Read again: the conflict means somebody wrote since the first look.
+                $raced = $this->primaryIdAfterConflict($merchantPaymentId);
+
+                if ($raced !== null) {
+                    return $raced;
                 }
             }
         }
 
         throw new \RuntimeException('The merchant payment could not be given a fiscal document after a recompute.');
+    }
+
+    private function primaryIdAfterConflict(string $merchantPaymentId): ?string
+    {
+        return $this->primaryIdOf($merchantPaymentId);
+    }
+
+    private function primaryIdOf(string $merchantPaymentId): ?string
+    {
+        $id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->whereIn('kind', self::PRIMARY)->value('id');
+
+        return $id === null ? null : (string) $id;
     }
 
     public function openForRefund(string $merchantRefundId): ?string
@@ -624,7 +637,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
     private function buyerOf(object $doc, ?object $parent): MerchantBuyer
     {
-        $snapshot = $parent?->buyer ?? $doc->buyer;
+        $snapshot = $parent->buyer ?? $doc->buyer;
 
         if ($snapshot === null) {
             $row = $this->database->connection()->table('merchant_fiscal_buyers')
