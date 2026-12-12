@@ -192,6 +192,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 $this->archive($doc);
             }
 
+            // Idempotent: a crash between the issue and this step must not lose a reversal.
+            $this->openWaitingReversals($doc);
+
             return;
         }
 
@@ -269,6 +272,14 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         foreach ($refunds as $refund) {
             if ($refund->status !== MerchantRefundStatus::Succeeded) {
                 continue;
+            }
+
+            $inherited = $this->documents()->where('merchant_refund_id', $refund->id)->where('inherited_failure', true)
+                ->whereIn('state', ['failed', 'abandoned'])->value('id');
+
+            if (is_string($inherited)) {
+                // It failed only because this document had: the cause is gone.
+                $this->putBack($inherited, 'merchant_fiscal_document.requeued', []);
             }
 
             $child = $this->openForRefund($refund->id);
@@ -352,7 +363,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 ->where('id', $id)
                 ->whereIn('state', ['failed', 'abandoned'])
                 ->update([
-                    'state' => 'pending', 'next_attempt_at' => null, 'claimed_at' => null, 'updated_at' => Date::now(),
+                    'state' => 'pending', 'next_attempt_at' => null, 'claimed_at' => null, 'inherited_failure' => false, 'updated_at' => Date::now(),
                     // The budget is new; the memory is not: an earlier attempt may have
                     // reached the provider, so the next one still asks before it sends.
                     'attempts' => $this->database->raw('least(attempts, 1)'),
@@ -632,7 +643,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         }
 
         // The document it builds on never issued; the cause is the same.
-        throw new MerchantIssuanceRefused(MerchantFiscalFailure::from((string) ($dependency->last_error_code ?? 'invoicer_rejected')));
+        throw new MerchantIssuanceRefused(MerchantFiscalFailure::from((string) ($dependency->last_error_code ?? 'invoicer_rejected')), inherited: true);
     }
 
     private function buyerOf(object $doc, ?object $parent): MerchantBuyer
@@ -798,7 +809,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return;
         }
 
-        $this->fail($doc, $attempt, $e->failure);
+        $this->fail($doc, $attempt, $e->failure, 'failed', $e->inherited);
     }
 
     private function retryOrAbandon(object $doc, int $attempt, InvoicerUnavailable $e): void
@@ -825,12 +836,13 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         ]);
     }
 
-    private function fail(object $doc, int $attempt, MerchantFiscalFailure $failure, string $state = 'failed'): void
+    private function fail(object $doc, int $attempt, MerchantFiscalFailure $failure, string $state = 'failed', bool $inherited = false): void
     {
-        $this->database->connection()->transaction(function () use ($doc, $attempt, $failure, $state): void {
+        $this->database->connection()->transaction(function () use ($doc, $attempt, $failure, $state, $inherited): void {
             $moved = $this->documents()->where('id', $doc->id)->where('state', 'pending')->update([
                 'state' => $state,
                 'last_error_code' => $failure->value,
+                'inherited_failure' => $inherited,
                 'attempts' => max($attempt, (int) $doc->attempts),
                 'claimed_at' => null,
                 'next_attempt_at' => null,

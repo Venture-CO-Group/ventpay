@@ -806,3 +806,45 @@ it('SHOULD: kiállítás után a vevő és a sor szövege is fagyott', function 
     expect($tamper(['buyer' => json_encode(['name' => 'Más'])]))->toThrow(QueryException::class)
         ->and($tamper(['line_description' => 'Más']))->toThrow(QueryException::class);
 });
+
+it('egy már kiállított eredeti mellett a bizonylat nélküli visszatérítés a következő issue()-ra megnyílik (összeomlás a két lépés között)', function () {
+    $payment = mf_payment(MerchantPaymentPurpose::Full, 12_700);
+    $primary = mf_issue_payment($payment);
+    $refund = mf_refund($payment, 12_700);
+
+    expect(DB::table('merchant_fiscal_documents')->where('merchant_refund_id', $refund)->count())->toBe(0);
+
+    $this->issuance->issue($primary);
+
+    $storno = DB::table('merchant_fiscal_documents')->where('merchant_refund_id', $refund)->first();
+    expect($storno)->not->toBeNull()->and($storno->state)->toBe('issued')->and($storno->kind)->toBe('storno');
+});
+
+it('az eredeti hibáját örökölt gyerek újranyílik, ha az eredeti (újranyitás után) kiállt; a saját hibás gyerek nem', function () {
+    $payment = mf_payment(MerchantPaymentPurpose::Full, 12_700);
+    $primary = $this->issuance->openForPayment($payment);
+    $refund = mf_refund($payment, 2_000);
+    $child = $this->issuance->openForRefund($refund);
+
+    // The provider refuses the invoice; the child inherits the refusal.
+    $this->invoicer = new ScriptedInvoicer(
+        onIssue: fn () => throw new InvoicerRejected('E1', 'x'),
+        onFetchPdf: fn (string $i): PdfResult => new PdfResult('%PDF'),
+    );
+    app()->instance(MerchantInvoicerAdapters::class, new ScriptedMerchantAdapters($this->invoicer));
+    $this->issuance->issue($primary);
+    $this->issuance->issue($child);
+    expect(mf_doc($primary)->state)->toBe('failed')->and(mf_doc($child)->state)->toBe('failed')
+        ->and(mf_doc($child)->last_error_code)->toBe('invoicer_rejected')->and((bool) mf_doc($child)->inherited_failure)->toBeTrue();
+
+    // A person fixes it and reopens the parent: it issues, and the child follows.
+    $good = new ScriptedInvoicer(
+        onIssue: fn () => mf_result(++$this->seq),
+        onFetchPdf: fn (string $i): PdfResult => new PdfResult('%PDF'),
+    );
+    app()->instance(MerchantInvoicerAdapters::class, new ScriptedMerchantAdapters($good));
+    $this->issuance->reopen($primary, 'javítva', 'anna');
+    $this->issuance->issue($primary);
+
+    expect(mf_doc($primary)->state)->toBe('issued')->and(mf_doc($child)->state)->toBe('issued')->and((bool) mf_doc($child)->inherited_failure)->toBeFalse();
+});

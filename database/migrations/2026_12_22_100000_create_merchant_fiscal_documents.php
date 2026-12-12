@@ -109,6 +109,8 @@ return new class extends Migration
             $table->timestampTz('claimed_at')->nullable();
             // Who holds the claim: re-asserted right before the send, so a worker whose lease lapsed cannot send.
             $table->uuid('claim_token')->nullable();
+            // A reversal that failed only because the document it reverses failed: revived when that one issues.
+            $table->boolean('inherited_failure')->default(false);
             $table->timestampTz('next_attempt_at')->nullable();
             $table->string('last_error_code', 40)->nullable();
             $table->timestampsTz();
