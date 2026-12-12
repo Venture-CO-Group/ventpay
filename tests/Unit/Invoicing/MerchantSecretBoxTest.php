@@ -87,7 +87,7 @@ it('egy másik sorhoz, bérlőhöz, világhoz vagy célhoz kötött rejtjelszöv
         ->toThrow(MerchantSecretUnreadable::class);
 })->with([
     'másik merchant' => [['merchant' => '33333333-3333-4333-8333-333333333333']],
-    'másik bérlő' => [['tenant' => '44444444-4444-4444-8444-444444444444']],
+    'másik bérlő' => [['tenant' => '4a4b4c4d-4e4f-4a4b-8c4d-4e4f4a4b4c4d']],
     'másik világ' => [['livemode' => true]],
     'másik cél' => [['purpose' => 'something:else']],
 ]);
@@ -129,7 +129,7 @@ it('lezár és kinyit; két lezárás különböző (véletlen IV), a kulcsazono
         ->and($a)->not->toContain('agent-key-xyz')
         ->and(MerchantSecretBox::keyIdOf($a))->toBe($box->keyId())
         ->and($box->open(msb_binding(), $a))->toBe('agent-key-xyz')
-        ->and(fn () => $box->open(msb_binding(['merchant' => '55555555-5555-4555-8555-555555555555']), $a))
+        ->and(fn () => $box->open(msb_binding(['merchant' => '5a5b5c5d-5e5f-4a5b-8c5d-5e5f5a5b5c5d']), $a))
         ->toThrow(MerchantSecretUnreadable::class);
 });
 
