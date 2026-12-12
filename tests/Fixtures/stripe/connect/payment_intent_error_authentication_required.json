@@ -1,0 +1,19 @@
+{
+  "error": {
+    "type": "card_error",
+    "code": "authentication_required",
+    "decline_code": "authentication_required",
+    "message": "Your card was declined. This transaction requires authentication.",
+    "payment_method": {"id": "pm_1GuestCardAlpha0001", "object": "payment_method", "type": "card"},
+    "payment_intent": {
+      "id": "pi_3OffSessionAlpha0001",
+      "object": "payment_intent",
+      "amount": 3000000,
+      "currency": "huf",
+      "status": "requires_payment_method",
+      "livemode": false,
+      "latest_charge": "ch_3OffSessionAlpha0001",
+      "last_payment_error": {"type": "card_error", "code": "authentication_required", "decline_code": "authentication_required"}
+    }
+  }
+}

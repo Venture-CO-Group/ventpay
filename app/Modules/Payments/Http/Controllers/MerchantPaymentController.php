@@ -6,13 +6,19 @@ namespace App\Modules\Payments\Http\Controllers;
 
 use App\Http\Problem\Problem;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantChargeStart;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
@@ -26,12 +32,13 @@ use InvalidArgumentException;
 
 /**
  * `/v1/merchant-payments` (Connect V4a, ADR 0012 2., 7.): a guest pays a
- * merchant on the provider's hosted page, on the merchant's own account.
+ * merchant on the provider's hosted page, on the merchant's own account —
+ * or, since V4b, is charged off-session on a card saved at that merchant
+ * (`off_session`, `payment_method`; ADR 0012 14. (a)).
  *
- * Off-session charges (`off_session`, `payment_method`) are V4b's and are
- * refused here. The platform fee is never the caller's (ADR 0012 2.). A
- * merchant another app owns, or a foreign tenant's, is a 404 — the same
- * answer as one that does not exist.
+ * The platform fee is never the caller's (ADR 0012 2.). A merchant another
+ * app owns, or a foreign tenant's, is a 404 — the same answer as one that
+ * does not exist.
  */
 final class MerchantPaymentController
 {
@@ -43,7 +50,9 @@ final class MerchantPaymentController
 
     public function __construct(
         private readonly MerchantCheckouts $checkouts,
+        private readonly MerchantCharges $charges,
         private readonly MerchantPayments $payments,
+        private readonly MerchantRefunds $refunds,
         private readonly Merchants $merchants,
         private readonly Customers $customers,
         private readonly Currencies $currencies,
@@ -59,9 +68,9 @@ final class MerchantPaymentController
             'amount.currency' => ['required', 'string', 'size:3'],
             'purpose' => ['required', Rule::enum(MerchantPaymentPurpose::class)],
             'description' => ['sometimes', 'nullable', 'string', 'max:255'],
-            // V4b: off-session charges to a saved card.
-            'off_session' => ['sometimes', 'boolean', 'declined'],
-            'payment_method' => ['prohibited'],
+            // V4b: off-session charges to a card saved at this merchant.
+            'off_session' => ['sometimes', 'boolean'],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'max:64'],
             'save_payment_method_for' => ['sometimes', 'string', 'in:off_session,none'],
             'mandate' => ['required_if:save_payment_method_for,off_session', 'array'],
             'mandate.text_version' => ['required_with:mandate', 'string', 'max:64'],
@@ -77,6 +86,9 @@ final class MerchantPaymentController
             'metadata.external_ref' => ['sometimes', 'nullable', 'string', 'max:255', 'not_regex:'.self::EMAIL],
         ]);
 
+        $offSession = (bool) ($validated['off_session'] ?? false);
+        $this->assertOffSessionFields($offSession, $validated);
+
         $merchant = $this->merchants->find($validated['merchant']);
 
         if ($merchant === null) {
@@ -84,6 +96,11 @@ final class MerchantPaymentController
         }
 
         $amount = $this->money($validated['amount'], 'amount');
+
+        if ($offSession) {
+            return $this->charge($validated, $merchant->id, $merchant->displayName, $amount);
+        }
+
         $saving = ($validated['save_payment_method_for'] ?? 'none') === 'off_session';
         $offer = null;
 
@@ -138,6 +155,78 @@ final class MerchantPaymentController
         ])], 201);
     }
 
+    /**
+     * An off-session charge (V4b). The guest must already be known — and
+     * visible to this caller — with a card saved at this merchant: nothing is
+     * created for an unknown one.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function charge(array $validated, string $merchantId, string $merchantName, Money $amount): JsonResponse
+    {
+        $customer = $this->customers->findByExternalRef($validated['customer_ref']);
+
+        if ($customer === null || ! $this->customers->visibleToCaller($customer->id)) {
+            return self::unknownReference('customer_ref');
+        }
+
+        $charged = $this->charges->charge(new MerchantChargeStart(
+            merchantId: $merchantId,
+            customerId: $customer->id,
+            paymentMethodId: (string) $validated['payment_method'],
+            purpose: MerchantPaymentPurpose::from($validated['purpose']),
+            amount: $amount,
+            description: (string) ($validated['description'] ?? $merchantName),
+            successUrl: $validated['success_url'],
+            cancelUrl: $validated['cancel_url'],
+            externalRef: $validated['metadata']['external_ref'] ?? null,
+        ));
+
+        $payment = $charged->payment;
+
+        if ($payment->status === MerchantPaymentStatus::Failed) {
+            // The payment exists, failed; the caller finds it by `instance`.
+            return Problem::response(402, 'payment-declined', 'Payment declined.', 'The off-session charge was refused.', [
+                'instance' => '/v1/merchant-payments/'.$payment->id,
+                'failure_code' => $payment->failureCode?->value,
+            ]);
+        }
+
+        return response()->json(['data' => $this->shape($payment, $charged->actionUrl === null ? null : [
+            'type' => 'authenticate',
+            'redirect_url' => null,
+            'action_url' => $charged->actionUrl,
+            'expires_at' => $charged->actionExpiresAt?->toIso8601ZuluString(),
+        ])], 201);
+    }
+
+    /**
+     * `off_session` and `payment_method` go together, and an off-session
+     * charge saves nothing.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function assertOffSessionFields(bool $offSession, array $validated): void
+    {
+        $card = $validated['payment_method'] ?? null;
+
+        if ($offSession && ($card === null || $card === '')) {
+            throw ValidationException::withMessages(['payment_method' => 'An off-session charge names the saved card.']);
+        }
+
+        if (! $offSession && $card !== null) {
+            throw ValidationException::withMessages(['payment_method' => 'A saved card is charged off-session only.']);
+        }
+
+        if ($offSession && ($validated['save_payment_method_for'] ?? 'none') !== 'none') {
+            throw ValidationException::withMessages(['save_payment_method_for' => 'An off-session charge saves no card.']);
+        }
+
+        if ($offSession && isset($validated['mandate'])) {
+            throw ValidationException::withMessages(['mandate' => 'An off-session charge carries no new mandate.']);
+        }
+    }
+
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -188,6 +277,55 @@ final class MerchantPaymentController
         return $found === null
             ? Problem::response(404, 'merchant-payment-not-found', 'No such merchant payment.', 'No merchant payment with that id is visible to this caller.')
             : response()->json(['data' => $this->shape($found, null)]);
+    }
+
+    /**
+     * `POST /v1/merchant-payments/{id}/refunds` (V4b): all of what is left,
+     * or part of it. No limit and no step-up on the machine path (#133): the
+     * scope is the grant. Pending — the provider did not answer — is a 201
+     * like any other; the provider's event or the sweeper settles it.
+     */
+    public function refund(Request $request, string $payment): JsonResponse
+    {
+        $found = $this->payments->findVisible($payment);
+
+        if ($found === null) {
+            return Problem::response(404, 'merchant-payment-not-found', 'No such merchant payment.', 'No merchant payment with that id is visible to this caller.');
+        }
+
+        $validated = $request->validate([
+            'amount' => ['sometimes', 'array:amount_minor,currency'],
+            'amount.amount_minor' => ['required_with:amount', 'integer', 'min:1'],
+            'amount.currency' => ['required_with:amount', 'string', 'size:3'],
+            'reason' => ['sometimes', 'nullable', Rule::enum(MerchantRefundReason::class)],
+        ]);
+
+        /** @var array{amount_minor: int, currency: string}|null $amount */
+        $amount = $validated['amount'] ?? null;
+        $reason = isset($validated['reason']) ? MerchantRefundReason::from((string) $validated['reason']) : null;
+
+        $refund = $this->refunds->refund($found->id, $amount === null ? null : $this->money($amount, 'amount'), $reason);
+
+        return response()->json(['data' => $this->refundShape($refund)], 201);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function refundShape(MerchantRefundView $refund): array
+    {
+        $locale = MoneyDisplay::requestLocale();
+
+        return [
+            'id' => $refund->id,
+            'merchant_payment_id' => $refund->paymentId,
+            'amount' => $refund->amount->toArrayLocalized($locale),
+            'platform_fee_refunded' => $refund->platformFeeRefunded->toArrayLocalized($locale),
+            'status' => $refund->status->value,
+            'origin' => $refund->origin->value,
+            'reason' => $refund->reason?->value,
+            'created_at' => Carbon::instance($refund->createdAt)->toIso8601ZuluString(),
+        ];
     }
 
     /**

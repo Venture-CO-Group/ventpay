@@ -195,8 +195,8 @@ it('a mandátum szövege és az external_ref nem hordozhat e-mail-címet; a szö
     expect(mp_as_tenant(fn () => DB::table('merchant_payments')->count()))->toBe(0);
 });
 
-it('off-session terhelés és mentett kártya a V4b-é: itt 422', function () {
-    mp_post($this->tenant->id, mp_body($this->merchant, ['off_session' => true]))->assertStatus(422)->assertJsonValidationErrors(['off_session']);
+it('V4b: off_session mentett kártya nélkül, vagy mentett kártya off_session nélkül 422 (a teljes út: MerchantOffSessionApiTest)', function () {
+    mp_post($this->tenant->id, mp_body($this->merchant, ['off_session' => true]))->assertStatus(422)->assertJsonValidationErrors(['payment_method']);
     mp_post($this->tenant->id, mp_body($this->merchant, ['payment_method' => (string) Str::uuid()]))->assertStatus(422)->assertJsonValidationErrors(['payment_method']);
 });
 

@@ -401,6 +401,11 @@ return [
     'connect' => [
         'countries' => ['HU'],
         'currencies' => ['HUF'],
+        // Connect V4b: how old an unsettled off-session charge or opened
+        // refund must be before the sweeper asks again (same key), and how
+        // far back the daily reconciliation reads the merchants' charges.
+        'sweep_after_minutes' => 10,
+        'reconcile_days' => 30,
     ],
 
     'payments' => [
@@ -767,6 +772,12 @@ return [
             // filter. `external_ref` is the consumer's own, guest-PII-free.
             'merchant_payment.succeeded' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref'],
             'merchant_payment.failed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'failure_code', 'external_ref', 'customer_ref', 'merchant_ref'],
+            // Connect V4b (ADR 0012 13.): an off-session charge needs the
+            // guest — `action_url` is ventPay's own `/r/{token}` link, never
+            // the provider's; and money given back, by ventPay (`origin: api`)
+            // or on the provider's dashboard on a charge of ours (`provider`).
+            'merchant_payment.requires_action' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'action_url', 'external_ref', 'customer_ref', 'merchant_ref'],
+            'merchant_payment.refunded' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_refund_id', 'refund_amount_minor', 'amount_refunded_minor', 'origin', 'external_ref', 'customer_ref', 'merchant_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
@@ -836,6 +847,9 @@ return [
             // Connect V4a: a guest's payment to a merchant (ADR 0012 13.).
             'merchant_payment.succeeded',
             'merchant_payment.failed',
+            // Connect V4b (ADR 0012 13.).
+            'merchant_payment.requires_action',
+            'merchant_payment.refunded',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a

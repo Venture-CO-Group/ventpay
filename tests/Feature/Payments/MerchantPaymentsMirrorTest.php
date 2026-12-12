@@ -221,7 +221,9 @@ it('fizetés, visszatérítés és elvesztett vita után a főkönyv ÉRINTETLEN
 
     expect(DB::table('journal_entries')->count())->toBe($entries)
         ->and(DB::table('journal_lines')->count())->toBe(0)
-        ->and(DB::table('outbox_events')->count())->toBe($outbox);
+        // V4b: the one outbound event is the consumer's `merchant_payment.refunded`
+        // (ADR 0012 13.) — nothing of the ledger's.
+        ->and(DB::table('outbox_events')->skip($outbox)->take(PHP_INT_MAX)->orderBy('id')->pluck('name')->all())->toBe(['merchant_payment.refunded']);
 });
 
 it('az éles világban CONNECT_LIVE nélkül futásidőben 409 connect-not-live, és semmi nem íródik', function () {

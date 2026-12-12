@@ -184,6 +184,20 @@ Schedule::command('ventpay:check-captures', ['elavon'])
     ->name('ventpay:check-captures')
     ->withoutOverlapping(60);
 
+// Connect V4b (ADR 0012 12.): a merchant charge or refund with no answer is
+// asked again with its own key while the provider remembers it (24 hours);
+// every quarter hour keeps that window wide. The daily reconciliation reads
+// ventPay's own merchant payments back in case an event never came (risk 4).
+Schedule::command('ventpay:sweep-merchant-payments')
+    ->everyFifteenMinutes()
+    ->name('ventpay:sweep-merchant-payments')
+    ->withoutOverlapping(15);
+
+Schedule::command('ventpay:reconcile-merchant-payments')
+    ->dailyAt('05:55')
+    ->name('ventpay:reconcile-merchant-payments')
+    ->withoutOverlapping(60);
+
 // The raw provider events have a retention period too, and the application
 // role cannot enforce it — no DELETE grant, deliberately.
 Schedule::command('ventpay:prune-gateway-events')

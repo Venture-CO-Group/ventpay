@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.3 (2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.4 (2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -455,6 +455,24 @@ hivatkozása a `metadata.external_ref`-ből, vagy `null`), `customer_ref`, `merc
 
 **Mindkét hivatkozás az előtag-szűrő alá esik (3.0.4, 3.0.8):** egy előtaggal beállított végpont csak akkor kapja meg,
 ha a `merchant_ref` ÉS a `customer_ref` is a saját előtagjával kezdődik.
+
+### 3.0.10 `merchant_payment.requires_action` és `merchant_payment.refunded` (Connect V4b, ADR 0012 13., 2026-12-12)
+
+**`merchant_payment.requires_action`:** egy mentett kártyára indított off-session terhelésnél a kártyakibocsátó a
+vendéget kéri (SCA). Az `action_url` a ventPay SAJÁT, rövid életű címe (`/r/{token}`), ami egy új hosztolt
+fizetőoldalra visz a merchant fiókján — soha a szolgáltató címe. Küldd el a vendégnek; a kimenetel
+`merchant_payment.succeeded` vagy `.failed` lesz. Ugyanarra a linkre másodszor nem megy ki.
+Mezők: `merchant_payment_id`, `merchant_id`, `status` (`requires_action`), `purpose`, `amount_minor`, `currency`,
+`action_url`, `external_ref`, `customer_ref`, `merchant_ref`.
+
+**`merchant_payment.refunded`:** egy visszatérítés pénze visszament — a ventPay-en át indított (`origin: api`) vagy a
+merchant által a szolgáltató felületén, egy ventPay-terhelésen adott (`origin: provider`). Visszatérítésenként
+egyszer. A merchant ventPay-en kívüli fizetéseinek visszatérítéséről nincs esemény. Főkönyvi tétel nem tartozik hozzá.
+Mezők: `merchant_payment_id`, `merchant_id`, `status` (`partially_refunded` · `refunded`), `purpose`, `amount_minor`,
+`currency`, `merchant_refund_id`, `refund_amount_minor`, `amount_refunded_minor` (az összes eddigi), `origin`,
+`external_ref`, `customer_ref`, `merchant_ref`.
+
+Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

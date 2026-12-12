@@ -18,6 +18,7 @@ use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Payments\Http\Controllers\MerchantController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentController;
+use App\Modules\Payments\Http\Controllers\MerchantPaymentMethodController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -101,6 +102,13 @@ Route::prefix('v1')
 
             Route::middleware(['scope:merchants.write', 'idempotency:no-store'])
                 ->post('{merchant}/onboarding-sessions', [MerchantController::class, 'onboardingSession']);
+
+            // V4b (ADR 0012 12.3): a guest's cards saved at a merchant, and
+            // the way to take one back (the mandate is revoked with it).
+            Route::middleware('scope:merchant_payments.read')
+                ->get('{merchant}/customers/{customer}/payment-methods', [MerchantPaymentMethodController::class, 'index']);
+            Route::middleware(['scope:merchant_payments.write', 'idempotency'])
+                ->delete('{merchant}/customers/{customer}/payment-methods/{payment_method}', [MerchantPaymentMethodController::class, 'destroy']);
         });
 
         // Connect V4a (ADR 0012 2., 7.): a guest pays a merchant on the
@@ -116,6 +124,11 @@ Route::prefix('v1')
 
             Route::middleware(['scope:merchant_payments.write', 'idempotency'])
                 ->post('/', [MerchantPaymentController::class, 'store']);
+
+            // V4b (ADR 0012 14. (a)): its own scope. Pending is an answer —
+            // memoised, so a retry after a timeout cannot refund twice.
+            Route::middleware(['scope:merchant_refunds.write', 'idempotency'])
+                ->post('{payment}/refunds', [MerchantPaymentController::class, 'refund']);
         });
 
         // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the

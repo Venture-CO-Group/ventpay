@@ -36,3 +36,18 @@ nem a szolgáltató szava — egy rögzítéskor talált eltérés az adaptert j
      document the echo) — the adapter compares the text only when it is echoed;
   2. a HUF `amount_total` in the two-decimal API form (`1200000` = 12 000 Ft, `StripeAmountMapper`) on a connected
      account — the #148 question.
+
+## Connect V4b (2026-12-12)
+
+- `payment_intent_*.json`, `refund_*.json`, `refunds_list.json`: an off-session charge and its refunds on a connected
+  account, as the [PaymentIntent object](https://docs.stripe.com/api/payment_intents/object),
+  [Create a PaymentIntent](https://docs.stripe.com/api/payment_intents/create) (`off_session=true`, `confirm=true`),
+  the [Refund object](https://docs.stripe.com/api/refunds/object) and [List all refunds](https://docs.stripe.com/api/refunds/list)
+  (`charge=`) describe them. The two `payment_intent_error_*` bodies follow [Error handling](https://docs.stripe.com/error-handling)
+  and [Error codes](https://docs.stripe.com/error-codes): a card refusal carries the intent in `error.payment_intent`.
+  **Documentation-derived until #150**, with open points to check against the recording:
+  1. an OFF-session `authentication_required` leaves the intent in `requires_payment_method` (recorded on the platform's
+     own account, HUMAN-QUEUE #21 — assumed the same on a connected account);
+  2. the Refund object has no `livemode`: the adapter takes the world of the key it asked with (a test key cannot read a
+     live object);
+  3. HUF amounts in the two-decimal API form on a connected account (#148).

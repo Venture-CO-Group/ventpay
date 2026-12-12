@@ -18,9 +18,13 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -57,6 +61,31 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
      * @var (Closure(MerchantCheckoutRequest): MerchantCheckoutSession)|null
      */
     public ?Closure $onMerchantCheckout = null;
+
+    /**
+     * Answers an off-session merchant charge in the provider's place (V4b).
+     *
+     * @var (Closure(MerchantChargeRequest): MerchantIntentReadback)|null
+     */
+    public ?Closure $onMerchantCharge = null;
+
+    /** @var (Closure(string, string): MerchantIntentReadback)|null */
+    public ?Closure $onMerchantIntentRead = null;
+
+    /** @var (Closure(MerchantRefundRequest): MerchantRefundReadback)|null */
+    public ?Closure $onMerchantRefund = null;
+
+    /** @var list<MerchantRefundRequest> */
+    public array $merchantRefunds = [];
+
+    /** @var list<array{string, string, string}> account, card, key */
+    public array $detached = [];
+
+    /** @var (Closure(string, string, string): void)|null */
+    public ?Closure $onDetach = null;
+
+    /** @var list<array{string, string}> account, charge */
+    public array $refundLists = [];
 
     /** @var list<array{string, string}> */
     public array $cancels = [];
@@ -226,5 +255,52 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
     {
         return $this->inner->retrieveMerchantCheckout($accountReference, $reference);
+    }
+
+    public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
+    {
+        $this->connectKeys[] = $request->idempotencyKey;
+
+        return $this->onMerchantCharge !== null ? ($this->onMerchantCharge)($request) : $this->inner->chargeMerchantOffSession($request);
+    }
+
+    public function retrieveMerchantIntent(string $accountReference, string $reference): MerchantIntentReadback
+    {
+        return $this->onMerchantIntentRead !== null
+            ? ($this->onMerchantIntentRead)($accountReference, $reference)
+            : $this->inner->retrieveMerchantIntent($accountReference, $reference);
+    }
+
+    public function refundMerchantPayment(MerchantRefundRequest $request): MerchantRefundReadback
+    {
+        $this->connectKeys[] = $request->idempotencyKey;
+        $this->merchantRefunds[] = $request;
+
+        return $this->onMerchantRefund !== null ? ($this->onMerchantRefund)($request) : $this->inner->refundMerchantPayment($request);
+    }
+
+    public function retrieveMerchantRefund(string $accountReference, string $reference): MerchantRefundReadback
+    {
+        return $this->inner->retrieveMerchantRefund($accountReference, $reference);
+    }
+
+    public function listMerchantChargeRefunds(string $accountReference, string $chargeReference): array
+    {
+        $this->refundLists[] = [$accountReference, $chargeReference];
+
+        return $this->inner->listMerchantChargeRefunds($accountReference, $chargeReference);
+    }
+
+    public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $this->detached[] = [$accountReference, $reference, $idempotencyKey];
+
+        if ($this->onDetach !== null) {
+            ($this->onDetach)($accountReference, $reference, $idempotencyKey);
+
+            return;
+        }
+
+        $this->inner->detachMerchantPaymentMethod($accountReference, $reference, $idempotencyKey);
     }
 }

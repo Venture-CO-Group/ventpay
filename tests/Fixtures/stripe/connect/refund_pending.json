@@ -1,0 +1,11 @@
+{
+  "id": "re_3OffSessionAlpha0001",
+  "object": "refund",
+  "amount": 1000000,
+  "currency": "huf",
+  "status": "pending",
+  "charge": "ch_3OffSessionAlpha0001",
+  "payment_intent": "pi_3OffSessionAlpha0001",
+  "reason": "requested_by_customer",
+  "metadata": {}
+}

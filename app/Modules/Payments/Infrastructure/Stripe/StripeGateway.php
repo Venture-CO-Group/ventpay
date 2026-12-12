@@ -28,9 +28,13 @@ use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayCustomerRequest;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -94,6 +98,7 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
         private readonly StripeDisputeReasonMapper $disputeReasons,
         private readonly StripeConnect $connect,
         private readonly StripeMerchantCheckout $merchantCheckouts,
+        private readonly StripeMerchantMoney $merchantMoney,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -1790,6 +1795,36 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
     {
         return $this->merchantCheckouts->retrieve($accountReference, $reference);
+    }
+
+    public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
+    {
+        return $this->merchantMoney->charge($request);
+    }
+
+    public function retrieveMerchantIntent(string $accountReference, string $reference): MerchantIntentReadback
+    {
+        return $this->merchantMoney->retrieveIntent($accountReference, $reference);
+    }
+
+    public function refundMerchantPayment(MerchantRefundRequest $request): MerchantRefundReadback
+    {
+        return $this->merchantMoney->refund($request);
+    }
+
+    public function retrieveMerchantRefund(string $accountReference, string $reference): MerchantRefundReadback
+    {
+        return $this->merchantMoney->retrieveRefund($accountReference, $reference);
+    }
+
+    public function listMerchantChargeRefunds(string $accountReference, string $chargeReference): array
+    {
+        return $this->merchantMoney->listChargeRefunds($accountReference, $chargeReference);
+    }
+
+    public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $this->merchantMoney->detach($accountReference, $reference, $idempotencyKey);
     }
 
     /**

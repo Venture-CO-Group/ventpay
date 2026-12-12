@@ -3,6 +3,40 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
+
+ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; one migration (three nullable columns
+on `merchant_payments`, one on `merchant_refunds`, two CHECKs adjusted); `/v1` extended (new fields and endpoints only);
+two new outbound events; a new service scope; no ledger entry.**
+
+### Added
+- Off-session charge: `POST /v1/merchant-payments` with `off_session: true` and `payment_method` (a card the guest
+  saved at THIS merchant). One Stripe call on the merchant's account (`off_session=true`, `confirm=true`), keyed by the
+  record (`merchant-payment:<id>:charge`). Only under the guest's own mandate at that merchant, within its purposes,
+  currency and ceiling: 422 `mandate-required` / `mandate-exceeded`; a foreign, other-merchant or detached card 422
+  `unknown-reference` — every refusal before any write. A declined card: 402 `payment-declined` with `failure_code`.
+  `authentication_required`: `requires_action`, a new hosted Checkout on the merchant's account behind ventPay's
+  `/r/{token}` link (`next_action.type: authenticate`), and `merchant_payment.requires_action`. No answer from the
+  provider: 201 `processing`, the key memoised, the same provider key replayed by the sweeper.
+- `POST /v1/merchant-payments/{id}/refunds` (new scope `merchant_refunds.write`, `Idempotency-Key`): full or partial,
+  with an optional reason; the row first (`merchant-refund:<id>` is the provider key), the ceiling checked before the
+  money moves. Refused: 409 `merchant-refund-refused`; no answer: 201 `pending`. The fee's share goes back via
+  `PlatformFeeRefund` (0 while the fee is 0; `refund_application_fee` only sent for a non-zero fee).
+- `GET /v1/merchants/{m}/customers/{c}/payment-methods` and `DELETE …/payment-methods/{id}`: the guest's chargeable
+  cards (brand, last four, expiry), and the way out — the mandate is revoked here first, then the card is detached at
+  the provider (`merchant-payment-method:<id>:detach`).
+- Connect events `payment_intent.succeeded|payment_failed|requires_action|processing`, `charge.refunded`,
+  `charge.refund.updated`, `refund.created|updated|failed`: the tenant through the merchant's account, the object only
+  through ventPay's stored intent or charge reference, matched to the stored account, world and amount (B1). A refund
+  given on the Dashboard on a charge of ours: `origin: provider`. The merchant's own sales: ignored, never imported.
+  `deploy/stripe-webhook-endpoint.sh --connect` subscribes to them.
+- `ventpay:sweep-merchant-payments` (every 15 minutes) and `ventpay:reconcile-merchant-payments` (daily, 30 days).
+- Outbound events `merchant_payment.requires_action` (`action_url`) and `merchant_payment.refunded`
+  (`docs/webhook-consumers.md` 1.4, 3.0.10).
+
+### Changed
+- The V4a 422 on `off_session` / `payment_method` is lifted (an extension of the request body).
+
 ## [1.27.0] — unreleased — Connect V4a: a guest pays a merchant on the hosted page
 
 ADR 0012 2., 7., 11., 12., 12.3, 13., 14., PLAN V4a. **`CONNECT_LIVE` stays `false`; one migration (five nullable

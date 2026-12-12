@@ -84,7 +84,8 @@ EVENTS=(
 
 # What the Connect endpoint is subscribed to NOW: exactly the events
 # processing acts on (RoutingEventProcessor::connectEvents()): the account
-# events (V3b) and the merchant checkout events (V4a).
+# events (V3b), the merchant checkout events (V4a), and the off-session charge
+# and refund events (V4b).
 CONNECT_EVENTS=(
     account.updated
     account.application.deauthorized
@@ -93,6 +94,15 @@ CONNECT_EVENTS=(
     checkout.session.expired
     checkout.session.async_payment_succeeded
     checkout.session.async_payment_failed
+    payment_intent.succeeded
+    payment_intent.payment_failed
+    payment_intent.requires_action
+    payment_intent.processing
+    charge.refunded
+    charge.refund.updated
+    refund.created
+    refund.updated
+    refund.failed
 )
 
 # ADR 0012 11. — the whole list, V4's target; not subscribed until V4 processes

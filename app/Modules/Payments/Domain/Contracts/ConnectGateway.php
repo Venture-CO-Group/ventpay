@@ -9,9 +9,13 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
+use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 
 /**
  * The `connect` capability (ADR 0012 10.): merchants' own provider accounts,
@@ -20,8 +24,8 @@ use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
  * to: it lacks the capability and `UnsupportedCapability` is thrown before
  * any of these is reached.
  *
- * V2a: the account and its onboarding session. The charge, refund and read-
- * back methods come with V4 (PLAN 4.).
+ * V2a: the account and its onboarding session; V4a: the hosted checkout;
+ * V4b: the off-session charge, the refund and their read-backs.
  */
 interface ConnectGateway
 {
@@ -44,4 +48,36 @@ interface ConnectGateway
      * account. Throws `GatewayCallFailed` when the provider cannot answer.
      */
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback;
+
+    /**
+     * An off-session charge to a card saved on the merchant's account, in one
+     * call (Connect V4b). A card refusal with the provider's intent in it is
+     * an answer (`Failed`, or `RequiresAction` when the issuer wants the
+     * guest), not an exception. No readable answer is
+     * `GatewayCallFailed::unanswered()` — the charge may have happened; a
+     * refusal before any intent existed is `GatewayCallFailed::because()`.
+     */
+    public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback;
+
+    /** The charge as the provider reports it now, read on the merchant's account. */
+    public function retrieveMerchantIntent(string $accountReference, string $reference): MerchantIntentReadback;
+
+    /**
+     * A refund on the merchant's account. Throws like the charge: unanswered
+     * (it may have happened) or refused (it did not).
+     */
+    public function refundMerchantPayment(MerchantRefundRequest $request): MerchantRefundReadback;
+
+    public function retrieveMerchantRefund(string $accountReference, string $reference): MerchantRefundReadback;
+
+    /**
+     * Every refund of a charge on the merchant's account — the provider's
+     * complete list, or `GatewayCallFailed`.
+     *
+     * @return list<MerchantRefundReadback>
+     */
+    public function listMerchantChargeRefunds(string $accountReference, string $chargeReference): array;
+
+    /** Detaches a saved card from its customer on the merchant's account. */
+    public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void;
 }

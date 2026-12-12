@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d
+// Source: dd48827b100774b71d5689e06da48b23f0beee4fde4e78656603fa62ca1488dd
 
-export const VENTPAY_OPENAPI_SHA256 = '209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d'
+export const VENTPAY_OPENAPI_SHA256 = 'dd48827b100774b71d5689e06da48b23f0beee4fde4e78656603fa62ca1488dd'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -41,6 +41,10 @@ export interface MerchantPaymentCreate {
   description?: string
   save_payment_method_for?: 'off_session' | 'none'
   mandate?: MandateInput
+  /** Off-session terhelés a vendég mentett kártyájára (V4b); `payment_method` kötelező mellé. */
+  off_session?: boolean
+  /** A vendég ennél a merchantnál mentett kártyája (`MerchantPaymentMethod.id`); csak `off_session`-nel. */
+  payment_method?: string
   /** Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. */
   success_url: string
   /** Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. */
@@ -62,6 +66,24 @@ export interface MerchantPaymentMethod {
   /** `merchant`: a merchant fiókján mentve. `platform`: később (V6). */
   scope: 'merchant' | 'platform'
   mandate_recorded_at: string
+}
+
+export interface MerchantRefundCreate {
+  /** Hiányában a még vissza nem térített teljes összeg. */
+  amount?: MoneyInput
+  reason?: 'customer_request' | 'duplicate' | 'suspected_fraud' | 'appointment_canceled_by_merchant' | null
+}
+
+export interface MerchantRefund {
+  id: string
+  merchant_payment_id: string
+  amount: Money
+  platform_fee_refunded: Money
+  status: 'pending' | 'succeeded' | 'failed' | 'canceled'
+  /** `api`: a ventPay-en át indított; `provider`: a merchant a szolgáltató felületén adta, egy ventPay-terhelésen. */
+  origin: 'api' | 'provider'
+  reason: 'customer_request' | 'duplicate' | 'suspected_fraud' | 'appointment_canceled_by_merchant' | null
+  created_at: string
 }
 
 export interface MerchantPayment {
@@ -1048,6 +1070,38 @@ export type GetMerchantPaymentResponse = {
   data: MerchantPayment
 }
 
+/** Path and query parameters of `createMerchantRefund`. */
+export interface CreateMerchantRefundParams {
+  payment: string
+}
+
+/** Request body of `createMerchantRefund`. */
+export type CreateMerchantRefundRequest = MerchantRefundCreate
+
+/** Successful response body of `createMerchantRefund`. */
+export type CreateMerchantRefundResponse = {
+  data: MerchantRefund
+}
+
+/** Path and query parameters of `listMerchantCustomerPaymentMethods`. */
+export interface ListMerchantCustomerPaymentMethodsParams {
+  merchant: string
+  /** A ventPay `customer_id`-ja (uuid). */
+  customer: string
+}
+
+/** Successful response body of `listMerchantCustomerPaymentMethods`. */
+export type ListMerchantCustomerPaymentMethodsResponse = {
+  data: MerchantPaymentMethod[]
+}
+
+/** Path and query parameters of `deleteMerchantCustomerPaymentMethod`. */
+export interface DeleteMerchantCustomerPaymentMethodParams {
+  merchant: string
+  customer: string
+  payment_method: string
+}
+
 /** Every /v1 operation, by its operationId. */
 export const operations = {
   getEntitlements: { method: 'GET', path: '/entitlements' },
@@ -1091,6 +1145,9 @@ export const operations = {
   createMerchantPayment: { method: 'POST', path: '/merchant-payments' },
   listMerchantPayments: { method: 'GET', path: '/merchant-payments' },
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
+  createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
+  listMerchantCustomerPaymentMethods: { method: 'GET', path: '/merchants/{merchant}/customers/{customer}/payment-methods' },
+  deleteMerchantCustomerPaymentMethod: { method: 'DELETE', path: '/merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}' },
 } as const
 
 export type OperationId = keyof typeof operations

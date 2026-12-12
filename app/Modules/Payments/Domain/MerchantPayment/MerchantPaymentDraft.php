@@ -33,5 +33,12 @@ final readonly class MerchantPaymentDraft
         public ?string $chargeReference = null,
         /** Set when the card is to be saved for off-session use (12.3). */
         public ?MandateOffer $mandateOffer = null,
+        /**
+         * The hosted page's item name and return addresses (V4b): kept so a
+         * guest the issuer wants back can be sent to a new page later.
+         */
+        public ?string $description = null,
+        public ?string $successUrl = null,
+        public ?string $cancelUrl = null,
     ) {}
 }

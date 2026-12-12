@@ -19,7 +19,14 @@
 - ⬜ **V3a-utó** (security review): a szolgáltató `invalid_request_error`-ja saját kódos 422 legyen 500 helyett (szolgáltatói szöveg nélkül; pl. rossz formátumú telefonszám a `support_phone`-ban vagy adószám); árvafiók-egyeztető (24 órán túli újrapróbálás második Stripe-fiókot nyithat) és a Stripe-oldali fiók a GDPR-törlési útban. **A `CONNECT_LIVE` bekapcsolása előtt lezárandó.**
 - 🟡 **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés, `merchant.updated` — kész a dokumentáció alapján (`v1.26.2`); az eseménytestek és a leválasztás utáni visszakérdezési hiba alakja a #150 után igazolandó, a végpont a #160 szerint.
 - 🟡 **V4a** Checkout direct charge a merchant fiókján, kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed`, `/v1/merchant-payments` — kész a dokumentáció alapján (`v1.27.0`); a Checkout-fixture-ök a #150 után rögzítendők, a `--connect` végpont a #160 szerint (most már a négy Checkout-eseménnyel).
-- ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); a mentett kártyák listája és törlése (`/merchants/{id}/customers/{customer}/payment-methods`, V4b).
+- ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); ~~a mentett kártyák listája és törlése~~ (kész, V4b).
+- ⬜ **V4b-utó:** (a) a 23 órás kulcs-emlékezeten túl kimenetel nélkül maradt off-session terhelés ma `critical` napló +
+  bukó söprögető-futás — egy admin-felület vagy riasztás (outbox) kell, amelyen egy ember a merchant Dashboardja alapján
+  rendezi; (b) a `MerchantPayment` válaszban nincs `refunds` tömb, és nincs visszatérítés-listázó végpont; (c) nincs
+  `merchant_refund.failed` kimenő esemény (a visszajött visszatérítés a fizetést visszanyitja, de a fogyasztó csak a
+  `GET`-ből látja); (d) a szolgáltatói leválasztás hibája után a kártya nálunk törölt, a szolgáltatónál csatolt marad —
+  újrapróbáló söprögető; (e) a napi egyeztetés 30 napos ablaka egy sorozatban, lapozás nélkül olvas: nagy forgalomnál
+  plafon és lapozás kell.
 - ⬜ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita.
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.
