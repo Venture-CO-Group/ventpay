@@ -104,6 +104,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->termsUrlIsThePublishedVersion(),
         );
 
+        $failed += $this->check(
+            'The Connect webhook secret differs from the platform webhook secret, per world (ADR 0012 11.)',
+            fn (): ?string => $this->connectWebhookSecretIsItsOwn(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -236,6 +241,24 @@ final class VentpayVerifyDeploymentCommand extends Command
             ! $row->app_exec => 'The application role may not execute refresh_ledger_balances_snapshot().',
             default => null,
         };
+    }
+
+    /**
+     * The two endpoints are told apart by their secrets alone: one secret for
+     * both would let a platform event pass as a Connect event and back.
+     */
+    private function connectWebhookSecretIsItsOwn(): ?string
+    {
+        foreach (['' => 'test', 'live_' => 'live'] as $prefix => $world) {
+            $platform = (string) Config::get("ventpay.payments.stripe.{$prefix}webhook_secret");
+            $connect = (string) Config::get("ventpay.payments.stripe.{$prefix}connect_webhook_secret");
+
+            if ($platform !== '' && $connect !== '' && hash_equals($platform, $connect)) {
+                return "The {$world} Connect webhook secret equals the platform webhook secret; the two endpoints must not share one.";
+            }
+        }
+
+        return null;
     }
 
     /**

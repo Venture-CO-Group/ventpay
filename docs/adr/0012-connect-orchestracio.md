@@ -377,7 +377,8 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   állapot ír, és egy régebbi `created`-ű esemény nem írja felül egy újabb feldolgozás eredményét.
 - Az esemény felső szintű `account` mezője azonosítja a merchant fiókját („Each event for a connected account contains
   a top-level `account` property”, [Event object](https://docs.stripe.com/api/events/object)). Ismeretlen fiók: tárolás,
-  feldolgozás nélkül.
+  feldolgozás nélkül — a létrehozási versenyhelyzet miatt rövid újrapróbálás (az esemény `created`-jétől 15 percig,
+  illetve a feladat próbálkozásaiig), utána figyelmen kívül hagyva, holtlevél és riasztás nélkül (V3b review).
 - **Feloldás csak a ventPay saját objektum-azonosítójával (security review B1).** Full Dashboardnál a merchantnak
   saját API-kulcsa van: a saját fiókján tetszőleges `metadata`-val hozhat létre PaymentIntentet, Checkout Sessiont,
   refundot, és ezekről valódi, aláírt esemény jön. Ezért a ventPay-rekordot (merchant-fizetés, link, refund) **csak** a
@@ -388,7 +389,9 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   napi egyeztető job sem importálja a merchant saját, ventPay-en kívüli fizetéseit. Negatív teszt: egy idegen
   merchant fiókjáról jövő, a mi azonosítónkat `metadata`-ban hordozó esemény nem ír semmit.
 - **`account.application.deauthorized` után** a visszakérdezés jogosultsági hibát ad: ez a `disconnected` állapotba
-  vált (végleges), nem riadóhurok.
+  vált (végleges), nem riadóhurok. Jogosultsági hiba csak a szolgáltató saját szava: `permission_error`, vagy
+  `invalid_request_error` `account_invalid` kóddal (V3b security review B1). Nem JSON válasz (proxy/WAF), más
+  `invalid_request_error`, a platform kulcsának `authentication_error`-ja vagy átmeneti hiba soha nem `disconnected`.
 - **Éles világban `CONNECT_LIVE=false` mellett** a bejövő Connect-esemény tárolódik, de nem dolgozódik fel.
 - Feliratkozott események (ez az egyetlen lista; a PLAN 3.4 erre hivatkozik): `account.updated`, `account.application.deauthorized`, `capability.updated`,
   `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
@@ -397,6 +400,9 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_withdrawn`,
   `charge.dispute.funds_reinstated`, `application_fee.created`, `application_fee.refunded`.
 - A webhook csak trigger. A merchant állapotát mindig a visszakérdezett fiók adja (4. tiltás).
+- **Adattakarékosság (V3b review):** a fenti lista a V4 célja. A V3b-ben a végpont csak a három fiók-eseményre
+  iratkozik fel (`account.updated`, `account.application.deauthorized`, `capability.updated`); a többit a V4 veszi fel,
+  amikor fel is dolgozza.
 
 ### 12. Idempotencia
 

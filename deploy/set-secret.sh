@@ -10,6 +10,10 @@
 #   STRIPE_WEBHOOK_SECRET      whsec_…                — the test endpoint's signing secret
 #   STRIPE_LIVE_SECRET         sk_live_… / rk_live_…  — the LIVE world's key, only when PAYMENTS_LIVE=true
 #   STRIPE_LIVE_WEBHOOK_SECRET whsec_…                — the live endpoint's signing secret
+#   STRIPE_CONNECT_WEBHOOK_SECRET / STRIPE_LIVE_CONNECT_WEBHOOK_SECRET
+#                              whsec_…                — the Connect endpoint's (ADR 0012 11.), per world
+#   STRIPE_PUBLISHABLE_KEY / STRIPE_LIVE_PUBLISHABLE_KEY
+#                              pk_test_… / pk_live_…  — public, for the embedded onboarding (Connect V3a)
 #   SZAMLAZZ_TEST_AGENT_KEY    the Számlázz.hu TEST account's agent key (test-mode invoicing)
 #   VENTSSO_CLIENT_ID        the client identifier ventSSO issued
 #   VENTSSO_CLIENT_SECRET    the client secret ventSSO issued
@@ -37,10 +41,11 @@ cd "$APP_DIR"
 [ -f .env ] || { echo ".env missing (init-env.sh)" >&2; exit 1; }
 
 case "$key" in
+    STRIPE_CONNECT_WEBHOOK_SECRET | STRIPE_LIVE_CONNECT_WEBHOOK_SECRET | STRIPE_PUBLISHABLE_KEY | STRIPE_LIVE_PUBLISHABLE_KEY) ;;
     STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY) ;;
     ELAVON_MERCHANT_ALIAS | ELAVON_SECRET_KEY | ELAVON_WEBHOOK_SIGNER_ID | ELAVON_WEBHOOK_SECRET) ;;
     ELAVON_LIVE_MERCHANT_ALIAS | ELAVON_LIVE_SECRET_KEY | ELAVON_LIVE_WEBHOOK_SIGNER_ID | ELAVON_LIVE_WEBHOOK_SECRET) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET>" >&2; exit 2 ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then
@@ -83,8 +88,15 @@ case "$key" in
         [ "$live" = true ] || { echo "a live Stripe key while PAYMENTS_LIVE=false: refused (switching to live is a human decision first)" >&2; exit 1; }
         [[ "$value" =~ ^(sk|rk)_live_ ]] || { echo "not a live Stripe secret key (sk_live_… / rk_live_…); nothing changed" >&2; exit 1; }
         ;;
-    STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_WEBHOOK_SECRET)
+    STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | STRIPE_CONNECT_WEBHOOK_SECRET | STRIPE_LIVE_CONNECT_WEBHOOK_SECRET)
         [[ "$value" =~ ^whsec_ ]] || { echo "not a Stripe webhook signing secret (whsec_…); nothing changed" >&2; exit 1; }
+        ;;
+    STRIPE_PUBLISHABLE_KEY)
+        [[ "$value" =~ ^pk_test_ ]] || { echo "not a Stripe test publishable key (pk_test_…); nothing changed" >&2; exit 1; }
+        ;;
+    STRIPE_LIVE_PUBLISHABLE_KEY)
+        [ "$live" = true ] || { echo "a live Stripe key while PAYMENTS_LIVE=false: refused (switching to live is a human decision first)" >&2; exit 1; }
+        [[ "$value" =~ ^pk_live_ ]] || { echo "not a live Stripe publishable key (pk_live_…); nothing changed" >&2; exit 1; }
         ;;
     ELAVON_SECRET_KEY | ELAVON_LIVE_SECRET_KEY)
         # The secret key, never the public one: pk_… is for the browser only.

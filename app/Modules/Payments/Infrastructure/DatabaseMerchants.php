@@ -8,12 +8,16 @@ use App\Modules\Customers\Domain\ExternalRef;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
+use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountSyncBusy;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\Merchant\DisabledReason;
 use App\Modules\Payments\Domain\Merchant\Merchant;
@@ -30,13 +34,16 @@ use App\Modules\Payments\Domain\Merchant\RequirementCode;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -60,6 +67,8 @@ final class DatabaseMerchants implements Merchants
         private readonly GatewayProviders $providers,
         private readonly GatewayFactory $gateways,
         private readonly Repository $config,
+        private readonly GatewayObjectOwners $owners,
+        private readonly Outbox $outbox,
     ) {}
 
     public function create(MerchantDraft $draft): Merchant
@@ -121,6 +130,11 @@ final class DatabaseMerchants implements Merchants
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
+
+                // The ONLY way a Connect event finds this tenant (ADR 0012 11.,
+                // B1): the account ventPay created, claimed in the same
+                // transaction — never the metadata label on the account.
+                $this->owners->claim($account->reference, GatewayObjectKind::ConnectedAccount, $provider);
 
                 // The reference and the category: no name, no e-mail, no tax
                 // number — the audit trail is kept for years and has no
@@ -314,6 +328,146 @@ final class DatabaseMerchants implements Merchants
         );
     }
 
+    public function syncAccount(string $provider, string $accountReference, bool $deauthorized): bool
+    {
+        $link = $this->table('merchant_gateway_accounts')
+            ->where('provider', $provider)
+            ->where('account_reference', $accountReference)
+            ->first();
+
+        if ($link === null) {
+            return false;
+        }
+
+        $merchantId = (string) $link->merchant_id;
+        $gateway = $this->gatewayFor($provider);
+
+        // One sync per account at a time, read-back AND write under the lock:
+        // two concurrent jobs could otherwise commit an older read last.
+        // Longer than a provider call can take; released in `finally`.
+        $lock = Cache::lock("connect-account:{$provider}:{$accountReference}", 60);
+
+        if (! $lock->get()) {
+            throw ConnectedAccountSyncBusy::make();
+        }
+
+        try {
+            $this->syncLocked($gateway, $merchantId, $accountReference, $deauthorized);
+        } finally {
+            $lock->release();
+        }
+
+        return true;
+    }
+
+    private function syncLocked(ConnectGateway $gateway, string $merchantId, string $accountReference, bool $deauthorized): void
+    {
+        try {
+            $account = $gateway->retrieveConnectedAccount($accountReference);
+        } catch (ConnectedAccountUnreachable $e) {
+            if (! $deauthorized) {
+                throw $e;
+            }
+
+            // The provider's own word, asked after its own "disconnected"
+            // event: the platform can no longer see the account (ADR 0012 3.4).
+            $account = new ConnectedAccountState(
+                reference: $accountReference,
+                chargesEnabled: false,
+                payoutsEnabled: false,
+                started: true,
+                submitted: true,
+                rejected: false,
+                disconnected: true,
+                currentlyDue: [],
+                pastDue: [],
+                eventuallyDue: [],
+                pendingVerification: [],
+                disabledReason: null,
+                currentDeadline: null,
+            );
+        }
+
+        $this->database->connection()->transaction(function () use ($merchantId, $account): void {
+            $row = $this->table('merchants')->where('id', $merchantId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                return;
+            }
+
+            $current = MerchantStatus::from((string) $row->status);
+            $next = MerchantStatus::of($account);
+
+            // A final state does not come back: a disconnected merchant stays
+            // disconnected, and a rejected one only moves on to disconnected.
+            if ($current === MerchantStatus::Disconnected
+                || ($current === MerchantStatus::Rejected && $next !== MerchantStatus::Disconnected)) {
+                return;
+            }
+
+            $columns = $this->stateColumns($account);
+
+            if (! $this->stateChanged($row, $columns)) {
+                return;
+            }
+
+            $this->table('merchants')->where('id', $merchantId)->update($columns + ['updated_at' => Carbon::now()]);
+
+            $this->audit->record(
+                action: 'merchant.account_synced',
+                resourceType: 'merchant',
+                resourceId: $merchantId,
+                actor: $this->actors->actor(),
+                changes: ['from' => $current->value, 'to' => $next->value],
+            );
+
+            // In the same transaction as the state it announces. Scalars only;
+            // the requirement list is an array and is read back from
+            // `GET /v1/merchants/{id}` (ADR 0012 13.).
+            $this->outbox->record(new OutboxEvent('merchant.updated', [
+                'merchant_id' => $merchantId,
+                'status' => $next->value,
+                'charges_enabled' => $account->chargesEnabled,
+                'payouts_enabled' => $account->payoutsEnabled,
+                'merchant_ref' => (string) $row->external_ref,
+            ]));
+        });
+    }
+
+    /**
+     * Whether the read-back state differs from what is stored — the stored
+     * row's own representation, compared field by field.
+     *
+     * @param  array<string, mixed>  $columns
+     */
+    private function stateChanged(object $row, array $columns): bool
+    {
+        $stored = json_decode((string) $row->requirements, true, 4, JSON_THROW_ON_ERROR);
+        $fresh = json_decode((string) $columns['requirements'], true, 4, JSON_THROW_ON_ERROR);
+        $deadline = $columns['current_deadline'] instanceof Carbon ? $columns['current_deadline']->getTimestamp() : null;
+        $storedDeadline = $row->current_deadline === null ? null : Carbon::parse((string) $row->current_deadline)->getTimestamp();
+
+        return (string) $row->status !== $columns['status']
+            || (bool) $row->charges_enabled !== $columns['charges_enabled']
+            || (bool) $row->payouts_enabled !== $columns['payouts_enabled']
+            // jsonb keeps its own key order: the four lists are compared by
+            // key, each list's own order still counting.
+            || self::byKey($stored) !== self::byKey($fresh)
+            || $row->disabled_reason !== $columns['disabled_reason']
+            || $storedDeadline !== $deadline;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private static function byKey(mixed $value): array
+    {
+        $value = is_array($value) ? $value : [];
+        ksort($value);
+
+        return $value;
+    }
+
     /**
      * The live world without CONNECT_LIVE refuses here — in the operation,
      * for every caller (API, job, admin), not in a controller (ADR 0012 10.).
@@ -334,6 +488,12 @@ final class DatabaseMerchants implements Merchants
     private function gateway(): array
     {
         $provider = $this->providers->configured();
+
+        return [$provider, $this->gatewayFor($provider)];
+    }
+
+    private function gatewayFor(string $provider): ConnectGateway
+    {
         $gateway = $this->gateways->make($provider);
         $gateway->capabilities()->require('connect');
 
@@ -341,7 +501,7 @@ final class DatabaseMerchants implements Merchants
             throw UnsupportedCapability::of('connect');
         }
 
-        return [$provider, $gateway];
+        return $gateway;
     }
 
     private function accountReference(string $merchantId): string

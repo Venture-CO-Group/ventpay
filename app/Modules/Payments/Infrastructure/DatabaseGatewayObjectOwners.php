@@ -14,6 +14,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 /**
  * The only table in ventPay that is read with no tenant bound, on purpose.
@@ -70,6 +71,13 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
                     'claimed_by' => $existing->tenantId,
                     'claimed_for' => $this->tenants->id(),
                 ]);
+
+                // A connected account decides whose MERCHANT an event moves,
+                // and it is claimed at creation, before anything depends on
+                // it: refused outright, so the creating transaction rolls back.
+                if ($kind === GatewayObjectKind::ConnectedAccount) {
+                    throw new RuntimeException('The connected account is already claimed by another tenant.');
+                }
             }
         }
     }

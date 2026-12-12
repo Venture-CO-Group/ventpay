@@ -25,4 +25,10 @@ enum GatewayObjectKind: string
      * can be traced to the tenant through the customer it belongs to.
      */
     case Customer = 'customer';
+    /**
+     * A merchant's connected account (Connect V3b, ADR 0012 11.). Claimed when
+     * ventPay creates the account — the only way a Connect event finds its
+     * tenant; the event's own fields (metadata included) never do.
+     */
+    case ConnectedAccount = 'connected_account';
 }

@@ -35,4 +35,19 @@ interface Merchants
      * @param  list<OnboardingComponent>  $components
      */
     public function openOnboardingSession(string $id, array $components, string $idempotencyKey): ?OnboardingSession;
+
+    /**
+     * Connect V3b (ADR 0012 11.): the merchant behind a connected account,
+     * brought to what the provider says the account is now — the event that
+     * triggered it is never read (4. tiltás). Runs in the bound tenant and
+     * world, as the system.
+     *
+     * `$deauthorized`: the trigger was the provider's "the platform was
+     * disconnected" event. Only then does an unreachable account mean
+     * `disconnected` (final); otherwise ConnectedAccountUnreachable is thrown.
+     * A transient provider failure is thrown as GatewayCallFailed either way.
+     *
+     * Returns false when no merchant in this tenant and world holds the account.
+     */
+    public function syncAccount(string $provider, string $accountReference, bool $deauthorized): bool;
 }

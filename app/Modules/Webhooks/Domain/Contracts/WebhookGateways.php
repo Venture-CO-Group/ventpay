@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Contracts\ConnectEventSource;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 
 /**
@@ -21,4 +22,11 @@ interface WebhookGateways
      *                           its live switch is off
      */
     public function for(string $provider): PaymentGateway;
+
+    /**
+     * The deployment's Connect event source (ADR 0012 11.). Merchants live on
+     * the platform's provider, so only the configured one qualifies, and only
+     * if it has the `connect` capability. Throws RuntimeException otherwise.
+     */
+    public function connectFor(string $provider): ConnectEventSource;
 }

@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.1 (2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.2 (2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -425,6 +425,19 @@ a `/v1`-en (3.0.3).
 - Az előfizetés jelen állapota: `GET /v1/subscriptions/{id}`; a kiállított
   számlák: `GET /v1/invoices?customer_ref=` és `GET /v1/invoices/{id}/pdf`
   (OpenAPI: `docs/openapi/ventpay-v1.yaml`).
+
+### 3.0.8 `merchant.updated` — egy merchant fiókja változott (Connect V3b, ADR 0012 13., 2026-12-12)
+
+Akkor megy ki, amikor a merchant **visszakérdezett** fiókállapota (a követelményekkel együtt) megváltozott — a
+szolgáltatói esemény csak trigger. Ugyanaz az állapot másodszor nem küld eseményt; egy követelmény-változás akkor is
+küld, ha a `status` ugyanaz maradt. Mezők, pontosan ezek (3.0.0): `merchant_id`, `status` (`not_started` ·
+`in_progress` · `pending_verification` · `active` · `restricted` · `rejected` · `disconnected`), `charges_enabled`,
+`payouts_enabled`, `merchant_ref` — csak skalárok. A követelménylista nincs benne: a `GET /v1/merchants/{id}` adja.
+A `disconnected` és a `rejected` végleges.
+
+**A `merchant_ref` az előtag-szűrő alá esik (3.0.4):** egy előtaggal beállított végpont csak a SAJÁT előtagú
+merchant eseményét kapja (`vemoa:…` a `vemoa` végpontra); más előtagú vagy üres `merchant_ref` nem megy ki rá.
+Előtag nélküli végpont mindent megkap. A kézbesítéskori újraellenőrzés ugyanaz, mint a `customer_ref`-nél.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

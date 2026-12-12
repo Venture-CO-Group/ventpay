@@ -25,7 +25,7 @@ final class VentpayProcessHeldLiveEventsCommand extends Command
     protected $signature = 'ventpay:process-held-live-events';
 
     /** @var string */
-    protected $description = 'Queue the live gateway events held while live payments were off (only once they are on).';
+    protected $description = 'Queue the live gateway events held while live payments were off (only once they are on; Connect events also wait for CONNECT_LIVE).';
 
     public function handle(GatewayEvents $events): int
     {

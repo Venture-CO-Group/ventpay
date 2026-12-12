@@ -965,6 +965,36 @@ it('a MÁSIK app előtagú customer_ref NEM jut el az előtaggal regisztrált v�
     Http::assertNothingSent();
 });
 
+/**
+ * Connect V3b (ADR 0012 13.): the prefix filter covers `merchant_ref` too — an
+ * app sees only its own merchants' `merchant.updated`, which carries no
+ * `customer_ref` at all.
+ */
+it('a merchant_ref is az előtag-szűrő alá esik: saját merchant átmegy, másé és a hiányzó nem', function () {
+    Http::fake(['https://vemoa.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://vemoa.test/hooks', ['merchant.updated'], customerRefPrefix: 'vemoa');
+
+    $event = fn (?string $ref) => ['merchant_id' => 'm-1', 'status' => 'active', 'charges_enabled' => true, 'payouts_enabled' => true, 'merchant_ref' => $ref];
+
+    $this->sender->fanOut('merchant.updated', $event('vemoa:salon-1'), outbox_event_id('merchant-own'));
+    $this->sender->fanOut('merchant.updated', $event('ventsign:salon-1'), outbox_event_id('merchant-other'));
+    $this->sender->fanOut('merchant.updated', $event('vemoa2:salon-1'), outbox_event_id('merchant-near'));
+    $this->sender->fanOut('merchant.updated', $event(null), outbox_event_id('merchant-null'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+});
+
+it('előtag nélküli végpont a merchant.updated-et is megkapja', function () {
+    Http::fake(['https://admin.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://admin.test/hooks', ['merchant.updated']);
+
+    $this->sender->fanOut('merchant.updated', ['merchant_id' => 'm-1', 'status' => 'active', 'charges_enabled' => true, 'payouts_enabled' => true, 'merchant_ref' => 'vemoa:salon-1'], outbox_event_id('merchant-no-prefix'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+});
+
 it('az előtag-egyezés CSAK a pontos előtagra enged — "ventcookie2:" nem szivárog át', function () {
     // `str_starts_with($ref, "{$prefix}:")`, nem `str_starts_with($ref,
     // $prefix)`: enélkül a `ventcookie` előtag beengedné a `ventcookie2:…`

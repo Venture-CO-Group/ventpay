@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -139,7 +140,23 @@ final class StripeConnect
     {
         $this->assertAccount($reference);
 
-        return $this->states->state($this->answered($this->client->get("accounts/{$reference}", []), 'read a connected account'));
+        $body = $this->client->get("accounts/{$reference}", []);
+        $error = is_array($body['error'] ?? null) ? $body['error'] : null;
+
+        // The platform may no longer see the account: what a read returns
+        // once the merchant disconnected it (ADR 0012 3.4). Only the
+        // provider's own word counts (security review B1): a `permission_error`,
+        // or an `invalid_request_error` whose code is `account_invalid`.
+        // Anything else — the client's own `unreadable_response` for a
+        // non-JSON 4xx from a proxy, `parameter_unknown`, `resource_missing`,
+        // a bad API version, the platform key's `authentication_error` — is a
+        // failed call, never a disconnection. The exact shape is the
+        // documentation's until #150 lets the sandbox show it.
+        if ($error !== null && $this->saysUnreachable($error)) {
+            throw ConnectedAccountUnreachable::make();
+        }
+
+        return $this->states->state($this->answered($body, 'read a connected account'));
     }
 
     public function session(AccountSessionRequest $request): AccountSessionResult
@@ -281,5 +298,16 @@ final class StripeConnect
         }
 
         return $key;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $error
+     */
+    private function saysUnreachable(array $error): bool
+    {
+        $type = $error['type'] ?? null;
+
+        return $type === 'permission_error'
+            || ($type === 'invalid_request_error' && ($error['code'] ?? null) === 'account_invalid');
     }
 }

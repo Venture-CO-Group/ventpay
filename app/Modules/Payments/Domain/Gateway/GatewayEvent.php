@@ -25,5 +25,11 @@ final readonly class GatewayEvent
          * disputed payment here, because its own reference is new to us.
          */
         public ?string $relatedReference = null,
+        /**
+         * The event is about another account than the platform's own (a
+         * connected account's event arriving at the PLATFORM endpoint):
+         * stored, never processed there (Connect V3b, defence in depth).
+         */
+        public bool $forOtherAccount = false,
     ) {}
 }

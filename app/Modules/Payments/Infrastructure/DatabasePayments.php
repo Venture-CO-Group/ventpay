@@ -1864,8 +1864,10 @@ final class DatabasePayments implements Payments
             GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
             GatewayObjectKind::Dispute => $this->syncDispute($gatewayReference),
             // A checkout's objects are `Checkouts`' to sync; a customer is
-            // never synced at all — it is claimed only to find a tenant.
-            GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent, GatewayObjectKind::Customer => throw new InvalidArgumentException(
+            // never synced at all — it is claimed only to find a tenant; a
+            // connected account is `Merchants`' (Connect V3b).
+            GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent, GatewayObjectKind::Customer,
+            GatewayObjectKind::ConnectedAccount => throw new InvalidArgumentException(
                 "A {$kind->value} is not a payment's object."
             ),
         };

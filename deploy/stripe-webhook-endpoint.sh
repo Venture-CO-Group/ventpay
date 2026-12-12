@@ -3,7 +3,8 @@
 # secret straight into .env. Run on the server, once per world, after the key
 # for that world is set (set-secret.sh); then redeploy.
 #
-#   stripe-webhook-endpoint.sh [--live] [url]   default https://pay.ventureco.app/webhooks/stripe
+#   stripe-webhook-endpoint.sh [--live] [--connect] [url]
+#                              default https://pay.ventureco.app/webhooks/stripe (…/stripe-connect with --connect)
 #
 # Two worlds, two slots (ADR 0004 §9) — the same URL in both: Stripe keeps a
 # test and a live endpoint apart, and ventPay tells the event's world by the
@@ -23,25 +24,41 @@
 #
 # The events are exactly the Stripe types ventPay routes
 # (RoutingEventProcessor::HANDLED; tests/Contract/StripeWebhookEventsTest.php).
+#
+# --connect (ADR 0012 11.): the CONNECTED ACCOUNTS endpoint (`connect=true`), its
+# own URL and signing secret (STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET), subscribed
+# to the three account events V3b acts on (CONNECT_EVENTS) and nothing more:
+# data minimisation until V4 processes the rest (CONNECT_EVENTS_V4, the ADR
+# 0012 11. target list, is not subscribed yet).
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 STRIPE_API="${STRIPE_API:-https://api.stripe.com}"
 world="test"
-url=https://pay.ventureco.app/webhooks/stripe
+connect=false
+url=""
 for arg in "$@"; do
     case "$arg" in
         --live) world=live ;;
-        -*) echo "stripe-webhook-endpoint: unknown option $arg (usage: [--live] [url])" >&2; exit 2 ;;
+        --connect) connect=true ;;
+        -*) echo "stripe-webhook-endpoint: unknown option $arg (usage: [--live] [--connect] [url])" >&2; exit 2 ;;
         *) url="$arg" ;;
     esac
 done
+if [ "$connect" = true ]; then
+    path=/webhooks/stripe-connect
+    slot_infix=CONNECT_
+else
+    path=/webhooks/stripe
+    slot_infix=""
+fi
+[ -n "$url" ] || url="https://pay.ventureco.app$path"
 if [ "$world" = live ]; then
     key_slot=STRIPE_LIVE_SECRET
-    secret_slot=STRIPE_LIVE_WEBHOOK_SECRET
+    secret_slot="STRIPE_LIVE_${slot_infix}WEBHOOK_SECRET"
 else
     key_slot=STRIPE_SECRET
-    secret_slot=STRIPE_WEBHOOK_SECRET
+    secret_slot="STRIPE_${slot_infix}WEBHOOK_SECRET"
 fi
 
 EVENTS=(
@@ -64,11 +81,51 @@ EVENTS=(
     setup_intent.succeeded
 )
 
+# What the Connect endpoint is subscribed to NOW: exactly the account events
+# processing acts on (RoutingEventProcessor::connectAccountEvents()).
+CONNECT_EVENTS=(
+    account.updated
+    account.application.deauthorized
+    capability.updated
+)
+
+# ADR 0012 11. — the whole list, V4's target; not subscribed until V4 processes
+# it (tests/Contract/StripeWebhookEventsTest.php holds both to their sources).
+# shellcheck disable=SC2034
+CONNECT_EVENTS_V4=(
+    account.updated
+    account.application.deauthorized
+    capability.updated
+    checkout.session.completed
+    checkout.session.async_payment_succeeded
+    checkout.session.async_payment_failed
+    checkout.session.expired
+    payment_intent.succeeded
+    payment_intent.payment_failed
+    payment_intent.requires_action
+    payment_intent.processing
+    charge.refunded
+    charge.refund.updated
+    refund.created
+    refund.updated
+    refund.failed
+    charge.dispute.created
+    charge.dispute.updated
+    charge.dispute.closed
+    charge.dispute.funds_withdrawn
+    charge.dispute.funds_reinstated
+    application_fee.created
+    application_fee.refunded
+)
+if [ "$connect" = true ]; then
+    EVENTS=("${CONNECT_EVENTS[@]}")
+fi
+
 die() { echo "stripe-webhook-endpoint: $*" >&2; exit 1; }
 
 cd "$APP_DIR"
 [ -f .env ] || die ".env missing (init-env.sh)"
-[[ "$url" =~ ^https://[a-z0-9.-]+/webhooks/stripe$ ]] || die "the URL must be https://<host>/webhooks/stripe"
+[[ "$url" =~ ^https://[a-z0-9.-]+${path}$ ]] || die "the URL must be https://<host>$path"
 
 secret="$(sed -n "s/^$key_slot=//p" .env | tail -1)"
 live="$(sed -n 's/^PAYMENTS_LIVE=//p' .env | tail -1)"
@@ -105,6 +162,11 @@ fi
 
 args=(-X POST "$STRIPE_API/v1/webhook_endpoints" --data-urlencode "url=$url"
     --data-urlencode "description=ventPay (pay.ventureco.app)")
+if [ "$connect" = true ]; then
+    # Events from the connected accounts, not from the platform's own (set
+    # at creation only; Stripe does not change it on an existing endpoint).
+    args+=(--data-urlencode "connect=true")
+fi
 for event in "${EVENTS[@]}"; do
     args+=(--data-urlencode "enabled_events[]=$event")
 done

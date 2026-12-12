@@ -63,6 +63,9 @@ final class PayloadRedaction
         'expmonth', 'expyear', 'cardnumber', 'clientip', 'ipaddress',
         // The twelfth prohibition: country code yes, address no.
         'ip_address', 'ip', 'client_ip',
+        // A bank account's or payment method's holder: a person's name
+        // (Connect V3b security review), wherever it appears.
+        'account_holder_name',
         // Not card data, but a live capability: a client secret in a table is
         // a way to confirm somebody else's payment.
         'client_secret',
@@ -90,6 +93,16 @@ final class PayloadRedaction
         // and shipping address, email and purchase IP — as plain strings, so
         // no `address` object catches them. Processing reads nothing from it.
         'evidence',
+        // A connected account's snapshot (ADR 0012 14. (g), Connect V3b): the
+        // representative's and the company's identity, the payout bank
+        // account, the merchant's support contact, the terms-acceptance
+        // browser, and the requirement errors' free-text reasons. The account
+        // is always read back; nothing in processing reads these.
+        'individual', 'company', 'external_accounts', 'business_profile',
+        'tos_acceptance', 'errors', 'representative', 'person',
+        // `settings`: the statement descriptor and the dashboard display name
+        // carry a sole trader's own name (V3b security review).
+        'settings',
     ];
 
     /**

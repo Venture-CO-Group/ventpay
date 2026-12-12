@@ -15,6 +15,7 @@ use App\Modules\Webhooks\Domain\StoredEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 
@@ -262,6 +263,12 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             // waiting out a retry's backoff is not this command's to send again.
             ->where('gateway_event_processing.attempts', 0)
             ->where('gateway_events.created_at', '<', Date::now()->subHour())
+            // A Connect event waits for CONNECT_LIVE as well; while it is off,
+            // requeueing it every hour would only return it to pending.
+            ->when(
+                Config::get('ventpay.live.connect') !== true,
+                fn ($query) => $query->where('gateway_events.provider', 'not like', '%-connect'),
+            )
             ->orderBy('gateway_events.created_at')
             ->pluck('gateway_events.id')
             ->all();

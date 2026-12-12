@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\ConnectEventSource;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
@@ -45,5 +46,22 @@ final readonly class FactoryWebhookGateways implements WebhookGateways
         }
 
         return $this->factory->make($provider);
+    }
+
+    public function connectFor(string $provider): ConnectEventSource
+    {
+        if ($provider !== $this->providers->configured()) {
+            throw new RuntimeException(
+                "A Connect webhook arrived for '{$provider}', which is not this deployment's driver; merchants are on the platform's provider."
+            );
+        }
+
+        $gateway = $this->factory->make($provider);
+
+        if (! $gateway->capabilities()->supports('connect') || ! $gateway instanceof ConnectEventSource) {
+            throw new RuntimeException("The '{$provider}' adapter has no Connect webhook.");
+        }
+
+        return $gateway;
     }
 }

@@ -6,7 +6,11 @@ namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectOwner;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -15,6 +19,7 @@ use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\StoredEvent;
 use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -107,13 +112,45 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'elavon.card.saved' => GatewayObjectKind::SetupIntent,
     ];
 
+    /**
+     * Connect events (ADR 0012 11.) are stored as `<provider>-connect`.
+     */
+    private const CONNECT_SUFFIX = '-connect';
+
+    /**
+     * The Connect events V3b acts on: each is about the account, and each is
+     * answered the same way — the account is read back. Every other Connect
+     * type (V4's payments, refunds, disputes) is stored and ignored for now.
+     */
+    private const CONNECT_ACCOUNT_EVENTS = [
+        'account.updated',
+        'account.application.deauthorized',
+        'capability.updated',
+    ];
+
+    private const DEAUTHORIZED = 'account.application.deauthorized';
+
+    private const UNKNOWN_ACCOUNT_WINDOW_MINUTES = 15;
+
     public function __construct(
         private GatewayEvents $events,
         private GatewayObjectOwners $owners,
         private Payments $payments,
         private TenantContext $tenants,
         private Checkouts $checkouts,
+        private Merchants $merchants,
     ) {}
+
+    /**
+     * The Connect event types this processor acts on, for the endpoint script
+     * and its contract test.
+     *
+     * @return list<string>
+     */
+    public static function connectAccountEvents(): array
+    {
+        return self::CONNECT_ACCOUNT_EVENTS;
+    }
 
     /**
      * Which kind of object a type names, from the same closed list
@@ -151,6 +188,12 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             // live payments are off — a second line behind the controller,
             // which does not queue it. It stays pending, and
             // `ventpay:process-held-live-events` queues it once the switch is on.
+            return;
+        }
+
+        if (self::isConnectProvider($event->provider)) {
+            $this->processConnect($event);
+
             return;
         }
 
@@ -241,6 +284,115 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         );
 
         $this->settle($event, $owner->tenantId, superseded: false);
+    }
+
+    /**
+     * A Connect event: the tenant is found only through the account ventPay
+     * itself created and claimed (B1) — never through the event's metadata —
+     * and the merchant is brought to the read-back account. A live event waits
+     * for CONNECT_LIVE as well as for live payments.
+     */
+    private function processConnect(StoredEvent $event): void
+    {
+        if ($event->livemode && Config::get('ventpay.live.connect') !== true) {
+            return;
+        }
+
+        if (! in_array($event->type, self::CONNECT_ACCOUNT_EVENTS, true)) {
+            $this->events->markIgnored($event->id);
+
+            return;
+        }
+
+        $reference = $event->objectReference;
+
+        if ($reference === null) {
+            $this->events->markFailed($event->id, "A {$event->type} event names no account.");
+
+            return;
+        }
+
+        $provider = substr($event->provider, 0, -strlen(self::CONNECT_SUFFIX));
+        $owner = $this->owners->find($provider, $reference);
+
+        if ($owner === null) {
+            // Not an account ventPay created — or one whose claim is still
+            // being committed (the creation race). Retried briefly for that
+            // race; past the window, or on the last attempt
+            // (ProcessGatewayEvent::failed), stored and ignored — never a dead
+            // letter, never an alert (ADR 0012 11.).
+            if ($this->pastUnknownAccountWindow($event)) {
+                Log::warning('A Connect event names an account no merchant holds; ignored.', [
+                    'gateway_event_id' => $event->id,
+                    'type' => $event->type,
+                ]);
+                $this->events->markIgnored($event->id);
+
+                return;
+            }
+
+            throw UnresolvedGatewayObject::reference($event->provider, $reference);
+        }
+
+        if ($owner->kind !== GatewayObjectKind::ConnectedAccount) {
+            $this->events->markFailed($event->id, "A {$event->type} event names a reference that is not a connected account.");
+
+            return;
+        }
+
+        $deauthorized = $event->type === self::DEAUTHORIZED;
+
+        // Every account event is answered by reading the account now, so an
+        // older one arriving late changes nothing a newer read did not — but
+        // the disconnection is never skipped as "superseded".
+        if (! $deauthorized && $this->events->newerProcessedExists($event->id, $event->provider, $reference, $event->providerCreatedAt)) {
+            $this->settle($event, $owner->tenantId, superseded: true);
+
+            return;
+        }
+
+        try {
+            $found = $this->tenants->runFor(
+                $owner->tenantId,
+                fn (): bool => $this->merchants->syncAccount($provider, $reference, $deauthorized),
+                Mode::fromLivemode($event->livemode),
+            );
+        } catch (GatewayCallFailed $e) {
+            if ($e->failure === GatewayFailure::TemporarilyUnavailable) {
+                throw $e;
+            }
+
+            $this->events->markFailed($event->id, "The provider refused the account read-back ({$e->failure->value}).");
+
+            return;
+        } catch (ConnectedAccountUnreachable) {
+            $this->events->markFailed($event->id, 'The provider no longer shows the platform this account, and the event was not a disconnection.');
+
+            return;
+        }
+
+        if ($found !== true) {
+            $this->events->markFailed($event->id, 'No merchant in this world holds the account.');
+
+            return;
+        }
+
+        $this->settle($event, $owner->tenantId, superseded: false);
+    }
+
+    /**
+     * The creation race lasts as long as one transaction; fifteen minutes of
+     * the provider's own clock is generous for it.
+     */
+    private function pastUnknownAccountWindow(StoredEvent $event): bool
+    {
+        return $event->providerCreatedAt !== null
+            && Carbon::parse($event->providerCreatedAt)->lt(Carbon::now()->subMinutes(self::UNKNOWN_ACCOUNT_WINDOW_MINUTES));
+    }
+
+    public static function isConnectProvider(string $provider): bool
+    {
+        return str_ends_with($provider, self::CONNECT_SUFFIX);
     }
 
     private function settle(StoredEvent $event, string $tenantId, bool $superseded): void

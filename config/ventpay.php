@@ -487,6 +487,10 @@ return [
             // publishable key (public by design, not a secret).
             'publishable_key' => env('STRIPE_PUBLISHABLE_KEY', ''),
             'live_publishable_key' => env('STRIPE_LIVE_PUBLISHABLE_KEY', ''),
+            // Connect V3b (ADR 0012 11.): the connected-accounts endpoint's own
+            // signing secrets, one per world, set with set-secret.sh.
+            'connect_webhook_secret' => env('STRIPE_CONNECT_WEBHOOK_SECRET', ''),
+            'live_connect_webhook_secret' => env('STRIPE_LIVE_CONNECT_WEBHOOK_SECRET', ''),
             'live_webhook_secret' => env('STRIPE_LIVE_WEBHOOK_SECRET', ''),
             // Pinned, not "whatever the account is set to": Stripe changes
             // response shapes between versions, and a dashboard click must not
@@ -752,6 +756,11 @@ return [
             // changed, only who else now also acts on the fact it states.
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
             'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency', 'funds_withdrawn'],
+            // Connect V3b (ADR 0012 13.): a merchant's account changed. Scalars
+            // only — the requirement list is read back from
+            // `GET /v1/merchants/{id}`. `merchant_ref` last, and the endpoint
+            // prefix filter applies to it as it does to `customer_ref`.
+            'merchant.updated' => ['merchant_id', 'status', 'charges_enabled', 'payouts_enabled', 'merchant_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
@@ -816,6 +825,8 @@ return [
             // SCA: enélkül a fogyasztó app nem tud mit mondani a vásárlónak,
             // aki épp a bankja megerősítésére vár.
             'payment.requires_action',
+            // Connect V3b: a merchant's connected account changed (ADR 0012 13.).
+            'merchant.updated',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a
