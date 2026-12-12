@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Merchant\DisabledReason;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
-use InvalidArgumentException;
 
 /**
  * A Stripe v1 account object, read into the ventPay vocabulary (ADR 0012 3.2 d).
@@ -27,16 +27,27 @@ use InvalidArgumentException;
 final class StripeAccountStateMapper
 {
     /**
+     * Requirement strings already warned about in the current read: the same
+     * string sits in currently_due, eventually_due and past_due at once.
+     *
+     * @var array<string, true>
+     */
+    private array $warned = [];
+
+    /**
      * @param  array<string, mixed>  $account
      */
     public function state(array $account): ConnectedAccountState
     {
         $id = $account['id'] ?? null;
 
-        if (! is_string($id) || ! str_starts_with($id, 'acct_')) {
-            throw new InvalidArgumentException('The gateway returned an account with no id.');
+        // The id is written to merchant_gateway_accounts and later into URL
+        // paths: held to the same shape StripeConnect accepts.
+        if (! is_string($id) || preg_match('/^acct_[A-Za-z0-9]{1,64}\z/', $id) !== 1) {
+            throw GatewayCallFailed::unanswered('which account it answered for');
         }
 
+        $this->warned = [];
         $requirements = is_array($account['requirements'] ?? null) ? $account['requirements'] : [];
         $submitted = ($account['details_submitted'] ?? false) === true;
         $disabled = is_string($requirements['disabled_reason'] ?? null) ? $requirements['disabled_reason'] : null;
@@ -97,8 +108,11 @@ final class StripeAccountStateMapper
 
     private function code(string $requirement): RequirementCode
     {
-        // `person_1Abc…` is a person Stripe has not labelled for us yet; its
-        // sub-field says what is missing, the same as for a representative.
+        // `person_1Abc…` is a person already on the account. Its sub-field says
+        // what is missing; WHICH role the person holds (representative, owner,
+        // director) is not in the string, so every person reads as the
+        // representative family — the merchant finishes it in Stripe's own
+        // component either way, and the code only says what kind of fact.
         $family = preg_replace('/^person_[A-Za-z0-9]+\./', 'representative.', $requirement) ?? $requirement;
 
         $code = match (true) {
@@ -119,7 +133,8 @@ final class StripeAccountStateMapper
             default => $this->person($family),
         };
 
-        if ($code === RequirementCode::Other) {
+        if ($code === RequirementCode::Other && ! isset($this->warned[$requirement])) {
+            $this->warned[$requirement] = true;
             // The mapping needs widening (PLAN 5., V3). The requirement string
             // is Stripe's vocabulary, not personal data, and no account id goes
             // with it.
@@ -162,7 +177,16 @@ final class StripeAccountStateMapper
             $reason === 'requirements.pending_verification' => DisabledReason::VerificationPending,
             $reason === 'under_review' => DisabledReason::UnderReview,
             str_starts_with($reason, 'rejected.') => DisabledReason::Rejected,
-            default => DisabledReason::Other,
+            default => $this->unmappedReason($reason),
         };
+    }
+
+    private function unmappedReason(string $reason): DisabledReason
+    {
+        Log::warning('A Stripe Connect disabled_reason has no ventPay code; it is reported as `other`.', [
+            'disabled_reason' => $reason,
+        ]);
+
+        return DisabledReason::Other;
     }
 }

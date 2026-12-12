@@ -215,3 +215,14 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 6. Hibatípusok: `invalid-tax-number`, `unknown-business-category` (422), `merchant-not-found` (404).
 7. Komponensnevek: `MerchantDisabledReason`, `MerchantAddress`; a válaszok inline `Problem`-ek.
 8. A kapcsolattartási adat szolgáltatói idempotencia-kulcsa a hívó kulcsából képződik (A→B→A három frissítés).
+
+### A V3a eltérései (2026-12-12)
+
+1. **A fixture-ök dokumentációból valók, nem rögzítettek** (`tests/Fixtures/stripe/connect/README.md`): a platformfiók
+   sandboxa a fióklétrehozást elutasította, mert a Connect nincs bekapcsolva (#150, a tulajdonos lépése). Az 5. pont V3-feltétele
+   („a fiók konfigurációja a **rögzített** fixture-ben pontosan a #147 döntése”) addig csak a **kimenő kérésen** mért
+   (`StripeConnectTest`), a válaszon nem. A #150 után a fixture-ök újrarögzítése kötelező, és egy eltérés az adaptert javítja.
+2. A session `locale` mezője nem került vissza (6.5): a komponens a böngésző nyelvét használja; az SDK-val (V5) dől el.
+3. A szolgáltató `invalid_request_error`-ja (pl. rossz adószám-formátum) ma 500 a `/v1`-en, szolgáltatói szöveg nélkül;
+   saját kódos 422 a BACKLOG-ban. Az idempotencia-kulcs 24 órás élete utáni újrapróbálás második Stripe-fiókot nyithat
+   (árva fiók PII-vel): az árvafiók-egyeztető és a Stripe-oldali törlés a #156 GDPR-útjában a BACKLOG-ban.

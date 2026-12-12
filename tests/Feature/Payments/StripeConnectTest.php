@@ -13,6 +13,10 @@ use App\Modules\Payments\Domain\Merchant\LegalForm;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Infrastructure\Stripe\StripeAccountStateMapper;
+use App\Modules\Payments\Infrastructure\Stripe\StripeClient;
+use App\Modules\Payments\Infrastructure\Stripe\StripeConnect;
+use App\Modules\Payments\Infrastructure\Stripe\StripeErrorMapper;
 use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -111,6 +115,8 @@ it('a fiókot a tulajdonos döntése szerinti konfigurációval hozza létre (#1
             && $form['business_profile']['name'] === 'Próba Szalon'
             && $form['business_profile']['mcc'] === '7230'
             && $form['business_profile']['url'] === 'https://proba-szalon.example'
+            && $form['business_profile']['support_email'] === 'salon@example.com'
+            && $form['business_profile']['support_phone'] === '+36301234567'
             && ! isset($form['individual'])
             && ! isset($form['tos_acceptance'])
             && str_starts_with((string) $request->header('Idempotency-Key')[0], 'ventpay_');
@@ -236,12 +242,14 @@ it('a frissítés csak a kért mezőket küldi, és a weboldal törölhető', fu
     Http::fake(['api.stripe.com/v1/accounts/*' => Http::response(connect_fixture('account_created'))]);
 
     $this->gateway->updateConnectedAccount(new ConnectedAccountUpdate(
-        accountReference: 'acct_1ProbeCreated000', displayName: 'Új Név', email: null, phone: null,
+        accountReference: 'acct_1ProbeCreated000', displayName: 'Új Név', email: 'help@example.com', phone: '+36309999999',
         url: null, clearUrl: true, idempotencyKey: 'merchant-update:1',
     ));
 
     Http::assertSent(fn (Request $request) => $request->url() === 'https://api.stripe.com/v1/accounts/acct_1ProbeCreated000'
-        && $request->data() === ['business_profile' => ['name' => 'Új Név', 'url' => '']]);
+        && $request->data() === ['business_profile' => [
+            'name' => 'Új Név', 'support_email' => 'help@example.com', 'support_phone' => '+36309999999', 'url' => '',
+        ]]);
 });
 
 it('a fiókhivatkozás csak acct_ alakú lehet: útvonal-injekció nincs', function (string $reference) {
@@ -249,7 +257,7 @@ it('a fiókhivatkozás csak acct_ alakú lehet: útvonal-injekció nincs', funct
 
     expect(fn () => $this->gateway->retrieveConnectedAccount($reference))->toThrow(InvalidArgumentException::class);
     Http::assertNothingSent();
-})->with(['../customers', 'acct_x/../../balance', 'cus_123', '']);
+})->with(['../customers', 'acct_x/../../balance', 'cus_123', '', "acct_1Abc\n"]);
 
 it('az Account Session a kért komponensekkel, a titkot és a publikus kulcsot a ventPay-nek adja, tárolás nélkül', function () {
     Http::fake(['api.stripe.com/v1/account_sessions' => Http::response(connect_fixture('account_session'))]);
@@ -268,9 +276,9 @@ it('az Account Session a kért komponensekkel, a titkot és a publikus kulcsot a
     Http::assertSent(fn (Request $request) => $request->data() === [
         'account' => 'acct_1ProbeCreated000',
         'components' => [
-            'account_onboarding' => ['enabled' => 'true'],
-            'account_management' => ['enabled' => 'true'],
-            'notification_banner' => ['enabled' => 'true'],
+            'account_onboarding' => ['enabled' => 'true', 'features' => ['external_account_collection' => 'true', 'disable_stripe_user_authentication' => 'false']],
+            'account_management' => ['enabled' => 'true', 'features' => ['external_account_collection' => 'true', 'disable_stripe_user_authentication' => 'false']],
+            'notification_banner' => ['enabled' => 'true', 'features' => ['external_account_collection' => 'true', 'disable_stripe_user_authentication' => 'false']],
         ],
     ]);
 });
@@ -281,11 +289,83 @@ it('a szolgáltató elutasítása GatewayCallFailed, nem nyers kivétel és nem 
     expect(fn () => $this->gateway->createConnectedAccount(connect_request()))->toThrow(GatewayCallFailed::class);
 });
 
-it('a publikus kulcs is a világhoz kötött: teszt világban élő kulcs nem mehet ki', function () {
-    config()->set('ventpay.payments.stripe.publishable_key', 'pk_'.'live_placeholder');
-    Http::fake(['api.stripe.com/v1/account_sessions' => Http::response(connect_fixture('account_session'))]);
+it('a publikus kulcs a világhoz kötött, és a session ELŐTT ellenőrzött: rossz vagy hiányzó kulcsnál a Stripe-ot sem hívjuk', function (string $key) {
+    config()->set('ventpay.payments.stripe.publishable_key', $key);
+    Http::fake();
 
     expect(fn () => $this->gateway->createAccountSession(new AccountSessionRequest(
         accountReference: 'acct_1ProbeCreated000', components: [OnboardingComponent::Onboarding], idempotencyKey: 'session:2',
-    )))->toThrow(InvalidArgumentException::class);
+    )))->toThrow(RuntimeException::class);
+    Http::assertNothingSent();
+})->with(['pk_'.'live_placeholder', '', 'sk_'.'test_wrong_kind']);
+
+it('az éles világban csak az élő publikus kulcs megy át', function () {
+    config()->set('ventpay.payments.stripe.live_publishable_key', 'pk_'.'test_placeholder');
+    $guard = new StripeConnect(
+        app(StripeClient::class),
+        app(StripeErrorMapper::class),
+        app(StripeAccountStateMapper::class),
+        new class implements TenantContext
+        {
+            public function has(): bool
+            {
+                return true;
+            }
+
+            public function id(): string
+            {
+                return 'x';
+            }
+
+            public function mode(): Mode
+            {
+                return Mode::Live;
+            }
+
+            public function bind(string $tenantId, Mode $mode): void {}
+
+            public function forget(): void {}
+        },
+    );
+    $method = new ReflectionMethod($guard, 'publishableKey');
+
+    expect(fn () => $method->invoke($guard))->toThrow(RuntimeException::class);
+
+    config()->set('ventpay.payments.stripe.live_publishable_key', 'pk_'.'live_placeholder');
+    expect($method->invoke($guard))->toBe('pk_'.'live_placeholder');
+});
+
+it('a visszakapott fiókazonosító is szigorú alakú: záró sortörés vagy idegen azonosító nem íródik el', function (string $id) {
+    Http::fake(['api.stripe.com/v1/accounts' => Http::response(['id' => $id] + connect_fixture('account_created'))]);
+
+    expect(fn () => $this->gateway->createConnectedAccount(connect_request()))->toThrow(GatewayCallFailed::class);
+})->with(["acct_1Abc\n", 'cus_123', 'acct_']);
+
+it('a már létrehozott személyek (person_…) hiánya mezőcsalád szerint képeződik', function () {
+    Log::spy();
+    Http::fake(['api.stripe.com/v1/accounts/*' => Http::response(array_replace_recursive(connect_fixture('account_unknown_requirement'), [
+        'requirements' => ['currently_due' => ['person_1Abc.verification.document', 'person_1Abc.address.city', 'person_2Xyz.email', 'person_2Xyz.dob.day'], 'disabled_reason' => 'under_review'],
+    ]))]);
+
+    $state = $this->gateway->retrieveConnectedAccount('acct_1ProbeUnknown000');
+
+    expect($state->currentlyDue)->toBe([
+        RequirementCode::RepresentativeIdentityDocument,
+        RequirementCode::RepresentativeAddress,
+        RequirementCode::RepresentativeContact,
+        RequirementCode::RepresentativeIdentity,
+    ])->and($state->disabledReason)->toBe(DisabledReason::UnderReview);
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('egy ismeretlen követelmény olvasásonként egyszer figyelmeztet, és az ismeretlen letiltási ok is figyelmeztet', function () {
+    Log::spy();
+    Http::fake(['api.stripe.com/v1/accounts/*' => Http::response(array_replace_recursive(connect_fixture('account_unknown_requirement'), [
+        'requirements' => ['eventually_due' => ['some_future_field.added_by_stripe'], 'past_due' => ['some_future_field.added_by_stripe']],
+    ]))]);
+
+    $this->gateway->retrieveConnectedAccount('acct_1ProbeUnknown000');
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c = []) => ($c['requirement'] ?? null) === 'some_future_field.added_by_stripe')->once();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c = []) => ($c['disabled_reason'] ?? null) === 'some_new_reason')->once();
 });

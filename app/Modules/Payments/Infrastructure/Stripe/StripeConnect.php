@@ -17,6 +17,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * Connect V3a (ADR 0012 3.–4.): merchants' own Stripe accounts and the
@@ -60,6 +61,10 @@ final class StripeConnect
                 'name' => $request->displayName,
                 'url' => $request->url,
                 'mcc' => StripeMerchantCategory::mcc($request->businessCategory),
+                // The same contact fields a later update writes, so the /v1
+                // `email`/`phone` mean one Stripe field each, from the start.
+                'support_email' => $request->email,
+                'support_phone' => $request->phone,
             ], fn (?string $value): bool => $value !== null && $value !== ''),
             'controller' => [
                 'requirement_collection' => 'stripe',
@@ -84,6 +89,9 @@ final class StripeConnect
                 'address' => $address,
             ], fn (mixed $value): bool => $value !== null && $value !== []);
         } else {
+            // A company's representative is NOT prefilled: Stripe collects the
+            // persons in its own onboarding, and data minimisation says what
+            // Stripe will ask the merchant for is not sent twice (ADR 0012 4.).
             $payload['company'] = array_filter([
                 'name' => $request->legalName,
                 'tax_id' => $request->taxNumber,
@@ -102,6 +110,9 @@ final class StripeConnect
     {
         $this->assertAccount($update->accountReference);
 
+        // `email` goes to the support address, not the account's login email:
+        // on a full-Dashboard account that one is the merchant's own Stripe
+        // identity, and the merchant changes it there (ADR 0012 4.).
         $profile = array_filter([
             'name' => $update->displayName,
             'support_email' => $update->email,
@@ -135,6 +146,10 @@ final class StripeConnect
     {
         $this->assertAccount($request->accountReference);
 
+        // Before the provider is asked: a session opened with no usable key
+        // behind it is a session the merchant can never load.
+        $publicKey = $this->publishableKey();
+
         $components = [];
 
         foreach ($request->components as $component) {
@@ -142,7 +157,21 @@ final class StripeConnect
                 OnboardingComponent::Onboarding => 'account_onboarding',
                 OnboardingComponent::Management => 'account_management',
                 OnboardingComponent::Notifications => 'notification_banner',
-            }] = ['enabled' => 'true'];
+            }] = [
+                'enabled' => 'true',
+                // ADR 0012 14. (c), decided here rather than left to Stripe's
+                // defaults: the merchant adds and changes the payout bank
+                // account in the component, and Stripe authenticates the user
+                // for it. With `requirement_collection=stripe` (#147) Stripe
+                // collects the bank account and the platform may not switch
+                // either off; a bearer session secret alone therefore never
+                // changes where the merchant's money goes — Stripe's own
+                // user authentication stands in front of it.
+                'features' => [
+                    'external_account_collection' => 'true',
+                    'disable_stripe_user_authentication' => 'false',
+                ],
+            ];
         }
 
         $body = $this->answered($this->client->post(
@@ -164,7 +193,7 @@ final class StripeConnect
             // opaque bootstrap blob, not in a public field (ADR 0012 5.).
             component: 'stripe-connect',
             secret: $secret,
-            publicKey: $this->publishableKey(),
+            publicKey: $publicKey,
             expiresAt: Carbon::createFromTimestamp($expires),
         );
     }
@@ -194,7 +223,7 @@ final class StripeConnect
      */
     private function assertAccount(string $reference): void
     {
-        if (preg_match('/^acct_[A-Za-z0-9]{1,64}$/', $reference) !== 1) {
+        if (preg_match('/^acct_[A-Za-z0-9]{1,64}\z/', $reference) !== 1) {
             throw new InvalidArgumentException('Not a connected-account reference.');
         }
     }
@@ -235,17 +264,20 @@ final class StripeConnect
      * (StripeKeyGuard): a test key in the live world would load the embedded
      * onboarding against the sandbox, and the merchant would onboard nowhere.
      */
-    private function publishableKey(): ?string
+    private function publishableKey(): string
     {
         $live = $this->tenants->mode()->isLive();
+        $name = $live ? 'STRIPE_LIVE_PUBLISHABLE_KEY' : 'STRIPE_PUBLISHABLE_KEY';
         $key = Config::get($live ? 'ventpay.payments.stripe.live_publishable_key' : 'ventpay.payments.stripe.publishable_key');
 
+        // A configuration fault, not the caller's: a RuntimeException (500),
+        // never a 400 that tells the tenant to change its request.
         if (! is_string($key) || $key === '') {
-            return null;
+            throw new RuntimeException("{$name} is not configured; the embedded onboarding cannot load without it.");
         }
 
         if (! str_starts_with($key, $live ? 'pk_live_' : 'pk_test_')) {
-            throw new InvalidArgumentException('The Stripe publishable key does not belong to this world.');
+            throw new RuntimeException("{$name} does not belong to this world.");
         }
 
         return $key;

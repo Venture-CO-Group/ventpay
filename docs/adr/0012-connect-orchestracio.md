@@ -434,7 +434,7 @@ A packetek elfogadási feltételei ezeket tartalmazzák (a PLAN 5. pontja hivatk
   404 / 422 `unknown-reference`. Íráskor a `merchant`, a `customer_ref` és a `{customer}` előtagja is ellenőrzött.
 - **(c) A session-titok bearer-jog a merchant fiókjára (S2, S3).** A fiókkezelő komponens bankszámla-cserét is
   enged. Ezért: az SDK-útmutató előírja, hogy a fogyasztó backend sessiont csak a merchant hitelesített adminjának
-  kérjen; a `features[external_account_collection]` kifejezett döntés a V3a-ban; a session kiadása auditba kerül
+  kérjen; a `features[external_account_collection]` kifejezett döntés a V3a-ban (**döntve, V3a, 2026-12-12:** mindhárom komponensnél `external_account_collection=true` és `disable_stripe_user_authentication=false`, kifejezetten küldve — `requirement_collection=stripe` (#147) mellett a bankszámlát a Stripe gyűjti, egyik sem kapcsolható ki, és a bankszámla-cseréje elé a Stripe saját felhasználó-hitelesítése áll, így a session-titok magában nem viszi el a merchant pénzét); a session kiadása auditba kerül
   (titok nélkül). A hosztolt `/m/onboarding` oldalon a titok frissítését (`fetchClientSecret`) egy oldalhoz kötött,
   rövid életű, csak erre a merchantra szóló nonce hitelesíti — a token egyszer használatos marad.
 - **(d) A `/m/pay/{token}` eltérés az ADR 0007 egyszer-használatos mintájától (S4):** legfeljebb 14 napig él és

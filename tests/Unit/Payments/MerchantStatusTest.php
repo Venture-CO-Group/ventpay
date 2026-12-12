@@ -44,6 +44,8 @@ it('a fiókállapotot a merchant-státuszra képzi', function (array $state, Mer
     'elkezdte' => [['started' => true, 'currentlyDue' => [RequirementCode::BankAccount]], MerchantStatus::InProgress],
     'beadta, a szolgáltató ellenőriz' => [['started' => true, 'submitted' => true], MerchantStatus::PendingVerification],
     'beadta, de még van esedékes' => [['started' => true, 'submitted' => true, 'currentlyDue' => [RequirementCode::BankAccount]], MerchantStatus::Restricted],
+    'beadta, a szolgáltató ellenőrzést nevez okként' => [['started' => true, 'submitted' => true, 'disabled' => DisabledReason::VerificationPending], MerchantStatus::PendingVerification],
+    'ellenőrzés okkal, de még van esedékes' => [['started' => true, 'submitted' => true, 'disabled' => DisabledReason::VerificationPending, 'currentlyDue' => [RequirementCode::BankAccount]], MerchantStatus::Restricted],
     'beadta, letiltva okkal' => [['started' => true, 'submitted' => true, 'disabled' => DisabledReason::UnderReview], MerchantStatus::Restricted],
     'terhelhető és kifizethető' => [['started' => true, 'submitted' => true, 'charges' => true, 'payouts' => true], MerchantStatus::Active],
     'terhelhető, de lejárt követelmény' => [['started' => true, 'submitted' => true, 'charges' => true, 'payouts' => true, 'pastDue' => [RequirementCode::RepresentativeIdentity]], MerchantStatus::Restricted],
