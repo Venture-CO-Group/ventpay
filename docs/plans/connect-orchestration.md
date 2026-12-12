@@ -250,8 +250,8 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 1. **Minden megnyitás saját merchant-fizetés**, a Checkout-kulcs a fizetésé (`merchant-payment:<id>:checkout:1`), nem
    `<link>:<n>`: egy megismételt nyitás a link sorszámával a Stripe-nál más paraméterű kérés volna ugyanazzal a kulccsal.
    A lejáratás kulcsa kísérletenként új: `merchant-payment:<id>:checkout-expire:<uuid>` (review SHOULD 1 — egy tárolt
-   hibaválasz különben egy napig beragasztaná a linket). A Checkout lejárata `max(most+30 perc, min(most+24 óra, a link
-   lejárata))`; egy link legfeljebb `payment_link_max_openings` (20) Checkoutot nyit.
+   hibaválasz különben egy napig beragasztaná a linket). A Checkout lejárata `max(most+32 perc, min(most+24 óra, a link
+   lejárata))` — a szolgáltató 30 perces alsó határa fölött két perc tartalékkal (óraeltérés, átvitel); egy link legfeljebb `payment_link_max_openings` (20) Checkoutot nyit.
 2. A lejáratott fizetést a ventPay **nem** állítja helyben `expired`-re: a `checkout.session.expired` esemény teszi,
    visszakérdezve (4. tiltás) — így egy mégis kifizetett oldal fizetése is rögzül, és a második automatikusan visszatérül.
 3. A link-létrehozás válasza `idempotency:no-store` (a token az idempotencia-tárba sem kerül); ugyanazzal a kulccsal a
@@ -262,11 +262,12 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 5. **Az `/m/pay` oldal szerveroldali Blade, script nélkül** (CSP `default-src 'none'`), csak `@venture-co-group/design`
    tokenekkel; `@venture-co-group/ui` (Vue) komponens nincs rajta, mert a tokenes oldalon JS-t nem futtatunk. Hiányzó
    token: tartalomszélesség (`max-width`) — egyetlen `rem` literál. **Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #163:
-   a §11-kivétel jóváhagyva (CLAUDE.md 11.), a `32rem` is; a CSS-only `ui`-változatok kérése: BACKLOG „V4c-utó”.** A CSP `form-action` a szolgáltató hosztolt
+   a §11-kivétel jóváhagyva (CLAUDE.md 11.), két literállal: `32rem` tartalomszélesség és `1px` keret; a CSS-only `ui`-változatok kérése: BACKLOG „V4c-utó”.** A CSP `form-action` a szolgáltató hosztolt
    oldalának originjét nevezi (`ventpay.connect.pay_page_form_action`), mert a böngésző az átirányításra is alkalmazza.
 6. Mandátumos linken a vendég elfogadás nélkül is fizethet; akkor kártya nem mentődik. **A kártyát a hosztolt oldal
    visszhangja köti a vendéghez (review B1):** 1200 karakterig a teljes szöveg, fölötte egy verziózott, a merchantot nevező
-   mondat áll a Checkout gombja mellett, és pontosan annak kell visszajönnie; a mandátumos megnyitás `/r/` linkje egyszer
+   mondat áll a Checkout gombja mellett — a célokkal és a terhelésenkénti plafonnal, a megnyitó kérés nyelvén
+   (`Accept-Language`; linkhez vagy merchanthoz a ventPay nem tárol nyelvet) —, és pontosan annak kell visszajönnie; a mandátumos megnyitás `/r/` linkje egyszer
    használható. Az `accepted_country` véglegesen `null` (tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #164).
 7. Idegen előtagú vendégre a válasz — a `/merchant-payments`-szel egyezően — 422 `external-ref-prefix-mismatch`, ha az
    előtag nem a hívóé.
@@ -276,7 +277,9 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
    `disputed` (`inquiry: false`) jelez. Az ismeretlen Stripe-vitaállapot (pl. `prevented`) a szolgáltató szava: `failed`
    + egy riasztás, nincs újrapróbálás; visszafelé lépés (chargeback → megkeresés, lezárt → nyitott) ugyanígy.
 9. Az `application_fee.*` események továbbra sincsenek feliratkozva (a díj 0, #153).
-10. Az app saját Caddyje (`Caddyfile.web`) a `/m/pay/{token}` és `/r/{token}` tokent `[redacted]`-ként naplózza; az edge
+10. Az app saját Caddyje (`Caddyfile.web`) a `/m/pay/{token}` és `/r/{token}` tokent `[redacted]`-ként naplózza (a
+    százalék-kódolt és `/index.php`-előtagú alakot is), a `Referer` és a válasz `Location` fejlécét törli; az app csak a
+    kanonikus alakra válaszol; az edge
     ugyanezt a `venture-infra`-ban kapja (HUMAN-QUEUE #162).
 11. A `public_link_routes` a Platformé (`PublicLinkRoutes`, `OpaqueToken`, ADR 0007): olvasás token-hash szerint bárhonnan,
     beszúrás csak a kötött bérlőre (RLS), frissítés és törlés nincs. Visszavont token 404 (mint az ismeretlen), lejárt és

@@ -10,7 +10,7 @@ return [
     'test_mode' => 'Teszt mód: valódi pénz nem mozdul.',
     'mandate_heading' => 'A kártya mentése',
     'mandate_accept' => 'Hozzájárulok, hogy :merchant a fent leírtak szerint később megterhelje ezt a kártyát.',
-    'mandate_checkout' => 'Hozzájárulok, hogy :merchant elmentse ezt a kártyát, és később megterhelje az előző oldalon teljes egészében mutatott kártyamentési feltételek (:version verzió) szerint.',
+    'mandate_checkout' => 'Hozzájárulok, hogy :merchant elmentse ezt a kártyát, és később a következőkre terhelje: :purposes, terhelésenként legfeljebb :cap összegig, az előző oldalon teljes egészében mutatott kártyamentési feltételek (:version verzió) szerint.',
     'purposes' => [
         'deposit' => 'Foglaló',
         'balance' => 'Hátralék',
@@ -24,6 +24,7 @@ return [
         'revoked' => 'Ez a fizetési link már nem érvényes. Kérjen újat a szolgáltatótól.',
     ],
     'messages' => [
+        'exhausted' => ['title' => 'A fizetési link elhasználódott', 'body' => 'Ez a link már annyi fizetési oldalt nyitott, amennyit nyithat. Kérj új linket a kereskedőtől.'],
         'done' => ['title' => 'Fizetés fogadva', 'body' => 'Köszönjük. Az oldalt bezárhatja.'],
         'canceled' => ['title' => 'A fizetés nem fejeződött be', 'body' => 'Terhelés nem történt. A fizetéshez nyissa meg újra a kapott linket.'],
         'unavailable' => ['title' => 'A fizetés most nem indítható', 'body' => 'Terhelés nem történt. Kérjük, próbálja újra néhány perc múlva.'],

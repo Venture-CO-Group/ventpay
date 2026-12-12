@@ -10,7 +10,7 @@ return [
     'test_mode' => 'Test mode: no real money moves.',
     'mandate_heading' => 'Saving your card',
     'mandate_accept' => 'I agree that :merchant may charge this card later, as described above.',
-    'mandate_checkout' => 'I agree that :merchant may save this card and charge it later under the card-saving terms (version :version) shown in full on the previous page.',
+    'mandate_checkout' => 'I agree that :merchant may save this card and later charge it for :purposes, at most :cap per charge, under the card-saving terms (version :version) shown in full on the previous page.',
     'purposes' => [
         'deposit' => 'Deposit',
         'balance' => 'Balance',
@@ -24,6 +24,7 @@ return [
         'revoked' => 'This payment link is no longer valid. Please ask the merchant for a new one.',
     ],
     'messages' => [
+        'exhausted' => ['title' => 'Payment link used up', 'body' => 'This link opened as many payment pages as it may. Please ask the merchant for a new one.'],
         'done' => ['title' => 'Payment received', 'body' => 'Thank you. You can close this page.'],
         'canceled' => ['title' => 'Payment not completed', 'body' => 'Nothing was charged. Open the link you received again to pay.'],
         'unavailable' => ['title' => 'Payment cannot start now', 'body' => 'Nothing was charged. Please try again in a few minutes.'],

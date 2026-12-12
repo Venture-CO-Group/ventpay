@@ -10,7 +10,7 @@ return [
     'test_mode' => 'Mode test : aucun argent réel n’est débité.',
     'mandate_heading' => 'Enregistrement de votre carte',
     'mandate_accept' => 'J’accepte que :merchant débite cette carte ultérieurement, comme décrit ci-dessus.',
-    'mandate_checkout' => 'J’accepte que :merchant enregistre cette carte et la débite ultérieurement selon les conditions (version :version) affichées en entier sur la page précédente.',
+    'mandate_checkout' => 'J’accepte que :merchant enregistre cette carte et la débite ultérieurement pour :purposes, au plus :cap par débit, selon les conditions (version :version) affichées en entier sur la page précédente.',
     'purposes' => [
         'deposit' => 'Acompte',
         'balance' => 'Solde',
@@ -24,6 +24,7 @@ return [
         'revoked' => 'Ce lien de paiement n’est plus valable. Demandez-en un nouveau au commerçant.',
     ],
     'messages' => [
+        'exhausted' => ['title' => 'Lien de paiement épuisé', 'body' => 'Ce lien a ouvert autant de pages de paiement qu’il le pouvait. Demandez-en un nouveau au commerçant.'],
         'done' => ['title' => 'Paiement reçu', 'body' => 'Merci. Vous pouvez fermer cette page.'],
         'canceled' => ['title' => 'Paiement non finalisé', 'body' => 'Aucun montant n’a été débité. Rouvrez le lien reçu pour payer.'],
         'unavailable' => ['title' => 'Le paiement ne peut pas démarrer', 'body' => 'Aucun montant n’a été débité. Réessayez dans quelques minutes.'],

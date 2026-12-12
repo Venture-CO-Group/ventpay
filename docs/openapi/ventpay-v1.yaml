@@ -2475,7 +2475,8 @@ paths:
         '422':
           description: >
             Érvénytelen mező (`expires_at` a múltban vagy 14 napon túl, mandátum nélküli mentés),
-            `unknown-reference` vagy `external-ref-prefix-mismatch` (más app vendége).
+            `unknown-reference`, `external-ref-prefix-mismatch` (más app vendége), vagy
+            `idempotency-key-reused` (ugyanaz az `Idempotency-Key` más törzzsel).
           content:
             application/problem+json:
               schema:

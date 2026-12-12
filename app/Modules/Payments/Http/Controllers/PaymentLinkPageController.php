@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Http\Controllers;
 
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkExhausted;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkPage;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Problem\Conflict;
@@ -44,6 +45,10 @@ final class PaymentLinkPageController
 
     public function show(Request $request, string $token): BaseResponse
     {
+        if (! $this->canonical($request, $token)) {
+            return $this->notFound($request);
+        }
+
         $page = $this->links->page($token);
 
         return $page === null ? $this->notFound($request) : $this->render($request, $page);
@@ -51,8 +56,15 @@ final class PaymentLinkPageController
 
     public function open(Request $request, string $token): BaseResponse
     {
+        if (! $this->canonical($request, $token)) {
+            return $this->notFound($request);
+        }
+
         try {
             $opening = $this->links->open($token, $request->input('accept_mandate') === '1', $this->locale($request));
+        } catch (MerchantPaymentLinkExhausted) {
+            // Final for this link: a new one, not a retry.
+            return $this->message($request, 'exhausted', 410);
         } catch (GatewayCallFailed|Conflict $unavailable) {
             // No answer from the provider, or the merchant cannot take money
             // now: nothing opened, and the guest may try again later.
@@ -116,6 +128,16 @@ final class PaymentLinkPageController
     private function notFound(Request $request): Response
     {
         return $this->message($request, 'not_found', 404);
+    }
+
+    /**
+     * Only the address exactly as ventPay hands it out (re-review 1): a
+     * percent-encoded or `/index.php`-prefixed form would reach the page
+     * while slipping past the access-log redaction.
+     */
+    private function canonical(Request $request, string $token): bool
+    {
+        return strtok($request->getRequestUri(), '?') === '/m/pay/'.$token;
     }
 
     private function locale(Request $request): string

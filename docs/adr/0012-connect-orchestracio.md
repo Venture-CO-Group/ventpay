@@ -415,6 +415,9 @@ Minden kimenő hívás a belső művelet azonosítójából származtatott kulcs
 (a Stripe a kulcsot fiókonként kezeli). Fiók-létrehozás: `merchant:<id>:account`. Checkout:
 `merchant-payment:<id>:checkout:<n>`. Off-session: `merchant-payment:<id>:charge`. Visszatérítés:
 `merchant-refund:<id>`. A `/v1` erőforrás-létrehozó `POST`-jai `Idempotency-Key`-t követelnek (a meglévő szabály).
+*(V4c review, 2026-12-12: a Checkout lejáratása — `POST checkout/sessions/{id}/expire` — **kísérletenként új** kulcsot
+visz: `merchant-payment:<id>:checkout-expire:<uuid>`. A lejáratás önmagában idempotens a szolgáltatónál, egy rögzített
+kulcs viszont a tárolt hibaválaszt egy napig visszajátszaná, és a link beragadna.)*
 
 ### 13. Kimenő események
 

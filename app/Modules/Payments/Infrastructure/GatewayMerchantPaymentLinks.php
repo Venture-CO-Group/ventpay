@@ -18,6 +18,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\PaymentLink\IssuedMerchantPaymentLink;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkDraft;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkExhausted;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotFound;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotOpen;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkOpening;
@@ -30,6 +31,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\PublicLink\OpaqueToken;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
@@ -39,6 +41,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use LengthException;
 use Throwable;
 
 /**
@@ -214,7 +217,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                 // A ceiling on what one forwarded address can open at the
                 // provider (review SHOULD 2); the live page, if any, stays.
                 if ((int) $link->openings >= (int) $this->config->get('ventpay.connect.payment_link_max_openings', 20)) {
-                    throw MerchantPaymentLinkNotOpen::exhausted();
+                    throw MerchantPaymentLinkExhausted::make();
                 }
 
                 // A hosted page the guest already paid on: no second one.
@@ -246,7 +249,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                             // Review B1 (b): the hosted page cannot show this
                             // text; it shows — and must echo — a sentence
                             // naming the merchant and the version accepted.
-                            : (string) trans('pay.mandate_checkout', ['merchant' => $merchantName, 'version' => $offer->textVersion], $locale),
+                            : $this->checkoutSentence($offer, $merchantName, $locale),
                     ));
                 } catch (Throwable $failed) {
                     // `start()` has already ended the payment it recorded; the
@@ -324,8 +327,44 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
     public function forgetCustomer(string $customerId): void
     {
-        $this->table('merchant_payment_links')->where('customer_id', $customerId)
-            ->update(['description' => null, 'external_ref' => null, 'updated_at' => Carbon::now()]);
+        $now = Carbon::now();
+        $links = $this->table('merchant_payment_links')->where('customer_id', $customerId)->pluck('id')->all();
+
+        $this->table('merchant_payment_links')->whereIn('id', $links)
+            ->update(['description' => null, 'external_ref' => null, 'updated_at' => $now]);
+        // The text each opening copied onto its payment. The provider's own
+        // copy (the hosted page's line item) is not ours to erase.
+        $this->table('merchant_payments')->whereIn('payment_link_id', $links)
+            ->update(['description' => null, 'updated_at' => $now]);
+    }
+
+    /**
+     * Review B1 (b), re-review 2: what the hosted page shows beside its
+     * button in place of a text too long for it — the merchant, the purposes,
+     * the cap and the version, so a guest who arrives there by a forwarded
+     * address still reads what they agree to. In the language of the opening
+     * request (`Accept-Language`): ventPay stores no locale for a link or a
+     * merchant.
+     */
+    private function checkoutSentence(MandateOffer $offer, string $merchantName, string $locale): string
+    {
+        $purposes = array_map(
+            fn (string $purpose): string => (string) trans('pay.purposes.'.$purpose, [], $locale),
+            $offer->purposeValues(),
+        );
+
+        $sentence = (string) trans('pay.mandate_checkout', [
+            'merchant' => $merchantName,
+            'purposes' => implode(', ', $purposes),
+            'cap' => MoneyDisplay::format($offer->maxAmount, $locale),
+            'version' => $offer->textVersion,
+        ], $locale);
+
+        if (mb_strlen($sentence) > MandateOffer::TEXT_LIMIT) {
+            throw new LengthException('The checkout consent sentence is longer than the hosted page shows.');
+        }
+
+        return $sentence;
     }
 
     /**
@@ -337,7 +376,9 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         $now = CarbonImmutable::now();
         $until = CarbonImmutable::parse((string) $link->expires_at)->min($now->addDay());
 
-        return $until->max($now->addMinutes(30))->toDateTimeImmutable();
+        // 32, not 30: the provider's floor is measured on its clock, at its
+        // receipt — two minutes of margin for skew and transit (re-review 3).
+        return $until->max($now->addMinutes(32))->toDateTimeImmutable();
     }
 
     /**

@@ -10,7 +10,7 @@ return [
     'test_mode' => 'Modo de prueba: no se mueve dinero real.',
     'mandate_heading' => 'Guardar la tarjeta',
     'mandate_accept' => 'Acepto que :merchant cargue esta tarjeta más adelante, según lo descrito arriba.',
-    'mandate_checkout' => 'Acepto que :merchant guarde esta tarjeta y la cargue más adelante según las condiciones (versión :version) mostradas íntegramente en la página anterior.',
+    'mandate_checkout' => 'Acepto que :merchant guarde esta tarjeta y la cargue más adelante por :purposes, como máximo :cap por cargo, según las condiciones (versión :version) mostradas íntegramente en la página anterior.',
     'purposes' => [
         'deposit' => 'Depósito',
         'balance' => 'Saldo pendiente',
@@ -24,6 +24,7 @@ return [
         'revoked' => 'Este enlace de pago ya no es válido. Pida uno nuevo al comercio.',
     ],
     'messages' => [
+        'exhausted' => ['title' => 'Enlace de pago agotado', 'body' => 'Este enlace ya abrió todas las páginas de pago permitidas. Pide uno nuevo al comercio.'],
         'done' => ['title' => 'Pago recibido', 'body' => 'Gracias. Puede cerrar esta página.'],
         'canceled' => ['title' => 'Pago no completado', 'body' => 'No se ha cobrado nada. Abra de nuevo el enlace recibido para pagar.'],
         'unavailable' => ['title' => 'El pago no puede iniciarse ahora', 'body' => 'No se ha cobrado nada. Inténtelo de nuevo en unos minutos.'],

@@ -137,7 +137,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         parent::boot();
 
         RateLimiter::for('ventpay-pay-link', function (Request $request): array {
-            $secret = (string) Config::get('app.key');
+            // A key of its own, derived for this purpose from the app key.
+            $secret = hash_hmac('sha256', 'pay-link-throttle', (string) Config::get('app.key'));
             $perMinute = (int) Config::get('ventpay.connect.payment_link_rate_limit_per_minute', 30);
             $token = $request->route('token');
 

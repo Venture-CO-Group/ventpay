@@ -20,6 +20,7 @@ use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use DateTimeInterface;
@@ -525,6 +526,11 @@ it('review B1 (b): hosszú mandátum — a Checkout egy verziózott, a merchanto
 
     expect($sentence)->toContain('Anna Szalon')
         ->and($sentence)->toContain('salon-2026-12')
+        // Re-review 2: what the guest agrees to, readable from the hosted page
+        // alone — the purposes and the cap, in the page's language.
+        ->and($sentence)->toContain('Hátralék')
+        ->and($sentence)->toContain('Bérlet')
+        ->and($sentence)->toContain(MoneyDisplay::format(Money::of(50000, app(Currencies::class)->get('HUF')), 'hu'))
         ->and(mb_strlen((string) $sentence))->toBeLessThanOrEqual(1200)
         ->and($payment->mandate_checkout_text)->toBe($sentence);
 
@@ -648,7 +654,9 @@ it('review SHOULD 2: egy link legfeljebb a beállított számú Checkoutot nyitj
 
     $this->post('/m/pay/'.$token)->assertStatus(303);
     $this->post('/m/pay/'.$token)->assertStatus(303);
-    $this->post('/m/pay/'.$token)->assertStatus(409)->assertSee('data-state="unavailable"', false);
+    // Re-review NIT: final for this link — its own 410 page, not the
+    // transient "try again" one.
+    $this->post('/m/pay/'.$token)->assertStatus(410)->assertSee('data-state="exhausted"', false);
 
     expect(count(pl_payments($linkId)))->toBe(2)
         ->and((int) pl_link_row($linkId)->openings)->toBe(2);
@@ -670,7 +678,8 @@ it('review SHOULD 2: a token-oldal tokenenként fojtott, és címenként — a k
     $limits = RateLimiter::limiter('ventpay-pay-link')($request);
     $keys = array_map(fn ($limit) => $limit->key, is_array($limits) ? $limits : [$limits]);
 
-    expect($keys)->toContain('pay-link:'.hash_hmac('sha256', $token, (string) config('app.key')))
+    $secret = hash_hmac('sha256', 'pay-link-throttle', (string) config('app.key'));
+    expect($keys)->toContain('pay-link:'.hash_hmac('sha256', $token, $secret))
         ->and(implode(' ', $keys))->not->toContain('203.0.113.7')
         ->and(implode(' ', $keys))->not->toContain($token);
 });
@@ -684,7 +693,8 @@ it('review SHOULD 3: a Checkout lejárata max(most+30 perc, min(most+24 óra, a 
 
     expect($this->requests[0]->expiresAt?->getTimestamp())->toBe(Carbon::now()->addMinutes($expectMinutes)->getTimestamp());
 })->with([
-    'a link 11 perc múlva jár le → 30 perc' => [11, 30],
+    // Re-review 3: a margin over the provider's 30-minute floor.
+    'a link 11 perc múlva jár le → 32 perc' => [11, 32],
     'a link 2 óra múlva jár le → 2 óra' => [120, 120],
     'a link 3 nap múlva jár le → 24 óra' => [3 * 24 * 60, 24 * 60],
 ]);
@@ -800,4 +810,36 @@ it('review SHOULD 11: az ügyfél elfelejtése a linkjei szabad szövegét (leí
     $forgotten = pl_link_row($linkId);
     expect([$forgotten->description, $forgotten->external_ref])->toBe([null, null])
         ->and(pl_link_row($otherLink)->description)->toBe('Foglaló — hajvágás');
+});
+
+it('re-review 5: az elfelejtés a linkről másolt fizetés-leírást is üríti', function () {
+    [$linkId, $token] = pl_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);
+    [$payment] = pl_payments($linkId);
+    // A hosted-page payment keeps no copy of the text today; should one be
+    // written there (as an off-session charge's is), the forget erases it.
+    pl_as_tenant(fn () => DB::table('merchant_payments')->where('id', $payment->id)->update(['description' => 'Foglaló — hajvágás']));
+
+    $customer = pl_link_row($linkId)->customer_id;
+    pl_as_tenant(fn () => app(ForgetCustomer::class)->handle($customer));
+
+    expect(pl_as_tenant(fn () => DB::table('merchant_payments')->where('id', $payment->id)->value('description')))->toBeNull();
+});
+
+it('re-review 1: nem kanonikus alakú token-útvonal (százalék-kódolt) 404 — a napló-redakció csak a kanonikusat ismeri', function () {
+    [, $token] = pl_link();
+    $encoded = '%'.strtoupper(bin2hex($token[0])).substr($token, 1);
+
+    $this->get('/m/pay/'.$encoded)->assertNotFound();
+    $this->post('/m/pay/'.$encoded)->assertNotFound();
+    $this->get('/m/pay/'.$token)->assertOk();
+});
+
+it('re-review 1: a /r átirányító is csak a kanonikus alakra válaszol', function () {
+    [, $token] = pl_link();
+    $path = (string) parse_url((string) $this->post('/m/pay/'.$token)->headers->get('Location'), PHP_URL_PATH);
+    $rToken = substr($path, 3);
+
+    $this->get('/r/%'.strtoupper(bin2hex($rToken[0])).substr($rToken, 1))->assertNotFound();
+    $this->get($path)->assertStatus(302);
 });

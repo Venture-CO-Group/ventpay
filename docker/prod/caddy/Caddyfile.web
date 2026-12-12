@@ -41,11 +41,19 @@ import snippets/security-headers.caddy
 		output stdout
 		format filter {
 			wrap json
+			# Canonical, percent-encoded (`%2F`, any case) and
+			# `/index.php`-prefixed forms; the app answers only the
+			# canonical one (404 otherwise), this is belt and braces.
 			request>uri multi_regexp {
-				regexp ^/m/pay/[A-Za-z0-9_-]+ /m/pay/[redacted]
-				regexp ^/r/[A-Za-z0-9_-]+ /r/[redacted]
+				regexp "(?i)^(/index\.php)?/m(/|%2f)pay(/|%2f)[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?/r(/|%2f)[^?]*" "/r/[redacted]"
+				regexp "(?i)^(/index\.php)?(/|%2f)(m|%6d)(/|%2f)(p|%70)(a|%61)(y|%79)(/|%2f)[^?]*" "/m/pay/[redacted]"
+				regexp "(?i)^(/index\.php)?(/|%2f)(r|%72)(/|%2f)[^?]*" "/r/[redacted]"
 			}
 			request>headers>Referer delete
+			# The 303 from /m/pay carries /r/{token}; the 302 from /r the
+			# provider's checkout address.
+			resp_headers>Location delete
 		}
 	}
 }

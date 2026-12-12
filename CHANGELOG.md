@@ -41,7 +41,13 @@ entry.**
   forgetting a customer erases the free text of their links; a foreign `customer_ref` prefix is refused before lookup.
 - `public_link_routes` moved behind Platform's `PublicLinkRoutes` contract and `OpaqueToken` (also used by the `/r/`
   links); row-level security: read by token from anywhere, insert only for the bound tenant, no update or delete.
-- The in-image Caddy redacts `/m/pay/{token}` and `/r/{token}` in its access log and drops `Referer`.
+- The in-image Caddy redacts `/m/pay/{token}` and `/r/{token}` in its access log — percent-encoded and
+  `/index.php`-prefixed forms included — and drops `Referer` and the response `Location`; the app answers only the
+  canonical form of either address (404 otherwise).
+- Re-review: the long-mandate checkout sentence names the purposes and the per-charge cap (in the opening request's
+  language); the hosted page expires no sooner than now + 32 minutes; a link that used up its openings answers its own
+  410 page; the throttle key is derived for its purpose; forgetting a customer also clears a payment description copied
+  from their link (the provider's copy on the hosted page cannot be erased).
 
 ## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
 

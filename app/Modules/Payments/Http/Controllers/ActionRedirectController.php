@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Http\Controllers;
 
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 /**
@@ -15,8 +16,14 @@ use Illuminate\Http\Response;
  */
 final class ActionRedirectController
 {
-    public function __invoke(string $token, ActionLinks $links): RedirectResponse|Response
+    public function __invoke(Request $request, string $token, ActionLinks $links): RedirectResponse|Response
     {
+        // Only the canonical form (V4c re-review 1): an encoded or
+        // `/index.php`-prefixed one would slip past the log redaction.
+        if (strtok($request->getRequestUri(), '?') !== '/r/'.$token) {
+            return response('', 404)->header('Cache-Control', 'no-store');
+        }
+
         $url = $links->resolve($token);
 
         if ($url === null) {
