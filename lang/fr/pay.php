@@ -10,7 +10,8 @@ return [
     'test_mode' => 'Mode test : aucun argent réel n’est débité.',
     'mandate_heading' => 'Enregistrement de votre carte',
     'mandate_accept' => 'J’accepte que :merchant débite cette carte ultérieurement, comme décrit ci-dessus.',
-    'mandate_checkout' => 'J’accepte que :merchant enregistre cette carte et la débite ultérieurement pour :purposes, au plus :cap par débit, selon les conditions (version :version) affichées en entier sur la page précédente.',
+    'mandate_checkout' => 'J’accepte que :merchant enregistre cette carte et la débite ultérieurement pour :purposes, au plus :cap par débit et :per_day, selon les conditions (version :version) affichées en entier sur la page précédente.',
+    'mandate_daily_limit' => 'au plus :count débit par jour|au plus :count débits par jour',
     'purposes' => [
         'deposit' => 'Acompte',
         'balance' => 'Solde',

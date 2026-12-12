@@ -178,7 +178,30 @@ it('kártyamentés mandátum nélkül 422; a mandátummal a ajánlat a fizetése
         ->and($row->mandate_text_version)->toBe('salon-2026-12')
         ->and(json_decode((string) $row->mandate_purposes, true))->toBe(['balance', 'pass'])
         ->and($row->mandate_max_amount_minor)->toBe(50000)
+        // #161: without a daily limit in the offer, the default — one a day.
+        ->and($row->mandate_max_charges_per_day)->toBe(1)
         ->and(mp_as_tenant(fn () => DB::table('merchant_mandates')->count()))->toBe(0);
+});
+
+it('#161: a mandátum-ajánlat napi terhelés-korlátja 1–10 között adható meg, és a fizetésen ül; ezen kívül 422', function () {
+    $offer = fn (mixed $perDay): array => mp_body($this->merchant, [
+        'save_payment_method_for' => 'off_session',
+        'mandate' => [
+            'text_version' => 'salon-2026-12',
+            'text' => 'A szalon a foglalás maradékát erről a kártyáról terhelheti.',
+            'purposes' => ['balance'],
+            'max_amount' => ['amount_minor' => 50000, 'currency' => 'HUF'],
+            'max_charges_per_day' => $perDay,
+        ],
+    ]);
+
+    foreach ([0, 11, 'két', 1.5] as $wrong) {
+        mp_post($this->tenant->id, $offer($wrong))->assertStatus(422)->assertJsonValidationErrors(['mandate.max_charges_per_day']);
+    }
+
+    $id = mp_post($this->tenant->id, $offer(3))->assertCreated()->json('data.id');
+
+    expect(mp_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->value('mandate_max_charges_per_day')))->toBe(3);
 });
 
 it('a mandátum szövege és az external_ref nem hordozhat e-mail-címet; a szöveg legfeljebb 1200 karakter; a plafon a fizetés pénznemében', function () {

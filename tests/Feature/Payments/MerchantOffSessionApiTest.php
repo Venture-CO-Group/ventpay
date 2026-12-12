@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
@@ -94,9 +95,9 @@ function mo_as_tenant(callable $read, Mode $mode = Mode::Test): mixed
  * @param  list<string>  $purposes
  * @return array{0: string, 1: string} the customer's and the card's ids
  */
-function mo_saved_card(string $merchant, string $customerRef, array $purposes = ['balance', 'pass'], int $max = 50000, string $currency = 'HUF', Mode $mode = Mode::Test): array
+function mo_saved_card(string $merchant, string $customerRef, array $purposes = ['balance', 'pass'], int $max = 50000, string $currency = 'HUF', Mode $mode = Mode::Test, ?int $perDay = null): array
 {
-    return mo_as_tenant(function () use ($merchant, $customerRef, $purposes, $max, $currency, $mode) {
+    return mo_as_tenant(function () use ($merchant, $customerRef, $purposes, $max, $currency, $mode, $perDay) {
         $customers = app(Customers::class);
         $customer = $customers->findByExternalRef($customerRef) ?? $customers->create($customerRef, null, $customerRef);
         $now = Carbon::now();
@@ -117,7 +118,7 @@ function mo_saved_card(string $merchant, string $customerRef, array $purposes = 
             'customer_id' => $customer->id, 'text_version' => 'salon-2026-12', 'text' => 'A szalon terhelheti a kártyát.',
             'purposes' => json_encode($purposes), 'max_amount_minor' => $max, 'currency' => $currency,
             'accepted_at' => $now, 'accepted_country' => null, 'created_at' => $now, 'updated_at' => $now,
-        ]);
+        ] + ($perDay === null ? [] : ['max_charges_per_day' => $perDay]));
 
         $card = (string) Str::uuid();
         DB::table('merchant_payment_methods')->insert([
@@ -363,6 +364,8 @@ it('S5: ha a sikeres terhelés után a hivatkozás rögzítése bukik, a fizeté
     $gateway = mo_scripted();
     // The same intent twice: the second payment cannot store it.
     $gateway->onMerchantCharge = fn (MerchantChargeRequest $r) => mo_answer($r, MerchantIntentState::Succeeded, reference: 'null_mpi_the_same_one');
+    // Two charges on one mandate in a day (#161 allows one by default).
+    mo_as_tenant(fn () => DB::table('merchant_mandates')->update(['max_charges_per_day' => 2]));
     Log::spy();
 
     mo_post(mo_body())->assertCreated()->assertJsonPath('data.status', 'succeeded');
@@ -396,4 +399,140 @@ it('éles világban a Connect kapcsolója nélkül 409 connect-not-live, és sem
         ->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/connect-not-live');
 
     expect(mo_counts(Mode::Live))->toBe($before);
+});
+
+/*
+ * HUMAN-QUEUE #161 — TULAJDONOSI DÖNTÉS (Tamás, 2026-12-12): (b) napi
+ * darabszám-korlát mandátumonként, alapértelmezés 1. A nap a budapesti
+ * naptári nap. Ami nem bukott el (failed / canceled / expired), az számít.
+ * A túllépés 422 mandate-exceeded, a szolgáltató hívása és bármilyen írás előtt.
+ */
+it('#161: alapból napi egy terhelés mandátumonként — a második ugyanazon a napon 422 mandate-exceeded, írás és hívás nélkül', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+
+    mo_post(mo_body())->assertCreated()->assertJsonPath('data.status', 'succeeded');
+    $before = mo_counts();
+
+    Carbon::setTestNow(Carbon::parse('2026-12-12 21:00:00', 'Europe/Budapest'));
+    mo_post(mo_body(['amount' => ['amount_minor' => 100, 'currency' => 'HUF']]))
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/mandate-exceeded');
+
+    expect(mo_counts())->toBe($before)
+        ->and($gateway->connectKeys)->toHaveCount(1);
+
+    Carbon::setTestNow();
+});
+
+it('#161: a mandátum saját napi korlátja (3) pontosan kimeríthető, a negyedik terhelés 422', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $card] = mo_saved_card($this->merchant, 'vemoa:guest_1', perDay: 3);
+    mo_scripted();
+
+    foreach ([1, 2, 3] as $n) {
+        mo_post(mo_body(['payment_method' => $card, 'amount' => ['amount_minor' => 1000 * $n, 'currency' => 'HUF']]))->assertCreated();
+    }
+
+    mo_post(mo_body(['payment_method' => $card]))->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/mandate-exceeded');
+
+    Carbon::setTestNow();
+});
+
+it('#161: az elbukott terhelés nem számít — utána ugyanazon a napon még terhelhető', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    $gateway = mo_scripted();
+    $gateway->onMerchantCharge = fn (MerchantChargeRequest $request) => mo_answer($request, MerchantIntentState::Failed, GatewayFailure::InsufficientFunds);
+
+    mo_post(mo_body())->assertStatus(402);
+
+    $gateway->onMerchantCharge = null;
+    mo_post(mo_body())->assertCreated()->assertJsonPath('data.status', 'succeeded');
+
+    Carbon::setTestNow();
+});
+
+it('#161: a nap a budapesti naptári nap, nem az UTC-é — 23:30 és éjfél után 00:10 két külön nap', function () {
+    // 2026-12-12 23:30 Budapest = 22:30Z; 2026-12-13 00:10 Budapest = 23:10Z — UTC szerint ugyanaz a nap.
+    Carbon::setTestNow(Carbon::parse('2026-12-12 23:30:00', 'Europe/Budapest'));
+    mo_scripted();
+    mo_post(mo_body())->assertCreated();
+
+    Carbon::setTestNow(Carbon::parse('2026-12-13 00:10:00', 'Europe/Budapest'));
+    mo_post(mo_body())->assertCreated();
+
+    // Ugyanaz a budapesti nap (13.) este — a 00:10-es terhelés után már 422.
+    Carbon::setTestNow(Carbon::parse('2026-12-13 23:50:00', 'Europe/Budapest'));
+    mo_post(mo_body())->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/mandate-exceeded');
+
+    Carbon::setTestNow();
+});
+
+it('#161: a korlát mandátumonként számol — egy másik vendég vagy másik mandátum terhelése nem fogyasztja', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-12 09:00:00', 'Europe/Budapest'));
+    [, $otherGuestCard] = mo_saved_card($this->merchant, 'vemoa:guest_2');
+    mo_scripted();
+
+    mo_post(mo_body(['customer_ref' => 'vemoa:guest_2', 'payment_method' => $otherGuestCard]))->assertCreated();
+    mo_post(mo_body())->assertCreated();
+
+    Carbon::setTestNow();
+});
+
+it('#161: a számlálás a mandátum sorának zárolása alatt fut (SELECT … FOR UPDATE), hogy két egyidejű terhelés ne férjen be', function () {
+    mo_scripted();
+    DB::enableQueryLog();
+
+    mo_post(mo_body())->assertCreated();
+
+    $locks = array_filter(DB::getQueryLog(), fn (array $q): bool => str_contains($q['query'], 'merchant_mandates') && str_contains(strtolower($q['query']), 'for update'));
+    DB::disableQueryLog();
+
+    expect($locks)->not->toBeEmpty();
+});
+
+it('#161 review: ugyanazzal a kulccsal versenyző kérés a zár után újra keresi a rekordot — a már meglévő terhelést kapja, nem 422-t', function () {
+    $gateway = mo_scripted();
+
+    // The repository, passed through — until the race is armed. Bound before
+    // the first request: the router keeps the controller it built.
+    $real = app(MerchantPayments::class);
+    $payments = Mockery::mock(MerchantPayments::class);
+    foreach ((new ReflectionClass(MerchantPayments::class))->getMethods() as $method) {
+        $name = $method->getName();
+        if ($name !== 'findByRequestKey') {
+            $payments->shouldReceive($name)->andReturnUsing(fn (...$args) => $real->{$name}(...$args));
+        }
+    }
+    $race = null;
+    $payments->shouldReceive('findByRequestKey')->andReturnUsing(function (string $requestKey) use ($real, &$race) {
+        if ($race !== null) {
+            // The other request's row lands right after this pre-check —
+            // before this request takes the mandate's lock.
+            $race();
+            $race = null;
+
+            return null;
+        }
+
+        return $real->findByRequestKey($requestKey);
+    });
+    app()->scoped(MerchantPayments::class, fn () => $payments);
+
+    $id = (string) mo_post(mo_body(), key: 'race-key')->assertCreated()->json('data.id');
+
+    $key = mo_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->value('request_key'));
+    mo_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->update(['request_key' => null]));
+    // The key's claim expired, so the middleware lets the request through.
+    mo_as_tenant(fn () => DB::table('idempotency_keys')->update(['expires_at' => Carbon::now()->subHour()]));
+    $landed = false;
+    $race = function () use ($id, $key, &$landed): void {
+        DB::table('merchant_payments')->where('id', $id)->update(['request_key' => $key]);
+        $landed = true;
+    };
+
+    mo_post(mo_body(), key: 'race-key')->assertCreated()->assertJsonPath('data.id', $id);
+
+    expect($landed)->toBeTrue()
+        ->and($gateway->connectKeys)->toHaveCount(1)
+        ->and(mo_counts()['payments'])->toBe(1);
 });

@@ -10,7 +10,8 @@ return [
     'test_mode' => 'Test mode: no real money moves.',
     'mandate_heading' => 'Saving your card',
     'mandate_accept' => 'I agree that :merchant may charge this card later, as described above.',
-    'mandate_checkout' => 'I agree that :merchant may save this card and later charge it for :purposes, at most :cap per charge, under the card-saving terms (version :version) shown in full on the previous page.',
+    'mandate_checkout' => 'I agree that :merchant may save this card and later charge it for :purposes, at most :cap per charge and :per_day, under the card-saving terms (version :version) shown in full on the previous page.',
+    'mandate_daily_limit' => 'at most :count charge a day|at most :count charges a day',
     'purposes' => [
         'deposit' => 'Deposit',
         'balance' => 'Balance',

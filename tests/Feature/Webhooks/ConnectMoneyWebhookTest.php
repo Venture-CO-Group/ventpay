@@ -144,6 +144,9 @@ function mx_saved_card(): string
         'id' => $mandate, 'tenant_id' => $tenant, 'livemode' => false, 'merchant_id' => $merchant, 'customer_id' => $guest,
         'text_version' => 'v1', 'text' => 'A szalon terhelheti.', 'purposes' => json_encode(['balance', 'pass']),
         'max_amount_minor' => 50000, 'currency' => 'HUF', 'accepted_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+        // Some tests here charge the card twice a day; the daily limit is
+        // MerchantOffSessionApiTest's (#161).
+        'max_charges_per_day' => 10,
     ]);
     $card = (string) Str::uuid();
     DB::table('merchant_payment_methods')->insert([

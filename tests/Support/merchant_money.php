@@ -67,6 +67,9 @@ function mr_saved_card(string $merchant, string $customerRef, ?string $tenant = 
             'id' => $mandate, 'tenant_id' => $tenantId, 'livemode' => false, 'merchant_id' => $merchant, 'customer_id' => $customer->id,
             'text_version' => 'v1', 'text' => 'A szalon terhelheti.', 'purposes' => json_encode(['balance']),
             'max_amount_minor' => 100000, 'currency' => 'HUF', 'accepted_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+            // The money-rail tests charge one card several times a day; the
+            // daily limit itself is MerchantOffSessionApiTest's (#161).
+            'max_charges_per_day' => 10,
         ]);
         $card = (string) Str::uuid();
         DB::table('merchant_payment_methods')->insert([

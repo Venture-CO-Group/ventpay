@@ -3,6 +3,37 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.28.1] — unreleased — a mandate's daily charge limit (HUMAN-QUEUE #161)
+
+**Owner decision, 2026-12-12 (#161): (b) a daily count per mandate, default 1.** `CONNECT_LIVE` stays `false`; one
+migration (three columns with a default, no backfill); `/v1` extended only.
+
+### Added
+- `mandate.max_charges_per_day` (integer 1–10, default 1) on `POST /v1/merchant-payments` and
+  `POST /v1/merchant-payment-links`. Carried to the mandate the provider's read-back records
+  (`merchant_mandates.max_charges_per_day`; the offer on `merchant_payments` / `merchant_payment_links`).
+- An off-session charge (`off_session: true`) counts the mandate's charges of the **Europe/Budapest calendar day**
+  that did not end without money (anything but `failed`, `canceled`, `expired`) under the mandate's row lock
+  (`SELECT … FOR UPDATE`), and refuses one over the limit with **422 `mandate-exceeded`** — before any row is
+  written or the provider is called. Two concurrent charges wait on the lock, so both cannot fit; under the lock the
+  caller's `Idempotency-Key` is looked up once more, so a concurrent request with the same key gets the charge it
+  made, never a `mandate-exceeded` for a charge that exists.
+- The `/m/pay` page names the limit under the mandate text, and the sentence the hosted page shows in place of a
+  long link mandate names it too — in all seven product languages. The consumer's own text (≤ 1200 characters)
+  is shown and echoed unchanged: the limit protects the guest, it is not something they must consent to. The
+  OpenAPI asks the consumer app to name the daily limit in its own mandate text — on the direct
+  `POST /v1/merchant-payments` path that text is all the guest sees.
+
+### Changed
+- Existing mandates take the column default, **1** — the decision's own value. A merchant that charged one guest's
+  card more than once a day before this release now gets 422 for the second charge of a day.
+- `docker/prod/caddy/Caddyfile.web` and `deploy/onboard.caddy`: the token-path redaction matches the token segment
+  anywhere in the path (`(?i)^[^?]*?` before it), so repeated slashes, dot segments and encoded dots
+  (`//m/pay/…`, `/m//pay/…`, `/../m/pay/…`, `/x/../m/pay/…`, `/%2e/m/pay/…`) are redacted too; the segment still
+  needs a separator after it (`/m/payments`, `/rx` untouched). `deploy/tests/deploy_test.sh` runs the patterns on a
+  case list.
+- HUMAN-QUEUE #168 (owner decides): a daily cap on failed off-session attempts per mandate.
+
 ## [1.28.0] — unreleased — Connect V5a: tenant return origins, the hosted onboarding page
 
 ADR 0012 4., 5., 7., 14. (c)(h), ADR 0007, PLAN V5 (the ventPay side; the SDK components are V5b). **`CONNECT_LIVE`

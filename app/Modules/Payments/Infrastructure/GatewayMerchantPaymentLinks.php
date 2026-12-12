@@ -98,6 +98,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     'mandate_text' => $offer?->text,
                     'mandate_purposes' => $offer === null ? null : json_encode($offer->purposeValues(), JSON_THROW_ON_ERROR),
                     'mandate_max_amount_minor' => $offer?->maxAmount->amountMinor,
+                    'mandate_max_charges_per_day' => $offer === null ? MandateOffer::DEFAULT_CHARGES_PER_DAY : $offer->maxChargesPerDay,
                     'status' => MerchantPaymentLinkStatus::Open->value,
                     'openings' => 0,
                     'expires_at' => $draft->expiresAt,
@@ -341,7 +342,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
     /**
      * Review B1 (b), re-review 2: what the hosted page shows beside its
      * button in place of a text too long for it — the merchant, the purposes,
-     * the cap and the version, so a guest who arrives there by a forwarded
+     * the cap, the daily limit (#161) and the version, so a guest who arrives there by a forwarded
      * address still reads what they agree to. In the language of the opening
      * request (`Accept-Language`): ventPay stores no locale for a link or a
      * merchant.
@@ -358,6 +359,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
             'purposes' => implode(', ', $purposes),
             'cap' => MoneyDisplay::format($offer->maxAmount, $locale),
             'version' => $offer->textVersion,
+            'per_day' => trans_choice('pay.mandate_daily_limit', $offer->maxChargesPerDay, ['count' => $offer->maxChargesPerDay], $locale),
         ], $locale);
 
         if (mb_strlen($sentence) > MandateOffer::TEXT_LIMIT) {
@@ -449,6 +451,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
             description: $link->description === null ? null : (string) $link->description,
             mandateText: $link->mandate_text === null ? null : (string) $link->mandate_text,
             livemode: (bool) $link->livemode,
+            mandateChargesPerDay: $link->mandate_text === null ? null : (int) $link->mandate_max_charges_per_day,
         );
     }
 
@@ -466,6 +469,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
             text: (string) $link->mandate_text,
             purposes: array_map(fn (string $p): MerchantPaymentPurpose => MerchantPaymentPurpose::from($p), $purposes),
             maxAmount: Money::of((int) $link->mandate_max_amount_minor, $this->currencies->get((string) $link->currency)),
+            maxChargesPerDay: (int) $link->mandate_max_charges_per_day,
         );
     }
 
