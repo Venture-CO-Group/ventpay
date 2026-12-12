@@ -21,6 +21,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
@@ -58,6 +59,7 @@ final class MerchantPaymentController
         private readonly Customers $customers,
         private readonly Currencies $currencies,
         private readonly CurrentActor $actors,
+        private readonly TenantReturnOrigins $returnOrigins,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -96,6 +98,8 @@ final class MerchantPaymentController
         if ($merchant === null) {
             return self::merchantNotFound();
         }
+
+        $this->assertReturnAllowed($validated);
 
         $amount = $this->money($validated['amount'], 'amount');
 
@@ -201,6 +205,28 @@ final class MerchantPaymentController
             'action_url' => $charged->actionUrl,
             'expires_at' => $charged->actionExpiresAt?->toIso8601ZuluString(),
         ])], 201);
+    }
+
+    /**
+     * V5a (ADR 0012 7.; V4a security review S2): the provider's page sends the
+     * guest back only to an origin on the tenant's allow-list for this world.
+     * An empty list allows nothing. Refused before anything is written.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function assertReturnAllowed(array $validated): void
+    {
+        $refused = [];
+
+        foreach (['success_url', 'cancel_url'] as $field) {
+            if (! $this->returnOrigins->allows((string) $validated[$field])) {
+                $refused[$field] = 'The address\'s origin is not on the tenant\'s allowed return origins.';
+            }
+        }
+
+        if ($refused !== []) {
+            throw ValidationException::withMessages($refused);
+        }
     }
 
     /**

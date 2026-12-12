@@ -54,6 +54,10 @@ beforeEach(function () {
     active_service_client(['client_id' => 'vemoa-live', 'name' => 'Vemoa (live)', 'scopes' => $scopes, 'customer_ref_prefix' => 'vlive', 'livemode' => true]);
     $this->context->forget();
 
+    // V5a: the return origins the tests' success_url/cancel_url use.
+    allow_return_origins($this->tenant->id);
+    allow_return_origins($this->beta->id);
+
     $this->merchant = mp_merchant($this->tenant->id);
 });
 
@@ -285,6 +289,7 @@ it('éles merchantra a kapcsoló kikapcsolása után a fizetésindítás 409 con
         ])->assertCreated()->json('data.id');
 
     config()->set('ventpay.live.connect', false);
+    allow_return_origins($this->tenant->id, mode: Mode::Live);
     $this->context->bind($this->tenant->id, Mode::Live);
     $audits = DB::table('audit_logs')->count();
     $this->context->forget();
@@ -366,4 +371,46 @@ it('S5: ha a canceled-re állítás is bukik, az EREDETI hiba megy tovább, és 
 
     expect($start)->toThrow(GatewayCallFailed::class);
     Log::shouldHaveReceived('critical')->withArgs(fn (string $message) => str_contains($message, 'could not be canceled'))->once();
+});
+
+it('V5a: a success_url és a cancel_url originje a bérlő engedélylistáján kell legyen — különben 422, és semmi nem íródik', function (array $urls, string $field) {
+    $audits = mp_as_tenant(fn () => DB::table('audit_logs')->count());
+
+    mp_post($this->tenant->id, mp_body($this->merchant, $urls))->assertStatus(422)->assertJsonValidationErrors([$field]);
+
+    expect(mp_as_tenant(fn () => [DB::table('merchant_payments')->count(), DB::table('customers')->count(), DB::table('audit_logs')->count()]))
+        ->toBe([0, 0, $audits]);
+})->with([
+    'idegen origin' => [['success_url' => 'https://evil.test/paid'], 'success_url'],
+    'aldomain' => [['cancel_url' => 'https://book.vemoa.test/back'], 'cancel_url'],
+    'más port' => [['success_url' => 'https://vemoa.test:8443/paid'], 'success_url'],
+    'user info' => [['success_url' => 'https://vemoa.test@evil.test/paid'], 'success_url'],
+    'backslash' => [['cancel_url' => 'https://evil.test\\@vemoa.test/x'], 'cancel_url'],
+]);
+
+it('V5a: üres engedélylistájú bérlő minden visszatérési címét elutasítja (nincs „bármely https” tartalék)', function () {
+    $gamma = Tenant::create(['slug' => 'mp-gamma', 'name' => 'Gamma', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($gamma->id, Mode::Test);
+    active_service_client(['client_id' => 'vemoa', 'name' => 'Vemoa', 'scopes' => explode(' ', MP_SCOPES), 'customer_ref_prefix' => 'vemoa']);
+    $this->context->forget();
+    $merchant = mp_merchant($gamma->id);
+
+    mp_post($gamma->id, mp_body($merchant))->assertStatus(422)->assertJsonValidationErrors(['success_url', 'cancel_url']);
+
+    allow_return_origins($gamma->id);
+    mp_post($gamma->id, mp_body($merchant))->assertCreated();
+});
+
+it('V5a: a tesztvilág listája az élő világban nem érvényes', function () {
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.live.connect', true);
+    $live = (string) test()->withHeaders(mp_headers($this->tenant->id, 'vemoa-live') + ['Idempotency-Key' => 'live-rm'])
+        ->postJson('/v1/merchants', [
+            'external_ref' => 'vlive:salon_1', 'legal_form' => 'company', 'legal_name' => 'Szalon Kft.',
+            'display_name' => 'Anna Szalon', 'email' => 'salon@example.test', 'business_category' => 'hair_salon',
+            'country' => 'HU', 'currency' => 'HUF',
+        ])->assertCreated()->json('data.id');
+
+    mp_post($this->tenant->id, mp_body($live, ['customer_ref' => 'vlive:guest_1']), 'vemoa-live')->assertStatus(422)
+        ->assertJsonValidationErrors(['success_url', 'cancel_url']);
 });

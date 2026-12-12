@@ -5,6 +5,9 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -160,4 +163,23 @@ function psp_leaks(string $text): array
     }
 
     return $found;
+}
+
+/**
+ * Connect V5a: a tenant's allowed return origins (`tenant_return_urls`). An
+ * empty list refuses every return address, so a test that opens a merchant
+ * checkout or a hosted onboarding allows its origins first.
+ *
+ * @param  list<string>  $origins
+ */
+function allow_return_origins(string $tenantId, array $origins = ['https://vemoa.test'], ?Mode $mode = null): void
+{
+    app(TenantContext::class)->runFor(
+        $tenantId,
+        fn () => app(TenantReturnOrigins::class)->add(array_map(
+            fn (string $origin) => ReturnOrigin::parse($origin) ?? throw new InvalidArgumentException($origin),
+            $origins,
+        )),
+        $mode ?? Mode::Test,
+    );
 }

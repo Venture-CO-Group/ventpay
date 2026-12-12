@@ -172,6 +172,8 @@ return [
             'merchant_disputes',
             // Connect V4c (ADR 0012 7.): the payment link.
             'merchant_payment_links',
+            // Connect V5a (ADR 0012 4., 7.): the tenant's allowed return origins.
+            'tenant_return_urls',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -223,6 +225,7 @@ return [
             'merchant_refunds',
             'merchant_disputes',
             'merchant_payment_links',
+            'tenant_return_urls',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',

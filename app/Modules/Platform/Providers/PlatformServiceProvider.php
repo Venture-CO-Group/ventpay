@@ -30,6 +30,7 @@ use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\RoleLimits;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\TenantTermsStore;
 use App\Modules\Platform\Domain\Contracts\Trace;
@@ -55,6 +56,7 @@ use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
 use App\Modules\Platform\Infrastructure\PublicLink\DatabasePublicLinkRoutes;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
+use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantReturnOrigins;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantTermsStore;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
@@ -106,6 +108,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
             TenantTermsStore::class => DatabaseTenantTermsStore::class,
+            TenantReturnOrigins::class => DatabaseTenantReturnOrigins::class,
             OperatorAlerts::class => MailOperatorAlerts::class,
             // Application depends on this, not on the Infrastructure client
             // directly (SendVentMailMessage) — Http → Application → Domain

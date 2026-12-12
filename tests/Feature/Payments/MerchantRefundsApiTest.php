@@ -37,6 +37,8 @@ beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'mr-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'mr-beta', 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
+    allow_return_origins($this->tenant->id); // V5a
+    allow_return_origins($this->beta->id); // V5a
 
     $scopes = explode(' ', MR_SCOPES);
     $this->context->bind($this->beta->id, Mode::Test);
