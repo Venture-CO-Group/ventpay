@@ -7,6 +7,7 @@ import { onMounted, ref } from 'vue'
 import { VtBanner, VtButton, VtCard, VtSkeleton } from '@venture-co-group/ui'
 import { decodeBootstrap, type ClientBootstrap } from './bootstrap'
 import { providers } from './providers'
+import type { Unused } from './providers/types'
 
 export interface OnboardingLabels {
     loading: string
@@ -35,6 +36,11 @@ type State = 'loading' | 'ready' | 'none' | 'failed' | 'gone'
 
 const state = ref<State>('loading')
 const slot = ref<HTMLElement | null>(null)
+// A fetched secret no component has asked for yet. A retry after the
+// provider's script failed reuses it while it lasts: the page's token was
+// spent once, by the form that opened it, and a retry spends no refresh.
+const unused: Unused = { value: null }
+let held: ClientBootstrap | null = null
 
 class Gone extends Error {}
 
@@ -74,7 +80,12 @@ async function start(): Promise<void> {
     state.value = 'loading'
 
     try {
-        const bootstrap = await refresh()
+        if (held === null || unused.value === null || unused.value.e - 30 <= Date.now() / 1000) {
+            held = await refresh()
+            unused.value = { s: held.s, e: held.e }
+        }
+
+        const bootstrap = held
         const mount = providers[bootstrap.c]
 
         if (mount === undefined || slot.value === null || props.loader === '') {
@@ -86,6 +97,7 @@ async function start(): Promise<void> {
             container: slot.value,
             components: props.components,
             bootstrap,
+            unused,
             refresh,
             loaderUrl: props.loader,
             locale: props.locale,

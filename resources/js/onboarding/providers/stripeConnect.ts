@@ -1,7 +1,7 @@
 // The `stripe-connect` component (ADR 0012 5.): Connect.js from the
 // provider's own origin, never self-hosted, then its embedded components.
 // Only this file of ventPay's hosted page knows the provider.
-import { loadScript, type Mount } from './types'
+import { loadScript, takeOnce, type Mount } from './types'
 
 interface ConnectElement extends HTMLElement {
     setOnExit?: (listener: () => void) => void
@@ -47,7 +47,7 @@ export const mountStripeConnect: Mount = async (options) => {
         throw new Error('stripe-connect: no publishable key')
     }
 
-    await loadScript(options.loaderUrl)
+    await loadScript(options.loaderUrl, () => typeof window.StripeConnect?.init === 'function')
 
     const loader = window.StripeConnect
 
@@ -55,22 +55,12 @@ export const mountStripeConnect: Mount = async (options) => {
         throw new Error('stripe-connect: loader missing')
     }
 
-    // The first secret is the one already fetched; every later one is new.
-    let first: string | null = options.bootstrap.s
     const language = options.bootstrap.l ?? options.locale
 
     const instance = loader.init({
         publishableKey: options.bootstrap.k,
-        fetchClientSecret: async () => {
-            if (first !== null) {
-                const secret = first
-                first = null
-
-                return secret
-            }
-
-            return (await options.refresh()).s
-        },
+        // The secret already fetched, while unused; every later one is new.
+        fetchClientSecret: async () => takeOnce(options.unused) ?? (await options.refresh()).s,
         locale: LOCALES[language],
     })
 

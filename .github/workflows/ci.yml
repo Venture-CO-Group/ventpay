@@ -421,6 +421,8 @@ jobs:
         run: npm ci
       - name: Type check
         run: npm run typecheck
+      - name: Unit tests (hosted onboarding page)
+        run: npm run test:js
       - name: Build
         run: npm run build
       - name: Upload built assets

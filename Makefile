@@ -1,4 +1,4 @@
-.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e sdk-types deploy-test audit
+.PHONY: help init install up down reset check js-test test lint stan fresh openapi human secrets review e2e sdk-types deploy-test audit
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -40,7 +40,7 @@ reset:
 	docker compose down -v
 	$(MAKE) init
 
-check: lint stan secrets types test
+check: lint stan secrets types js-test test
 
 # The frontend's type check, which the rules make part of "done" and which
 # nothing ran: not this target, not CI. CI cannot yet — the private design
@@ -53,6 +53,11 @@ types:
 	@if [ -x node_modules/.bin/tsc ]; then node_modules/.bin/tsc --noEmit --strict --target es2020 sdk/ventpay-v1.ts; fi
 	@if [ -d node_modules/@venture-co-group ]; then npm run --silent typecheck; \
 	else echo "types: SKIPPED — @venture-co-group packages not installed (NPM_TOKEN). Not checked."; fi
+
+# The hosted onboarding page's own logic (Connect V5a review): node's test
+# runner with type stripping, no DOM library — the tests bring a fake document.
+js-test:
+	node --test --experimental-strip-types tests/js/*.test.ts
 
 lint:
 	./vendor/bin/pint --test

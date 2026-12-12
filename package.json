@@ -6,7 +6,8 @@
         "build": "vite build",
         "dev": "vite",
         "typecheck": "vue-tsc --noEmit",
-        "e2e": "playwright test"
+        "e2e": "playwright test",
+        "test:js": "node --test --experimental-strip-types tests/js/*.test.ts"
     },
     "devDependencies": {
         "@playwright/test": "1.63.0",
