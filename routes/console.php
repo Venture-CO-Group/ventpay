@@ -191,7 +191,9 @@ Schedule::command('ventpay:check-captures', ['elavon'])
 Schedule::command('ventpay:sweep-merchant-payments')
     ->everyFifteenMinutes()
     ->name('ventpay:sweep-merchant-payments')
-    ->withoutOverlapping(15);
+    // A run's provider calls may outlast fifteen minutes; the lock must
+    // outlast the run, or a second sweeper replays alongside it.
+    ->withoutOverlapping(60);
 
 Schedule::command('ventpay:reconcile-merchant-payments')
     ->dailyAt('05:55')

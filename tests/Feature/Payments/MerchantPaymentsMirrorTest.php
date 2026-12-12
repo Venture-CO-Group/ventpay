@@ -223,7 +223,7 @@ it('fizetés, visszatérítés és elvesztett vita után a főkönyv ÉRINTETLEN
         ->and(DB::table('journal_lines')->count())->toBe(0)
         // V4b: the one outbound event is the consumer's `merchant_payment.refunded`
         // (ADR 0012 13.) — nothing of the ledger's.
-        ->and(DB::table('outbox_events')->skip($outbox)->take(PHP_INT_MAX)->orderBy('id')->pluck('name')->all())->toBe(['merchant_payment.refunded']);
+        ->and(DB::table('outbox_events')->skip($outbox)->take(PHP_INT_MAX)->orderBy('sequence')->pluck('name')->all())->toBe(['merchant_payment.refunded']);
 });
 
 it('az éles világban CONNECT_LIVE nélkül futásidőben 409 connect-not-live, és semmi nem íródik', function () {
@@ -436,6 +436,8 @@ it('az éles világban CONNECT_LIVE nélkül MINDEN írás 409 — állapotvált
 it('ha a ventPay által nyitott visszatérítés hivatkozása nem került fel, a visszakérdezés ÁTVESZI a sort — nincs dupla számolás', function () {
     $id = mirror_succeeded(1_000, PlatformFeeSchedule::of(0, Money::of(10, $this->huf)));
     $opened = $this->payments->openRefund($id, Money::of(600, $this->huf));
+    // Only a row whose provider call left can be adopted (V4b review N1).
+    $this->payments->markRefundSent($opened);
 
     $adopted = mirror_refund($id, 600, 'null_re_readback01', MerchantRefundStatus::Succeeded);
 

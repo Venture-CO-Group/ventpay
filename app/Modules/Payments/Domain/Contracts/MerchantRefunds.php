@@ -21,8 +21,12 @@ interface MerchantRefunds
      * the provider with the row's key (`merchant-refund:<id>`). No answer
      * leaves it pending for the sweeper; a refusal cancels it
      * (`MerchantRefundRefused`). `null` amount: what is left to refund.
+     *
+     * `requestKey` is the caller's `Idempotency-Key`, bound to the row: a
+     * retry after a process died mid-call gets the same refund, never a
+     * second payout (V4b review, B1).
      */
-    public function refund(string $paymentId, ?Money $amount, ?MerchantRefundReason $reason): MerchantRefundView;
+    public function refund(string $paymentId, ?Money $amount, ?MerchantRefundReason $reason, ?string $requestKey = null): MerchantRefundView;
 
     /**
      * A Connect event named a refund on this account: read back, and mirrored

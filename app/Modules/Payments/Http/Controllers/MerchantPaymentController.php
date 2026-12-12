@@ -70,7 +70,7 @@ final class MerchantPaymentController
             'description' => ['sometimes', 'nullable', 'string', 'max:255'],
             // V4b: off-session charges to a card saved at this merchant.
             'off_session' => ['sometimes', 'boolean'],
-            'payment_method' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'uuid'],
             'save_payment_method_for' => ['sometimes', 'string', 'in:off_session,none'],
             'mandate' => ['required_if:save_payment_method_for,off_session', 'array'],
             'mandate.text_version' => ['required_with:mandate', 'string', 'max:64'],
@@ -98,7 +98,7 @@ final class MerchantPaymentController
         $amount = $this->money($validated['amount'], 'amount');
 
         if ($offSession) {
-            return $this->charge($validated, $merchant->id, $merchant->displayName, $amount);
+            return $this->charge($request, $validated, $merchant->id, $merchant->displayName, $amount);
         }
 
         $saving = ($validated['save_payment_method_for'] ?? 'none') === 'off_session';
@@ -162,7 +162,7 @@ final class MerchantPaymentController
      *
      * @param  array<string, mixed>  $validated
      */
-    private function charge(array $validated, string $merchantId, string $merchantName, Money $amount): JsonResponse
+    private function charge(Request $request, array $validated, string $merchantId, string $merchantName, Money $amount): JsonResponse
     {
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
 
@@ -180,6 +180,7 @@ final class MerchantPaymentController
             successUrl: $validated['success_url'],
             cancelUrl: $validated['cancel_url'],
             externalRef: $validated['metadata']['external_ref'] ?? null,
+            requestKey: self::requestKey($request),
         ));
 
         $payment = $charged->payment;
@@ -304,9 +305,38 @@ final class MerchantPaymentController
         $amount = $validated['amount'] ?? null;
         $reason = isset($validated['reason']) ? MerchantRefundReason::from((string) $validated['reason']) : null;
 
-        $refund = $this->refunds->refund($found->id, $amount === null ? null : $this->money($amount, 'amount'), $reason);
+        $refund = $this->refunds->refund($found->id, $amount === null ? null : $this->money($amount, 'amount'), $reason, self::requestKey($request));
 
         return response()->json(['data' => $this->refundShape($refund)], 201);
+    }
+
+    /**
+     * A payment's refunds, every status — a refused one too, which no event
+     * announces (V4b review, S12).
+     */
+    public function refunds(string $payment): JsonResponse
+    {
+        $found = $this->payments->findVisible($payment);
+
+        if ($found === null) {
+            return Problem::response(404, 'merchant-payment-not-found', 'No such merchant payment.', 'No merchant payment with that id is visible to this caller.');
+        }
+
+        return response()->json([
+            'data' => array_map(fn (MerchantRefundView $r): array => $this->refundShape($r), $this->payments->refundsOf($found->id)),
+        ]);
+    }
+
+    /**
+     * The caller's Idempotency-Key, hashed: bound to the record it made, so a
+     * retry after a crash finds that record (V4b review, B1). The middleware
+     * has already required it on every write.
+     */
+    private static function requestKey(Request $request): ?string
+    {
+        $key = $request->header('Idempotency-Key');
+
+        return is_string($key) && $key !== '' ? hash('sha256', $key) : null;
     }
 
     /**

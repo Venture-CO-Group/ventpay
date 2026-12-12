@@ -25,5 +25,11 @@ final readonly class MerchantChargeStart
         public string $successUrl,
         public string $cancelUrl,
         public ?string $externalRef,
+        /**
+         * The caller's `Idempotency-Key`, bound to the record: a retry after a
+         * process died mid-call finds this record and its provider key
+         * instead of opening a second one (V4b review, B1).
+         */
+        public ?string $requestKey = null,
     ) {}
 }

@@ -87,6 +87,15 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     /** @var list<array{string, string}> account, charge */
     public array $refundLists = [];
 
+    /** @var (Closure(string, string): list<MerchantRefundReadback>)|null */
+    public ?Closure $onRefundList = null;
+
+    /** @var list<array{string, string, string}> account, intent, key */
+    public array $intentCancels = [];
+
+    /** @var list<string> the order of the Connect money calls that matter for sequencing */
+    public array $sequence = [];
+
     /** @var list<array{string, string}> */
     public array $cancels = [];
 
@@ -243,6 +252,7 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
 
     public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession
     {
+        $this->sequence[] = 'checkout';
         $this->connectKeys[] = $request->idempotencyKey;
 
         if ($this->failMerchantCheckout) {
@@ -288,7 +298,18 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     {
         $this->refundLists[] = [$accountReference, $chargeReference];
 
+        if ($this->onRefundList !== null) {
+            return ($this->onRefundList)($accountReference, $chargeReference);
+        }
+
         return $this->inner->listMerchantChargeRefunds($accountReference, $chargeReference);
+    }
+
+    public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $this->sequence[] = 'cancel-intent';
+        $this->intentCancels[] = [$accountReference, $reference, $idempotencyKey];
+        $this->inner->cancelMerchantIntent($accountReference, $reference, $idempotencyKey);
     }
 
     public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void

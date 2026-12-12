@@ -5,9 +5,10 @@ recorded in `PHASE.md`.
 
 ## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
 
-ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; one migration (three nullable columns
-on `merchant_payments`, one on `merchant_refunds`, two CHECKs adjusted); `/v1` extended (new fields and endpoints only);
-two new outbound events; a new service scope; no ledger entry.**
+ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; two migrations (nullable columns on
+`merchant_payments`, `merchant_refunds` and `merchant_payment_methods`, two partial unique indexes, CHECKs adjusted);
+`/v1` extended (new fields, query parameters and endpoints only); two new outbound events; a new service scope; no ledger
+entry.**
 
 ### Added
 - Off-session charge: `POST /v1/merchant-payments` with `off_session: true` and `payment_method` (a card the guest
@@ -34,8 +35,37 @@ two new outbound events; a new service scope; no ledger entry.**
 - Outbound events `merchant_payment.requires_action` (`action_url`) and `merchant_payment.refunded`
   (`docs/webhook-consumers.md` 1.4, 3.0.10).
 
+- `GET /v1/merchant-payments/{id}/refunds` (`merchant_payments.read`): every refund of a payment, any status — a refused
+  one too, which no event announces.
+- `limit` / `cursor` paging on the saved-card list (`meta.next_cursor`, an unusable cursor 422).
+
 ### Changed
-- The V4a 422 on `off_session` / `payment_method` is lifted (an extension of the request body).
+- The V4a 422 on `off_session` / `payment_method` is lifted (an extension of the request body); `payment_method` is a
+  uuid.
+
+### Fixed (review, before release)
+- **No second charge or payout after a crash mid-call.** An off-session payment is written `processing` with its account
+  and committed BEFORE the provider call, and the caller's `Idempotency-Key` (hashed) is bound to the payment or refund
+  (`request_key`, unique per tenant and world): a retry after the process died finds the same record and the same
+  provider key; the sweeper settles a record whose call never came back with that key.
+- A stolen or fraudulent card: zero retries — the mandate is revoked and the card detached in one transaction, then at
+  the provider. The public `failure_code` stays `card_declined`.
+- A Stripe idempotency conflict is "no answer", never a refusal; only a request that never left
+  (`GatewayRequestNotSent`) cancels the record. Anything thrown after the request left parks it (`processing` /
+  `pending`) with a critical log.
+- The sweeper replays on the account stored with the payment; a replay the mandate, card or merchant no longer covers, a
+  non-card refusal of a replay, a charge past the key's memory, or a recovery page unopened for a day is flagged for a
+  person once (`needs_attention_at`) and skipped after. The sweeper lock outlasts a run (`withoutOverlapping(60)`).
+- The declined off-session PaymentIntent is canceled before the recovery Checkout opens; the Checkout, its link and the
+  event are recorded in one transaction.
+- An unanswered provider detach is retried by the sweeper with the same key (`provider_detached_at`); a definitive
+  refusal (e.g. already detached) is alerted once and not retried.
+- The daily refund reconciliation reads at most `ventpay.connect.reconcile_ceiling` (500) charges, newest first, and
+  stops without failing on a rate limit.
+- A fresh intent event for an off-session charge still being recorded is retried, not dropped. A Dashboard refund is
+  adopted onto a pending row of ours only if that row's call was sent; one over the ceiling only because of our pending
+  row is audited and alerted, not thrown. `appointment_canceled_by_merchant` sends no reason to Stripe.
+- Stored Connect money events drop `receipt_url`, `description` and `metadata`.
 
 ## [1.27.0] — unreleased — Connect V4a: a guest pays a merchant on the hosted page
 

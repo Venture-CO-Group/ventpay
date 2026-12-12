@@ -354,6 +354,23 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         // Nothing is held at a provider, so there is nothing to detach.
     }
 
+    public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $found = $this->merchantIntents[$reference] ?? null;
+
+        if ($found !== null && $found->accountReference === $accountReference) {
+            $this->merchantIntents[$reference] = new MerchantIntentReadback(
+                reference: $found->reference,
+                accountReference: $found->accountReference,
+                livemode: $found->livemode,
+                state: MerchantIntentState::Canceled,
+                amount: $found->amount,
+                chargeReference: $found->chargeReference,
+                failure: $found->failure,
+            );
+        }
+    }
+
     private function freshAccount(string $reference): ConnectedAccountState
     {
         return new ConnectedAccountState(

@@ -446,3 +446,44 @@ it('az IPv6-minta nem eszi meg az időt és a hétköznapi kettőspontos szöveg
     'chained static call' => ['thrown in Foo::bar::baz'],
     'label then time' => ['at:12:30:00'],
 ]);
+
+/**
+ * Connect V4b review, S9: a Connect money event's stored body keeps no
+ * receipt link and none of the merchant's free text — the fixtures the
+ * adapter is tested on, wrapped as the events that carry them.
+ */
+function connect_money_event(string $type, string $fixture): string
+{
+    $object = json_decode((string) file_get_contents(base_path("tests/Fixtures/stripe/connect/{$fixture}.json")), true, 64, JSON_THROW_ON_ERROR);
+    $object['description'] = 'Hajvágás — Kiss Anna';
+    $object['latest_charge'] = ['id' => 'ch_probe', 'object' => 'charge', 'receipt_url' => 'https://pay.stripe.com/receipts/probe', 'description' => 'Kiss Anna', 'metadata' => ['guest' => 'Kiss Anna']];
+
+    return (string) json_encode([
+        'id' => 'evt_connect_probe',
+        'type' => $type,
+        'account' => 'acct_1MoneyAlpha00001',
+        'created' => 1_772_409_600,
+        'data' => ['object' => $object],
+    ]);
+}
+
+it('S9: a Connect pénz-esemény tárolt törzséből a receipt_url, a description és a metadata kimarad — a fixture-ökön', function (string $type, string $fixture) {
+    $stored = PayloadRedaction::apply(connect_money_event($type, $fixture));
+
+    expect($stored)->not->toContain('receipts/probe')
+        ->not->toContain('Kiss Anna')
+        ->not->toContain('"metadata"')
+        ->not->toContain('"description"')
+        ->toContain('"id":"ch_probe"');
+})->with([
+    'payment_intent.succeeded' => ['payment_intent.succeeded', 'payment_intent_succeeded'],
+    'payment_intent.processing' => ['payment_intent.processing', 'payment_intent_processing'],
+]);
+
+it('S9: a platform saját (nem Connect) eseményéből a metadata nem tűnik el — csak a receipt_url', function () {
+    $event = json_decode(connect_money_event('payment_intent.succeeded', 'payment_intent_succeeded'), true);
+    unset($event['account']);
+    $stored = PayloadRedaction::apply((string) json_encode($event));
+
+    expect($stored)->toContain('"metadata"')->not->toContain('receipts/probe');
+});

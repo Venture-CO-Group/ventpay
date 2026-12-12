@@ -2183,7 +2183,12 @@ paths:
         ventPay `/r/{token}` címe egy új hosztolt oldalra a merchant fiókján
         (`merchant_payment.requires_action` webhook is). Ha a szolgáltató nem válaszol, a
         válasz 201 `processing` (a kulcs megjegyezve, ismétlés nem terhel kétszer), és a
-        ventPay ugyanazzal a kulccsal kérdez újra. Fizetni még nem tudó merchantra 409 `merchant-cannot-charge`; az éles világban
+        ventPay ugyanazzal a kulccsal kérdez újra. Az `Idempotency-Key` a fizetéshez kötődik: ha
+        a hívás közben a kiszolgáló leállt, ugyanazzal a kulccsal megismételt kérés ugyanazt a
+        fizetést kapja vissza, új terhelés nélkül; másik hívó vagy más törzs ugyanazzal a kulccsal
+        422 `idempotency-key-reused`. Ellopott vagy csalárdnak jelölt kártyánál (402,
+        `failure_code` = `card_declined`) a kártya azonnal leválik és a mandátum visszavonódik.
+        Fizetni még nem tudó merchantra 409 `merchant-cannot-charge`; az éles világban
         a Connect éles kapcsolója nélkül 409 `connect-not-live`. A fizetés kimenetele
         webhookkal érkezik (`merchant_payment.succeeded`, `merchant_payment.failed`).
       operationId: createMerchantPayment
@@ -2202,7 +2207,9 @@ paths:
           description: >
             Létrejött. Hosztolt oldal: `status` = `requires_payment_method`, `next_action.type` =
             `redirect`. Off-session: `succeeded`, `processing` (a kimenetel webhookkal jön), vagy
-            `requires_action` `next_action.type` = `authenticate`-tel.
+            `requires_action` `next_action.type` = `authenticate`-tel. A `requires_action` válaszból
+            a `next_action` hiányozhat, ha a hosztolt oldal még nem nyílt meg: a link ekkor a
+            `merchant_payment.requires_action` webhookkal érkezik.
           content:
             application/json:
               schema:
@@ -2330,8 +2337,11 @@ paths:
         összeg. A gépi úton limit és step-up nincs (HUMAN-QUEUE 133). A visszatérítés a
         merchant fiókján, a rekord saját kulcsával történik; a platformdíj arányos része vele
         megy vissza (amíg a díj 0, 0). Ha a szolgáltató nem válaszol, a válasz 201 `pending`
-        (a kulcs megjegyezve), és a ventPay ugyanazzal a kulccsal kérdez újra. A pénz
-        visszaérkezését a `merchant_payment.refunded` webhook jelzi.
+        (a kulcs megjegyezve), és a ventPay ugyanazzal a kulccsal kérdez újra. Az
+        `Idempotency-Key` a visszatérítéshez kötődik: elhalt hívás után a megismételt kérés
+        ugyanazt a sort kapja, második kifizetés nélkül. A pénz visszaérkezését a
+        `merchant_payment.refunded` webhook jelzi; a sikertelen visszatérítésről esemény nincs —
+        a `GET /merchant-payments/{payment}/refunds` mutatja.
       operationId: createMerchantRefund
       security:
         - serviceToken: [merchant_refunds.write]
@@ -2373,23 +2383,16 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-
-  /merchants/{merchant}/customers/{customer}/payment-methods:
     get:
-      summary: A vendég ennél a merchantnál mentett, terhelhető kártyái
+      summary: Egy merchant-fizetés visszatérítései
       description: >
-        Connect V4b (ADR 0012 12.3). Csak a le nem választott, érvényes mandátumú kártyák.
-        Kártyaadat nincs: márka, utolsó négy számjegy, lejárat hó/év (2. tiltás, D1 kivétel).
-      operationId: listMerchantCustomerPaymentMethods
+        Connect V4b. Minden visszatérítés, a legrégebbi elöl, minden állapotban — az elutasított
+        (`canceled`, `failed`) is, amiről webhook nem jön.
+      operationId: listMerchantRefunds
       security:
         - serviceToken: [merchant_payments.read]
       parameters:
-        - $ref: '#/components/parameters/MerchantId'
-        - name: customer
-          in: path
-          required: true
-          description: A ventPay `customer_id`-ja (uuid).
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/MerchantPaymentId'
       responses:
         '200':
           description: OK
@@ -2402,7 +2405,65 @@ paths:
                   data:
                     type: array
                     items:
+                      $ref: '#/components/schemas/MerchantRefund'
+        '404':
+          description: '`merchant-payment-not-found`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchants/{merchant}/customers/{customer}/payment-methods:
+    get:
+      summary: A vendég ennél a merchantnál mentett, terhelhető kártyái
+      description: >
+        Connect V4b (ADR 0012 12.3). Csak a le nem választott, érvényes mandátumú kártyák,
+        a legrégebbi elöl, lapozva. Kártyaadat nincs: márka, utolsó négy számjegy, lejárat
+        hó/év (2. tiltás, D1 kivétel).
+      operationId: listMerchantCustomerPaymentMethods
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: customer
+          in: path
+          required: true
+          description: A ventPay `customer_id`-ja (uuid).
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422.
+          schema: { type: string, maxLength: 256 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
                       $ref: '#/components/schemas/MerchantPaymentMethod'
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+        '422':
+          description: Érvénytelen `limit` vagy cursor.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: '`not-found` — idegen vagy nem létező merchant vagy ügyfél.'
           content:
@@ -2415,7 +2476,9 @@ paths:
       summary: Mentett kártya törlése (a mandátum visszavonása)
       description: >
         A mandátum ITT vonódik vissza előbb — onnantól a ventPay nem terheli —, aztán a kártya
-        a szolgáltatónál is leválik. Ismételt törlés 404.
+        a szolgáltatónál is leválik (ha ott nem sikerül, a ventPay ugyanazzal a kulccsal
+        megismétli). Ugyanazzal az `Idempotency-Key`-jel ismételt törlés a megjegyzett 204-et
+        kapja; 404 csak új kulccsal, már törölt kártyára jön.
       operationId: deleteMerchantCustomerPaymentMethod
       security:
         - serviceToken: [merchant_payments.write]

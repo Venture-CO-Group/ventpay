@@ -120,6 +120,8 @@ Route::prefix('v1')
             Route::middleware('scope:merchant_payments.read')->group(function (): void {
                 Route::get('/', [MerchantPaymentController::class, 'index']);
                 Route::get('{payment}', [MerchantPaymentController::class, 'show']);
+                // V4b review S12: a refused refund is visible here.
+                Route::get('{payment}/refunds', [MerchantPaymentController::class, 'refunds']);
             });
 
             Route::middleware(['scope:merchant_payments.write', 'idempotency'])

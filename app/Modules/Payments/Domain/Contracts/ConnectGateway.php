@@ -80,4 +80,11 @@ interface ConnectGateway
 
     /** Detaches a saved card from its customer on the merchant's account. */
     public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void;
+
+    /**
+     * Cancels an off-session charge the issuer wanted the guest for, before
+     * the guest is sent to a new hosted page: one capturing object at a time
+     * (V4b review, S4).
+     */
+    public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void;
 }

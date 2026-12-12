@@ -472,6 +472,9 @@ Mezők: `merchant_payment_id`, `merchant_id`, `status` (`partially_refunded` · 
 `currency`, `merchant_refund_id`, `refund_amount_minor`, `amount_refunded_minor` (az összes eddigi), `origin`,
 `external_ref`, `customer_ref`, `merchant_ref`.
 
+**Csak a sikeres visszatérítésről jön esemény.** Az elutasított vagy a szolgáltatónál később sikertelen visszatérítésről
+(`canceled`, `failed`) nincs kimenő esemény: a `GET /v1/merchant-payments/{id}/refunds` mutatja minden állapotban.
+
 Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik

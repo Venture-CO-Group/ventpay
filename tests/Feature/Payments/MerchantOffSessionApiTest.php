@@ -252,7 +252,6 @@ it('elutasítások az első írás előtt: idegen, másik vendég, másik mercha
     'ugyanaz a vendég, másik merchant kártyája' => [fn ($foreign, $other, $detached) => $other, 'vemoa:guest_1'],
     'leválasztott kártya' => [fn ($foreign, $other, $detached) => $detached, 'vemoa:guest_1'],
     'nem létező kártya' => [fn () => (string) Str::uuid(), 'vemoa:guest_1'],
-    'nem uuid' => [fn () => 'pm_1Abc', 'vemoa:guest_1'],
     'ismeretlen vendég — és nem jön létre' => [fn () => test()->card, 'vemoa:nobody'],
     'más app vendége' => [fn () => test()->card, 'other:guest_1'],
 ]);

@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
@@ -14,7 +15,7 @@ use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use InvalidArgumentException;
+use Throwable;
 
 /**
  * Off-session charges and refunds on a MERCHANT'S connected account (Connect
@@ -59,12 +60,12 @@ final class StripeMerchantMoney
     public function charge(MerchantChargeRequest $request): MerchantIntentReadback
     {
         if (preg_match(self::CUSTOMER, $request->customerReference) !== 1 || preg_match(self::METHOD, $request->paymentMethodReference) !== 1) {
-            throw new InvalidArgumentException('Not a customer and saved-card reference of this provider.');
+            throw new GatewayRequestNotSent('Not a customer and saved-card reference of this provider.');
         }
 
         $payload = [
-            'amount' => $this->amounts->toStripe($request->amount),
-            'currency' => $this->amounts->currencyFor($request->amount),
+            'amount' => $this->notSent(fn (): int => $this->amounts->toStripe($request->amount)),
+            'currency' => $this->notSent(fn (): string => $this->amounts->currencyFor($request->amount)),
             'customer' => $request->customerReference,
             'payment_method' => $request->paymentMethodReference,
             // One call, not create-then-confirm: two calls are two keys and a
@@ -79,11 +80,17 @@ final class StripeMerchantMoney
 
         if (! $request->platformFee->isZero()) {
             // Zero is not sent at all (ADR 0012 2.).
-            $payload['application_fee_amount'] = $this->amounts->toStripe($request->platformFee);
+            $payload['application_fee_amount'] = $this->notSent(fn (): int => $this->amounts->toStripe($request->platformFee));
         }
 
         $body = $this->client->post('payment_intents', $payload, 'merchant-charge', $request->idempotencyKey, $request->accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null && self::keyConflict($body)) {
+            // The key is in use or was used with other parameters: the
+            // provider did not decide about the CHARGE (S1).
+            throw GatewayCallFailed::unanswered('charge a saved card');
+        }
 
         if ($failure !== null) {
             /** @var array<string, mixed> $error */
@@ -104,7 +111,7 @@ final class StripeMerchantMoney
     public function retrieveIntent(string $accountReference, string $reference): MerchantIntentReadback
     {
         if (preg_match(self::INTENT, $reference) !== 1) {
-            throw new InvalidArgumentException('Not a payment-intent reference.');
+            throw new GatewayRequestNotSent('Not a payment-intent reference.');
         }
 
         $body = $this->client->get("payment_intents/{$reference}", [], $accountReference);
@@ -126,17 +133,19 @@ final class StripeMerchantMoney
     public function refund(MerchantRefundRequest $request): MerchantRefundReadback
     {
         if (preg_match(self::INTENT, $request->intentReference) !== 1) {
-            throw new InvalidArgumentException('Not a payment-intent reference.');
+            throw new GatewayRequestNotSent('Not a payment-intent reference.');
         }
 
         $payload = [
             'payment_intent' => $request->intentReference,
-            'amount' => $this->amounts->toStripe($request->amount),
+            'amount' => $this->notSent(fn (): int => $this->amounts->toStripe($request->amount)),
             'metadata' => ['ventpay_merchant_refund' => $request->refundId],
         ];
 
-        if ($request->reason !== null) {
-            $payload['reason'] = self::reason($request->reason);
+        $reason = $request->reason === null ? null : self::reason($request->reason);
+
+        if ($reason !== null) {
+            $payload['reason'] = $reason;
         }
 
         if ($request->refundPlatformFee) {
@@ -148,6 +157,10 @@ final class StripeMerchantMoney
         $body = $this->client->post('refunds', $payload, 'merchant-refund', $request->idempotencyKey, $request->accountReference);
         $failure = $this->client->failureIn($body, $this->errors);
 
+        if ($failure !== null && self::keyConflict($body)) {
+            throw GatewayCallFailed::unanswered('refund a merchant payment');
+        }
+
         if ($failure !== null) {
             throw $this->failed('refund a merchant payment', $failure);
         }
@@ -158,7 +171,7 @@ final class StripeMerchantMoney
     public function retrieveRefund(string $accountReference, string $reference): MerchantRefundReadback
     {
         if (preg_match(self::REFUND, $reference) !== 1) {
-            throw new InvalidArgumentException('Not a refund reference.');
+            throw new GatewayRequestNotSent('Not a refund reference.');
         }
 
         $body = $this->client->get("refunds/{$reference}", [], $accountReference);
@@ -183,7 +196,7 @@ final class StripeMerchantMoney
     public function listChargeRefunds(string $accountReference, string $chargeReference): array
     {
         if (preg_match(self::CHARGE, $chargeReference) !== 1) {
-            throw new InvalidArgumentException('Not a charge reference.');
+            throw new GatewayRequestNotSent('Not a charge reference.');
         }
 
         $refunds = [];
@@ -233,7 +246,7 @@ final class StripeMerchantMoney
     public function detach(string $accountReference, string $reference, string $idempotencyKey): void
     {
         if (preg_match(self::METHOD, $reference) !== 1) {
-            throw new InvalidArgumentException('Not a saved-card reference.');
+            throw new GatewayRequestNotSent('Not a saved-card reference.');
         }
 
         $body = $this->client->post("payment_methods/{$reference}/detach", [], 'merchant-card-detach', $idempotencyKey, $accountReference);
@@ -241,6 +254,52 @@ final class StripeMerchantMoney
 
         if ($failure !== null) {
             throw $this->failed('detach a saved card', $failure);
+        }
+    }
+
+    public function cancelIntent(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        if (preg_match(self::INTENT, $reference) !== 1) {
+            throw new GatewayRequestNotSent('Not a payment-intent reference.');
+        }
+
+        $body = $this->client->post("payment_intents/{$reference}/cancel", [], 'merchant-intent-cancel', $idempotencyKey, $accountReference);
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            throw $this->failed('cancel a merchant charge', $failure);
+        }
+    }
+
+    /**
+     * An idempotency conflict — the key in use by a request still running,
+     * or used with other parameters — is not the provider's decision about
+     * the money: the first request's outcome is still the one that counts.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private static function keyConflict(array $body): bool
+    {
+        $error = is_array($body['error'] ?? null) ? $body['error'] : [];
+
+        return ($error['type'] ?? null) === 'idempotency_error'
+            || ($error['code'] ?? null) === 'idempotency_key_in_use';
+    }
+
+    /**
+     * Building the request: a failure here means nothing left.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $build
+     * @return T
+     */
+    private function notSent(callable $build): mixed
+    {
+        try {
+            return $build();
+        } catch (Throwable $e) {
+            throw new GatewayRequestNotSent($e->getMessage(), 0, $e);
         }
     }
 
@@ -331,10 +390,13 @@ final class StripeMerchantMoney
             : GatewayCallFailed::because($operation, $failure);
     }
 
-    private static function reason(MerchantRefundReason $reason): string
+    private static function reason(MerchantRefundReason $reason): ?string
     {
         return match ($reason) {
-            MerchantRefundReason::CustomerRequest, MerchantRefundReason::AppointmentCanceledByMerchant => 'requested_by_customer',
+            MerchantRefundReason::CustomerRequest => 'requested_by_customer',
+            // The merchant's own decision: none of the provider's reasons says
+            // it, and "requested by customer" would not be true.
+            MerchantRefundReason::AppointmentCanceledByMerchant => null,
             MerchantRefundReason::Duplicate => 'duplicate',
             MerchantRefundReason::SuspectedFraud => 'fraudulent',
         };

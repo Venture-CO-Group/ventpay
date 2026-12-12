@@ -6,18 +6,22 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Merchant\BusinessCategory;
 use App\Modules\Payments\Domain\Merchant\LegalForm;
 use App\Modules\Payments\Domain\Merchant\MerchantDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantChargeStart;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
+use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
 use App\Modules\Webhooks\Infrastructure\RoutingEventProcessor;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -65,6 +69,7 @@ beforeEach(function () {
     ]);
 
     $this->account = 'acct_1MoneyAlpha00001';
+    $this->nextAccount = null;
     $this->intent = 'pi_3OffSessionAlpha0001';
     $this->charge = 'ch_3OffSessionAlpha0001';
     $this->chargeAnswer = [mx_fixture('payment_intent_succeeded'), 200];
@@ -78,7 +83,8 @@ beforeEach(function () {
         $post = $request->method() === 'POST';
 
         return match (true) {
-            $post && str_ends_with($url, '/v1/accounts') => Http::response(mx_fixture('account_created', ['id' => test()->account, 'charges_enabled' => true])),
+            $post && str_ends_with($url, '/v1/accounts') => Http::response(mx_fixture('account_created', ['id' => test()->nextAccount ?? test()->account, 'charges_enabled' => true])),
+            $post && str_ends_with($url, '/cancel') && str_contains($url, '/v1/payment_intents/') => Http::response(mx_fixture('payment_intent_processing', ['status' => 'canceled'])),
             $post && str_ends_with($url, '/v1/payment_intents') => Http::response(test()->chargeAnswer[0], test()->chargeAnswer[1]),
             ! $post && str_contains($url, '/v1/payment_intents/') => Http::response(test()->intentRead),
             $post && str_ends_with($url, '/v1/checkout/sessions') => Http::response(mx_fixture('checkout_session_created', [
@@ -195,11 +201,11 @@ function mx_outbox(string $name): array
 }
 
 /** @return list<Request> */
-function mx_requests(string $method, string $path): array
+function mx_requests(string $method, string $path, bool $exact = false): array
 {
     return array_values(array_filter(
         array_map(fn (array $pair): Request => $pair[0], Http::recorded()->all()),
-        fn (Request $r) => $r->method() === $method && str_contains($r->url(), $path),
+        fn (Request $r) => $r->method() === $method && ($exact ? parse_url($r->url(), PHP_URL_PATH) === $path : str_contains($r->url(), $path)),
     ));
 }
 
@@ -285,7 +291,7 @@ it('authentication_required: requires_action, és a vendég új hosztolt oldalt 
 
     expect(mx_payment($id)->status)->toBe('requires_action')
         ->and(mx_payment($id)->checkout_reference)->toBe('cs_test_a1Recovery0001')
-        ->and(mx_requests('POST', '/v1/payment_intents'))->toHaveCount(1);
+        ->and(mx_requests('POST', '/v1/payment_intents', exact: true))->toHaveCount(1);
 
     $checkout = mx_requests('POST', '/v1/checkout/sessions')[0];
     expect($checkout->header('Stripe-Account'))->toBe([$this->account])
@@ -295,6 +301,15 @@ it('authentication_required: requires_action, és a vendég új hosztolt oldalt 
         ->and($checkout->data())->not->toHaveKeys(['customer', 'customer_creation', 'custom_text']);
 
     expect(mx_outbox('merchant_payment.requires_action'))->toHaveCount(1);
+
+    // S4: the declined intent is closed first, on the same account, with its own key.
+    $cancel = mx_requests('POST', '/v1/payment_intents/'.$this->intent.'/cancel');
+    $order = array_map(fn (Request $r) => $r->url(), array_merge(mx_requests('POST', '/cancel'), mx_requests('POST', '/v1/checkout/sessions')));
+    expect($cancel)->toHaveCount(1)
+        ->and($cancel[0]->header('Stripe-Account'))->toBe([$this->account])
+        ->and($cancel[0]->header('Idempotency-Key')[0])->toBe('ventpay_'.hash('sha256', $this->tenant->id.':merchant-intent-cancel:merchant-payment:'.$id.':cancel-intent'))
+        ->and(array_search($cancel[0]->url(), array_map(fn (array $p) => $p[0]->url(), Http::recorded()->all()), true))
+        ->toBeLessThan(array_search(mx_requests('POST', '/v1/checkout/sessions')[0]->url(), array_map(fn (array $p) => $p[0]->url(), Http::recorded()->all()), true));
 });
 
 it('elutasított kártya: failed, ventPay-hibakóddal', function () {
@@ -329,7 +344,8 @@ it('a söprögető a kulcs emlékezetén túl nem kérdez újra, hanem riaszt', 
     Carbon::setTestNow(Carbon::now()->addHours(24));
     $counts = mx_as_tenant(fn () => app(MerchantCharges::class)->sweep());
 
-    expect($counts)->toMatchArray(['replayed' => 0, 'failed' => 1])
+    // Handed to a person once (S6), not a failure every run.
+    expect($counts)->toMatchArray(['replayed' => 0, 'attention' => 1, 'failed' => 0])
         ->and(mx_requests('POST', '/v1/payment_intents'))->toHaveCount(1)
         ->and(mx_payment($id)->status)->toBe('processing');
 });
@@ -385,8 +401,8 @@ it('API-visszatérítés a merchant fiókján: a fizetési szándékra, a sor ku
         ->and($call->header('Idempotency-Key')[0])->toBe('ventpay_'.hash('sha256', $this->tenant->id.':merchant-refund:merchant-refund:'.$refund->id))
         ->and($call['payment_intent'])->toBe($this->intent)
         ->and($call['amount'])->toBe(1000000)
-        ->and($call['reason'])->toBe('requested_by_customer')
-        ->and($call->data())->not->toHaveKey('refund_application_fee')
+        // Not the guest's request: no reason of the provider's says it (review NIT).
+        ->and($call->data())->not->toHaveKeys(['reason', 'refund_application_fee'])
         ->and($refund->status->value)->toBe('pending');
 
     $row = mx_refunds()[0];
@@ -480,6 +496,90 @@ it('a visszajött (failed) visszatérítés visszanyitja a fizetést', function 
 
     expect(mx_refunds()[0]->status)->toBe('failed')
         ->and(mx_payment($id))->status->toBe('succeeded')->amount_refunded_minor->toBe(0);
+});
+
+it('S1: a kulcs-ütközés (409 idempotency_error) nem elutasítás — a terhelés processing, a visszatérítés pending', function () {
+    $conflict = ['error' => ['type' => 'idempotency_error', 'message' => 'Keys for idempotent requests can only be used with the same parameters.']];
+    $this->chargeAnswer = [$conflict, 409];
+    $id = mx_charge();
+    expect(mx_payment($id)->status)->toBe('processing');
+
+    $this->chargeAnswer = [mx_fixture('payment_intent_succeeded'), 200];
+    $paid = mx_charge();
+    $this->refundAnswer = [['error' => ['type' => 'invalid_request_error', 'code' => 'idempotency_key_in_use', 'message' => 'in use']], 409];
+    $refund = mx_as_tenant(fn () => app(MerchantRefunds::class)->refund($paid, Money::of(1000, app(Currencies::class)->get('HUF')), null));
+
+    expect($refund->status->value)->toBe('pending');
+});
+
+it('S2: a megérkezett, de nem olvasható válasz (ismeretlen pénznem) után a terhelés processing, nem canceled', function () {
+    $this->chargeAnswer = [mx_fixture('payment_intent_succeeded', ['currency' => 'xyz']), 200];
+
+    $id = mx_charge();
+
+    expect(mx_payment($id)->status)->toBe('processing');
+});
+
+it('S13: nem nulla díjnál a díj a terhelésen megy, és visszatérítéskor arányosan vissza (az adapter)', function () {
+    $gateway = mx_as_tenant(fn () => app(GatewayFactory::class)->make('stripe'));
+    $huf = app(Currencies::class)->get('HUF');
+
+    mx_as_tenant(fn () => $gateway->chargeMerchantOffSession(new MerchantChargeRequest(
+        $this->account, (string) Str::uuid(), Money::of(30000, $huf), Money::of(300, $huf), 'cus_GuestAlpha0001', 'pm_1GuestCardAlpha0001', 'fee-charge',
+    )));
+    mx_as_tenant(fn () => $gateway->refundMerchantPayment(new MerchantRefundRequest(
+        $this->account, $this->intent, (string) Str::uuid(), Money::of(10000, $huf), true, MerchantRefundReason::Duplicate, 'fee-refund',
+    )));
+
+    expect(mx_requests('POST', '/v1/payment_intents')[0]['application_fee_amount'])->toBe(30000)
+        ->and(mx_requests('POST', '/v1/refunds')[0]['refund_application_fee'])->toBe('true')
+        ->and(mx_requests('POST', '/v1/refunds')[0]['reason'])->toBe('duplicate');
+});
+
+it('S8: egy MÁSIK, ismert merchant fiókjáról jövő esemény a mi X-beli azonosítóinkkal semmit nem old fel', function () {
+    $this->nextAccount = 'acct_1MoneyBeta000001';
+    mx_as_tenant(fn () => app(Merchants::class)->create(new MerchantDraft(
+        externalRef: 'vemoa:salon-2', legalForm: LegalForm::Company, legalName: 'Másik Szalon Kft.',
+        displayName: 'Másik Szalon', email: 'salon2@example.com', phone: null, url: null,
+        businessCategory: BusinessCategory::HairSalon, country: 'HU', currency: 'HUF',
+        taxNumber: null, euVatNumber: null, registeredAddress: null, representative: null,
+    )));
+    $this->chargeAnswer = [mx_fixture('payment_intent_processing'), 200];
+    $id = mx_charge();
+    $before = mx_counts();
+
+    $byIntent = mx_deliver(mx_event('payment_intent.succeeded', ['id' => $this->intent, 'object' => 'payment_intent'], account: 'acct_1MoneyBeta000001'));
+    $byRefund = mx_deliver(mx_event('refund.updated', ['id' => 're_3OffSessionAlpha0001', 'object' => 'refund'], account: 'acct_1MoneyBeta000001'));
+    $byCharge = mx_deliver(mx_event('charge.refunded', ['id' => $this->charge, 'object' => 'charge'], account: 'acct_1MoneyBeta000001'));
+
+    expect(mx_state($byIntent))->toBeIn(['ignored', 'failed'])
+        ->and(mx_state($byRefund))->toBe('ignored')
+        ->and(mx_state($byCharge))->toBe('ignored')
+        ->and(mx_payment($id)->status)->toBe('processing')
+        ->and(mx_counts())->toBe($before)
+        ->and(mx_requests('GET', '/v1/payment_intents/'))->toBe([]);
+});
+
+it('S9: a Connect pénz-esemény tárolt törzséből a nyugta-cím, a leírás és a metadata kimarad', function () {
+    $event = mx_deliver(mx_event('charge.refunded', [
+        'id' => 'ch_3MerchantOwnSale01', 'object' => 'charge', 'receipt_url' => 'https://pay.stripe.com/receipts/x',
+        'description' => 'Hajvágás — Kiss Anna', 'metadata' => ['guest' => 'Kiss Anna'],
+        'refunds' => ['data' => [['id' => 're_1', 'description' => 'Kiss Anna', 'metadata' => ['note' => 'x']]]],
+    ]));
+
+    $stored = (string) DB::table('gateway_events')->where('id', $event)->value('payload');
+    expect($stored)->not->toContain('receipts')->not->toContain('Kiss Anna')->not->toContain('"metadata"')->not->toContain('"description"');
+});
+
+it('NIT: a még rögzítés alatt álló off-session hívás szándékának eseménye nem vész el: friss esemény újrapróbálásra vár, régi figyelmen kívül', function () {
+    $this->chargeAnswer = ['<html>bad gateway</html>', 502];
+    mx_charge();
+
+    expect(fn () => mx_deliver(mx_event('payment_intent.succeeded', ['id' => 'pi_3NotYetAttached01', 'object' => 'payment_intent'])))
+        ->toThrow(UnresolvedGatewayObject::class);
+
+    $old = mx_deliver(mx_event('payment_intent.succeeded', ['id' => 'pi_3NotYetAttached02', 'object' => 'payment_intent'], created: Carbon::now()->subHour()->getTimestamp()));
+    expect(mx_state($old))->toBe('ignored');
 });
 
 it('a feliratkozott Connect-események listája a V4b eseményeivel bővül', function () {

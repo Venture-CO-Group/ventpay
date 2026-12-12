@@ -406,6 +406,9 @@ return [
         // far back the daily reconciliation reads the merchants' charges.
         'sweep_after_minutes' => 10,
         'reconcile_days' => 30,
+        // At most this many charges' refund lists a reconciliation run reads,
+        // newest first: the provider's rate limit is shared with live calls.
+        'reconcile_ceiling' => 500,
     ],
 
     'payments' => [

@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
@@ -18,18 +19,23 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotRefundable;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundExceedsPayment;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundRefused;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Payments\Domain\MerchantPayment\RefundOrigin;
+use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use DateTimeInterface;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -60,12 +66,18 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
         private GatewayFactory $gateways,
         private TenantContext $tenants,
         private Repository $config,
+        private AuditLog $audit,
+        private CurrentActor $actors,
     ) {}
 
-    public function refund(string $paymentId, ?Money $amount, ?MerchantRefundReason $reason): MerchantRefundView
+    public function refund(string $paymentId, ?Money $amount, ?MerchantRefundReason $reason, ?string $requestKey = null): MerchantRefundView
     {
         if ($this->tenants->mode()->isLive() && $this->config->get('ventpay.live.connect') !== true) {
             throw ConnectNotLive::of('refund');
+        }
+
+        if ($requestKey !== null && ($existing = $this->payments->findRefundByRequestKey($requestKey)) !== null) {
+            return $this->already($existing, $paymentId, $amount, $reason);
         }
 
         $payment = $this->payments->find($paymentId) ?? throw MerchantPaymentNotFound::for('payment');
@@ -77,7 +89,17 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
             throw MerchantPaymentNotRefundable::in($payment->status);
         }
 
-        $id = $this->payments->openRefund($payment->id, $amount ?? $payment->amount->minus($payment->amountRefunded), $reason);
+        try {
+            $id = $this->payments->openRefund($payment->id, $amount ?? $payment->amount->minus($payment->amountRefunded), $reason, $requestKey);
+        } catch (UniqueConstraintViolationException $race) {
+            $existing = $requestKey === null ? null : $this->payments->findRefundByRequestKey($requestKey);
+
+            if ($existing === null) {
+                throw $race;
+            }
+
+            return $this->already($existing, $paymentId, $amount, $reason);
+        }
 
         $this->call($id, $payment, (string) $row->provider, (string) $row->account_reference, (string) $row->intent_reference, $reason);
 
@@ -131,7 +153,7 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
 
                 if (Carbon::parse((string) $refund->created_at)->gte($now->copy()->subHours(self::REPLAY_WINDOW_HOURS))) {
                     $reason = $refund->reason === null ? null : MerchantRefundReason::from((string) $refund->reason);
-                    $this->call($id, $payment, $provider, $account, (string) $row->intent_reference, $reason);
+                    $this->call($id, $payment, $provider, $account, (string) $row->intent_reference, $reason, replay: true);
                     $counts['replayed']++;
 
                     continue;
@@ -176,8 +198,12 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
                 MerchantPaymentStatus::Refunded->value,
             ])
             ->where('created_at', '>=', $since)
-            ->orderBy('created_at')
-            ->orderBy('id')
+            // Newest first, a bounded number a run (S11): the provider's rate
+            // limit is shared with every live call. What a run does not reach
+            // waits for the events and the next run (BACKLOG V4b-utó).
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(max(1, (int) $this->config->get('ventpay.connect.reconcile_ceiling', 500)))
             ->get(['id', 'provider', 'account_reference', 'charge_reference']);
 
         foreach ($charges as $row) {
@@ -190,6 +216,17 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
                     $counts['failed']++;
                     Log::error('A merchant charge\'s refunds did not reconcile with their read-back.', ['merchant_payment_id' => (string) $row->id, 'outcome' => $outcome->name]);
                 }
+            } catch (GatewayCallFailed $e) {
+                if (in_array($e->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
+                    // Rate-limited or unreachable: nothing is wrong with the
+                    // charge. The rest waits for the next run.
+                    Log::warning('Reconciling merchant refunds stopped: the provider did not answer; the next run continues.', ['merchant_payment_id' => (string) $row->id]);
+
+                    break;
+                }
+
+                $counts['failed']++;
+                Log::error('A merchant charge\'s refunds could not be reconciled.', ['merchant_payment_id' => (string) $row->id, 'exception' => $e::class]);
             } catch (Throwable $e) {
                 $counts['failed']++;
                 Log::error('A merchant charge\'s refunds could not be reconciled.', ['merchant_payment_id' => (string) $row->id, 'exception' => $e::class]);
@@ -200,11 +237,27 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
     }
 
     /**
+     * The refund a request with the same key already opened — for this
+     * payment, amount and reason — or key reuse.
+     */
+    private function already(MerchantRefundView $existing, string $paymentId, ?Money $amount, ?MerchantRefundReason $reason): MerchantRefundView
+    {
+        if ($existing->paymentId !== $paymentId || ($amount !== null && ! $existing->amount->equals($amount)) || $existing->reason !== $reason) {
+            throw RequestKeyReused::make();
+        }
+
+        return $existing;
+    }
+
+    /**
      * The provider call with the row's own key, and what follows from it.
      */
-    private function call(string $id, MerchantPaymentView $payment, string $provider, string $account, string $intent, ?MerchantRefundReason $reason): void
+    private function call(string $id, MerchantPaymentView $payment, string $provider, string $account, string $intent, ?MerchantRefundReason $reason, bool $replay = false): void
     {
         $refund = $this->payments->findRefund($id) ?? throw MerchantPaymentNotFound::for('refund');
+
+        // From here a provider refund of this amount may be this one (N1).
+        $this->payments->markRefundSent($id);
 
         try {
             $answer = $this->gatewayFor($provider)->refundMerchantPayment(new MerchantRefundRequest(
@@ -224,14 +277,41 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
                 return;
             }
 
+            if ($replay) {
+                // A replay refused: the provider may be refusing the replay,
+                // not the refund. Pending; past the key's memory the charge's
+                // refund list decides (S1).
+                Log::critical('A replay of an unanswered merchant refund was refused; left pending, a person decides.', ['merchant_refund_id' => $id]);
+
+                return;
+            }
+
             $this->payments->moveRefundTo($id, MerchantRefundStatus::Canceled);
 
             throw MerchantRefundRefused::make();
-        } catch (Throwable $failed) {
-            // Ours, before the request could leave: nothing moved.
-            $this->payments->moveRefundTo($id, MerchantRefundStatus::Canceled);
+        } catch (GatewayRequestNotSent $notSent) {
+            if ($replay) {
+                // The replay did not leave; the first call may have.
+                Log::critical('A replay of an unanswered merchant refund could not be sent; left pending, a person decides.', ['merchant_refund_id' => $id]);
 
-            throw $failed;
+                return;
+            }
+
+            // Ours, before the request could leave: nothing moved, and the
+            // caller's key may make a new attempt.
+            $this->payments->moveRefundTo($id, MerchantRefundStatus::Canceled);
+            $this->table('merchant_refunds')->where('id', $id)->update(['request_key' => null, 'updated_at' => Carbon::now()]);
+
+            throw $notSent;
+        } catch (Throwable $failed) {
+            // After the request left (an answer we could not read): the money
+            // may have moved. Pending, for the sweeper (S2).
+            Log::critical('A merchant refund failed after the request left; left pending for the sweeper.', [
+                'merchant_refund_id' => $id,
+                'exception' => $failed::class,
+            ]);
+
+            return;
         }
 
         if ($answer->accountReference !== $account || $answer->livemode !== $this->tenants->mode()->isLive() || ! $answer->amount->equals($refund->amount)) {
@@ -279,14 +359,32 @@ final readonly class GatewayMerchantRefunds implements MerchantRefunds
                 continue;
             }
 
-            $this->payments->recordRefund($owner->id, new MerchantRefundDraft(
-                amount: $read->amount,
-                // Ours is found by its reference or adopted; any other on our
-                // charge is the merchant's own, from the provider's dashboard.
-                origin: RefundOrigin::Provider,
-                status: $read->status,
-                providerReference: $read->reference,
-            ));
+            try {
+                $this->payments->recordRefund($owner->id, new MerchantRefundDraft(
+                    amount: $read->amount,
+                    // Ours is found by its reference or adopted; any other on
+                    // our charge is the merchant's own, from the dashboard.
+                    origin: RefundOrigin::Provider,
+                    status: $read->status,
+                    providerReference: $read->reference,
+                ));
+            } catch (MerchantRefundExceedsPayment) {
+                // The provider gave it; only a pending row of ours keeps it
+                // out of the mirror. The fact is recorded, a person looks,
+                // and the next read mirrors it once that row settles.
+                $this->audit->record(
+                    action: 'merchant_refund.provider_refund_unrecorded',
+                    resourceType: 'merchant_payment',
+                    resourceId: $owner->id,
+                    actor: $this->actors->actor(),
+                    changes: ['provider_reference' => $read->reference, 'amount_minor' => $read->amount->amountMinor, 'currency' => $read->amount->currency->code],
+                );
+                Log::critical('A provider refund on a merchant charge would take the mirror over the payment with our pending refunds; recorded for a person.', [
+                    'merchant_payment_id' => $owner->id,
+                ]);
+
+                continue;
+            }
 
             $outcome = CheckoutSettlement::Settled;
         }

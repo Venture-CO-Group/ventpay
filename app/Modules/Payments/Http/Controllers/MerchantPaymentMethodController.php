@@ -10,9 +10,12 @@ use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentMethodView;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 /**
  * `/v1/merchants/{merchant}/customers/{customer}/payment-methods` (Connect
@@ -28,10 +31,22 @@ final class MerchantPaymentMethodController
         private readonly Customers $customers,
     ) {}
 
-    public function index(string $merchant, string $customer): JsonResponse
+    public function index(Request $request, string $merchant, string $customer): JsonResponse
     {
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
+            'cursor' => ['sometimes', 'string', 'max:256'],
+        ]);
+        $limit = (int) ($validated['limit'] ?? 50);
+
         if (! $this->visible($merchant, $customer)) {
             return self::notFound();
+        }
+
+        try {
+            $page = $this->methods->forCustomer($merchant, $customer, $validated['cursor'] ?? null, $limit);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['cursor' => 'The cursor is not usable.']);
         }
 
         return response()->json(['data' => array_map(fn (MerchantPaymentMethodView $m): array => [
@@ -43,7 +58,7 @@ final class MerchantPaymentMethodController
             'exp_year' => $m->expYear,
             'scope' => $m->scope,
             'mandate_recorded_at' => Carbon::instance($m->mandateRecordedAt)->toIso8601ZuluString(),
-        ], $this->methods->forCustomer($merchant, $customer))]);
+        ], $page->methods), 'meta' => ['next_cursor' => $page->nextCursor, 'limit' => $limit]]);
     }
 
     public function destroy(string $merchant, string $customer, string $paymentMethod): JsonResponse|Response

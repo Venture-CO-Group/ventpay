@@ -501,6 +501,8 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             CheckoutSettlement::Settled => $this->settle($event, $owner->tenantId, superseded: false),
             CheckoutSettlement::Unknown => $this->events->markFailed($event->id, 'No merchant payment in this world holds the checkout.'),
             CheckoutSettlement::Mismatch => $this->events->markFailed($event->id, 'The checkout\'s account, world or amount does not match the merchant payment.'),
+            // Only an off-session charge answers NotYet; a checkout never does.
+            CheckoutSettlement::NotYet => $this->events->markFailed($event->id, 'No merchant payment in this world holds the checkout.'),
         };
     }
 
@@ -565,6 +567,17 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             $this->events->markFailed($event->id, "The provider refused the read-back ({$e->failure->value}).");
 
             return;
+        }
+
+        if ($outcome === CheckoutSettlement::NotYet) {
+            // An off-session charge on this account is in flight and its
+            // answer not yet recorded: this may be its intent. Retried, like
+            // an account not yet claimed (V3b), until the window passes.
+            if (! $this->pastUnknownAccountWindow($event)) {
+                throw UnresolvedGatewayObject::reference($event->provider, $reference);
+            }
+
+            $outcome = CheckoutSettlement::Unknown;
         }
 
         match ($outcome) {

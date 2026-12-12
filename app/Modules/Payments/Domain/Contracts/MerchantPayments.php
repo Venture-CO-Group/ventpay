@@ -61,7 +61,7 @@ interface MerchantPayments
      *
      * @return string the refund's id
      */
-    public function openRefund(string $paymentId, Money $amount, ?MerchantRefundReason $reason = null): string;
+    public function openRefund(string $paymentId, Money $amount, ?MerchantRefundReason $reason = null, ?string $requestKey = null): string;
 
     /**
      * The provider's refund id, once it answered. The same one again is a
@@ -154,4 +154,30 @@ interface MerchantPayments
     public function findByCharge(string $provider, string $accountReference, string $chargeReference): ?MerchantPaymentView;
 
     public function findRefund(string $refundId): ?MerchantRefundView;
+
+    /** The payment a /v1 request with this `Idempotency-Key` made (V4b review, B1). */
+    public function findByRequestKey(string $requestKey): ?MerchantPaymentView;
+
+    /** The refund a /v1 request with this `Idempotency-Key` opened. */
+    public function findRefundByRequestKey(string $requestKey): ?MerchantRefundView;
+
+    /**
+     * The refund's provider call is about to leave: from now on a refund read
+     * back by amount may be this one (V4b review, N1).
+     */
+    public function markRefundSent(string $refundId): void;
+
+    /**
+     * The machines stopped on this payment; a person decides. The sweeper
+     * skips it. True only the first time (one alert).
+     */
+    public function flagForAttention(string $id): bool;
+
+    /**
+     * A payment's refunds, oldest first — every status, so a refused or
+     * returned refund is visible too.
+     *
+     * @return list<MerchantRefundView>
+     */
+    public function refundsOf(string $paymentId): array;
 }

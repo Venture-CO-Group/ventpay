@@ -1827,6 +1827,11 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
         $this->merchantMoney->detach($accountReference, $reference, $idempotencyKey);
     }
 
+    public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $this->merchantMoney->cancelIntent($accountReference, $reference, $idempotencyKey);
+    }
+
     /**
      * @param  array<string, mixed>  $body
      */

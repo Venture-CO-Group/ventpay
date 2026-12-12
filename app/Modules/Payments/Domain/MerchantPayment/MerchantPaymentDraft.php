@@ -40,5 +40,14 @@ final readonly class MerchantPaymentDraft
         public ?string $description = null,
         public ?string $successUrl = null,
         public ?string $cancelUrl = null,
+        /**
+         * An off-session charge is born `processing`, naming its account, and
+         * committed BEFORE the provider call: a process that dies mid-call
+         * leaves a row the sweeper settles with the same key (V4b review, B1).
+         */
+        public MerchantPaymentStatus $initialStatus = MerchantPaymentStatus::RequiresPaymentMethod,
+        public ?string $accountReference = null,
+        /** The caller's `Idempotency-Key`, bound to the record. */
+        public ?string $requestKey = null,
     ) {}
 }

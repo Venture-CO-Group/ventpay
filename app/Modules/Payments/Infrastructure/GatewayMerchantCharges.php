@@ -8,10 +8,12 @@ use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
@@ -27,7 +29,9 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotFound;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeSchedule;
+use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\MerchantPayment\UnknownMerchantReference;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -36,6 +40,7 @@ use DateTimeInterface;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -47,16 +52,25 @@ use Throwable;
  * (ADR 0012 2., 12.3, 14. (a)) — a direct charge on the merchant's account,
  * merchant-initiated under the guest's mandate.
  *
- * Three outcomes of the one provider call, and none is a silent retry:
+ * The payment is written `processing`, naming its account, and COMMITTED
+ * before the provider call, and the caller's `Idempotency-Key` is bound to
+ * it: whatever happens to this process mid-call, a retry finds the same
+ * record and the sweeper settles it with the same provider key — never a
+ * second record with a second key (a second charge).
+ *
+ * Outcomes of the one provider call, and none is a silent retry:
  *
  * - an answer: the payment follows it; the issuer wanting the guest is
  *   `requires_action` with ventPay's own link to a NEW hosted page on the
  *   merchant's account (the guest pays on-session there — ADR 0012 2.);
- * - a refusal: `failed`;
- * - no answer: the charge may have happened. The payment is `processing` and
- *   the request is answered as such, so the caller's Idempotency-Key is
- *   remembered and a retry cannot charge twice; the sweeper replays the SAME
- *   provider key while the provider still remembers it.
+ * - a refusal: `failed` — and a stolen or fraudulent card is revoked and
+ *   detached at once (.claude/rules/payments.md);
+ * - no answer, an idempotency conflict, or our own failure after the request
+ *   left: the charge may have happened. The payment stays `processing`; the
+ *   sweeper replays the SAME key while the provider still remembers it, and
+ *   flags it for a person after that;
+ * - the request never left (`GatewayRequestNotSent`): `canceled`, and the
+ *   caller's key is free again.
  *
  * The platform fee is zero until HUMAN-QUEUE #153, from the tenant's schedule,
  * never the caller's (ADR 0012 2.).
@@ -69,6 +83,16 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
      */
     private const REPLAY_WINDOW_HOURS = 23;
 
+    /** How long an unanswered charge's intent event waits to become ours. */
+    private const IN_FLIGHT_MINUTES = 15;
+
+    /** The refusals that are the card's — an answer about the money, even on a replay. */
+    private const CARD_FAILURES = [
+        GatewayFailure::InsufficientFunds, GatewayFailure::Declined, GatewayFailure::CardUnusable,
+        GatewayFailure::CardStolen, GatewayFailure::Fraudulent, GatewayFailure::CardDetailsWrong,
+        GatewayFailure::IssuerBlocked, GatewayFailure::AuthenticationRequired,
+    ];
+
     public function __construct(
         private DatabaseManager $database,
         private Merchants $merchants,
@@ -78,34 +102,48 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         private TenantContext $tenants,
         private Repository $config,
         private MerchantCheckouts $checkouts,
+        private MerchantPaymentMethods $methods,
     ) {}
-
-    public function assertCanCharge(MerchantChargeStart $start): void
-    {
-        $this->context($start);
-    }
 
     public function charge(MerchantChargeStart $start): ChargedMerchantPayment
     {
+        if ($start->requestKey !== null && ($existing = $this->payments->findByRequestKey($start->requestKey)) !== null) {
+            return $this->already($existing, $start);
+        }
+
         $context = $this->context($start);
 
-        $id = $this->payments->record(new MerchantPaymentDraft(
-            merchantId: $start->merchantId,
-            customerId: $start->customerId,
-            purpose: $start->purpose,
-            amount: $start->amount,
-            // HUMAN-QUEUE #153: zero until the fee has an approved ledger line.
-            feeSchedule: PlatformFeeSchedule::none($start->amount->currency),
-            provider: $context['provider'],
-            offSession: true,
-            paymentMethodId: $start->paymentMethodId,
-            externalRef: $start->externalRef,
-            description: $start->description,
-            successUrl: $start->successUrl,
-            cancelUrl: $start->cancelUrl,
-        ));
+        try {
+            $id = $this->payments->record(new MerchantPaymentDraft(
+                merchantId: $start->merchantId,
+                customerId: $start->customerId,
+                purpose: $start->purpose,
+                amount: $start->amount,
+                // HUMAN-QUEUE #153: zero until the fee has an approved ledger line.
+                feeSchedule: PlatformFeeSchedule::none($start->amount->currency),
+                provider: $context['provider'],
+                offSession: true,
+                paymentMethodId: $start->paymentMethodId,
+                externalRef: $start->externalRef,
+                description: $start->description,
+                successUrl: $start->successUrl,
+                cancelUrl: $start->cancelUrl,
+                initialStatus: MerchantPaymentStatus::Processing,
+                accountReference: $context['account'],
+                requestKey: $start->requestKey,
+            ));
+        } catch (UniqueConstraintViolationException $race) {
+            // A concurrent request with the same key recorded first.
+            $existing = $start->requestKey === null ? null : $this->payments->findByRequestKey($start->requestKey);
 
-        $link = $this->call($id, $context);
+            if ($existing === null) {
+                throw $race;
+            }
+
+            return $this->already($existing, $start);
+        }
+
+        $link = $this->call($id, $context, replay: false);
 
         return new ChargedMerchantPayment(
             payment: $this->payments->find($id) ?? throw MerchantPaymentNotFound::for('payment'),
@@ -118,9 +156,15 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     {
         $payment = $this->payments->findByIntent($provider, $intentReference);
 
+        if ($payment === null) {
+            // An off-session charge on this account whose answer is not
+            // recorded yet: this may be its intent. Retried, not dropped.
+            return $this->inFlight($provider, $accountReference) ? CheckoutSettlement::NotYet : CheckoutSettlement::Unknown;
+        }
+
         // A hosted checkout's own charge is settled through its checkout; only
         // an off-session charge is ours to read here.
-        if ($payment === null || ! $payment->offSession) {
+        if (! $payment->offSession) {
             return CheckoutSettlement::Unknown;
         }
 
@@ -134,6 +178,12 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             return CheckoutSettlement::Mismatch;
         }
 
+        if ($this->recoveryOwns($payment->id)) {
+            // The guest pays on the recovery page now; the declined intent
+            // was canceled for it and says nothing more.
+            return CheckoutSettlement::Settled;
+        }
+
         $read = $this->gatewayFor($provider)->retrieveMerchantIntent($stored, $intentReference);
 
         if ($read->reference !== $intentReference || $read->livemode !== $livemode || ! $read->amount->equals($payment->amount)) {
@@ -145,6 +195,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         }
 
         $this->payments->settleIntent($payment->id, $read);
+        $this->afterRefusal($payment->id, $read->state === MerchantIntentState::Failed ? $read->failure : null);
 
         if ($read->state === MerchantIntentState::RequiresAction) {
             $this->openHostedPage($payment->id);
@@ -155,16 +206,18 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
     public function sweep(): array
     {
-        $counts = ['replayed' => 0, 'opened' => 0, 'failed' => 0];
+        $counts = ['replayed' => 0, 'opened' => 0, 'attention' => 0, 'failed' => 0];
         $now = Carbon::now();
         $after = max(1, (int) $this->config->get('ventpay.connect.sweep_after_minutes', 10));
+        $cutoff = $now->copy()->subHours(self::REPLAY_WINDOW_HOURS);
 
         // No answer on record: the provider call left and nothing came back,
-        // or the process stopped before the answer was stored.
+        // or the process stopped before (or while) asking.
         $stranded = $this->table('merchant_payments')
             ->where('off_session', true)
             ->where('status', MerchantPaymentStatus::Processing->value)
             ->whereNull('intent_reference')
+            ->whereNull('needs_attention_at')
             ->where('created_at', '<', $now->copy()->subMinutes($after))
             ->orderBy('created_at')
             ->orderBy('id')
@@ -173,20 +226,27 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         foreach ($stranded as $row) {
             $id = (string) $row->id;
 
-            if (Carbon::parse((string) $row->created_at)->lt($now->copy()->subHours(self::REPLAY_WINDOW_HOURS))) {
+            if (Carbon::parse((string) $row->created_at)->lt($cutoff)) {
                 // Past the provider's memory of the key: a replay would be a
                 // second charge. Whether the first happened is a person's
                 // question, asked on the merchant's dashboard.
-                $counts['failed']++;
-                Log::critical('An off-session merchant charge has no known outcome and is past the replay window; a person decides.', [
-                    'merchant_payment_id' => $id,
-                ]);
+                $counts['attention'] += $this->attention($id, 'An off-session merchant charge has no known outcome and is past the replay window');
 
                 continue;
             }
 
             try {
-                $this->call($id, $this->replayContext($id));
+                $context = $this->replayContext($id);
+
+                if ($context === null) {
+                    // The guest's mandate no longer covers it, or the merchant
+                    // can no longer charge: not the machine's to replay.
+                    $counts['attention'] += $this->attention($id, 'An unanswered off-session merchant charge is no longer covered by its mandate or merchant');
+
+                    continue;
+                }
+
+                $this->call($id, $context, replay: true);
                 $counts['replayed']++;
             } catch (Throwable $e) {
                 $counts['failed']++;
@@ -199,12 +259,21 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             ->where('off_session', true)
             ->where('status', MerchantPaymentStatus::RequiresAction->value)
             ->whereNull('checkout_reference')
+            ->whereNull('needs_attention_at')
             ->orderBy('created_at')
             ->orderBy('id')
-            ->pluck('id');
+            ->get(['id', 'created_at']);
 
-        foreach ($unopened as $id) {
-            $this->openHostedPage((string) $id) === null ? $counts['failed']++ : $counts['opened']++;
+        foreach ($unopened as $row) {
+            $id = (string) $row->id;
+
+            if (Carbon::parse((string) $row->created_at)->lt($cutoff)) {
+                $counts['attention'] += $this->attention($id, 'The hosted page for a guest the issuer wants back has not opened for a day');
+
+                continue;
+            }
+
+            $this->openHostedPage($id) === null ? $counts['failed']++ : $counts['opened']++;
         }
 
         return $counts;
@@ -234,11 +303,11 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             $counts['read']++;
 
             try {
-                // An off-session charge still processing is its intent's; a
-                // page still open (V4a, or V4b's recovery page) is its checkout's.
-                $outcome = (bool) $row->off_session && $row->intent_reference !== null && (string) $row->status === MerchantPaymentStatus::Processing->value
-                    ? $this->settleIntent((string) $row->provider, (string) $row->account_reference, (string) $row->intent_reference, $live)
-                    : $this->checkouts->settle((string) $row->provider, (string) $row->account_reference, (string) $row->checkout_reference, $live);
+                // A page (V4a's, or V4b's recovery page) is its checkout's; an
+                // off-session charge without one is its intent's.
+                $outcome = $row->checkout_reference !== null
+                    ? $this->checkouts->settle((string) $row->provider, (string) $row->account_reference, (string) $row->checkout_reference, $live)
+                    : $this->settleIntent((string) $row->provider, (string) $row->account_reference, (string) $row->intent_reference, $live);
 
                 if ($outcome !== CheckoutSettlement::Settled) {
                     $counts['failed']++;
@@ -254,13 +323,33 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     }
 
     /**
+     * The payment a request with the same key already made — this caller's,
+     * for this charge — or key reuse.
+     */
+    private function already(MerchantPaymentView $existing, MerchantChargeStart $start): ChargedMerchantPayment
+    {
+        $visible = $this->payments->findVisible($existing->id);
+
+        if ($visible === null
+            || $visible->merchantId !== $start->merchantId
+            || $visible->customerId !== $start->customerId
+            || $visible->paymentMethod?->id !== $start->paymentMethodId
+            || ! $visible->amount->equals($start->amount)
+            || $visible->purpose !== $start->purpose) {
+            throw RequestKeyReused::make();
+        }
+
+        return new ChargedMerchantPayment(payment: $visible, actionUrl: null, actionExpiresAt: null);
+    }
+
+    /**
      * The one provider call, with the record's own key, and what follows from
      * its outcome.
      *
      * @param  array{provider: string, account: string, customer: string, method: string}  $context
      * @return array{0: string, 1: Carbon}|null the hosted page's link, when the issuer wants the guest
      */
-    private function call(string $id, array $context): ?array
+    private function call(string $id, array $context, bool $replay): ?array
     {
         $payment = $this->payments->find($id) ?? throw MerchantPaymentNotFound::for('payment');
 
@@ -275,25 +364,49 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 // From the record, never from the caller (ADR 0012 12.).
                 idempotencyKey: "merchant-payment:{$id}:charge",
             ));
+        } catch (GatewayRequestNotSent $notSent) {
+            if ($replay) {
+                // The replay did not leave; the first call may have.
+                $this->attention($id, 'A replay of an unanswered off-session merchant charge could not be sent');
+
+                return null;
+            }
+
+            // Nothing left for the provider: nothing was charged.
+            $this->cancelNotSent($id, $notSent);
+
+            throw $notSent;
         } catch (GatewayCallFailed $failed) {
             if (in_array($failed->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
-                // In doubt: the charge may have gone through.
+                // In doubt: the charge may have gone through. It stays
+                // `processing` — committed before the call — for the sweeper.
                 Log::warning('An off-session merchant charge got no answer; left processing for the sweeper.', ['merchant_payment_id' => $id]);
-                $this->park($id, $failed);
+
+                return null;
+            }
+
+            if ($replay && ! in_array($failed->failure, self::CARD_FAILURES, true)) {
+                // Refused, but not about the card: the provider may be
+                // refusing the replay, not the charge (S1).
+                $this->attention($id, 'A replay of an unanswered off-session merchant charge was refused for a reason not the card\'s');
 
                 return null;
             }
 
             // The provider decided before any charge existed.
             $this->payments->refuse($id, MerchantPaymentFailureCode::fromGateway($failed->failure));
+            $this->afterRefusal($id, $failed->failure);
 
             return null;
         } catch (Throwable $failed) {
-            // Ours, before the request could leave (a malformed reference):
-            // nothing was charged.
-            $this->cancel($id, $failed);
+            // Ours, after the request left (an answer we could not read): the
+            // money may have moved. Processing, for the sweeper (S2).
+            Log::critical('An off-session merchant charge failed after the request left; left processing for the sweeper.', [
+                'merchant_payment_id' => $id,
+                'exception' => $failed::class,
+            ]);
 
-            throw $failed;
+            return null;
         }
 
         return $this->apply($id, $context['account'], $payment->amount, $answer);
@@ -302,8 +415,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     /**
      * The provider answered: the payment follows it. Anything of ours failing
      * now — after the money may have moved — leaves the payment `processing`
-     * for the sweeper rather than an error the caller would retry with a new
-     * key (a second charge).
+     * for the sweeper rather than an error the caller would retry.
      *
      * @return array{0: string, 1: Carbon}|null
      */
@@ -313,7 +425,6 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             Log::critical('An off-session merchant charge was answered for another account, world or amount; left processing.', [
                 'merchant_payment_id' => $id,
             ]);
-            $this->park($id, null);
 
             return null;
         }
@@ -326,18 +437,47 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 'merchant_payment_id' => $id,
                 'exception' => $failed::class,
             ]);
-            $this->park($id, $failed);
 
             return null;
         }
+
+        $this->afterRefusal($id, $answer->state === MerchantIntentState::Failed ? $answer->failure : null);
 
         return $answer->state === MerchantIntentState::RequiresAction ? $this->openHostedPage($id) : null;
     }
 
     /**
+     * A stolen card or a fraudulent charge: zero retries, and the card goes
+     * at once (.claude/rules/payments.md; V4b review, B2).
+     */
+    private function afterRefusal(string $id, ?GatewayFailure $failure): void
+    {
+        if ($failure === null || ! $failure->mustDetach()) {
+            return;
+        }
+
+        $method = $this->table('merchant_payments')->where('id', $id)->value('payment_method_id');
+
+        if (! is_string($method)) {
+            return;
+        }
+
+        try {
+            $this->methods->revokeForFraud($method);
+        } catch (Throwable $e) {
+            Log::critical('A card refused as stolen or fraudulent could not be revoked.', [
+                'merchant_payment_id' => $id,
+                'exception' => $e::class,
+            ]);
+        }
+    }
+
+    /**
      * The guest the issuer wants back pays on a new hosted page on the
      * merchant's account (ADR 0012 2.), behind ventPay's own link, announced
-     * once. A page that does not open is logged and left to the sweeper.
+     * once. The declined intent is canceled first, so only one object can
+     * capture (S4); the page, its link and the event are recorded together
+     * (S7). A page that does not open is logged and left to the sweeper.
      *
      * @return array{0: string, 1: Carbon}|null the link and when it ends
      */
@@ -355,7 +495,13 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 throw new LogicException('An off-session payment without its return addresses or account.');
             }
 
-            $session = $this->gatewayFor((string) $row->provider)->createMerchantCheckout(new MerchantCheckoutRequest(
+            $gateway = $this->gatewayFor((string) $row->provider);
+
+            if ($row->intent_reference !== null) {
+                $gateway->cancelMerchantIntent((string) $row->account_reference, (string) $row->intent_reference, "merchant-payment:{$id}:cancel-intent");
+            }
+
+            $session = $gateway->createMerchantCheckout(new MerchantCheckoutRequest(
                 accountReference: (string) $row->account_reference,
                 paymentId: $id,
                 amount: $payment->amount,
@@ -369,9 +515,13 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 idempotencyKey: "merchant-payment:{$id}:checkout:1",
             ));
 
-            $this->payments->attachCheckout($id, $session->reference, (string) $row->account_reference);
-            $url = $this->links->issue($id, $session->url);
-            $this->payments->requireAction($id, $url);
+            $url = $this->database->connection()->transaction(function () use ($id, $session, $row): string {
+                $this->payments->attachCheckout($id, $session->reference, (string) $row->account_reference);
+                $url = $this->links->issue($id, $session->url);
+                $this->payments->requireAction($id, $url);
+
+                return $url;
+            });
 
             return [$url, $session->expiresAt];
         } catch (Throwable $failed) {
@@ -385,27 +535,25 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     }
 
     /**
-     * `processing`: the outcome is the provider's to tell. If even that cannot
-     * be written, the original failure is what the caller hears.
+     * Flags a payment for a person, alerting once. Returns 1 the first time.
      */
-    private function park(string $id, ?Throwable $cause): void
+    private function attention(string $id, string $why): int
     {
-        try {
-            $this->payments->moveTo($id, MerchantPaymentStatus::Processing);
-        } catch (Throwable $parkFailed) {
-            Log::critical('A merchant payment in doubt could not be marked processing.', [
-                'merchant_payment_id' => $id,
-                'park_failure' => $parkFailed::class,
-            ]);
-
-            throw $cause ?? $parkFailed;
+        if (! $this->payments->flagForAttention($id)) {
+            return 0;
         }
+
+        Log::critical("{$why}; a person decides.", ['merchant_payment_id' => $id]);
+
+        return 1;
     }
 
-    private function cancel(string $id, Throwable $cause): void
+    private function cancelNotSent(string $id, Throwable $cause): void
     {
         try {
             $this->payments->moveTo($id, MerchantPaymentStatus::Canceled);
+            // Nothing was sent: the caller's key may make a new attempt.
+            $this->table('merchant_payments')->where('id', $id)->update(['request_key' => null, 'updated_at' => Carbon::now()]);
         } catch (Throwable $cancelFailed) {
             Log::critical('A merchant payment whose charge could not be sent could not be canceled.', [
                 'merchant_payment_id' => $id,
@@ -413,6 +561,23 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 'cancel_failure' => $cancelFailed::class,
             ]);
         }
+    }
+
+    private function inFlight(string $provider, string $accountReference): bool
+    {
+        return $this->table('merchant_payments')
+            ->where('provider', $provider)
+            ->where('account_reference', $accountReference)
+            ->where('off_session', true)
+            ->where('status', MerchantPaymentStatus::Processing->value)
+            ->whereNull('intent_reference')
+            ->where('created_at', '>', Carbon::now()->subMinutes(self::IN_FLIGHT_MINUTES))
+            ->exists();
+    }
+
+    private function recoveryOwns(string $id): bool
+    {
+        return $this->table('merchant_payments')->where('id', $id)->whereNotNull('checkout_reference')->exists();
     }
 
     /**
@@ -481,28 +646,35 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
     /**
      * A stranded charge's request, rebuilt from what was stored when it was
-     * made — the same parameters, or the provider refuses the key. Not the
-     * merchant's current account link: the charge was made on this one.
+     * made — the same parameters, or the provider refuses the key — on the
+     * account stored with the payment, not the merchant's current link. Null
+     * when the guest's mandate no longer covers a charge (revoked, the card
+     * detached) or the merchant can no longer charge: a replay then is not
+     * the machine's decision (S3).
      *
-     * @return array{provider: string, account: string, customer: string, method: string}
+     * @return array{provider: string, account: string, customer: string, method: string}|null
      */
-    private function replayContext(string $id): array
+    private function replayContext(string $id): ?array
     {
         $row = $this->table('merchant_payments')->where('id', $id)->first() ?? throw MerchantPaymentNotFound::for('payment');
-        $method = $this->table('merchant_payment_methods')->where('id', $row->payment_method_id)->first() ?? throw MerchantPaymentNotFound::for('payment method');
+        $method = $row->payment_method_id === null ? null
+            : $this->table('merchant_payment_methods')->where('id', $row->payment_method_id)->whereNull('detached_at')->first();
+        $mandate = $method === null ? null
+            : $this->table('merchant_mandates')->where('id', $method->mandate_id)->whereNull('revoked_at')->first();
+        $merchant = $this->merchants->find((string) $row->merchant_id);
         $customer = $this->table('merchant_customers')
             ->where('merchant_id', $row->merchant_id)
             ->where('customer_id', $row->customer_id)
             ->value('provider_reference');
-        $link = $this->table('merchant_gateway_accounts')->where('merchant_id', $row->merchant_id)->first(['account_reference']);
 
-        if (! is_string($customer) || $link === null) {
-            throw MerchantPaymentNotFound::for('charge context');
+        if ($method === null || $mandate === null || $merchant === null || ! $merchant->chargesEnabled || $merchant->status->isFinal()
+            || ! is_string($customer) || $row->account_reference === null) {
+            return null;
         }
 
         return [
             'provider' => (string) $row->provider,
-            'account' => (string) $link->account_reference,
+            'account' => (string) $row->account_reference,
             'customer' => $customer,
             'method' => (string) $method->provider_reference,
         ];

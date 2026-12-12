@@ -16,17 +16,15 @@ use DateTimeInterface;
 interface MerchantCharges
 {
     /**
-     * Every refusal `charge()` can give before it writes: `CONNECT_LIVE` in
-     * the live world, a merchant that can take payments, the guest's own card
-     * at THIS merchant (`UnknownMerchantReference`), a mandate in force
+     * Every refusal comes before anything is written: `CONNECT_LIVE` in the
+     * live world, a merchant that can take payments, the guest's own card at
+     * THIS merchant (`UnknownMerchantReference`), a mandate in force
      * (`MandateRequired`) whose purposes and ceiling cover the charge
-     * (`MandateExceeded`).
-     */
-    public function assertCanCharge(MerchantChargeStart $start): void;
-
-    /**
-     * Records the payment and charges the card in ONE provider call, keyed by
-     * the record (`merchant-payment:<id>:charge`). The issuer wanting the guest
+     * (`MandateExceeded`). A `requestKey` a payment already holds returns that
+     * payment, without a provider call.
+     *
+     * Records the payment — `processing`, committed — and charges the card in
+     * ONE provider call, keyed by the record (`merchant-payment:<id>:charge`). The issuer wanting the guest
      * is `requires_action` with ventPay's own link to a new hosted page on the
      * merchant's account — never a silent retry. A refusal is `failed`. No
      * answer is `processing`: the sweeper replays the same key.
@@ -48,7 +46,12 @@ interface MerchantCharges
      * it; and payments the issuer wants the guest for whose hosted page did
      * not open, opened now. Returns how many it moved; failures are logged.
      *
-     * @return array{replayed: int, opened: int, failed: int}
+     * A payment the machines cannot decide — no outcome past the key's
+     * memory, a replay the guest's mandate no longer covers, a page that would
+     * not open for a day — is flagged for a person once (`attention`) and
+     * skipped after.
+     *
+     * @return array{replayed: int, opened: int, attention: int, failed: int}
      */
     public function sweep(): array;
 

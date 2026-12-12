@@ -107,15 +107,18 @@ it('a söprögető a válasz nélkül maradt visszatérítést ugyanazzal a kulc
         ->and(sw_status($payment))->toBe('refunded');
 });
 
-it('a kulcs emlékezetén túl a söprögető nem terhel újra: a futás elbukik, hogy valaki ránézzen', function () {
+it('a kulcs emlékezetén túl a söprögető nem terhel újra: egyszer riaszt (a futás elbukik), utána emberre vár és nem bukik minden negyedórában (S6)', function () {
     $this->gateway->onMerchantCharge = fn () => throw GatewayCallFailed::unanswered('charge a saved card');
     $id = (string) sw_charge()->assertCreated()->json('data.id');
     $this->gateway->onMerchantCharge = null;
 
     Carbon::setTestNow(Carbon::now()->addHours(24));
     $this->artisan('ventpay:sweep-merchant-payments')->assertFailed();
+    Carbon::setTestNow(Carbon::now()->addMinutes(15));
+    $this->artisan('ventpay:sweep-merchant-payments')->assertSuccessful();
 
     expect(sw_status($id))->toBe('processing')
+        ->and(mr_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->value('needs_attention_at')))->not->toBeNull()
         ->and(sw_charge_keys())->toHaveCount(1);
 });
 
@@ -174,12 +177,36 @@ it('a napi egyeztetés a beállított ablakon túli terhelést már nem kérdezi
     expect($this->gateway->refundLists)->toBe([]);
 });
 
+it('S11: az egyeztetés futásonkénti plafonnal, a legújabbtól olvas', function () {
+    config()->set('ventpay.connect.reconcile_ceiling', 1);
+    sw_charge()->assertCreated();
+    Carbon::setTestNow(Carbon::now()->addMinute());
+    $newest = (string) sw_charge()->assertCreated()->json('data.id');
+    $charge = (string) mr_as_tenant(fn () => DB::table('merchant_payments')->where('id', $newest)->value('charge_reference'));
+
+    $this->artisan('ventpay:reconcile-merchant-payments')->assertSuccessful();
+
+    expect(array_column($this->gateway->refundLists, 1))->toBe([$charge]);
+});
+
+it('S11: a szolgáltató korlátozása (429) halasztás — semmit nem jelöl hibásnak, a futás nem bukik', function () {
+    sw_charge()->assertCreated();
+    sw_charge()->assertCreated();
+    $this->gateway->onRefundList = fn () => throw GatewayCallFailed::unanswered('list a merchant charge\'s refunds');
+
+    $this->artisan('ventpay:reconcile-merchant-payments')->assertSuccessful();
+
+    expect($this->gateway->refundLists)->toHaveCount(1)
+        ->and(mr_as_tenant(fn () => DB::table('merchant_payments')->whereNotNull('needs_attention_at')->count()))->toBe(0);
+});
+
 it('mindkettő ütemezve: a söprögető 15 percenként, az egyeztetés naponta', function () {
     $events = collect(app(Schedule::class)->events());
     $sweep = $events->first(fn ($e) => str_contains((string) $e->command, 'ventpay:sweep-merchant-payments'));
     $reconcile = $events->first(fn ($e) => str_contains((string) $e->command, 'ventpay:reconcile-merchant-payments'));
 
     expect($sweep?->expression)->toBe('*/15 * * * *')
+        ->and($sweep->expiresAt)->toBe(60)
         ->and($reconcile)->not->toBeNull()
         ->and(explode(' ', (string) $reconcile->expression)[2])->toBe('*');
 });

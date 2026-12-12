@@ -74,7 +74,20 @@ final class PayloadRedaction
         // tenant and no DELETE grant, and nothing in the processing path reads
         // it. Three separate spellings, because the provider uses all three.
         'email', 'receipt_email', 'customer_email',
+        // A charge's receipt link (Connect V4b review, S9): a bearer address
+        // that shows the guest's receipt to whoever holds it.
+        'receipt_url',
     ];
+
+    /**
+     * Free text on a connected account's money objects — the merchant's own
+     * `description` and `metadata`, where a guest's name ends up (Connect V4b
+     * review, S9). Dropped whole from Connect payment and refund events: the
+     * object is always read back, and processing reads only its id.
+     */
+    private const CONNECT_MONEY_FREE_TEXT = ['description', 'metadata'];
+
+    private const CONNECT_MONEY_TYPES = '/^(payment_intent|charge|refund)\./';
 
     /**
      * Objects that exist to carry a person or a card. Dropped whole, because
@@ -177,6 +190,11 @@ final class PayloadRedaction
             return (string) json_encode(['[unreadable]' => true]);
         }
 
+        if (is_string($decoded['account'] ?? null) && is_string($decoded['type'] ?? null)
+            && preg_match(self::CONNECT_MONEY_TYPES, $decoded['type']) === 1 && is_array($decoded['data'] ?? null)) {
+            $decoded['data'] = self::dropFreeText($decoded['data']);
+        }
+
         $encoded = json_encode(self::walk($decoded), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         // Encoding can fail on what decoding accepted — malformed UTF-8 inside
@@ -220,6 +238,25 @@ final class PayloadRedaction
         }
 
         return $clean;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    private static function dropFreeText(array $value): array
+    {
+        $kept = [];
+
+        foreach ($value as $key => $item) {
+            if (is_string($key) && in_array(strtolower($key), self::CONNECT_MONEY_FREE_TEXT, true)) {
+                continue;
+            }
+
+            $kept[$key] = is_array($item) ? self::dropFreeText($item) : $item;
+        }
+
+        return $kept;
     }
 
     private static function scrub(mixed $item): mixed

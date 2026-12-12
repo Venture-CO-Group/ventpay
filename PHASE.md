@@ -36,7 +36,11 @@
   (`merchant_payment.requires_action`); visszatérítés `merchant_refunds.write` scope-pal (`origin: api/provider`,
   `merchant_payment.refunded`); mentett kártyák listája és törlése (a mandátum visszavonásával); a Connect
   szándék- és visszatérítés-események (B1: csak a tárolt azonosítóinkon át); söprögető (15 perc) és napi egyeztetés.
-- Eltérések: PLAN „A V4b eltérései”. Nyitott: #160 (sandbox-rögzítés), BACKLOG „V4b-utó”.
+- Review (reviewer: 2 blokkoló, security: 1 blokkoló + 8 SHOULD, contract: 2 SHOULD) — mind javítva a packetben: a
+  rekord a hívás előtt véglegesített és a `/v1` kulcshoz kötött (nincs dupla terhelés/kifizetés összeomlás után),
+  ellopott/csalárd kártya azonnal le, emberre váró állapot (`needs_attention_at`), SCA előtt a szándék lemondva,
+  visszatérítés-lista, lapozott kártyalista; PLAN 11–20.
+- Eltérések: PLAN „A V4b eltérései”. Nyitott: #160 (sandbox-rögzítés), #161 (mandátum-gyakoriság), BACKLOG „V4b-utó”.
 
 ## Connect V2a — merchantok (`v1.25.0`, 2026-12-12)
 

@@ -18,4 +18,10 @@ enum CheckoutSettlement
      * does not match what ventPay stored (ADR 0012 14., B1): nothing changed.
      */
     case Mismatch;
+    /**
+     * Not ours yet, but it may be in a moment: an off-session charge on this
+     * account is in flight and its answer is not recorded. The event is
+     * retried, like an account not yet claimed (V4b review NIT).
+     */
+    case NotYet;
 }

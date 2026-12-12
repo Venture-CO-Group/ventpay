@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: dd48827b100774b71d5689e06da48b23f0beee4fde4e78656603fa62ca1488dd
+// Source: ecd5698040c87be0ecf94215716ece7f2a1d4b064b6a62e53b921a325575a8f4
 
-export const VENTPAY_OPENAPI_SHA256 = 'dd48827b100774b71d5689e06da48b23f0beee4fde4e78656603fa62ca1488dd'
+export const VENTPAY_OPENAPI_SHA256 = 'ecd5698040c87be0ecf94215716ece7f2a1d4b064b6a62e53b921a325575a8f4'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -1083,16 +1083,33 @@ export type CreateMerchantRefundResponse = {
   data: MerchantRefund
 }
 
+/** Path and query parameters of `listMerchantRefunds`. */
+export interface ListMerchantRefundsParams {
+  payment: string
+}
+
+/** Successful response body of `listMerchantRefunds`. */
+export type ListMerchantRefundsResponse = {
+  data: MerchantRefund[]
+}
+
 /** Path and query parameters of `listMerchantCustomerPaymentMethods`. */
 export interface ListMerchantCustomerPaymentMethodsParams {
   merchant: string
   /** A ventPay `customer_id`-ja (uuid). */
   customer: string
+  limit?: number
+  /** Az előző oldal `meta.next_cursor` értéke. Értelmezhetetlen cursor 422. */
+  cursor?: string
 }
 
 /** Successful response body of `listMerchantCustomerPaymentMethods`. */
 export type ListMerchantCustomerPaymentMethodsResponse = {
   data: MerchantPaymentMethod[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
 }
 
 /** Path and query parameters of `deleteMerchantCustomerPaymentMethod`. */
@@ -1146,6 +1163,7 @@ export const operations = {
   listMerchantPayments: { method: 'GET', path: '/merchant-payments' },
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
   createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
+  listMerchantRefunds: { method: 'GET', path: '/merchant-payments/{payment}/refunds' },
   listMerchantCustomerPaymentMethods: { method: 'GET', path: '/merchants/{merchant}/customers/{customer}/payment-methods' },
   deleteMerchantCustomerPaymentMethod: { method: 'DELETE', path: '/merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}' },
 } as const
