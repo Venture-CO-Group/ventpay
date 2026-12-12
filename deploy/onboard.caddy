@@ -25,8 +25,8 @@ onboard.ventureco.app {
 		format filter {
 			wrap json
 			request>uri multi_regexp {
-				regexp "(?i)^(/index\.php)?(/\.?)*/m(/|%2f)+onboarding(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
-				regexp "(?i)^(/index\.php)?(/\.?)*(/|%2f)+(m|%6d)(/|%2f)+(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
+				regexp "(?i)^[^?]*?/m(/|%2f)+onboarding(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
+				regexp "(?i)^[^?]*?(/|%2f)+(m|%6d)(/|%2f)+(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
 			}
 			request>headers>Referer delete
 			request>headers>Cookie delete

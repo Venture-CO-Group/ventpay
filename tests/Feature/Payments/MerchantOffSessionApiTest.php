@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
@@ -487,4 +488,51 @@ it('#161: a számlálás a mandátum sorának zárolása alatt fut (SELECT … F
     DB::disableQueryLog();
 
     expect($locks)->not->toBeEmpty();
+});
+
+it('#161 review: ugyanazzal a kulccsal versenyző kérés a zár után újra keresi a rekordot — a már meglévő terhelést kapja, nem 422-t', function () {
+    $gateway = mo_scripted();
+
+    // The repository, passed through — until the race is armed. Bound before
+    // the first request: the router keeps the controller it built.
+    $real = app(MerchantPayments::class);
+    $payments = Mockery::mock(MerchantPayments::class);
+    foreach ((new ReflectionClass(MerchantPayments::class))->getMethods() as $method) {
+        $name = $method->getName();
+        if ($name !== 'findByRequestKey') {
+            $payments->shouldReceive($name)->andReturnUsing(fn (...$args) => $real->{$name}(...$args));
+        }
+    }
+    $race = null;
+    $payments->shouldReceive('findByRequestKey')->andReturnUsing(function (string $requestKey) use ($real, &$race) {
+        if ($race !== null) {
+            // The other request's row lands right after this pre-check —
+            // before this request takes the mandate's lock.
+            $race();
+            $race = null;
+
+            return null;
+        }
+
+        return $real->findByRequestKey($requestKey);
+    });
+    app()->scoped(MerchantPayments::class, fn () => $payments);
+
+    $id = (string) mo_post(mo_body(), key: 'race-key')->assertCreated()->json('data.id');
+
+    $key = mo_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->value('request_key'));
+    mo_as_tenant(fn () => DB::table('merchant_payments')->where('id', $id)->update(['request_key' => null]));
+    // The key's claim expired, so the middleware lets the request through.
+    mo_as_tenant(fn () => DB::table('idempotency_keys')->update(['expires_at' => Carbon::now()->subHour()]));
+    $landed = false;
+    $race = function () use ($id, $key, &$landed): void {
+        DB::table('merchant_payments')->where('id', $id)->update(['request_key' => $key]);
+        $landed = true;
+    };
+
+    mo_post(mo_body(), key: 'race-key')->assertCreated()->assertJsonPath('data.id', $id);
+
+    expect($landed)->toBeTrue()
+        ->and($gateway->connectKeys)->toHaveCount(1)
+        ->and(mo_counts()['payments'])->toBe(1);
 });

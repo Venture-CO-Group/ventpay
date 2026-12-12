@@ -121,7 +121,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'mandate_text' => $draft->mandateOffer?->text,
                 'mandate_purposes' => $draft->mandateOffer === null ? null : json_encode($draft->mandateOffer->purposeValues(), JSON_THROW_ON_ERROR),
                 'mandate_max_amount_minor' => $draft->mandateOffer?->maxAmount->amountMinor,
-                'mandate_max_charges_per_day' => $draft->mandateOffer->maxChargesPerDay ?? MandateOffer::DEFAULT_CHARGES_PER_DAY,
+                'mandate_max_charges_per_day' => $draft->mandateOffer === null ? MandateOffer::DEFAULT_CHARGES_PER_DAY : $draft->mandateOffer->maxChargesPerDay,
                 'description' => $draft->description,
                 'success_url' => $draft->successUrl,
                 'cancel_url' => $draft->cancelUrl,

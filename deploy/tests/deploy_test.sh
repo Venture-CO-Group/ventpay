@@ -468,6 +468,44 @@ echo v1.19.0 >"$APP_DIR/.scripts-tag"
 expect "... and is quiet when they are" '! grep -q "update-scripts.sh" "$WORK/out"'
 teardown
 
+# The token-path redaction (ADR 0007; HUMAN-QUEUE #162): the regexps of the
+# web tier and of the onboarding edge site, applied in order as Caddy's
+# multi_regexp does (every match replaced), to the URIs a log line can carry.
+CADDY_WEB="$HERE/../../docker/prod/caddy/Caddyfile.web"
+CADDY_ONBOARD="$HERE/../onboard.caddy"
+redact_uri() {
+    perl -ne 'BEGIN { $u = shift @ARGV } if (/^\s*regexp "([^"]+)" "([^"]+)"/) { my ($p, $r) = ($1, $2); $u =~ s/$p/$r/g } END { print $u }' "$2" "$1"
+}
+redacts() { # <file> <expected> <uri>...
+    local file="$1" want="$2" uri got; shift 2
+    for uri in "$@"; do
+        got="$(redact_uri "$file" "$uri")"
+        if [ "$got" != "$want" ]; then echo "    $uri -> $got (want $want)"; return 1; fi
+        case "$got" in *TOK*) echo "    $uri leaks: $got"; return 1 ;; esac
+    done
+}
+keeps() { # <file> <uri>...
+    local file="$1" uri got; shift
+    for uri in "$@"; do
+        got="$(redact_uri "$file" "$uri")"
+        if [ "$got" != "$uri" ]; then echo "    $uri -> $got (want unchanged)"; return 1; fi
+    done
+}
+expect "web tier: /m/pay/{token} redacted in every spelling (encoded, repeated slash, dot segments, anywhere in the path)" \
+    'redacts "$CADDY_WEB" "/m/pay/[redacted]" /m/pay/TOK //m/pay/TOK /m//pay/TOK /./m/pay/TOK /../m/pay/TOK /x/../m/pay/TOK /%2e/m/pay/TOK /%2E%2E/m/pay/TOK /index.php/m/pay/TOK /M/PAY/TOK /m%2fpay%2fTOK /%6d/%70ay/TOK /%6D%2F%70%61%79%2FTOK'
+expect "web tier: the query string stays, the token goes" \
+    'redacts "$CADDY_WEB" "/m/pay/[redacted]?x=1" "/m/pay/TOK?x=1" "/../m/pay/TOK?x=1"'
+expect "web tier: /r/{token} redacted in every spelling" \
+    'redacts "$CADDY_WEB" "/r/[redacted]" /r/TOK //r//TOK /./r/TOK /x/../r/TOK /%2e%2e/r/TOK /R%2FTOK /%72/TOK'
+expect "web tier: /m/onboarding/{token} redacted in every spelling" \
+    'redacts "$CADDY_WEB" "/m/onboarding/[redacted]" /m/onboarding/TOK /../m/onboarding/TOK /m//onboarding//TOK /%6d/%6fnboarding/TOK /M%2FONBOARDING%2FTOK'
+expect "web tier: other paths untouched (a token segment needs a separator after it)" \
+    'keeps "$CADDY_WEB" /rx/a /m/payments /m/paypal/x /m/pay /robots.txt /admin /up /build/assets/app.js "/v1/merchant-payments?limit=5"'
+expect "onboarding edge site: /m/onboarding/{token} redacted in every spelling" \
+    'redacts "$CADDY_ONBOARD" "/m/onboarding/[redacted]" /m/onboarding/TOK //m/onboarding/TOK /../m/onboarding/TOK /x/../m/onboarding/TOK /%2e/m/onboarding/TOK /%6d/%6f%6e%62%6f%61%72%64%69%6e%67/TOK'
+expect "onboarding edge site: other paths untouched" \
+    'keeps "$CADDY_ONBOARD" /m/onboardings /admin /up /robots.txt'
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

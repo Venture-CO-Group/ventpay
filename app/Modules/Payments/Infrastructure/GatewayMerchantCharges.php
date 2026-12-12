@@ -117,7 +117,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         try {
             // HUMAN-QUEUE #161: the count and the new row under the mandate's
             // row lock, so two charges at once cannot both fit in the day.
-            $id = $this->database->connection()->transaction(fn (): string => $this->withinDailyLimit($context['mandate'], fn (): string => $this->payments->record(new MerchantPaymentDraft(
+            $outcome = $this->database->connection()->transaction(fn (): string|MerchantPaymentView => $this->withinDailyLimit($context['mandate'], $start->requestKey, fn (): string => $this->payments->record(new MerchantPaymentDraft(
                 merchantId: $start->merchantId,
                 customerId: $start->customerId,
                 purpose: $start->purpose,
@@ -146,6 +146,13 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             return $this->already($existing, $start);
         }
 
+        if ($outcome instanceof MerchantPaymentView) {
+            // A concurrent request with the same key recorded while this one
+            // waited on the mandate's lock: its charge, not a refusal.
+            return $this->already($outcome, $start);
+        }
+
+        $id = $outcome;
         $link = $this->call($id, $context, replay: false);
 
         return new ChargedMerchantPayment(
@@ -671,15 +678,20 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
      * inside a transaction: the mandate's row is locked until the new charge
      * is written, so a concurrent charge waits and then counts this one.
      *
-     * @template T
-     *
-     * @param  Closure(): T  $record
-     * @return T
+     * @param  Closure(): string  $record
+     * @return string|MerchantPaymentView the new charge's id, or the one a same-key request recorded
      */
-    private function withinDailyLimit(string $mandateId, Closure $record): mixed
+    private function withinDailyLimit(string $mandateId, ?string $requestKey, Closure $record): string|MerchantPaymentView
     {
         $mandate = $this->table('merchant_mandates')->where('id', $mandateId)->whereNull('revoked_at')->lockForUpdate()->first(['id', 'max_charges_per_day'])
             ?? throw MandateRequired::make();
+
+        // Under the lock, once more: a concurrent request with the same key
+        // may have recorded its charge while this one waited. Its charge is
+        // the answer, never a mandate-exceeded for a charge that exists.
+        if ($requestKey !== null && ($existing = $this->payments->findByRequestKey($requestKey)) !== null) {
+            return $existing;
+        }
 
         $dayStart = Carbon::now('Europe/Budapest')->startOfDay();
 

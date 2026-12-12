@@ -2701,9 +2701,13 @@ components:
           default: 1
           description: >
             Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest).
-            Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). A nem elbukott
-            (failed / canceled / expired) terhelések számítanak; a napi korlát fölötti terhelés
-            422 `mandate-exceeded`, a szolgáltató hívása előtt. 1.28.1 óta.
+            Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés
+            számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő
+            is); a napi korlát fölötti terhelés 422 `mandate-exceeded`, írás és a szolgáltató
+            hívása előtt. **A fogyasztó app nevezze meg a napi korlátot a mandátum saját
+            szövegében:** ezen a közvetlen úton a vendég a hosztolt oldalon csak ezt a szöveget
+            látja, a ventPay nem fűz hozzá semmit (a fizetési linknél a `/m/pay` oldal és a
+            helyettesítő mondat megnevezi). 1.28.1 óta.
     MerchantPaymentCreate:
       type: object
       required: [merchant, customer_ref, amount, purpose, success_url, cancel_url]
@@ -2873,9 +2877,13 @@ components:
           default: 1
           description: >
             Hány off-session terhelést enged a mandátum egy naptári napon (Europe/Budapest).
-            Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). A nem elbukott
-            (failed / canceled / expired) terhelések számítanak; a napi korlát fölötti terhelés
-            422 `mandate-exceeded`, a szolgáltató hívása előtt. 1.28.1 óta.
+            Elhagyva 1 (HUMAN-QUEUE #161, tulajdonosi döntés, 2026-12-12). Minden terhelés
+            számít, kivéve a `failed`, `canceled` és `expired` állapotúakat (a folyamatban lévő
+            is); a napi korlát fölötti terhelés 422 `mandate-exceeded`, írás és a szolgáltató
+            hívása előtt. A `/m/pay` oldal a mandátum szövege alatt, a hosszú szöveg helyetti
+            Checkout-mondat a mondatban megnevezi; ha a teljes szöveg a Checkouton is
+            megjelenik (≤ 1200 karakter), a fogyasztó app a saját szövegében is nevezze meg.
+            1.28.1 óta.
     MerchantPaymentLink:
       type: object
       required: [id, merchant_id, status, amount, purpose, merchant_payment_id, expires_at, url]

@@ -98,7 +98,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     'mandate_text' => $offer?->text,
                     'mandate_purposes' => $offer === null ? null : json_encode($offer->purposeValues(), JSON_THROW_ON_ERROR),
                     'mandate_max_amount_minor' => $offer?->maxAmount->amountMinor,
-                    'mandate_max_charges_per_day' => $offer->maxChargesPerDay ?? MandateOffer::DEFAULT_CHARGES_PER_DAY,
+                    'mandate_max_charges_per_day' => $offer === null ? MandateOffer::DEFAULT_CHARGES_PER_DAY : $offer->maxChargesPerDay,
                     'status' => MerchantPaymentLinkStatus::Open->value,
                     'openings' => 0,
                     'expires_at' => $draft->expiresAt,
