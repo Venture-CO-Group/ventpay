@@ -56,6 +56,7 @@ beforeEach(function () {
     config()->set('ventpay.payments.stripe.connect_webhook_secret', MC_SIGNING);
 
     $this->tenant = Tenant::create(['slug' => 'checkout-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    allow_return_origins($this->tenant->id); // V5a
     $this->context = app(TenantContext::class);
     $this->context->bind($this->tenant->id, Mode::Test);
 

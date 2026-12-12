@@ -1,14 +1,21 @@
 # Security headers for every ventPay response. HSTS comes from the trust-box
 # edge. The CSP is a default (`?`): the application may set a stricter one.
-# Card data never reaches ventPay (PCI SAQ-A): no Stripe script is served from
-# here, so script-src stays 'self'.
+# Card data never reaches ventPay (PCI SAQ-A): no payment script is served from
+# here, so script-src stays 'self'. The one exception (ADR 0012 7., V5a) is the
+# hosted onboarding page, which sets its own CSP naming the provider's
+# onboarding-component origins — onboarding handles no card data.
 (security_headers) {
 	header {
 		X-Frame-Options "DENY"
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		# A default too: the header block is deferred (it deletes fields), so a
+		# plain value would overwrite the token pages' own `no-referrer`.
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
-		Cross-Origin-Opener-Policy "same-origin"
+		# A default (`?`): the hosted onboarding page (/m/onboarding, V5a)
+		# answers `unsafe-none` itself — the provider's sign-in window must
+		# report back to it. Every other response keeps `same-origin`.
+		?Cross-Origin-Opener-Policy "same-origin"
 		Cross-Origin-Resource-Policy "same-origin"
 		?Content-Security-Policy "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://sso.ventureco.app; object-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
 		-X-Powered-By

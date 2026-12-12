@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Http\Controllers\HostedOnboardingPageController;
 use App\Modules\Payments\Http\Controllers\PaymentLinkPageController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,4 +16,13 @@ Route::middleware('throttle:ventpay-pay-link')->group(function (): void {
     Route::get('/m/pay/canceled', [PaymentLinkPageController::class, 'canceled'])->name('pay.canceled');
     Route::get('/m/pay/{token}', [PaymentLinkPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link');
     Route::post('/m/pay/{token}', [PaymentLinkPageController::class, 'open'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link.open');
+});
+
+// Connect V5a (ADR 0012 4., 14. (c)): the hosted onboarding page, the same
+// way — no group, no session, no cookie. The refresh comes first, so it is
+// never read as a token.
+Route::middleware('throttle:ventpay-hosted-onboarding')->group(function (): void {
+    Route::post('/m/onboarding/session', [HostedOnboardingPageController::class, 'refresh'])->name('onboarding.session');
+    Route::get('/m/onboarding/{token}', [HostedOnboardingPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('onboarding.landing');
+    Route::post('/m/onboarding/{token}', [HostedOnboardingPageController::class, 'start'])->where('token', '[A-Za-z0-9_-]{43}')->name('onboarding.start');
 });

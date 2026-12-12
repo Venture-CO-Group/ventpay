@@ -32,9 +32,13 @@ interface Merchants
     public function changeContact(string $id, MerchantContactChange $change, string $idempotencyKey): ?Merchant;
 
     /**
+     * Embedded without `$returnUrl`; hosted on ventPay's own page with it
+     * (V5a) — the caller has checked it against the tenant's return origins.
+     * `$locale` is a supported language code, carried to the component.
+     *
      * @param  list<OnboardingComponent>  $components
      */
-    public function openOnboardingSession(string $id, array $components, string $idempotencyKey): ?OnboardingSession;
+    public function openOnboardingSession(string $id, array $components, string $idempotencyKey, ?string $returnUrl = null, ?string $locale = null): ?OnboardingSession;
 
     /**
      * Connect V3b (ADR 0012 11.): the merchant behind a connected account,

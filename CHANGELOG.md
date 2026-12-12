@@ -3,6 +3,82 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.28.0] — unreleased — Connect V5a: tenant return origins, the hosted onboarding page
+
+ADR 0012 4., 5., 7., 14. (c)(h), ADR 0007, PLAN V5 (the ventPay side; the SDK components are V5b). **`CONNECT_LIVE`
+stays `false`; two migrations (a new table `tenant_return_urls` with tenant + world RLS; columns on
+`merchant_onboarding_sessions` and two new `public_link_routes` kinds); `/v1` extended, plus one owner-approved
+tightening of `POST /v1/merchant-payments` (below). The hosted onboarding has its own origin, `onboard.ventureco.app`
+(HUMAN-QUEUE #167 before it can be used).**
+
+### Breaking (owner-approved, 2026-12-12) — operator step before deploying
+- **`POST /v1/merchant-payments`: `success_url` and `cancel_url`** must now have their origin on the tenant's list
+  (`tenant_return_urls`), else 422 on the field. An owner-approved exception to "/v1: extend, never change": Connect
+  is behind `CONNECT_LIVE=false` with no live consumer, the tightening was announced since V2a, and it is #151's
+  prerequisite (HUMAN-QUEUE #166).
+- **`tenant_return_urls`: a tenant's allowed return origins, one list per world.** `POST /v1/merchant-payments`
+  `success_url`/`cancel_url` and the hosted onboarding's `return_url` must have their origin (scheme, host, port) on
+  the list, else 422 on the field. **An empty list refuses every address, in the test world too** — there is no "any
+  https" fallback (ADR 0012 7.; V4a security review S2). Set with
+  `php artisan ventpay:set-tenant-return-urls <tenant> --add=https://… [--add=com.app.scheme://…] [--live]`
+  (`--remove`, `--list`; audited `tenant.return_urls_changed`; at most 20 per world). An entry is an origin only: no
+  path, no wildcard, no plain http; a native app's own reverse-DNS scheme is allowed for the onboarding deep link. Addresses with
+  user info, backslashes or control characters are refused (they read differently in a browser). HUMAN-QUEUE #165.
+
+### Added
+- `POST /v1/merchants/{merchant}/onboarding-sessions` `mode: hosted` with `return_url`: answers `hosted_url`, ventPay's
+  own `/m/onboarding/{token}` (`OpaqueToken`, only its hash kept, single-use, 30 minutes; a repeat with the same key
+  answers `hosted_url: null`). The response gains `hosted_url` (null for `embedded`) — additive.
+- Optional `locale` on the session (one of the seven product languages): the hosted page's language, and `l` in the
+  `client_bootstrap` blob (additive within v1) for the embedded component. Settles the V3a deviation 2.
+- `/m/onboarding/{token}`: GET only shows (merchant name, a start button, the way back — no script, no cookie, no
+  session; a link preview spends nothing); in an in-app web view it asks for the system browser and spends nothing.
+  POST spends the token (once, atomically) and answers the page that loads the provider's component: a Vue page of
+  `@venture-co-group/ui` components, with the one CSP exception of ADR 0012 7. — exactly the origins the adapter names
+  (`ConnectGateway::embeddedComponentSources()`), `form-action 'none'`, `frame-ancestors 'none'`,
+  `Cross-Origin-Opener-Policy: unsafe-none` (the provider's sign-in window). The page re-checks the return origin and
+  the merchant before spending the token.
+- `POST /m/onboarding/session` (`{"nonce"}` → `{"client_bootstrap"}`): the page's secret refresh, authenticated by a
+  page-bound, merchant-scoped nonce (60 minutes, at most 20 secrets; ADR 0012 14. (c)); the provider key comes from the
+  record (`merchant:<id>:hosted:<session>:<n>`). Closed merchant or live world without `CONNECT_LIVE` → 409 before any
+  provider call. Throttled per token/nonce and per address (HMAC keys).
+- `docs/connect-embedded-csp.md`: the blob format and the CSP domain list for the SDK (V5b) and consuming apps.
+
+### Changed
+- Caddy web tier: `/m/onboarding/…` redacted in the access log (canonical, percent-encoded, `/index.php` forms);
+  `Cross-Origin-Opener-Policy` and `Referrer-Policy` are defaults (`?`) so the token pages' own values win (the deferred
+  header block had overwritten the pages' `no-referrer`). The trust-box edge needs the same redaction (HUMAN-QUEUE #162).
+
+### Hosted onboarding on its own origin (owner decision, 2026-12-12)
+- `/m/onboarding/*` (landing, component page, the nonce refresh, message pages) is answered only on
+  `ventpay.connect.hosted_onboarding_url`'s host (`VENTPAY_HOSTED_ONBOARDING_URL`; no default — `init-env.sh` writes
+  `https://onboard.ventureco.app`; empty = closed: 404 everywhere and a hosted session request is 409
+  `hosted-onboarding-unavailable`); the `hosted_url` is built from it. On that host the built assets come from its own
+  origin (production forces every other URL onto `APP_URL`), so the page's `'self'` CSP holds. On the main host `/m/onboarding` is 404; on the
+  onboarding host everything else (admin, `/v1`, `/m/pay`, `/r`, webhooks, `/up`) is 404 — a global middleware,
+  before routing and sessions. The onboarding host sets no cookie; the session cookie stays host-only.
+- `ventpay:verify-deployment`: FAIL when the onboarding URL's host is `app.url`'s host, when it is not https in
+  production, when it is empty while `CONNECT_LIVE` is on, or when `SESSION_DOMAIN` would reach it. `init-env.sh` writes `VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app`; the edge site block is
+  `deploy/onboard.caddy` (fetched by `update-scripts.sh`). ADR 0012 4./7. amended; DNS and edge: HUMAN-QUEUE #167.
+
+### Review fixes (V5a)
+- Audit on the hosted path: `merchant.onboarding_page_opened` (session, return origin, world; system actor) in one
+  transaction with the token's spending and the page nonce; `merchant.onboarding_secret_issued` (session, n) in one
+  transaction with the refresh counter — an issue **attempt**: written before the provider is asked, so a row does not
+  prove a secret was minted (a failed provider call leaves the row and spends the refresh). No secret, nonce, token or address in either.
+- A refresh re-checks the return origin against the tenant's list (410 once withdrawn), refuses without a provider
+  account before the provider is asked, and a missing merchant is 410, not 500; the counter's UPDATE names tenant and
+  world.
+- `ventpay:prune-onboarding-return-urls` (hourly): a hosted session's `return_url` is emptied once the link and its
+  nonce can no longer use it (token + nonce minutes; GDPR). The CHECK now allows an emptied hosted session.
+- Return origins: an app scheme must be reverse-DNS (has a dot); browser and store trampolines (`x-safari-*`,
+  `googlechrome*`, `firefox*`, `microsoft-edge*`, `opera*`, `itms*`) are refused, in the value object and the table's
+  CHECK. `ventpay:set-tenant-return-urls` writes the list and its audit row in one transaction.
+- The hosted page: a failed provider script is removed and a retry loads it afresh; a tag already on the page counts
+  only once its loader global exists; a retry reuses the unspent secret instead of spending a refresh. Node unit tests
+  (`make js-test`, `npm run test:js`, in CI's frontend job).
+- The landing's way back is a secondary `pay__button`; the SDK generator writes a nullable enum's `null` once.
+
 ## [1.27.2] — unreleased — Connect V4c: payment links, the dispute lifecycle
 
 ADR 0012 7., 11., 13., 14. (d)(e)(h), spec 12.6, PLAN V4c. **`CONNECT_LIVE` stays `false`; two migrations (two new

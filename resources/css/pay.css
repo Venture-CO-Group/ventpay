@@ -90,3 +90,15 @@ body {
   background: var(--vt-status-warning-soft);
   color: var(--vt-status-warning);
 }
+
+/* The secondary action, button-shaped (the onboarding landing's way back,
+   Connect V5a): an <a> or a <button>, outlined, no accent fill. */
+.pay__button--secondary {
+  box-sizing: border-box;
+  margin-top: var(--vt-space-3);
+  border: 1px solid var(--vt-border-strong);
+  background: transparent;
+  color: var(--vt-text-primary);
+  text-align: center;
+  text-decoration: none;
+}

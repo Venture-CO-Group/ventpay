@@ -14,7 +14,9 @@ use App\Modules\Payments\Domain\Merchant\MerchantDraft;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\OnboardingComponent;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Contracts\Config\Repository;
@@ -41,6 +43,7 @@ final class MerchantController
         private readonly Merchants $merchants,
         private readonly Repository $config,
         private readonly Currencies $currencies,
+        private readonly TenantReturnOrigins $returnOrigins,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -178,10 +181,29 @@ final class MerchantController
     public function onboardingSession(Request $request, string $merchant): JsonResponse
     {
         $validated = $request->validate([
-            'mode' => ['required', Rule::in(['embedded'])],
+            'mode' => ['required', Rule::in(['embedded', 'hosted'])],
             'components' => ['required', 'array', 'min:1'],
             'components.*' => ['distinct', Rule::enum(OnboardingComponent::class)],
+            // V5a (ADR 0012 4.): where the hosted page sends the merchant back —
+            // an https address or the app's own deep link, from the tenant's
+            // allowed return origins. The embedded component returns nowhere.
+            'return_url' => ['required_if:mode,hosted', 'prohibited_unless:mode,hosted', 'nullable', 'string', 'max:2048'],
+            'locale' => ['sometimes', 'nullable', 'string', Rule::in((array) $this->config->get('ventpay.locales.supported', ['en']))],
         ]);
+
+        $returnUrl = $validated['mode'] === 'hosted' ? (string) $validated['return_url'] : null;
+
+        // Before the merchant is looked up and before anything is written: an
+        // empty list allows nothing, in either world (ADR 0012 7.).
+        if ($returnUrl !== null && ! $this->returnOrigins->allows($returnUrl)) {
+            throw ValidationException::withMessages(['return_url' => 'The address\'s origin is not on the tenant\'s allowed return origins.']);
+        }
+
+        // The hosted page's own origin is configured, or there is no hosted
+        // page to send the merchant to (owner decision 2026-12-12): closed.
+        if ($returnUrl !== null && SeparateHostedOnboardingOrigin::host((string) config('ventpay.connect.hosted_onboarding_url')) === null) {
+            return Problem::response(409, 'hosted-onboarding-unavailable', 'Hosted onboarding is not available.', 'This deployment has no hosted onboarding origin configured.');
+        }
 
         $components = array_map(fn (string $c): OnboardingComponent => OnboardingComponent::from($c), array_values($validated['components']));
 
@@ -190,6 +212,8 @@ final class MerchantController
             $components,
             // The idempotency middleware requires the key on every POST.
             (string) $request->header('Idempotency-Key'),
+            $returnUrl,
+            isset($validated['locale']) ? (string) $validated['locale'] : null,
         );
 
         if ($session === null) {
@@ -197,9 +221,10 @@ final class MerchantController
         }
 
         return response()->json(['data' => [
-            'mode' => 'embedded',
+            'mode' => $session->hosted ? 'hosted' : 'embedded',
             'components' => array_map(fn (OnboardingComponent $c): string => $c->value, $session->components),
             'client_bootstrap' => $session->clientBootstrap,
+            'hosted_url' => $session->hostedUrl,
             'expires_at' => $session->expiresAt->toIso8601ZuluString(),
         ]], 201);
     }

@@ -248,6 +248,12 @@ Schedule::command('ventpay:prune-mail-dispatches')
     ->dailyAt('03:35')
     ->name('ventpay:prune-mail-dispatches');
 
+// Connect V5a: a hosted onboarding's return address, emptied once the link
+// and its page nonce can no longer use it (GDPR).
+Schedule::command('ventpay:prune-onboarding-return-urls')
+    ->hourlyAt(25)
+    ->name('ventpay:prune-onboarding-return-urls');
+
 // The Null invoicer's previews (deploy-test-mode): pseudonymous, 90 days.
 Schedule::command('ventpay:prune-invoice-previews')
     ->dailyAt('03:40')

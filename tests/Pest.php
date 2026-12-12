@@ -5,6 +5,9 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -121,7 +124,7 @@ function active_service_client(array $attributes): ServiceClient
  * by that one's frozen list. Read by the two contract tests that compare the
  * frozen list with `ventpay.tenancy.mode_scoped_tables`.
  */
-const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions', 'merchant_customers', 'merchant_mandates', 'merchant_payment_methods', 'merchant_payments', 'merchant_refunds', 'merchant_disputes', 'merchant_payment_links'];
+const BORN_MODE_SCOPED = ['notification_settings', 'admin_notifications', 'admin_saved_views', 'admin_exports', 'dunning_dispute_holds', 'customer_credits', 'fx_lots', 'billing_document_recoveries', 'api_request_logs', 'role_limit_usages', 'step_up_challenges', 'merchants', 'merchant_gateway_accounts', 'merchant_onboarding_sessions', 'merchant_customers', 'merchant_mandates', 'merchant_payment_methods', 'merchant_payments', 'merchant_refunds', 'merchant_disputes', 'merchant_payment_links', 'tenant_return_urls'];
 
 /*
  * The 7th prohibition, measured (ADR 0012 5.): no PSP name and no provider-
@@ -160,4 +163,23 @@ function psp_leaks(string $text): array
     }
 
     return $found;
+}
+
+/**
+ * Connect V5a: a tenant's allowed return origins (`tenant_return_urls`). An
+ * empty list refuses every return address, so a test that opens a merchant
+ * checkout or a hosted onboarding allows its origins first.
+ *
+ * @param  list<string>  $origins
+ */
+function allow_return_origins(string $tenantId, array $origins = ['https://vemoa.test'], ?Mode $mode = null): void
+{
+    app(TenantContext::class)->runFor(
+        $tenantId,
+        fn () => app(TenantReturnOrigins::class)->add(array_map(
+            fn (string $origin) => ReturnOrigin::parse($origin) ?? throw new InvalidArgumentException($origin),
+            $origins,
+        )),
+        $mode ?? Mode::Test,
+    );
 }

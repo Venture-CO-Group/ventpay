@@ -50,6 +50,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'hx-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    allow_return_origins($this->tenant->id); // V5a
     $this->context->bind($this->tenant->id, Mode::Test);
     active_service_client(['client_id' => 'vemoa', 'name' => 'Vemoa', 'scopes' => explode(' ', MR_SCOPES), 'customer_ref_prefix' => 'vemoa']);
     active_service_client(['client_id' => 'other', 'name' => 'Other', 'scopes' => explode(' ', MR_SCOPES), 'customer_ref_prefix' => 'other']);

@@ -174,9 +174,11 @@ expect "never prints a secret" '! grep -qF "$FAKE_APP_KEY" <<<"$out" && ! grep -
 expect "the serving .env holds the RUNTIME role, never the owner" 'grep -qx "DB_USERNAME=ventpay_app" "$APP_DIR/.env" && grep -qx "DB_PASSWORD=$APP_PW" "$APP_DIR/.env" && ! grep -qF "$OWNER_PW" "$APP_DIR/.env"'
 expect "owner.env holds the owner for migrations" 'grep -qx "DB_OWNER_USERNAME=ventpay" "$APP_DIR/owner.env" && grep -qx "DB_OWNER_PASSWORD=$OWNER_PW" "$APP_DIR/owner.env"'
 expect "test mode: every live switch false, Null drivers" 'for s in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE FACILITATOR_LIVE CONNECT_LIVE VENTVAULT_ENABLED VENTMAIL_ENABLED WIZARD_ENABLED; do grep -qx "$s=false" "$APP_DIR/.env" || exit 1; done; grep -qx "PAYMENTS_DRIVER=null" "$APP_DIR/.env" && grep -qx "INVOICING_DRIVER=null" "$APP_DIR/.env"'
+expect "the production example exists and names the onboarding origin" '[ -f "$HERE/../production.env.example" ] && grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=" "$HERE/../production.env.example"'
 expect "sets every key the production example lists" \
-    'missing=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../.env.production.example"); do grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$missing" = 0 ]'
+    'missing=0; n=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../production.env.example"); do n=$((n+1)); grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$n" -gt 10 ] && [ "$missing" = 0 ]'
 expect "production values" 'grep -qx "APP_ENV=production" "$APP_DIR/.env" && grep -qx "APP_DEBUG=false" "$APP_DIR/.env" && grep -qx "VENTPAY_DEV_TOKENS=false" "$APP_DIR/.env" && grep -qx "VENTSSO_ISSUER=https://sso.ventureco.app" "$APP_DIR/.env" && grep -qx "APP_URL=https://pay.ventureco.app" "$APP_DIR/.env"'
+expect "the hosted onboarding on its own origin (owner decision 2026-12-12)" 'grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app" "$APP_DIR/.env"'
 expect "provider keys start empty (set-secret.sh)" 'grep -qx "STRIPE_SECRET=" "$APP_DIR/.env" && grep -qx "VENTSSO_CLIENT_SECRET=" "$APP_DIR/.env"'
 expect "generates the webhook, usage and Redis secrets" 'hex64 VENTPAY_WEBHOOK_SIGNING_SECRET "$APP_DIR/.env" && hex64 VENTPAY_USAGE_REFERENCE_SECRET "$APP_DIR/.env" && hex64 REDIS_PASSWORD "$APP_DIR/.env"'
 expect "trusts only the edge proxy address" 'grep -qx "TRUSTED_PROXIES=172.30.0.2/32" "$APP_DIR/.env"'
@@ -445,7 +447,7 @@ rc=0; "$UPDATE" latest >/dev/null 2>&1 || rc=$?
 expect "refuses anything but a version tag or a full SHA" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 "$UPDATE" v1.19.0 >/dev/null 2>&1
 expect "pins the tag to its commit (annotated tag dereferenced)" 'called "git/ref/tags/v1.19.0" && called "git/tags/1111111111111111111111111111111111111111" && [ "$(cat "$APP_DIR/.scripts-sha")" = abcdefabcdefabcdefabcdefabcdefabcdefabcd ]'
-expect "fetches every deploy file at that one commit" 'for f in deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh update-scripts.sh compose.prod.yml compose.data.yml pay.caddy; do called "contents/deploy/$f\\?ref=abcdefabcdefabcdefabcdefabcdefabcdefabcd" || exit 1; done'
+expect "fetches every deploy file at that one commit" 'for f in deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh update-scripts.sh compose.prod.yml compose.data.yml pay.caddy onboard.caddy; do called "contents/deploy/$f\\?ref=abcdefabcdefabcdefabcdefabcdefabcdefabcd" || exit 1; done'
 expect "replaces the scripts and keeps them executable" 'grep -q "set-secret.sh from the release" "$APP_DIR/set-secret.sh" && [ -x "$APP_DIR/stripe-portal-configuration.sh" ] && [ -x "$APP_DIR/deploy.sh" ]'
 expect "records which release the scripts are from, and leaves .env alone" '[ "$(cat "$APP_DIR/.scripts-tag")" = v1.19.0 ] && grep -qx "SECRET_STAYS=1" "$APP_DIR/.env"'
 teardown

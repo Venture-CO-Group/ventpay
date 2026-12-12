@@ -1,0 +1,52 @@
+# Edge site for ventPay's hosted onboarding (owner decision 2026-12-12, ADR
+# 0012 7.; HUMAN-QUEUE #167): its own origin, so the provider's onboarding
+# script never runs on pay.ventureco.app, the admin's origin. Copied to the
+# edge's sites/ directory once DNS (A/AAAA) for onboard.ventureco.app points at
+# the box — add-site.sh checks both resolvers first — then the edge reloads.
+#
+# The same web tier as pay.ventureco.app: the application answers only
+# /m/onboarding/* on this host (404 for everything else) and sets no cookie.
+# Not the box-wide `security_headers` snippet: it sets Referrer-Policy
+# unconditionally, which would overwrite the page's `no-referrer` (#162).
+onboard.ventureco.app {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		?Referrer-Policy "no-referrer"
+		# No cookie from this origin, ever: drop any that would get through.
+		-Set-Cookie
+		-Server
+		-X-Powered-By
+	}
+
+	# The page's token is a credential in the path; the refresh nonce is in
+	# the body, never logged. Canonical, percent-encoded and /index.php forms.
+	log {
+		format filter {
+			wrap json
+			request>uri multi_regexp {
+				regexp "(?i)^(/index\.php)?/m(/|%2f)onboarding(/|%2f)[^?]*" "/m/onboarding/[redacted]"
+				regexp "(?i)^(/index\.php)?(/|%2f)(m|%6d)(/|%2f)(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)[^?]*" "/m/onboarding/[redacted]"
+			}
+			request>headers>Referer delete
+			request>headers>Cookie delete
+		}
+	}
+
+	reverse_proxy ventpay-web-blue:8080 ventpay-web-green:8080 {
+		header_up -X-Forwarded-Prefix
+		header_up -X-Forwarded-Port
+		# A cookie the browser holds for a parent domain never reaches the app.
+		header_up -Cookie
+		lb_policy first
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		health_uri /up
+		health_interval 2s
+		health_timeout 2s
+		health_headers {
+			# /up is answered on the application's own host only.
+			Host pay.ventureco.app
+		}
+	}
+}

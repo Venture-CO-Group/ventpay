@@ -201,11 +201,18 @@ kapu (HUMAN-QUEUE #148, a Connect-beállítások ország-listája a Dashboardon)
   Kilépéskor (`onExit`) az SDK a ventPay-től kéri a merchant állapotát. A ventPay a fiókot visszakérdezi, a böngésző
   szavát nem veszi át.
 - **Natív app:** „You can't use Connect embedded components in embedded web views inside mobile or desktop
-  applications.” A hosztolt onboarding-oldal (`https://pay.ventureco.app/m/onboarding/{token}`) ezért **a
-  rendszerböngészőben** nyílik (iOS `ASWebAuthenticationSession`, Android Custom Tabs), nem WebView-ban. A token az
+  applications.” A hosztolt onboarding-oldal (`https://onboard.ventureco.app/m/onboarding/{token}` — saját originen, lásd lent)
+  ezért **a rendszerböngészőben** nyílik (iOS `ASWebAuthenticationSession`, Android Custom Tabs), nem WebView-ban. A token az
   ADR 0007 szerinti `OpaqueToken`: egyszer használható, 30 percig él, és a visszatérő deep link csak a bérlő
   engedélyezett listájáról jöhet (`tenant_return_urls`). A Stripe natív SDK-ja alternatíva lehetne, de az a Vemoa
   kódjába PSP-t hozna (7. tiltás).
+- **Saját origin (tulajdonosi döntés, 2026-12-12):** a hosztolt onboarding (landing, komponens-oldal, a nonce-os
+  frissítés, az üzenetoldalak) **kizárólag** a saját hosztján él — élesben `onboard.ventureco.app` (az `init-env.sh` írja; üresen zárva), a
+  `pay.ventureco.app` testvére, az admin originjével soha nem közös (`ventpay.connect.hosted_onboarding_url`,
+  `VENTPAY_HOSTED_ONBOARDING_URL`). **Indok:** az admin originjén harmadik fél szkriptje soha nem fut. A fő hoszton
+  a `/m/onboarding` 404, az onboarding-hoszton minden más 404; az onboarding-hoszt sütit nem állít, a munkamenet-süti
+  a fő hoszthoz kötött (`SESSION_DOMAIN` üres). A `ventpay:verify-deployment` megáll, ha a két hoszt egyezik, vagy a
+  munkamenet-süti kiterjedne az onboarding-hosztra. Edge: `deploy/onboard.caddy`, HUMAN-QUEUE #167.
 
 ### 5. A 7. tiltás és a böngészőoldali Stripe
 
@@ -288,7 +295,9 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   (csak a hash tárolva), `public_link_routes`, a token útvonal-redakcióval a Caddy- és a Laravel-naplóban, `noindex`,
   `Referrer-Policy: no-referrer`, süti és harmadik fél követése nélkül, szigorú CSP. **Egy kimondott CSP-kivétel:**
   a `/m/onboarding` oldal betölti a szolgáltató beágyazott komponensének szkriptjét (kártyaadat nélkül); a pontos
-  domainlistát a V5 a szolgáltató dokumentációjából veszi, és csak arra az útvonalra engedi. A `/m/pay` oldalon nincs
+  domainlistát a V5 a szolgáltató dokumentációjából veszi, és csak arra az útvonalra engedi — **és csak a saját
+  originjén** (`onboard.ventureco.app`; tulajdonosi döntés, 2026-12-12, 4.): a fizetési és az admin-oldalak originjén
+  szolgáltatói szkript nem fut. A `/m/pay` oldalon nincs
   szolgáltatói szkript (a Checkoutra irányít át). A visszatérési cím csak a bérlő engedélyezett listájáról jöhet
   (`tenant_return_urls` — új tábla, V2a; egyedi sémás deep link validálása: V5).
 - A Connect beágyazott **onboarding**-komponensei kártyaadatot nem kezelnek: a SAQ A-t nem érintik.

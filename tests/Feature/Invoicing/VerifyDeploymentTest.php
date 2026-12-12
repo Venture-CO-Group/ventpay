@@ -438,3 +438,35 @@ it('#113: a beállított VENTPAY_TERMS_URL a közzétett, a mandátumban nevezet
     config()->set('ventpay.payments.terms.url', 'https://pay.ventureco.app/aszf/1.0');
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    VENTPAY_TERMS_URL names the published')->assertSuccessful();
 });
+
+it('tulajdonosi döntés 2026-12-12: a hosztolt onboarding saját originen — ugyanaz a hoszt, mint az app.url, megállít', function () {
+    config()->set('app.url', 'https://pay.ventureco.app');
+    config()->set('ventpay.connect.hosted_onboarding_url', 'https://onboard.ventureco.app');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    The hosted onboarding has its own origin')->assertSuccessful();
+
+    config()->set('ventpay.connect.hosted_onboarding_url', 'https://PAY.ventureco.app/');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin')->assertFailed();
+});
+
+it('tulajdonosi döntés 2026-12-12: a munkamenet-süti nem terjedhet ki az onboarding-hosztra', function () {
+    config()->set('app.url', 'https://pay.ventureco.app');
+    config()->set('ventpay.connect.hosted_onboarding_url', 'https://onboard.ventureco.app');
+    config()->set('session.domain', '.ventureco.app');
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin')->assertFailed();
+});
+
+it('review: élesben az onboarding-URL https kell legyen; CONNECT_LIVE mellett üresen megállít', function () {
+    config()->set('app.url', 'https://pay.ventureco.app');
+    app()->instance('env', 'production');
+
+    config()->set('ventpay.connect.hosted_onboarding_url', 'http://onboard.ventureco.app');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin')->assertFailed();
+
+    config()->set('ventpay.connect.hosted_onboarding_url', '');
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    The hosted onboarding has its own origin')->assertSuccessful();
+
+    config()->set('ventpay.live.connect', true);
+    config()->set('ventpay.live.payments', true);
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('FAIL  The hosted onboarding has its own origin');
+});

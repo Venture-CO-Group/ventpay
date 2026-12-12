@@ -172,6 +172,8 @@ return [
             'merchant_disputes',
             // Connect V4c (ADR 0012 7.): the payment link.
             'merchant_payment_links',
+            // Connect V5a (ADR 0012 4., 7.): the tenant's allowed return origins.
+            'tenant_return_urls',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -223,6 +225,7 @@ return [
             'merchant_refunds',
             'merchant_disputes',
             'merchant_payment_links',
+            'tenant_return_urls',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -424,6 +427,23 @@ return [
         // own `/r/` link): the one origin its form may lead to. CSP
         // `form-action` follows redirects, so it names the provider's page.
         'pay_page_form_action' => env('CONNECT_PAY_PAGE_FORM_ACTION', 'https://checkout.stripe.com'),
+        // V5a (ADR 0012 4., 14. (c)): the hosted onboarding. Its link is
+        // single-use and lives this long; the page's refresh nonce lives this
+        // long from the moment the link is spent, and buys at most this many
+        // secrets. The page's per-token and per-nonce rate (per address: twice).
+        'hosted_onboarding_token_minutes' => 30,
+        // Owner decision 2026-12-12 (ADR 0012 4., 7.): the hosted onboarding
+        // has its own origin — a sibling of pay.ventureco.app, never the
+        // admin's origin, because its page runs the provider's script. The
+        // `hosted_url` is built from it; `/m/onboarding/*` is answered on its
+        // host only, and that host answers nothing else.
+        // No host baked in: `deploy/init-env.sh` writes https://onboard.ventureco.app.
+        // Empty = the hosted onboarding is closed: /m/onboarding is 404 on every
+        // host and no hosted session opens (409).
+        'hosted_onboarding_url' => env('VENTPAY_HOSTED_ONBOARDING_URL', ''),
+        'hosted_onboarding_nonce_minutes' => 60,
+        'hosted_onboarding_refresh_limit' => 20,
+        'hosted_onboarding_rate_limit_per_minute' => 30,
     ],
 
     'payments' => [

@@ -118,7 +118,8 @@ venture-reviewer → pénzügyi modulnál pr-review-toolkit + **venture-security
 | **V4a** | Checkout a merchant fiókján (direct charge), kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed` | V3b | `v1.27.0` |
 | **V4b** | off-session terhelés, `requires_action` + `action_url`, refund (`origin: api/provider`), `merchant_payment.refunded`, napi egyeztető job | V4a | `v1.27.x` |
 | **V4c** | fizetési link (`/m/pay/{token}`; linkenként egy élő Checkout Session, a korábbi lejáratva; a második sikeres fizetés automatikus visszatérítése), vita-életciklus (12.6, főkönyvi tétel nélkül), `merchant_payment.disputed`, `merchant_dispute.closed` | V4b | `v1.27.x` |
-| **V5** | `@venture-co-group/sdk`: onboarding-, kezelő-, értesítő- és fizetőkomponens (a `client_bootstrap` fejléce alapján; CSP-domainlista a fogyasztóknak), Vue-wrapper a `venture-ui` repóban; hosztolt `/m/onboarding/{token}` és fizetőoldal (süti és követés nélkül, a bérlő tokenjeivel); `make sdk-types` | **#149** | `v1.28.0` + SDK + venture-ui |
+| **V5a** | a ventPay oldala: `tenant_return_urls` (világonként, üres = 422), hosztolt `/m/onboarding/{token}` (egyszeri token, nonce-os frissítés, a szolgáltató CSP-kivétele csak ott), session `locale`, `docs/connect-embedded-csp.md` — **kész** | #149 | `v1.28.0` |
+| **V5b** | `@venture-co-group/sdk`: onboarding-, kezelő-, értesítő- és fizetőkomponens (a `client_bootstrap` fejléce alapján; CSP-domainlista a fogyasztóknak), Vue-wrapper a `venture-ui` repóban; hosztolt `/m/onboarding/{token}` és fizetőoldal (süti és követés nélkül, a bérlő tokenjeivel); `make sdk-types` | **#149** | `v1.28.0` + SDK + venture-ui |
 | **V6** | platform-szintű mentett kártya, klónozás a merchantra terheléskor; admin-nézet (lista, állapot, követelmények, fizetések; csak olvasható, `livemode`-szűrő); 100 000 Ft feletti admin-visszatérítés step-uppal; CSV | V4c | `v1.29.0` |
 | **V7a** | `merchant_invoicer_accounts`, kulcstárolás a #155 (a) döntése szerint (saját kripto nélkül), `PUT/DELETE /merchants/{id}/invoicer`, `/invoicer/test`, `invoicing` a merchant-válaszban, `INVOICING_MERCHANT_LIVE` | V2a | `v1.30.0` |
 | **V7b** | kiállítás a merchant-eseményekből (outbox + újrapróbálás), előleg-/végszámla, sztornó/helyesbítő, `DocumentArchive`, `/fiscal-documents`, PDF, `merchant_invoice.*`; aranyminták | **#152** | `v1.30.x` |
@@ -244,6 +245,51 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
     így a merchant fiókcseréje után a régi fiókon nyitott fizetések is rendeződnek.
 11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
     létrehozás), nem üres lista.
+
+### A V5a eltérései (2026-12-12)
+
+A V5 két részre vált: **V5a** a ventPay oldala (`v1.28.0`, ez), **V5b** az `@venture-co-group/sdk` böngészős
+komponensei és a `venture-ui` Vue-wrappere (külön repók). Amit a V5b a ventPaytől kap: `docs/connect-embedded-csp.md`.
+
+1. **`tenant_return_urls` világonként, üres lista = elutasítás a tesztvilágban is.** Az ADR 0012 7. kivétel nélkül
+   mondja, hogy a visszatérési cím csak a listáról jöhet; a tesztvilág sem kap „bármely https” tartalékot, mert a
+   tesztvilág a valódi Vemoa-integráció próbaterepe — ami ott átmegy, az élesben is át kell menjen. Ára: a `v1.28.0`
+   deploya előtt a `vemoa` tesztvilágának listáját fel kell tölteni (#165), különben a merchant-fizetés 422. A lista
+   origineket tárol (séma, hoszt, port), útvonalat nem; az egyedi séma (natív deep link) fordított DNS-alakban (ponttal) megengedett, a böngésző- és áruház-trambulinok nem; a böngésző által
+   futtatott vagy más appnak átadott sémák (`javascript`, `data`, `intent` …) és a sima `http` nem.
+2. **A lista kezelése: artisan parancs** (`ventpay:set-tenant-return-urls`), a bérlői ÁSZF (`ventpay:set-tenant-terms`)
+   mintájára — nincs admin-képernyő. Ha a tulajdonos admin-felületet kér, az a Connectors képernyő bővítése (BACKLOG).
+3. **A fizetési linkre nincs mit kényszeríteni:** a `/m/pay` link a ventPay saját `/m/pay/done|canceled` oldalára tér
+   vissza, hívói címet nem fogad.
+4. **A hosztolt onboarding GET-je csak mutat, a POST költi el a tokent** — a `/m/pay` mintájára, hogy egy előnézet,
+   előtöltés vagy egy WebView-ban megnyitott link ne égesse el. Ára egy kattintás („Beállítás indítása”). A POST
+   eredményének újratöltése 410 (a token elköltve): a merchant az appból indul újra.
+5. **WebView-felismerés a szerveren (User-Agent):** Android `wv`, iOS WebKit `Safari` token nélkül, a gyakori in-app
+   böngészők. Ilyenkor a landing a rendszerböngészőt kéri, a POST 400, a token megmarad. Heurisztika: egy fel nem
+   ismert WebView-ban a szolgáltató komponense maga utasít el.
+6. **A komponens oldala Vue + `@venture-co-group/ui`** (CLAUDE.md 11. kivétel nélkül), a #163 Blade-kivétele csak a
+   JS-mentes landingre és üzenetoldalakra vonatkozik. A szolgáltató-specifikus ragasztó egyetlen fájl
+   (`resources/js/onboarding/providers/stripeConnect.ts`), a blob `c` fejléce választja; a betöltő URL-jét és a CSP
+   originjeit az adapter mondja (`EmbeddedComponentSources`), a JS nem égeti be. Hivatalos `@stripe/connect-js`
+   csomag nincs a függőségek között: a betöltő ugyanazt a címet tölti, amit a csomag injektál.
+7. **COOP és Referrer-Policy a web-tier Caddy-ben alapértelmezés (`?`).** A Stripe szerint a `same-origin` COOP megtöri
+   a komponens bejelentkezését, ezért az oldal `unsafe-none`-t mond; a halasztott (`defer`) fejlécblokk eddig a
+   tokenes oldalak `no-referrer`-ét is felülírta (a `<meta name="referrer">` védte) — mindkettő javítva, élő kéréssel
+   ellenőrizve. A `Permissions-Policy` (`camera=()`) változatlan: ha a szolgáltató személyazonosító lépése kamerát kér a
+   saját keretében, a #150 utáni sandbox-körben mérendő (BACKLOG).
+8. **A session `locale`-ja megjött** (a V3a 2. eltérését zárja): opcionális, a hét termék-nyelv egyike; a hosztolt
+   oldal nyelve és a blob `l` mezője (v1-en belüli bővítés). A szolgáltató felé a ragasztó fordít (`hu` → `hu-HU`).
+9. **A hosztolt session nem hív szolgáltatót a kiadáskor**, csak az oldal frissítése (`refresh`); a szolgáltatói kulcs a
+   rekordból képződik (`merchant:<id>:hosted:<session>:<n>`), a számláló a hívás előtt nő — egy bukott hívás a
+   20-as keretből fogy, megkerülni nem lehet. Az `embedded` mód idempotencia-kulcsa változatlan (`merchant:<id>:session:<sha256(kulcs)>`;
+   a merchant a hívó appé, így a kulcs gyakorlatilag hívóhoz kötött).
+10. **A `/v1/merchant-payments` szigorítása tulajdonos által jóváhagyott kivétel (2026-12-12, #166).** A
+   `success_url`/`cancel_url` allow-listje egy kiadott végpont szigorítása; a „/v1: bővíteni szabad, változtatni nem”
+   alól kivétel, mert a Connect a `CONNECT_LIVE=false` mögött van, élő fogyasztója nincs, és a V2a óta jelezve volt.
+11. **A hosztolt onboarding saját originen (tulajdonosi döntés, 2026-12-12; ADR 0012 4., 7.):** `onboard.ventureco.app`
+   (`VENTPAY_HOSTED_ONBOARDING_URL`), mert az admin originjén harmadik fél szkriptje nem futhat. Egy globális
+   middleware (`SeparateHostedOnboardingOrigin`) mindkét irányban 404-et ad a routing és a munkamenet előtt —
+   route-domain helyett, mert az a boot-kori konfigurációt rögzítené. Edge: `deploy/onboard.caddy`, #167.
 
 ### A V4c eltérései (2026-12-12)
 

@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
+use App\Modules\Payments\Domain\Gateway\EmbeddedComponentSources;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
@@ -260,6 +261,27 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     public function retrieveConnectedAccount(string $reference): ConnectedAccountState
     {
         return $this->inner->retrieveConnectedAccount($reference);
+    }
+
+    /** Answers the page's CSP sources in the adapter's place when set (V5a). */
+    public ?EmbeddedComponentSources $sources = null;
+
+    /**
+     * Runs when the page asks for its sources — in `start()`, after the
+     * session was found openable and before the token is spent: a test's
+     * window for a concurrent request (V5a review).
+     *
+     * @var (Closure(): void)|null
+     */
+    public ?Closure $onSources = null;
+
+    public function embeddedComponentSources(): EmbeddedComponentSources
+    {
+        if ($this->onSources !== null) {
+            ($this->onSources)();
+        }
+
+        return $this->sources ?? $this->inner->embeddedComponentSources();
     }
 
     public function createAccountSession(AccountSessionRequest $request): AccountSessionResult

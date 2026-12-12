@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 1786c00def0d5c430114526a378d1ae25a2f09003cbfc94dc9eb59d43dcb32b3
+// Source: c6a93ce37976de835939dcb8d74a91455e6b89bd2282d1bd0a4ededa4a179f45
 
-export const VENTPAY_OPENAPI_SHA256 = '1786c00def0d5c430114526a378d1ae25a2f09003cbfc94dc9eb59d43dcb32b3'
+export const VENTPAY_OPENAPI_SHA256 = 'c6a93ce37976de835939dcb8d74a91455e6b89bd2282d1bd0a4ededa4a179f45'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -45,9 +45,9 @@ export interface MerchantPaymentCreate {
   off_session?: boolean
   /** A vendég ennél a merchantnál mentett kártyája (`MerchantPaymentMethod.id`); csak `off_session`-nel. */
   payment_method?: string
-  /** Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. */
+  /** Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. V5a: az originje (séma, hoszt, port) a bérlő engedélyezett visszatérési listáján kell legyen (`tenant_return_urls`, világonként) — különben, és üres listánál mindig, 422. */
   success_url: string
-  /** Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. */
+  /** Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. Originje a bérlő listáján (lásd `success_url`). */
   cancel_url: string
   metadata?: {
     /** A hívó saját hivatkozása (pl. foglalás). A szerver csak az e-mail-címet utasítja el (422); más vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége. */
@@ -240,10 +240,12 @@ export interface MerchantInvoicing {
 }
 
 export interface OnboardingSession {
-  mode: 'embedded'
+  mode: 'embedded' | 'hosted'
   components: OnboardingComponent[]
-  /** Csak az első válaszban (idempotens ismétlésen null). Átlátszatlan, verziózott base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa, NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet). */
+  /** Csak az első válaszban (idempotens ismétlésen null). Átlátszatlan, verziózott base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa, NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet). `hosted` módban mindig null. */
   client_bootstrap: string | null
+  /** Csak `hosted` módban, és csak az első válaszban (idempotens ismétlésen null): a ventPay saját onboarding-oldala, a saját originjén (alapból `https://onboard.ventureco.app`, nem az API hosztja). Egyszer használható, 30 percig él; bearer-jog — nem naplózandó, nem tárolandó. `embedded` módban null. */
+  hosted_url: string | null
   expires_at: string
 }
 
@@ -1066,8 +1068,12 @@ export interface CreateMerchantOnboardingSessionParams {
 
 /** Request body of `createMerchantOnboardingSession`. */
 export type CreateMerchantOnboardingSessionRequest = {
-  mode: 'embedded'
+  mode: 'embedded' | 'hosted'
   components: OnboardingComponent[]
+  /** Csak `hosted` módban, ott kötelező: ide tér vissza a merchant (https cím vagy az app deep linkje). Originje a bérlő engedélyezett listáján kell legyen. */
+  return_url?: string | null
+  /** A komponens nyelve; nélküle a böngészőé. */
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru' | null
 }
 
 /** Successful response body of `createMerchantOnboardingSession`. */

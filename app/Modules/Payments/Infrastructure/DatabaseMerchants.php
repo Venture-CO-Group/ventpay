@@ -20,6 +20,7 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\Merchant\DisabledReason;
+use App\Modules\Payments\Domain\Merchant\HostedOnboardingKinds;
 use App\Modules\Payments\Domain\Merchant\Merchant;
 use App\Modules\Payments\Domain\Merchant\MerchantAlreadyExists;
 use App\Modules\Payments\Domain\Merchant\MerchantClosed;
@@ -35,9 +36,13 @@ use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
+use App\Modules\Platform\Domain\PublicLink\OpaqueToken;
+use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
+use DateTimeInterface;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -69,6 +74,7 @@ final class DatabaseMerchants implements Merchants
         private readonly Repository $config,
         private readonly GatewayObjectOwners $owners,
         private readonly Outbox $outbox,
+        private readonly PublicLinkRoutes $routes,
     ) {}
 
     public function create(MerchantDraft $draft): Merchant
@@ -247,7 +253,7 @@ final class DatabaseMerchants implements Merchants
         return $this->find($id);
     }
 
-    public function openOnboardingSession(string $id, array $components, string $idempotencyKey): ?OnboardingSession
+    public function openOnboardingSession(string $id, array $components, string $idempotencyKey, ?string $returnUrl = null, ?string $locale = null): ?OnboardingSession
     {
         $merchant = $this->find($id);
 
@@ -261,6 +267,8 @@ final class DatabaseMerchants implements Merchants
 
         $this->assertConnectAllowed('onboarding');
 
+        $hosted = $returnUrl !== null;
+        $values = array_map(fn (OnboardingComponent $c): string => $c->value, $components);
         $keyHash = hash('sha256', $idempotencyKey);
         $issued = $this->table('merchant_onboarding_sessions')
             ->where('merchant_id', $id)
@@ -268,13 +276,14 @@ final class DatabaseMerchants implements Merchants
             ->first();
 
         if ($issued !== null) {
-            // The same request again: the same session, without its secret —
-            // it was handed out once and is kept nowhere (the
+            // The same request again: the same session, without its secret or
+            // its link — each was handed out once and is kept nowhere (the
             // `checkout-sessions.url` precedent). A new session needs a new key.
             /** @var list<string> $codes */
             $codes = json_decode((string) $issued->components, true, 2, JSON_THROW_ON_ERROR);
 
-            if ($codes !== array_map(fn (OnboardingComponent $c): string => $c->value, $components)) {
+            if ($codes !== $values || (string) $issued->mode !== ($hosted ? 'hosted' : 'embedded')
+                || ($issued->return_url !== null && $issued->return_url !== $returnUrl) || $issued->locale !== $locale) {
                 throw OnboardingKeyReused::make();
             }
 
@@ -282,9 +291,18 @@ final class DatabaseMerchants implements Merchants
                 components: array_map(fn (string $c): OnboardingComponent => OnboardingComponent::from($c), $codes),
                 clientBootstrap: null,
                 expiresAt: Carbon::parse((string) $issued->expires_at),
+                hosted: $hosted,
             );
         }
 
+        return $hosted
+            ? $this->openHosted($id, $components, $keyHash, $returnUrl, $locale)
+            : $this->openEmbedded($id, $components, $keyHash, $locale);
+    }
+
+    /** @param  list<OnboardingComponent>  $components */
+    private function openEmbedded(string $id, array $components, string $keyHash, ?string $locale): OnboardingSession
+    {
         [, $gateway] = $this->gateway();
 
         $session = $gateway->createAccountSession(new AccountSessionRequest(
@@ -295,37 +313,78 @@ final class DatabaseMerchants implements Merchants
             idempotencyKey: 'merchant:'.$id.':session:'.$keyHash,
         ));
 
-        $values = array_map(fn (OnboardingComponent $c): string => $c->value, $components);
+        $this->recordSession($id, $components, $keyHash, $session->expiresAt, 'embedded', null, $locale);
 
-        $this->database->connection()->transaction(function () use ($id, $keyHash, $values, $session): void {
+        return new OnboardingSession(
+            components: $components,
+            clientBootstrap: ClientBootstrap::encode($session, $locale),
+            expiresAt: $session->expiresAt,
+        );
+    }
+
+    /**
+     * V5a (ADR 0012 4.): no provider call yet — the page asks for the secret
+     * when it is opened. Here only the session, and the single-use token that
+     * names it; the token itself is returned once and stored as its hash.
+     *
+     * @param  list<OnboardingComponent>  $components
+     */
+    private function openHosted(string $id, array $components, string $keyHash, string $returnUrl, ?string $locale): OnboardingSession
+    {
+        $token = OpaqueToken::generate();
+        $expiresAt = Carbon::now()->addMinutes((int) $this->config->get('ventpay.connect.hosted_onboarding_token_minutes', 30));
+
+        $this->database->connection()->transaction(function () use ($id, $components, $keyHash, $expiresAt, $returnUrl, $locale, $token): void {
+            $sessionId = $this->recordSession($id, $components, $keyHash, $expiresAt, 'hosted', $returnUrl, $locale);
+            $this->routes->register(HostedOnboardingKinds::LANDING, $token, $sessionId, $expiresAt);
+        });
+
+        return new OnboardingSession(
+            components: $components,
+            clientBootstrap: null,
+            expiresAt: $expiresAt,
+            hosted: true,
+            hostedUrl: rtrim((string) $this->config->get('ventpay.connect.hosted_onboarding_url'), '/').'/m/onboarding/'.$token->value,
+        );
+    }
+
+    /** @param  list<OnboardingComponent>  $components */
+    private function recordSession(string $id, array $components, string $keyHash, DateTimeInterface $expiresAt, string $mode, ?string $returnUrl, ?string $locale): string
+    {
+        $values = array_map(fn (OnboardingComponent $c): string => $c->value, $components);
+        $sessionId = (string) Str::uuid();
+
+        $this->database->connection()->transaction(function () use ($sessionId, $id, $keyHash, $values, $expiresAt, $mode, $returnUrl, $locale): void {
             $now = Carbon::now();
 
             $this->table('merchant_onboarding_sessions')->insert([
-                'id' => (string) Str::uuid(),
+                'id' => $sessionId,
                 'tenant_id' => $this->tenants->id(),
                 'merchant_id' => $id,
                 'idempotency_key_hash' => $keyHash,
                 'components' => json_encode($values, JSON_THROW_ON_ERROR),
-                'expires_at' => $session->expiresAt,
+                'mode' => $mode,
+                'return_url' => $returnUrl,
+                'locale' => $locale,
+                'expires_at' => $expiresAt,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
 
-            // That a session was handed out, and for what — never the secret.
+            // That a session was handed out, and for what — never the secret,
+            // never the link; for a hosted one, the origin it returns to.
             $this->audit->record(
                 action: 'merchant.onboarding_session_issued',
                 resourceType: 'merchant',
                 resourceId: $id,
                 actor: $this->actors->actor(),
-                changes: ['components' => $values],
+                changes: ['components' => $values, 'mode' => $mode] + ($returnUrl === null ? [] : [
+                    'return_origin' => ReturnOrigin::ofUrl($returnUrl)?->value(),
+                ]),
             );
         });
 
-        return new OnboardingSession(
-            components: $components,
-            clientBootstrap: ClientBootstrap::encode($session),
-            expiresAt: $session->expiresAt,
-        );
+        return $sessionId;
     }
 
     public function syncAccount(string $provider, string $accountReference, bool $deauthorized): bool

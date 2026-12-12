@@ -23,6 +23,9 @@ set -euo pipefail
 IMAGE="ghcr.io/venture-co-group/ventpay"
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 APP_URL_VALUE="${APP_URL_VALUE:-https://pay.ventureco.app}"
+# The hosted onboarding's own origin (owner decision 2026-12-12, ADR 0012 7.):
+# never the application's host — verify-deployment refuses that.
+ONBOARDING_URL_VALUE="${ONBOARDING_URL_VALUE:-https://onboard.ventureco.app}"
 ISSUER="${ISSUER:-https://sso.ventureco.app}"
 # The edge Caddy's fixed address on the edge network (venture-infra box.env),
 # not the whole subnet: sibling apps share that network.
@@ -71,6 +74,7 @@ APP_ENV=production
 APP_KEY=$app_key
 APP_DEBUG=false
 APP_URL=$APP_URL_VALUE
+VENTPAY_HOSTED_ONBOARDING_URL=$ONBOARDING_URL_VALUE
 APP_LOCALE=en
 APP_FALLBACK_LOCALE=en
 LOG_CHANNEL=stderr
