@@ -1579,6 +1579,15 @@ export default {
         failed: 'Failed',
         canceled: 'Canceled',
     },
+    merchantFailureCode: {
+        card_declined: 'Card declined',
+        insufficient_funds: 'Insufficient funds',
+        expired_card: 'Expired card',
+        incorrect_cvc: 'Incorrect security code',
+        authentication_failed: 'Authentication failed',
+        processing_error: 'Processing error',
+        other: 'Other',
+    },
     merchantPurpose: {
         deposit: 'Deposit',
         balance: 'Balance',

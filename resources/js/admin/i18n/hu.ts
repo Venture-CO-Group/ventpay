@@ -1544,6 +1544,15 @@ export default {
         failed: 'Sikertelen',
         canceled: 'Megszakítva',
     },
+    merchantFailureCode: {
+        card_declined: 'Elutasított kártya',
+        insufficient_funds: 'Nincs elég fedezet',
+        expired_card: 'Lejárt kártya',
+        incorrect_cvc: 'Hibás biztonsági kód',
+        authentication_failed: 'Sikertelen hitelesítés',
+        processing_error: 'Feldolgozási hiba',
+        other: 'Egyéb',
+    },
     merchantPurpose: {
         deposit: 'Előleg',
         balance: 'Hátralék',

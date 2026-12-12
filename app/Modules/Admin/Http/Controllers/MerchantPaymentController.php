@@ -13,8 +13,10 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -39,6 +41,8 @@ final class MerchantPaymentController
         Merchants $merchants,
         MoneyActionLimitView $limitView,
         Tenants $tenants,
+        TenantContext $context,
+        Repository $config,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -47,7 +51,7 @@ final class MerchantPaymentController
         $identity = $request->attributes->get('admin_identity');
         $locale = MoneyDisplay::requestLocale();
 
-        $found = $scope->forTenant($tenantId, function () use ($payment, $payments, $merchants, $limitView, $tenants, $identity, $locale): ?array {
+        $found = $scope->forTenant($tenantId, function () use ($payment, $payments, $merchants, $limitView, $tenants, $context, $config, $identity, $locale): ?array {
             $p = $payments->find($payment);
 
             if ($p === null) {
@@ -56,13 +60,16 @@ final class MerchantPaymentController
 
             $refunds = $payments->refundsOf($p->id);
             $refundable = MerchantRefundCeiling::of($p, $refunds);
+            // The write's own first refusal (`AdminMerchantRefundController`):
+            // no dialog for a refund that would be a 409.
+            $connectOff = $context->mode()->isLive() && $config->get('ventpay.live.connect') !== true;
 
             return [
                 'p' => $p,
                 'merchant' => $merchants->find($p->merchantId),
                 'refunds' => $refunds,
                 // A hint: the write asks the ceiling and the limits again.
-                'refund' => $identity instanceof SsoIdentity && $p->status->isRefundable() && $refundable->isPositive() && ! $tenants->isOffboarded()
+                'refund' => $identity instanceof SsoIdentity && $p->status->isRefundable() && $refundable->isPositive() && ! $tenants->isOffboarded() && ! $connectOff
                     ? [
                         'refundable' => $refundable->displayIn($locale),
                         'refundableMinor' => $refundable->amountMinor,

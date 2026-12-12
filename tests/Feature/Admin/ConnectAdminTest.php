@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Fx\Domain\AppliedRate;
+use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Fx\Domain\FxConversion;
+use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -315,4 +321,144 @@ it('V6a: az éles világban CONNECT_LIVE nélkül 409 — a step-up és a Domain
         ->assertJsonPath('type', 'https://ventpay.app/problems/connect_not_live');
 
     expect(mr_as_tenant(fn () => DB::table('merchant_refunds')->count()))->toBe(0);
+});
+
+it('V6a review: EUR-fizetésnél az MNB-átváltás dönt — 300 EUR = 120 000 Ft fölött step-up; árfolyam nélkül fail-closed', function () {
+    ($this->limit)('finance', 1_000_000);
+    // 30000 minor in EUR = 300.00 EUR.
+    mr_as_tenant(fn () => DB::table('merchant_payments')->where('id', $this->payment)->update(['currency' => 'EUR']));
+
+    app()->instance(Fx::class, new class implements Fx
+    {
+        public function convert(Money $amount, Currency $into, string $onDate): FxConversion
+        {
+            // 1 EUR = 400 HUF.
+            return new FxConversion(Money::of($amount->amountMinor * 4, $into), $onDate, [new AppliedRate('rate-1', 'EUR', '400', 1, $onDate)]);
+        }
+    });
+
+    ($this->adminRefund)($this->payment, ['amount' => '300.00'])
+        ->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/step_up_required');
+
+    app()->instance(Fx::class, new class implements Fx
+    {
+        public function convert(Money $amount, Currency $into, string $onDate): FxConversion
+        {
+            throw FxRateTooOld::for('EUR', '2026-01-01', $onDate, 5);
+        }
+    });
+
+    ($this->adminRefund)($this->payment, ['amount' => '1.00'])
+        ->assertForbidden()->assertJsonPath('type', 'https://ventpay.app/problems/fx_rate_unavailable');
+
+    expect(mr_as_tenant(fn () => DB::table('merchant_refunds')->count()))->toBe(0);
+});
+
+it('V6a review: ugyanaz az Idempotency-Key más összeggel — elutasítva, nincs második visszatérítés', function () {
+    ($this->limit)('finance', 100_000);
+    $key = (string) Str::uuid();
+
+    ($this->adminRefund)($this->payment, ['amount' => '1000'], key: $key)->assertOk();
+    $second = ($this->adminRefund)($this->payment, ['amount' => '2000'], key: $key);
+
+    expect($second->status())->toBeIn([409, 422])
+        ->and(mr_as_tenant(fn () => DB::table('merchant_refunds')->count()))->toBe(1)
+        ->and((int) mr_as_tenant(fn () => DB::table('merchant_refunds')->value('amount_minor')))->toBe(1000);
+});
+
+it('V6a review: CONNECT_LIVE=true mellett a másik világ fizetése 404 — a világválasztó határ', function () {
+    ($this->limit)('finance', 100_000);
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.live.connect', true);
+
+    $this->flushHeaders()->withSession(($this->sessionAs)(mode: 'live'))->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/admin/merchant-payments/{$this->payment}/refund", ['amount' => '1000', 'reason_code' => 'customer_request', 'reason' => 'A vendég kérte, ticket 4411.'])
+        ->assertNotFound();
+
+    expect(mr_as_tenant(fn () => DB::table('merchant_refunds')->count()))->toBe(0);
+});
+
+it('V6a review: az oldalfiókok — merchant és merchant-fizetés mezői, szolgáltatói azonosító nélkül', function () {
+    $merchant = $this->withSession(($this->sessionAs)())->get("/admin/merchants?open={$this->merchant}")->assertOk()->viewData('page')['props']['drawer'];
+    $payment = $this->withSession(($this->sessionAs)())->get("/admin/merchant-payments?open={$this->payment}")->assertOk()->viewData('page')['props']['drawer'];
+
+    $fields = fn (array $d): array => array_column($d['fields'], 'value', 'key');
+
+    expect($merchant['kind'])->toBe('merchants')
+        ->and($fields($merchant)['status'])->toBe('active')
+        ->and($fields($merchant)['chargesEnabled'])->toBeTrue()
+        ->and($merchant['timeline'][0]['kind'])->toBe('merchant.created')
+        ->and($payment['kind'])->toBe('merchant_payments')
+        ->and($fields($payment)['status'])->toBe('succeeded')
+        ->and($fields($payment)['offSession'])->toBeTrue()
+        ->and(array_column($payment['timeline'], 'kind'))->toContain('merchant_payment.created');
+
+    $json = json_encode([$merchant, $payment]);
+    expect(strtolower((string) $json))->not->toContain('stripe');
+    foreach (($this->providerSecrets)() as $secret) {
+        expect($json)->not->toContain((string) $secret);
+    }
+
+    // Another tenant's id is "not here", like a made-up one.
+    $foreign = ($this->v1)(fn () => mr_merchant('vemoa:salon_x', tenant: $this->beta->id));
+    expect($this->withSession(($this->sessionAs)())->get("/admin/merchants?open={$foreign}")->viewData('page')['props']['drawer'])->toBeNull();
+});
+
+it('V6a review: a merchant-fizetések listája — sorok, bérlő-elszigetelés', function () {
+    [$foreignPayment] = ($this->v1)(function () {
+        $m = mr_merchant('vemoa:salon_b', tenant: $this->beta->id);
+        $card = mr_saved_card($m, 'vemoa:guest_b', $this->beta->id);
+
+        return [mr_charge($m, $card, 12000, customerRef: 'vemoa:guest_b', tenant: $this->beta->id)];
+    });
+
+    $rows = $this->withSession(($this->sessionAs)())->get('/admin/merchant-payments')->assertOk()->viewData('page')['props']['payments'];
+
+    expect(array_column($rows, 'id'))->toBe([$this->payment])
+        ->and($rows[0]['amountMinor'])->toBe(30000)
+        ->and($rows[0]['status'])->toBe('succeeded')
+        ->and($rows[0]['merchantId'])->toBe($this->merchant)
+        ->and(array_column($rows, 'id'))->not->toContain($foreignPayment);
+
+    $beta = $this->withSession(($this->sessionAs)(tenantId: $this->beta->id))->get('/admin/merchant-payments')->viewData('page')['props']['payments'];
+    expect(array_column($beta, 'id'))->toBe([$foreignPayment]);
+});
+
+it('V6a review: az adatlap visszatérítés-ajánlata az éles világban CONNECT_LIVE nélkül null — ugyanaz a feltétel, mint az íráson', function () {
+    // The test payment, copied into the live world (merchant and payment rows
+    // under new ids), so the live world has a payment to look at.
+    [$merchant, $payment, $customer] = mr_as_tenant(fn () => [
+        (array) DB::table('merchants')->where('id', $this->merchant)->first(),
+        $p = (array) DB::table('merchant_payments')->where('id', $this->payment)->first(),
+        (array) DB::table('customers')->where('id', $p['customer_id'])->first(),
+    ]);
+    $live = app(TenantContext::class)->runFor($this->tenant->id, function () use ($merchant, $payment, $customer): string {
+        $customer['id'] = (string) Str::uuid();
+        $customer['livemode'] = true;
+        DB::table('customers')->insert($customer);
+        $merchant['id'] = (string) Str::uuid();
+        $merchant['livemode'] = true;
+        DB::table('merchants')->insert($merchant);
+        $payment['id'] = (string) Str::uuid();
+        $payment['livemode'] = true;
+        $payment['merchant_id'] = $merchant['id'];
+        $payment['customer_id'] = $customer['id'];
+        $payment['payment_method_id'] = null;
+        $payment['request_key'] = null;
+        DB::table('merchant_payments')->insert($payment);
+
+        return $payment['id'];
+    }, Mode::Live);
+
+    $hint = fn () => $this->withSession(($this->sessionAs)(mode: 'live'))->get("/admin/merchant-payments/{$live}")->assertOk()->viewData('page')['props']['refund'];
+
+    config()->set('ventpay.live.connect', false);
+    expect($hint())->toBeNull();
+
+    config()->set('ventpay.live.connect', true);
+    expect($hint())->not->toBeNull();
+
+    // The test world is untouched by the switch.
+    config()->set('ventpay.live.connect', false);
+    expect($this->withSession(($this->sessionAs)())->get("/admin/merchant-payments/{$this->payment}")->viewData('page')['props']['refund'])->not->toBeNull();
 });

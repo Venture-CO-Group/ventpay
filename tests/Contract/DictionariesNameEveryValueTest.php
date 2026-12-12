@@ -17,6 +17,7 @@ use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Merchant\DisabledReason;
 use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
@@ -70,6 +71,7 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['merchantPaymentStatus', MerchantPaymentStatus::class],
     ['merchantRefundStatus', MerchantRefundStatus::class],
     ['merchantPurpose', MerchantPaymentPurpose::class],
+    ['merchantFailureCode', MerchantPaymentFailureCode::class],
     ['disabledReason', DisabledReason::class],
     ['requirementCode', RequirementCode::class],
 ])->with(['en', 'hu']);

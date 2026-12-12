@@ -67,7 +67,7 @@ const columns = computed<VtDataColumn<MerchantPaymentRow>[]>(() => [
             </div>
             <div v-else class="mps__amount">
               <span class="mps__value">{{ row.amount }}</span>
-              <span v-if="row.failureCode" class="mps__meta">{{ t('merchantPayments.failure', { code: row.failureCode }) }}</span>
+              <span v-if="row.failureCode" class="mps__meta">{{ t('merchantPayments.failure', { code: t(`merchantFailureCode.${row.failureCode}`) }) }}</span>
             </div>
           </template>
         </VtDataTable>

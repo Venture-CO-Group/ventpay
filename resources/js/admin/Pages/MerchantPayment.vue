@@ -86,7 +86,7 @@ const refundColumns = computed<VtDataColumn<Refund>[]>(() => [
           <VtKeyValue :label="t('merchantPayment.session')" :value="payment.offSession ? t('merchantPayments.offSession') : t('merchantPayment.onSession')" />
           <VtKeyValue :label="t('merchant.colDate')" :value="payment.createdAt" />
           <VtKeyValue :label="t('merchantPayment.succeeded')" :value="payment.succeededAt ?? '—'" />
-          <VtKeyValue v-if="payment.failureCode" :label="t('merchantPayment.failure')"><code class="mpy__code">{{ payment.failureCode }}</code></VtKeyValue>
+          <VtKeyValue v-if="payment.failureCode" :label="t('merchantPayment.failure')" :value="t(`merchantFailureCode.${payment.failureCode}`)" />
           <VtKeyValue v-if="payment.externalRef" :label="t('merchantPayment.externalRef')"><code class="mpy__code">{{ payment.externalRef }}</code></VtKeyValue>
         </VtCard>
 
