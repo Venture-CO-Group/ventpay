@@ -21,7 +21,12 @@ final class ClientBootstrap
 {
     public const VERSION = 1;
 
-    public static function encode(AccountSessionResult $session): string
+    /**
+     * `l` (V5a, additive within v1): the language the component speaks, a
+     * two-letter code; absent when the caller named none — the component then
+     * follows the browser.
+     */
+    public static function encode(AccountSessionResult $session, ?string $locale = null): string
     {
         $json = json_encode([
             'v' => self::VERSION,
@@ -29,7 +34,7 @@ final class ClientBootstrap
             's' => $session->secret,
             'k' => $session->publicKey,
             'e' => $session->expiresAt->getTimestamp(),
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        ] + ($locale === null ? [] : ['l' => $locale]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
         return rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
     }
@@ -37,11 +42,11 @@ final class ClientBootstrap
     /**
      * The SDK's side, here for the tests and for nothing else.
      *
-     * @return array{v: int, c: string, s: string, k: ?string, e: int}
+     * @return array{v: int, c: string, s: string, k: ?string, e: int, l?: string}
      */
     public static function decode(string $blob): array
     {
-        /** @var array{v: int, c: string, s: string, k: ?string, e: int} */
+        /** @var array{v: int, c: string, s: string, k: ?string, e: int, l?: string} */
         return json_decode((string) base64_decode(strtr($blob, '-_', '+/'), true), true, 4, JSON_THROW_ON_ERROR);
     }
 }

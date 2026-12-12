@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
+use App\Modules\Payments\Domain\Gateway\EmbeddedComponentSources;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -1787,6 +1788,11 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
     public function createAccountSession(AccountSessionRequest $request): AccountSessionResult
     {
         return $this->connect->session($request);
+    }
+
+    public function embeddedComponentSources(): EmbeddedComponentSources
+    {
+        return StripeConnect::embeddedComponentSources();
     }
 
     public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession

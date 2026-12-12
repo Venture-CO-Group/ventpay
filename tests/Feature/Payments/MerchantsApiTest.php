@@ -266,7 +266,9 @@ it('az onboarding-session egyetlen átlátszatlan client_bootstrapot ad — PSP-
         ->assertJsonPath('data.mode', 'embedded')
         ->assertJsonPath('data.components', ['onboarding', 'notifications']);
 
-    expect(array_keys($response->json('data')))->toBe(['mode', 'components', 'client_bootstrap', 'expires_at'])
+    // V5a added `hosted_url` (null for the embedded mode) — additive.
+    expect(array_keys($response->json('data')))->toBe(['mode', 'components', 'client_bootstrap', 'hosted_url', 'expires_at'])
+        ->and($response->json('data.hosted_url'))->toBeNull()
         ->and(psp_leaks((string) $response->getContent()))->toBe([]);
 
     $blob = ClientBootstrap::decode($response->json('data.client_bootstrap'));
@@ -318,7 +320,7 @@ it('a merchant válaszában a platformdíj 0 (a #153 döntéséig) és a száml�
         ->assertJsonPath('data.invoicing.status', 'not_configured');
 });
 
-it('a hosztolt mód és az ismeretlen komponens még nem kérhető', function () {
+it('a hosztolt mód return_url nélkül és az ismeretlen komponens nem kérhető (a hosztolt út: HostedOnboardingTest)', function () {
     $id = merchant_create($this->tenant->id);
     $headers = merchant_token($this->tenant->id, 'vemoa');
 

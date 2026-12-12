@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
+use App\Modules\Payments\Domain\Contracts\HostedOnboardings;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
@@ -42,6 +43,7 @@ use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayProviders;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
+use App\Modules\Payments\Infrastructure\DatabaseHostedOnboardings;
 use App\Modules\Payments\Infrastructure\DatabaseMerchantPayments;
 use App\Modules\Payments\Infrastructure\DatabaseMerchants;
 use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
@@ -122,6 +124,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(MerchantRefunds::class, GatewayMerchantRefunds::class);
         $this->app->scoped(MerchantDisputes::class, GatewayMerchantDisputes::class);
         $this->app->scoped(MerchantPaymentLinks::class, GatewayMerchantPaymentLinks::class);
+        $this->app->scoped(HostedOnboardings::class, DatabaseHostedOnboardings::class);
         $this->app->scoped(MerchantPaymentMethods::class, GatewayMerchantPaymentMethods::class);
         // The Null driver remembers the merchant checkouts it opened (V4a):
         // one instance per request or job, like a provider session.
@@ -145,6 +148,19 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
             return array_values(array_filter([
                 is_string($token) ? Limit::perMinute($perMinute)->by('pay-link:'.hash_hmac('sha256', $token, $secret)) : null,
                 Limit::perMinute($perMinute * 2)->by('pay-link-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
+            ]));
+        });
+
+        // V5a: the hosted onboarding page and its refresh — per token or nonce
+        // and per address, both keyed by an HMAC, never the raw values.
+        RateLimiter::for('ventpay-hosted-onboarding', function (Request $request): array {
+            $secret = hash_hmac('sha256', 'hosted-onboarding-throttle', (string) Config::get('app.key'));
+            $perMinute = (int) Config::get('ventpay.connect.hosted_onboarding_rate_limit_per_minute', 30);
+            $credential = $request->route('token') ?? $request->input('nonce');
+
+            return array_values(array_filter([
+                is_string($credential) ? Limit::perMinute($perMinute)->by('onboarding:'.hash_hmac('sha256', $credential, $secret)) : null,
+                Limit::perMinute($perMinute * 2)->by('onboarding-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
             ]));
         });
 

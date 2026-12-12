@@ -10,6 +10,7 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
+use App\Modules\Payments\Domain\Gateway\EmbeddedComponentSources;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Merchant\LegalForm;
@@ -42,6 +43,26 @@ final class StripeConnect
         private readonly StripeAccountStateMapper $states,
         private readonly TenantContext $tenants,
     ) {}
+
+    /**
+     * Connect.js's own requirements of the page that hosts it — Stripe's
+     * "CSP and HTTP header requirements" for Connect embedded components
+     * (docs.stripe.com/connect/get-started-connect-embedded-components,
+     * read 2026-12-12): script and frames from connect-js.stripe.com and
+     * js.stripe.com, images from *.stripe.com, and the hash of the empty style
+     * element it inserts. The loader is the unversioned-by-us v1.0 address the
+     * official `@stripe/connect-js` package injects; never self-hosted.
+     */
+    public static function embeddedComponentSources(): EmbeddedComponentSources
+    {
+        return new EmbeddedComponentSources(
+            loaderUrl: 'https://connect-js.stripe.com/v1.0/connect.js',
+            scripts: ['https://connect-js.stripe.com', 'https://js.stripe.com'],
+            frames: ['https://connect-js.stripe.com', 'https://js.stripe.com'],
+            images: ['https://*.stripe.com'],
+            styleHashes: ['sha256-0hAheEzaMe6uXIKV4EehS9pu1am1lj/KnnzrOYqckXk='],
+        );
+    }
 
     public function create(ConnectedAccountRequest $request): ConnectedAccountState
     {

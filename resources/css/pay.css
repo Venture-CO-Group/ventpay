@@ -90,3 +90,13 @@ body {
   background: var(--vt-status-warning-soft);
   color: var(--vt-status-warning);
 }
+
+/* The hosted onboarding's landing page (/m/onboarding, Connect V5a) shares
+   this sheet: the way back to the merchant's app. */
+.pay__link {
+  display: block;
+  margin-top: var(--vt-space-4);
+  color: var(--vt-text-secondary);
+  font: var(--vt-type-body-m-medium);
+  text-align: center;
+}

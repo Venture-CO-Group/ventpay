@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
+use App\Modules\Payments\Domain\Gateway\EmbeddedComponentSources;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
@@ -38,6 +39,12 @@ interface ConnectGateway
     public function retrieveConnectedAccount(string $reference): ConnectedAccountState;
 
     public function createAccountSession(AccountSessionRequest $request): AccountSessionResult;
+
+    /**
+     * What a page hosting this provider's embedded components must allow
+     * (V5a, ADR 0012 7.). No call: a fact about the adapter.
+     */
+    public function embeddedComponentSources(): EmbeddedComponentSources;
 
     /**
      * A hosted checkout on the merchant's own account (direct charge, ADR 0012
