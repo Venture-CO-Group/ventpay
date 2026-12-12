@@ -291,6 +291,13 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   A fogyasztó
   backendje csak a szöveget és a verziót adja. Ha a Checkout a szöveget nem tudja megmutatni és visszaigazolni, a
   mentés a `/m/pay` oldalon át megy — a #143 (Elavon) gyengesége itt nem ismétlődhet meg.
+  *(Tulajdonosi döntés, 2026-12-12, HUMAN-QUEUE #161: (b) **napi darabszám-korlát** mandátumonként, alapértelmezés
+  **1**. Az ajánlat opcionális `max_charges_per_day` mezője (1–10) a mandátumra száll; az off-session terhelés a
+  mandátum sorának zárolása alatt megszámolja az aznapi — **budapesti naptári nap** szerinti, mert a vendég és a merchant
+  abban él — nem elbukott (nem `failed` / `canceled` / `expired`) terheléseit, és a korlát fölött 422
+  `mandate-exceeded`-del utasít el, írás és szolgáltatói hívás előtt. A korlát a vendéget védi (a merchant jogát
+  szűkíti): a `/m/pay` oldal és a Checkout helyetti mondat megnevezi; a fogyasztó saját, ≤ 1200 karakteres szövege
+  változatlanul visszhangzik, a ventPay nem fűz hozzá. A meglévő mandátumok az oszlop alapértékét, 1-et kapják. `v1.28.1`.)*
 - **A tokenes oldalak (`/m/onboarding/{token}`, `/m/pay/{token}`)** az ADR 0007 szabályai szerint: `OpaqueToken`
   (csak a hash tárolva), `public_link_routes`, a token útvonal-redakcióval a Caddy- és a Laravel-naplóban, `noindex`,
   `Referrer-Policy: no-referrer`, süti és harmadik fél követése nélkül, szigorú CSP. **Egy kimondott CSP-kivétel:**
