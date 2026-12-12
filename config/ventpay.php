@@ -441,6 +441,11 @@ return [
         // Empty = the hosted onboarding is closed: /m/onboarding is 404 on every
         // host and no hosted session opens (409).
         'hosted_onboarding_url' => env('VENTPAY_HOSTED_ONBOARDING_URL', ''),
+        // HUMAN-QUEUE #168 — owner decision 2026-12-12: at most this many
+        // DECLINED off-session attempts per mandate per Europe/Budapest day;
+        // the next attempt is refused (422 mandate-exceeded, failed_attempts)
+        // before any write or provider call. Not a /v1 field.
+        'mandate_failed_attempts_per_day' => 3,
         'hosted_onboarding_nonce_minutes' => 60,
         'hosted_onboarding_refresh_limit' => 20,
         'hosted_onboarding_rate_limit_per_minute' => 30,

@@ -3,6 +3,21 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.28.2] — unreleased — a cap on declined attempts per mandate (HUMAN-QUEUE #168)
+
+**Owner decision, 2026-12-12 (#168): yes, three declined attempts a day.** `CONNECT_LIVE` stays `false`; no migration;
+`/v1` extended only.
+
+### Added
+- An off-session charge on a mandate that already has three `failed` off-session charges on the same Europe/Budapest
+  day is refused: 422 `mandate-exceeded` with `reason: failed_attempts`, counted under the same mandate row lock as the
+  daily charge limit, before any write or provider call (`ventpay.connect.mandate_failed_attempts_per_day`, 3). Not a
+  request field. An attempt still in flight (`processing`, `requires_payment_method`) counts with the failed ones
+  until it settles, so a concurrent burst at a declined card never takes more than three attempts to the provider;
+  such a burst briefly blocks further attempts. The day is the attempt's `created_at` (started 23:59, declined
+  00:01: the earlier day). The daily charge limit (#161) now answers with `reason: daily_charges`.
+- The `Problem` schema's optional `reason` (`daily_charges`, `failed_attempts`), only on 422 `mandate-exceeded`.
+
 ## [1.28.1] — unreleased — a mandate's daily charge limit (HUMAN-QUEUE #161)
 
 **Owner decision, 2026-12-12 (#161): (b) a daily count per mandate, default 1.** `CONNECT_LIVE` stays `false`; one
