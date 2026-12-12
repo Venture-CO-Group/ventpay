@@ -244,12 +244,6 @@ final class VentpayVerifyDeploymentCommand extends Command
     }
 
     /**
-     * Without this, outbound webhooks fail on every attempt — and until the
-     * connection-error fix they failed SILENTLY, retrying for ever with
-     * nothing dead-lettered and nothing raised. It is the default state of a
-     * fresh deployment, which is exactly what this command is for.
-     */
-    /**
      * The two endpoints are told apart by their secrets alone: one secret for
      * both would let a platform event pass as a Connect event and back.
      */
@@ -267,6 +261,12 @@ final class VentpayVerifyDeploymentCommand extends Command
         return null;
     }
 
+    /**
+     * Without this, outbound webhooks fail on every attempt — and until the
+     * connection-error fix they failed SILENTLY, retrying for ever with
+     * nothing dead-lettered and nothing raised. It is the default state of a
+     * fresh deployment, which is exactly what this command is for.
+     */
     private function webhookSecretIsUsable(): ?string
     {
         $secret = (string) Config::get('ventpay.webhooks.signing_secret');
