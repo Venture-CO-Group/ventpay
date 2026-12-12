@@ -27,10 +27,10 @@
 #
 # --connect (ADR 0012 11.): the CONNECTED ACCOUNTS endpoint (`connect=true`), its
 # own URL and signing secret (STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET), subscribed
-# to the account events (V3b) and the merchant checkout events (V4a) that
-# processing acts on (CONNECT_EVENTS) and nothing more: data minimisation
-# until V4b–V4c process the rest (CONNECT_EVENTS_V4, the ADR
-# 0012 11. target list, is not subscribed yet).
+# to the account events (V3b), the merchant checkout events (V4a) and the
+# merchant money events (V4b) that processing acts on (CONNECT_EVENTS) and
+# nothing more: data minimisation until V4c processes disputes and application
+# fees (CONNECT_EVENTS_V4, the ADR 0012 11. target list, is not subscribed yet).
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
