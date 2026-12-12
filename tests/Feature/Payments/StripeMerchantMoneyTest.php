@@ -7,6 +7,8 @@ use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
@@ -225,4 +227,57 @@ it('V4c: a Null driver terhelésén nincs vita, amit olvasni lehetne', function 
 
     expect(fn () => smm_as_tenant(fn () => app(GatewayFactory::class)->make('null')->retrieveMerchantDispute(SMM_ACCOUNT, 'du_1DisputeAlpha0001')))
         ->toThrow(GatewayCallFailed::class);
+});
+
+const SMM_SESSION = 'cs_test_LinkOpeningAlpha0001';
+
+it('V4c: a lejáratás a merchant fiókján, a fizetés saját kulcsával megy; a sikeres válasz Expired', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/v1/checkout/sessions/'.SMM_SESSION.'/expire')
+        ? Http::response(smm_fixture('checkout_session_expired', ['id' => SMM_SESSION]))
+        : null;
+
+    $state = smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'merchant-payment:x:checkout-expire'));
+    $sent = Http::recorded()[0][0];
+
+    expect($state)->toBe(MerchantCheckoutState::Expired)
+        ->and($sent->header('Stripe-Account')[0] ?? null)->toBe(SMM_ACCOUNT)
+        // The payment's own key, scoped by the client as every write's is.
+        ->and((string) ($sent->header('Idempotency-Key')[0] ?? ''))->toStartWith('ventpay_');
+});
+
+it('V4c: ha a lejáratást elutasítja, a visszakérdezett session állapota dönt — a már fizetett nem nyit újat', function () {
+    $this->answer = fn (Request $r) => $r->method() === 'POST'
+        ? Http::response(['error' => ['type' => 'invalid_request_error', 'message' => 'Only Checkout Sessions with a status in [open] can be expired.']], 400)
+        : Http::response(smm_fixture('checkout_session_paid', ['id' => SMM_SESSION]));
+
+    expect(smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'k')))->toBe(MerchantCheckoutState::Paid);
+});
+
+it('V4c: válasz nélküli lejáratás nem engedély — kivétel, nem állapot', function () {
+    $this->answer = fn (Request $r) => Http::response('upstream', 503);
+
+    expect(fn () => smm_as_tenant(fn () => smm_gateway()->expireMerchantCheckout(SMM_ACCOUNT, SMM_SESSION, 'k')))
+        ->toThrow(GatewayCallFailed::class);
+});
+
+it('V4c: a ventPay oldalán elfogadott mandátumnál a Checkout a kártyát menti, a szöveget nem ismétli', function () {
+    $this->answer = fn (Request $r) => Http::response(smm_fixture('checkout_session_created', [
+        'id' => SMM_SESSION, 'url' => 'https://checkout.stripe.com/c/pay/'.SMM_SESSION,
+    ]));
+
+    $request = fn (?string $text, bool $consent) => new MerchantCheckoutRequest(
+        accountReference: SMM_ACCOUNT, paymentId: (string) Str::uuid(), amount: smm_huf(12000), platformFee: smm_huf(0),
+        description: 'Foglaló', successUrl: 'https://pay.test/m/pay/done', cancelUrl: 'https://pay.test/m/pay/canceled',
+        saveCard: true, mandateText: $text, customerReference: null, idempotencyKey: 'merchant-payment:y:checkout:1',
+        consentOnVentPayPage: $consent,
+    );
+
+    smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(null, true)));
+    $body = Http::recorded()[0][0]->data();
+
+    expect($body['payment_intent_data']['setup_future_usage'] ?? null)->toBe('off_session')
+        ->and($body)->not->toHaveKey('custom_text')
+        // Never both, and never neither.
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request('szöveg', true))))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => smm_as_tenant(fn () => smm_gateway()->createMerchantCheckout($request(null, false))))->toThrow(InvalidArgumentException::class);
 });

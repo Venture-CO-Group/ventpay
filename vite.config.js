@@ -14,6 +14,9 @@ export default defineConfig({
                 'resources/css/app.css',
                 'resources/js/app.js',
                 'resources/js/admin/main.ts',
+                // The guest's payment-link page (/m/pay): styles only, no
+                // script — its CSP allows none.
+                'resources/css/pay.css',
             ],
             refresh: true,
         }),

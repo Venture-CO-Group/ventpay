@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 42332000ea49adecb0acee2d0ae74ae3caca32769f3638933750895320c1a7cf
+// Source: 8126ff30c86f5e33727960350ae0e56f5953d2177d6101c9ffee3e4df4c554a8
 
-export const VENTPAY_OPENAPI_SHA256 = '42332000ea49adecb0acee2d0ae74ae3caca32769f3638933750895320c1a7cf'
+export const VENTPAY_OPENAPI_SHA256 = '8126ff30c86f5e33727960350ae0e56f5953d2177d6101c9ffee3e4df4c554a8'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -84,6 +84,38 @@ export interface MerchantRefund {
   origin: 'api' | 'provider'
   reason: 'customer_request' | 'duplicate' | 'suspected_fraud' | 'appointment_canceled_by_merchant' | null
   created_at: string
+}
+
+export interface MerchantPaymentLinkCreate {
+  merchant: string
+  /** A vendég a hívó app hivatkozásával, mint a `MerchantPaymentCreate`-ben. Az oldalon nem látszik. */
+  customer_ref: string
+  amount: MoneyInput
+  purpose: MerchantPaymentPurpose
+  /** Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne. */
+  description?: string
+  /** A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap. */
+  expires_at?: string
+  save_payment_method_for?: 'off_session' | 'none'
+  /** Mint a `MandateInput`, de a szöveg legfeljebb 4000 karakter — a `/m/pay` oldalon látszik, teljes egészében. */
+  mandate?: MandateInput
+  metadata?: {
+    external_ref?: string
+  }
+}
+
+export interface MerchantPaymentLink {
+  id: string
+  merchant_id: string
+  /** A lejárt idejű nyitott link `expired`. */
+  status: 'open' | 'paid' | 'expired' | 'revoked'
+  amount: Money
+  purpose: MerchantPaymentPurpose
+  /** A linket elhasználó (első sikeres) fizetés. */
+  merchant_payment_id: string | null
+  expires_at: string
+  /** `https://pay.ventureco.app/m/pay/{token}` — csak a létrehozó válaszban, egyszer. */
+  url: string | null
 }
 
 export interface MerchantPayment {
@@ -1093,6 +1125,24 @@ export type ListMerchantRefundsResponse = {
   data: MerchantRefund[]
 }
 
+/** Request body of `createMerchantPaymentLink`. */
+export type CreateMerchantPaymentLinkRequest = MerchantPaymentLinkCreate
+
+/** Successful response body of `createMerchantPaymentLink`. */
+export type CreateMerchantPaymentLinkResponse = {
+  data: MerchantPaymentLink
+}
+
+/** Path and query parameters of `revokeMerchantPaymentLink`. */
+export interface RevokeMerchantPaymentLinkParams {
+  link: string
+}
+
+/** Successful response body of `revokeMerchantPaymentLink`. */
+export type RevokeMerchantPaymentLinkResponse = {
+  data: MerchantPaymentLink
+}
+
 /** Path and query parameters of `listMerchantCustomerPaymentMethods`. */
 export interface ListMerchantCustomerPaymentMethodsParams {
   merchant: string
@@ -1164,6 +1214,8 @@ export const operations = {
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
   createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
   listMerchantRefunds: { method: 'GET', path: '/merchant-payments/{payment}/refunds' },
+  createMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links' },
+  revokeMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links/{link}/revoke' },
   listMerchantCustomerPaymentMethods: { method: 'GET', path: '/merchants/{merchant}/customers/{customer}/payment-methods' },
   deleteMerchantCustomerPaymentMethod: { method: 'DELETE', path: '/merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}' },
 } as const

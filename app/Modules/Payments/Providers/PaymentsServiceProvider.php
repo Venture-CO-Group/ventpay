@@ -17,9 +17,10 @@ use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
-use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
@@ -55,8 +56,9 @@ use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCharges;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCheckouts;
-use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentMethods;
 use App\Modules\Payments\Infrastructure\GatewayMerchantDisputes;
+use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentLinks;
+use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentMethods;
 use App\Modules\Payments\Infrastructure\GatewayMerchantRefunds;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Payments\Infrastructure\NullPayouts;
@@ -115,6 +117,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(MerchantCharges::class, GatewayMerchantCharges::class);
         $this->app->scoped(MerchantRefunds::class, GatewayMerchantRefunds::class);
         $this->app->scoped(MerchantDisputes::class, GatewayMerchantDisputes::class);
+        $this->app->scoped(MerchantPaymentLinks::class, GatewayMerchantPaymentLinks::class);
         $this->app->scoped(MerchantPaymentMethods::class, GatewayMerchantPaymentMethods::class);
         // The Null driver remembers the merchant checkouts it opened (V4a):
         // one instance per request or job, like a provider session.

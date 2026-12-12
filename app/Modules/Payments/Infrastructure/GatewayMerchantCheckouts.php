@@ -45,6 +45,7 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
         private ActionLinks $links,
         private TenantContext $tenants,
         private Repository $config,
+        private PaymentLinkOutcomes $linkOutcomes,
     ) {}
 
     public function assertCanStart(string $merchantId): void
@@ -69,6 +70,8 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
             provider: $provider,
             externalRef: $start->externalRef,
             mandateOffer: $start->mandateOffer,
+            paymentLinkId: $start->paymentLinkId,
+            mandateAcceptedAt: $start->mandateAcceptedAt,
         ));
 
         $payment = $this->payments->find($id) ?? throw MerchantPaymentNotFound::for('payment');
@@ -83,12 +86,14 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
                 successUrl: $start->successUrl,
                 cancelUrl: $start->cancelUrl,
                 saveCard: $start->mandateOffer !== null,
-                mandateText: $start->mandateOffer?->text,
+                // Accepted on ventPay's own page (V4c): not shown again.
+                mandateText: $start->mandateAcceptedAt === null ? $start->mandateOffer?->text : null,
                 customerReference: $start->mandateOffer === null ? null : $this->knownCustomer($merchant->id, $start->customerId),
                 // From the record, never from the caller (ADR 0012 12.): the
                 // first and only checkout of this payment. A link's later
                 // openings (V4c) count up.
                 idempotencyKey: "merchant-payment:{$id}:checkout:1",
+                consentOnVentPayPage: $start->mandateOffer !== null && $start->mandateAcceptedAt !== null,
             ));
         } catch (Throwable $failed) {
             // An unanswered call may still have opened a session, which
@@ -183,6 +188,11 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
         }
 
         $this->payments->settleCheckout($payment->id, $readback);
+
+        // A payment link's opening (V4c): the first success pays the link, a
+        // second is given back. Run on every settlement, so a retried event
+        // finishes what a failed one started.
+        $this->linkOutcomes->settled($payment->id);
 
         return CheckoutSettlement::Settled;
     }

@@ -255,6 +255,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
         // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
         'GET health',
+        // A fizetési link vendégoldala (Connect V4c, ADR 0012 7., ADR 0007):
+        // a token az egyetlen hitelesítő; munkamenet, süti és CSRF nélkül,
+        // ütemkorlátos; a visszatérési oldalakban token nincs. A POST nyitja a
+        // hosztolt oldalt — a link előnézete vagy egy prefetch soha.
+        'GET m/pay/canceled',
+        'GET m/pay/done',
+        'GET m/pay/{token}',
         // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
         // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
         'GET r/{token}',
@@ -352,6 +359,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/tokens/export',
         'POST admin/views',
         'POST auth/logout',
+        // Connect V4c: a fizetési link megnyitása (lásd a GET-et fent).
+        'POST m/pay/{token}',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
         // ADR 0012 11. (Connect V3b): a Connect-végpont, saját titokkal, zárt listával.

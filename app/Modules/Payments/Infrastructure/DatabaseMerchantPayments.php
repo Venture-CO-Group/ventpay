@@ -125,6 +125,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'cancel_url' => $draft->cancelUrl,
                 'account_reference' => $draft->accountReference,
                 'request_key' => $draft->requestKey,
+                'payment_link_id' => $draft->paymentLinkId,
+                'mandate_accepted_at' => $draft->mandateOffer === null ? null : $draft->mandateAcceptedAt,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -897,10 +899,13 @@ final class DatabaseMerchantPayments implements MerchantPayments
         }
 
         // The confirmation the mandate stands on is the hosted page's own text
-        // read back (12.3). No echo is no confirmation — the same as another
-        // text: the card is not kept here, and saving goes through ventPay's
-        // own page (`/m/pay`, V4c; ADR 0012 7.).
-        if ($readback->shownMandateText === null) {
+        // read back (12.3) — or, on a payment link, the guest's acceptance on
+        // ventPay's own page (`/m/pay`, V4c; ADR 0012 7.), where the text was
+        // shown in full and the hosted page did not repeat it. Otherwise no
+        // echo is no confirmation — the same as another text.
+        $acceptedOnOurPage = $row->mandate_accepted_at !== null;
+
+        if (! $acceptedOnOurPage && $readback->shownMandateText === null) {
             Log::warning('The provider did not read back the mandate text the guest saw; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);
@@ -908,7 +913,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
             return null;
         }
 
-        if ($readback->shownMandateText !== (string) $row->mandate_text) {
+        if (! $acceptedOnOurPage && $readback->shownMandateText !== (string) $row->mandate_text) {
             Log::critical('The hosted page showed a mandate text other than the one offered; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);
@@ -984,7 +989,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'purposes' => (string) $row->mandate_purposes,
             'max_amount_minor' => (int) $row->mandate_max_amount_minor,
             'currency' => (string) $row->currency,
-            'accepted_at' => $now,
+            'accepted_at' => $acceptedOnOurPage ? Carbon::parse((string) $row->mandate_accepted_at) : $now,
+            // No geo source, and never from the IP (12th prohibition).
             'accepted_country' => null,
             'created_at' => $now,
             'updated_at' => $now,

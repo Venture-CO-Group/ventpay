@@ -49,6 +49,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // no cookie (HUMAN-QUEUE #113, 2026-10-28).
             Route::group([], base_path('routes/legal.php'));
 
+            // The payment-link page (Connect V4c): no middleware group either
+            // — a token page sets no cookie (ADR 0007).
+            Route::group([], base_path('routes/pay.php'));
+
             // The end-to-end login: testing environment AND the e2e switch,
             // or the file is never read (owner's decision, 2026-09-24).
             if (E2eRoutes::shouldRegister((string) app()->environment(), config('ventpay.e2e.enabled'))) {

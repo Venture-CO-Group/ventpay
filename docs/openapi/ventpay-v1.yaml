@@ -2417,6 +2417,111 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchant-payment-links:
+    post:
+      summary: Fizetési link (telefonos vagy kézi foglalás előlege), legfeljebb 14 napig
+      description: >
+        Connect V4c (ADR 0012 7., 14. (d)(e)). A link a ventPay saját címe (`/m/pay/{token}`), nem a
+        szolgáltatóé, és az első sikeres fizetésig többször megnyitható. Az oldalon csak a merchant
+        neve, az összeg, a cél és a `description` látszik — vendég-PII soha (a link továbbküldhető).
+        Linkenként EGY élő hosztolt fizetőoldal van: egy új megnyitás előbb lejáratja a korábbit,
+        és csak utána nyit újat; ha a korábbit a vendég közben kifizette, új nem nyílik. Ha mégis
+        két sikeres fizetés érkezik, a második automatikusan, teljes összegben visszatérül
+        (`reason` = `duplicate`). Az első sikeres fizetés elhasználja a linket (`paid`,
+        `merchant_payment_id`). Minden megnyitás saját merchant-fizetés; a kimenetelt a
+        `merchant_payment.*` webhookok jelzik. A cím (`url`) CSAK az első válaszban van: a ventPay
+        csak a token hash-ét tárolja, az idempotencia-tár sem őrzi; ugyanazzal az
+        `Idempotency-Key`-jel megismételt kérés ugyanazt a linket adja `url` nélkül (elveszett cím
+        helyett: visszavonás és új link). `save_payment_method_for: off_session` esetén a vendég a
+        mandátum szövegét (legfeljebb 4000 karakter) a `/m/pay` oldalon látja és ott fogadja el —
+        nem a linket létrehozó munkatárs; elfogadás nélkül fizethet, de kártya nem mentődik.
+        Lejárat: alapból 7 nap, legfeljebb 14 (`expires_at`, a jövőben). Fizetni még nem tudó
+        merchantra 409 `merchant-cannot-charge`; az éles világban a Connect éles kapcsolója nélkül
+        409 `connect-not-live`, írás nélkül.
+      operationId: createMerchantPaymentLink
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantPaymentLinkCreate'
+      responses:
+        '201':
+          description: Létrejött; az `url` csak itt, egyszer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantPaymentLink'
+        '404':
+          description: '`merchant-not-found` — idegen, más app előtagú vagy nem létező merchant.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`merchant-cannot-charge`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Érvénytelen mező (`expires_at` a múltban vagy 14 napon túl, mandátum nélküli mentés),
+            `unknown-reference` vagy `external-ref-prefix-mismatch` (más app vendége).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchant-payment-links/{link}/revoke:
+    post:
+      summary: Fizetési link visszavonása (az élő hosztolt oldalt is lejáratja)
+      description: >
+        Connect V4c. Előbb a link élő hosztolt oldala jár le a merchant fiókján, utána a link
+        `revoked`. Kifizetett, lejárt vagy visszavont linkre 409 `merchant-payment-link-not-open`
+        (akkor is, ha a vendég a lejáratás előtt fizetett). Ha a szolgáltató nem válaszol, a link
+        nyitva marad (503-as szolgáltatói hiba), és a visszavonás megismételhető.
+      operationId: revokeMerchantPaymentLink
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - name: link
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Visszavonva; `url` mindig `null`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantPaymentLink'
+        '404':
+          description: '`merchant-payment-link-not-found` — idegen, más app merchantjáé vagy nem létező link.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: '`merchant-payment-link-not-open`, `connect-not-live`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /merchants/{merchant}/customers/{customer}/payment-methods:
     get:
       summary: A vendég ennél a merchantnál mentett, terhelhető kártyái
@@ -2657,6 +2762,59 @@ components:
           nullable: true
           enum: [customer_request, duplicate, suspected_fraud, appointment_canceled_by_merchant]
         created_at: { type: string, format: date-time }
+    MerchantPaymentLinkCreate:
+      type: object
+      required: [merchant, customer_ref, amount, purpose]
+      properties:
+        merchant: { type: string, format: uuid }
+        customer_ref:
+          type: string
+          maxLength: 140
+          description: A vendég a hívó app hivatkozásával, mint a `MerchantPaymentCreate`-ben. Az oldalon nem látszik.
+        amount:
+          $ref: '#/components/schemas/MoneyInput'
+        purpose:
+          $ref: '#/components/schemas/MerchantPaymentPurpose'
+        description:
+          type: string
+          maxLength: 255
+          description: Az oldalon és a hosztolt oldalon a tétel neve; hiányában a merchant neve. E-mail-cím nem lehet benne.
+        expires_at:
+          type: string
+          format: date-time
+          description: A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap.
+        save_payment_method_for: { type: string, enum: [off_session, none], default: none }
+        mandate:
+          description: Mint a `MandateInput`, de a szöveg legfeljebb 4000 karakter — a `/m/pay` oldalon látszik, teljes egészében.
+          allOf:
+            - $ref: '#/components/schemas/MandateInput'
+        metadata:
+          type: object
+          properties:
+            external_ref: { type: string, maxLength: 255 }
+    MerchantPaymentLink:
+      type: object
+      required: [id, merchant_id, status, amount, purpose, merchant_payment_id, expires_at, url]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [open, paid, expired, revoked]
+          description: A lejárt idejű nyitott link `expired`.
+        amount: { $ref: '#/components/schemas/Money' }
+        purpose: { $ref: '#/components/schemas/MerchantPaymentPurpose' }
+        merchant_payment_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: A linket elhasználó (első sikeres) fizetés.
+        expires_at: { type: string, format: date-time }
+        url:
+          type: string
+          format: uri
+          nullable: true
+          description: '`https://pay.ventureco.app/m/pay/{token}` — csak a létrehozó válaszban, egyszer.'
     MerchantPayment:
       type: object
       required: [id, merchant_id, customer_id, purpose, status, amount, amount_refunded, platform_fee, provider_fee, off_session, next_action, payment_method, failure_code, disputed, external_ref, created_at, succeeded_at]

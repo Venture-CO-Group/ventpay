@@ -170,6 +170,8 @@ return [
             'merchant_payments',
             'merchant_refunds',
             'merchant_disputes',
+            // Connect V4c (ADR 0012 7.): the payment link.
+            'merchant_payment_links',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -220,6 +222,7 @@ return [
             'merchant_payments',
             'merchant_refunds',
             'merchant_disputes',
+            'merchant_payment_links',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -409,6 +412,14 @@ return [
         // At most this many charges' refund lists a reconciliation run reads,
         // newest first: the provider's rate limit is shared with live calls.
         'reconcile_ceiling' => 500,
+        // V4c (ADR 0012 7., 14. (d)): a payment link lives this long unless
+        // the caller says otherwise, and never longer than the ceiling.
+        'payment_link_default_days' => 7,
+        'payment_link_max_days' => 14,
+        // The hosted page `/m/pay` sends the guest on to (through ventPay's
+        // own `/r/` link): the one origin its form may lead to. CSP
+        // `form-action` follows redirects, so it names the provider's page.
+        'pay_page_form_action' => env('CONNECT_PAY_PAGE_FORM_ACTION', 'https://checkout.stripe.com'),
     ],
 
     'payments' => [

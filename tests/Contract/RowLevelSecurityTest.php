@@ -98,14 +98,28 @@ it('a policy írásra is szűr, nem csak olvasásra', function () {
  * mellett áll, aminek szintén nincs bérlője. Payloadot nem tart, csak
  * munkaállapotot.
  *
+ * A `public_link_routes` (Connect V4c, ADR 0007) ugyanezért: egy tokenes
+ * oldal (`/m/pay/{token}`) kérése bérlő nélkül érkezik — csak a token van
+ * nála —, és a bérlőt ez a tábla mondja meg a token SHA-256-jából, mielőtt
+ * bármi kötve volna. Hash, fajta, azonosító, bérlő és lejárat; a token maga,
+ * pénz és vendég soha. Az alkalmazás csak olvas és beszúr: frissítési jog egy
+ * idegen bérlő oldalának átirányítása volna.
+ *
  * Aki ezt a listát bővíti, ugyanezt a bekezdést tartozik megírni.
  *
  * @var list<string>
  */
-const DELIBERATELY_UNSCOPED = ['gateway_object_owners', 'gateway_event_processing'];
+const DELIBERATELY_UNSCOPED = ['gateway_object_owners', 'gateway_event_processing', 'public_link_routes'];
 
 it('a szándékosan RLS-en kívüli táblák listája rövid és indokolt', function () {
-    expect(DELIBERATELY_UNSCOPED)->toBe(['gateway_object_owners', 'gateway_event_processing']);
+    expect(DELIBERATELY_UNSCOPED)->toBe(['gateway_object_owners', 'gateway_event_processing', 'public_link_routes']);
+
+    $routeColumns = DB::select(
+        "select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'public_link_routes'"
+    );
+    expect(array_map(fn (object $c): string => (string) $c->column_name, $routeColumns))
+        ->toEqualCanonicalizing(['token_hash', 'kind', 'tenant_id', 'livemode', 'resource_id', 'expires_at', 'created_at']);
 
     // És tényleg csak azt tartja, amiről a fenti bekezdés szól: egy pénzösszeg
     // vagy egy ügyfél-hivatkozás itt már a tenancy határán kívüli adat lenne.

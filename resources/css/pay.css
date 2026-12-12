@@ -1,0 +1,92 @@
+/*
+ * The guest's payment-link page (/m/pay, Connect V4c). Design tokens only —
+ * no colour, spacing or font of its own — and no script anywhere: the page
+ * is server-rendered, and its CSP allows styles from this origin alone.
+ */
+@import '@venture-co-group/design/fonts.css';
+@import '@venture-co-group/design/tokens.css';
+@import '@venture-co-group/design/typography.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--vt-bg-base);
+  color: var(--vt-text-primary);
+}
+
+body {
+  font: var(--vt-type-body-m);
+}
+
+.pay {
+  /* The design package has no content-width token (reported, V4c); a reading
+     measure in rem, as the admin's breakpoints are, is the one literal. */
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: var(--vt-space-6) var(--vt-space-4);
+}
+
+.pay__card {
+  background: var(--vt-bg-raised);
+  border: 1px solid var(--vt-border-subtle);
+  border-radius: var(--vt-radius-lg);
+  padding: var(--vt-space-6);
+}
+
+.pay__merchant {
+  font: var(--vt-type-heading-h2);
+  margin: 0 0 var(--vt-space-2);
+}
+
+.pay__amount {
+  font: var(--vt-type-display-m);
+  margin: var(--vt-space-4) 0 var(--vt-space-1);
+}
+
+.pay__purpose,
+.pay__note {
+  color: var(--vt-text-secondary);
+  margin: 0;
+}
+
+.pay__mandate {
+  margin: var(--vt-space-5) 0 0;
+  padding: var(--vt-space-4);
+  border: 1px solid var(--vt-border-subtle);
+  border-radius: var(--vt-radius-md);
+  white-space: pre-line;
+}
+
+.pay__accept {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: flex-start;
+  margin-top: var(--vt-space-3);
+}
+
+.pay__button {
+  display: block;
+  width: 100%;
+  margin-top: var(--vt-space-5);
+  padding: var(--vt-space-3) var(--vt-space-4);
+  border: 0;
+  border-radius: var(--vt-radius-md);
+  background: var(--vt-accent);
+  color: var(--vt-text-on-accent);
+  font: var(--vt-type-body-m-medium);
+  cursor: pointer;
+}
+
+.pay__banner {
+  margin-bottom: var(--vt-space-4);
+  padding: var(--vt-space-2) var(--vt-space-3);
+  border-radius: var(--vt-radius-md);
+  background: var(--vt-status-warning-soft);
+  color: var(--vt-status-warning);
+}

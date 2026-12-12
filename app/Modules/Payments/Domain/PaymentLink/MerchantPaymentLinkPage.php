@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\PaymentLink;
+
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
+use App\Modules\Platform\Domain\Money\Money;
+
+/**
+ * What `/m/pay/{token}` may show (ADR 0012 14. (d)): the merchant's name,
+ * the amount and the purpose — and the mandate text the guest is asked to
+ * accept. No guest name, e-mail or reference: the link may be forwarded.
+ *
+ * `state` is the link's, or `processing` when a hosted page of it was just
+ * paid and the provider has not said so yet.
+ */
+final readonly class MerchantPaymentLinkPage
+{
+    public function __construct(
+        public string $state,
+        public string $merchantName,
+        public Money $amount,
+        public MerchantPaymentPurpose $purpose,
+        public ?string $description,
+        public ?string $mandateText,
+        public bool $livemode,
+    ) {}
+
+    public function withState(string $state): self
+    {
+        return new self($state, $this->merchantName, $this->amount, $this->purpose, $this->description, $this->mandateText, $this->livemode);
+    }
+}

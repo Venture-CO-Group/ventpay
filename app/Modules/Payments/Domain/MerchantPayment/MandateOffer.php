@@ -23,6 +23,13 @@ final readonly class MandateOffer
     public const TEXT_LIMIT = 1200;
 
     /**
+     * On ventPay's own page (`/m/pay`, V4c) the text is not squeezed beside a
+     * provider's button: the limit the V0 draft set (ADR 0012 7., PLAN „A V4a
+     * eltérései" 1.).
+     */
+    public const PAGE_TEXT_LIMIT = 4000;
+
+    /**
      * @param  list<MerchantPaymentPurpose>  $purposes
      */
     public function __construct(

@@ -46,8 +46,11 @@ final class StripeMerchantCheckout
 
     public function create(MerchantCheckoutRequest $request): MerchantCheckoutSession
     {
-        if ($request->saveCard !== ($request->mandateText !== null)) {
-            throw new InvalidArgumentException('A saved card needs the mandate text, and only a saved card has one.');
+        // The text is shown on the hosted page unless the guest already
+        // accepted it on ventPay's own page (V4c) — then it is not repeated.
+        if ($request->saveCard !== ($request->mandateText !== null || $request->consentOnVentPayPage)
+            || ($request->consentOnVentPayPage && $request->mandateText !== null)) {
+            throw new InvalidArgumentException('A saved card needs the mandate text or the guest\'s consent on ventPay\'s page, and only a saved card has either.');
         }
 
         if ($request->mandateText !== null && mb_strlen($request->mandateText) > self::MANDATE_TEXT_LIMIT) {
@@ -88,7 +91,9 @@ final class StripeMerchantCheckout
                 $payload['customer_creation'] = 'always';
             }
 
-            $payload['custom_text'] = ['submit' => ['message' => $request->mandateText]];
+            if ($request->mandateText !== null) {
+                $payload['custom_text'] = ['submit' => ['message' => $request->mandateText]];
+            }
         }
 
         $body = $this->client->post('checkout/sessions', $payload, 'merchant-checkout', $request->idempotencyKey, $request->accountReference);
@@ -121,6 +126,32 @@ final class StripeMerchantCheckout
             && ($parts['scheme'] ?? null) === 'https'
             && ($parts['host'] ?? null) === self::HOSTED_PAGE_HOST
             && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['port']);
+    }
+
+    /**
+     * `POST /v1/checkout/sessions/{id}/expire` on the merchant's account
+     * (V4c). Only an open session can be expired; a refusal is not trusted
+     * to say why — the session is read back, and its own state answers. No
+     * answer, or a read that fails, propagates: the caller opens nothing.
+     */
+    public function expire(string $accountReference, string $reference, string $idempotencyKey): MerchantCheckoutState
+    {
+        if (preg_match(self::SESSION, $reference) !== 1) {
+            throw new InvalidArgumentException('Not a checkout-session reference.');
+        }
+
+        $body = $this->client->post("checkout/sessions/{$reference}/expire", [], 'merchant-checkout-expire', $idempotencyKey, $accountReference);
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure === GatewayFailure::TemporarilyUnavailable) {
+            throw GatewayCallFailed::because('expire a merchant checkout', $failure);
+        }
+
+        if ($failure === null && ($body['id'] ?? null) === $reference && ($body['status'] ?? null) === 'expired') {
+            return MerchantCheckoutState::Expired;
+        }
+
+        return $this->retrieve($accountReference, $reference)->state;
     }
 
     public function retrieve(string $accountReference, string $reference): MerchantCheckoutReadback

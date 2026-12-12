@@ -290,6 +290,31 @@ final class NullGateway implements ConnectGateway, PaymentGateway
     /** @var array<string, MerchantRefundReadback> */
     private array $merchantRefunds = [];
 
+    public function expireMerchantCheckout(string $accountReference, string $reference, string $idempotencyKey): MerchantCheckoutState
+    {
+        $found = $this->retrieveMerchantCheckout($accountReference, $reference);
+
+        if ($found->state !== MerchantCheckoutState::Open) {
+            return $found->state;
+        }
+
+        $this->merchantCheckouts[$reference] = new MerchantCheckoutReadback(
+            reference: $found->reference,
+            accountReference: $found->accountReference,
+            livemode: $found->livemode,
+            state: MerchantCheckoutState::Expired,
+            amount: $found->amount,
+            intentReference: $found->intentReference,
+            chargeReference: $found->chargeReference,
+            customerReference: $found->customerReference,
+            savedCard: null,
+            shownMandateText: $found->shownMandateText,
+            failure: null,
+        );
+
+        return MerchantCheckoutState::Expired;
+    }
+
     public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
     {
         $reference = $this->reference('mpi', $request->idempotencyKey);

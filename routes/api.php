@@ -18,6 +18,7 @@ use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Payments\Http\Controllers\MerchantController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentController;
+use App\Modules\Payments\Http\Controllers\MerchantPaymentLinkController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentMethodController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
@@ -131,6 +132,17 @@ Route::prefix('v1')
             // memoised, so a retry after a timeout cannot refund twice.
             Route::middleware(['scope:merchant_refunds.write', 'idempotency'])
                 ->post('{payment}/refunds', [MerchantPaymentController::class, 'refund']);
+        });
+
+        // Connect V4c (ADR 0012 7.): a payment link — ventPay's own
+        // `/m/pay/{token}` page. `no-store`: the answer carries the token, a
+        // bearer address kept nowhere but in the caller's hands; a repeat
+        // reaches the handler, which answers the same link without it.
+        Route::prefix('merchant-payment-links')->group(function (): void {
+            Route::middleware(['scope:merchant_payments.write', 'idempotency:no-store'])
+                ->post('/', [MerchantPaymentLinkController::class, 'store']);
+            Route::middleware(['scope:merchant_payments.write', 'idempotency'])
+                ->post('{link}/revoke', [MerchantPaymentLinkController::class, 'revoke']);
         });
 
         // Vemoa M3.4 (2026-10-23): the customer's issued invoices, and the
