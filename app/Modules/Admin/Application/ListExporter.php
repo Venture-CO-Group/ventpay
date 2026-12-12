@@ -16,7 +16,12 @@ use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\TokenWallet;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
+use App\Modules\Payments\Domain\Merchant\Merchant;
+use App\Modules\Payments\Domain\Merchant\MerchantStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -58,6 +63,8 @@ final readonly class ListExporter
         private DunningBrowse $dunning,
         private TokenBrowse $tokens,
         private Tenants $tenants,
+        private Merchants $merchants,
+        private MerchantPayments $merchantPayments,
     ) {}
 
     /** @return list<string> */
@@ -70,6 +77,11 @@ final readonly class ListExporter
             ListKind::Documents => ['id', 'customer_id', 'customer_name', 'status', 'period_start', 'period_end', 'finalized_at', 'currency', 'total', 'total_minor', 'owed', 'owed_minor'],
             ListKind::Dunning => ['id', 'billing_document_id', 'customer_id', 'customer_name', 'state', 'attempts', 'planned_attempts', 'next_attempt_at', 'last_failure_code', 'started_at', 'ended_at'],
             ListKind::Tokens => ['id', 'customer_id', 'customer_name', 'product_key', 'balance', 'overdraft_limit', 'low_balance_threshold', 'low_balance'],
+            // Connect V6a. Requirements as counts (the codes are on the
+            // merchant's page); no provider name, no account id.
+            ListKind::Merchants => ['id', 'external_ref', 'display_name', 'status', 'charges_enabled', 'payouts_enabled', 'currently_due', 'past_due', 'eventually_due', 'pending_verification', 'disabled_reason', 'country', 'currency', 'created_at'],
+            // The guest by id only: their name is the merchant's business.
+            ListKind::MerchantPayments => ['id', 'merchant_id', 'customer_id', 'purpose', 'status', 'amount', 'amount_minor', 'currency', 'amount_refunded_minor', 'platform_fee_minor', 'off_session', 'disputed', 'failure_code', 'created_at', 'succeeded_at'],
         };
     }
 
@@ -173,6 +185,25 @@ final readonly class ListExporter
                     $x->id, $x->customerId, $names[$x->customerId] ?? null, $x->productKey,
                     $x->balance, $x->overdraftLimit, $x->lowBalanceThreshold, $x->isLow(),
                 ], $p->wallets), $p->nextCursor];
+
+            case ListKind::Merchants:
+                $p = $this->merchants->page(null, MerchantStatus::tryFrom((string) $c->state), $cursor, $page);
+
+                return [array_map(fn (Merchant $x): array => [
+                    $x->id, $x->externalRef, $x->displayName, $x->status->value, $x->chargesEnabled, $x->payoutsEnabled,
+                    count($x->currentlyDue), count($x->pastDue), count($x->eventuallyDue), count($x->pendingVerification),
+                    $x->disabledReason?->value, $x->country, $x->currency, $x->createdAt->toDateString(),
+                ], $p->merchants), $p->nextCursor];
+
+            case ListKind::MerchantPayments:
+                $p = $this->merchantPayments->page(null, null, null, $cursor, $page);
+
+                return [array_map(fn (MerchantPaymentView $x): array => [
+                    $x->id, $x->merchantId, $x->customerId, $x->purpose->value, $x->status->value,
+                    $x->amount->displayIn($locale), $x->amount->amountMinor, $x->amount->currency->code,
+                    $x->amountRefunded->amountMinor, $x->platformFee->amountMinor, $x->offSession, $x->disputed,
+                    $x->failureCode?->value, $x->createdAt->format('Y-m-d'), $x->succeededAt?->format('Y-m-d'),
+                ], $p->payments), $p->nextCursor];
         }
     }
 

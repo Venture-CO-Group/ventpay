@@ -208,6 +208,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET admin/ledger/journal',
         // UI v2 U9: admin.session:admin, throttle:ventpay-admin, web — the member mirror.
         'GET admin/members',
+        // Connect V6a: admin.session:finance, throttle:ventpay-admin, web —
+        // the merchants and their payments, read-only, no provider field.
+        'GET admin/merchant-payments',
+        'GET admin/merchant-payments/{payment}',
+        'GET admin/merchants',
+        'GET admin/merchants/{merchant}',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
@@ -342,6 +348,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // egy bejelentkezett adminisztrátor bármilyen sztringet köthetne az
         // adatbázis-munkamenetre.
         // The admin's world switch (U2c): web + CSRF + admin.session, session-only.
+        // Connect V6a: the merchant lists' CSV (admin.session:finance +
+        // admin.tenant + idempotency) and the merchant refund (+ admin.tenant.active).
+        'POST admin/merchant-payments/export',
+        'POST admin/merchant-payments/{payment}/refund',
+        'POST admin/merchants/export',
         'POST admin/mode',
         // U3: a bell írásai (admin.session:readonly + admin.tenant + idempotency)
         // és a paletta keresése (admin.session:readonly, szerepkör szerint szűr).

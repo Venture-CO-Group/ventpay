@@ -9,6 +9,8 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Metering\Domain\Contracts\TokenBrowse;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
@@ -46,6 +48,8 @@ final readonly class ListDrawer
         private BillingDocumentBrowse $documents,
         private DunningBrowse $dunning,
         private TokenBrowse $tokens,
+        private Merchants $merchants,
+        private MerchantPayments $merchantPayments,
     ) {}
 
     /**
@@ -60,6 +64,8 @@ final readonly class ListDrawer
             ListKind::Documents => $this->document($id, $locale),
             ListKind::Dunning => $this->dunningProcess($id),
             ListKind::Tokens => $this->wallet($id),
+            ListKind::Merchants => $this->merchant($id),
+            ListKind::MerchantPayments => $this->merchantPayment($id, $locale),
         };
 
         if ($found === null) {
@@ -263,6 +269,74 @@ final readonly class ListDrawer
                 // Newest first from the wallet; the timeline reads oldest first.
                 array_reverse($this->tokens->transactions($id, null, 25)->transactions),
             ),
+        ];
+    }
+
+    /**
+     * Connect V6a: a merchant — its state and what it still owes the
+     * provider, as ventPay's codes; never the provider's name or account.
+     *
+     * @return array{fields: list<Field>, timeline: list<Event>}|null
+     */
+    private function merchant(string $id): ?array
+    {
+        $m = $this->merchants->find($id);
+
+        if ($m === null) {
+            return null;
+        }
+
+        return [
+            'fields' => [
+                $this->f('name', $m->displayName),
+                $this->f('status', $m->status->value, 'state'),
+                $this->f('chargesEnabled', $m->chargesEnabled, 'bool'),
+                $this->f('payoutsEnabled', $m->payoutsEnabled, 'bool'),
+                $this->f('currentlyDue', count($m->currentlyDue), 'number'),
+                $this->f('pastDue', count($m->pastDue), 'number'),
+                $this->f('disabledReason', $m->disabledReason?->value),
+                $this->f('currency', $m->currency),
+                $this->f('createdAt', $m->createdAt->toDateString(), 'date'),
+            ],
+            'timeline' => [$this->e("{$id}:created", 'merchant.created', $m->createdAt)],
+        ];
+    }
+
+    /**
+     * Connect V6a: a guest's payment to a merchant, with its refunds.
+     *
+     * @return array{fields: list<Field>, timeline: list<Event>}|null
+     */
+    private function merchantPayment(string $id, string $locale): ?array
+    {
+        $p = $this->merchantPayments->find($id);
+
+        if ($p === null) {
+            return null;
+        }
+
+        $events = [$this->e("{$id}:created", 'merchant_payment.created', Carbon::instance($p->createdAt), amount: $p->amount->displayIn($locale))];
+
+        if ($p->succeededAt !== null) {
+            $events[] = $this->e("{$id}:succeeded", 'merchant_payment.succeeded', Carbon::instance($p->succeededAt));
+        }
+
+        foreach ($this->merchantPayments->refundsOf($id) as $r) {
+            $events[] = $this->e($r->id, 'merchant_payment.refund', Carbon::instance($r->createdAt), state: $r->status->value, amount: $r->amount->displayIn($locale));
+        }
+
+        return [
+            'fields' => [
+                $this->f('status', $p->status->value, 'state'),
+                $this->f('amount', $p->amount->displayIn($locale), 'money'),
+                $this->f('refunded', $p->amountRefunded->displayIn($locale), 'money'),
+                $this->f('purpose', $p->purpose->value),
+                $this->f('offSession', $p->offSession, 'bool'),
+                $this->f('disputed', $p->disputed, 'bool'),
+                $this->f('failureCode', $p->failureCode?->value),
+                $this->f('createdAt', $p->createdAt->format('Y-m-d'), 'date'),
+            ],
+            'timeline' => $events,
         ];
     }
 

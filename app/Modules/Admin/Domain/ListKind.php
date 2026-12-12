@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Domain;
 
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\DunningState;
+use App\Modules\Payments\Domain\Merchant\MerchantStatus;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 
@@ -26,6 +27,9 @@ enum ListKind: string
     case Documents = 'documents';
     case Dunning = 'dunning';
     case Tokens = 'tokens';
+    // Connect V6a: the merchants and their payments, read-only.
+    case Merchants = 'merchants';
+    case MerchantPayments = 'merchant_payments';
 
     /** The role the list's route already needs; export, views and drawer follow it. */
     public function minRole(): string
@@ -41,7 +45,8 @@ enum ListKind: string
     public function stateKey(): ?string
     {
         return match ($this) {
-            self::Customers, self::Tokens => null,
+            // The merchant payment read has no status filter yet (V6a).
+            self::Customers, self::Tokens, self::MerchantPayments => null,
             self::Documents => 'status',
             default => 'state',
         };
@@ -55,6 +60,7 @@ enum ListKind: string
             self::Payments => array_map(fn (PaymentState $s): string => $s->value, PaymentState::cases()),
             self::Documents => array_map(fn (DocumentStatus $s): string => $s->value, DocumentStatus::cases()),
             self::Dunning => array_map(fn (DunningState $s): string => $s->value, DunningState::cases()),
+            self::Merchants => array_map(fn (MerchantStatus $s): string => $s->value, MerchantStatus::cases()),
             default => [],
         };
     }
@@ -71,6 +77,8 @@ enum ListKind: string
             self::Subscriptions, self::Payments, self::Documents => ['currency', 'from', 'to'],
             self::Dunning => ['from', 'to'],
             self::Tokens => ['q', 'low', 'from', 'to'],
+            // The Domain reads page by status only (merchants) or not at all.
+            self::Merchants, self::MerchantPayments => [],
         };
     }
 
@@ -84,6 +92,6 @@ enum ListKind: string
 
     public function routeName(): string
     {
-        return 'admin.'.$this->value;
+        return 'admin.'.str_replace('_', '-', $this->value);
     }
 }

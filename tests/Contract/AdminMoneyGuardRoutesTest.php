@@ -100,6 +100,11 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/integrations/{setup}/signing-key' => 'guarded',
         'POST admin/integrations/{setup}/probe' => 'guarded',
         'POST admin/integrations/{setup}/awaiting' => 'guarded',
+        // Connect V6a: the merchant lists' CSV (audited, may queue) and the
+        // merchant refund through `AuthorizeSensitiveOperation`.
+        'POST admin/merchants/export' => 'unguarded',
+        'POST admin/merchant-payments/export' => 'unguarded',
+        'POST admin/merchant-payments/{payment}/refund' => 'guarded',
         'POST admin/integrations/{setup}/complete' => 'guarded',
         'POST admin/integrations/{setup}/abandon' => 'unguarded',
     ];
