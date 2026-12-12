@@ -2186,7 +2186,12 @@ paths:
     post:
       summary: Vendégfizetés a merchant fiókjára a szolgáltató hosztolt fizetőoldalán
       description: >
-        Connect V4a (ADR 0012 2., 7.). A terhelés a merchant fizetési fiókján jön létre;
+        Connect V4a (ADR 0012 2., 7.). **A Connect-felület a `CONNECT_LIVE` előtt ideiglenes
+        (élő fogyasztója nincs).** A `v1.28.0`-tól a `success_url` és a `cancel_url` originjének
+        (séma, hoszt, port) a bérlő engedélyezett listáján (`tenant_return_urls`, világonként)
+        kell lennie, különben 422 a mezőre — ez a V2a óta bejelentett szigorítás, a „/v1:
+        bővíteni szabad, változtatni nem” szabály tulajdonos által jóváhagyott kivétele
+        (2026-12-12; HUMAN-QUEUE 166). A terhelés a merchant fizetési fiókján jön létre;
         a merchant a kereskedő. A `next_action.redirect_url` a ventPay saját, rövid életű
         címe (`/r/{token}`), ami a szolgáltató hosztolt fizetőoldalára visz (SAQ A); csak
         az első válaszban van, és ugyanazzal az `Idempotency-Key`-jel megismételt kérés
@@ -3105,7 +3110,8 @@ components:
           format: uri
           description: >
             Csak `hosted` módban, és csak az első válaszban (idempotens ismétlésen null): a
-            ventPay saját onboarding-oldala. Egyszer használható, 30 percig él; bearer-jog —
+            ventPay saját onboarding-oldala, a saját originjén (alapból
+            `https://onboard.ventureco.app`, nem az API hosztja). Egyszer használható, 30 percig él; bearer-jog —
             nem naplózandó, nem tárolandó. `embedded` módban null.
         expires_at: { type: string, format: date-time }
     CheckoutSession:

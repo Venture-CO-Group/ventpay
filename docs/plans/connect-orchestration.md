@@ -255,7 +255,7 @@ komponensei és a `venture-ui` Vue-wrappere (külön repók). Amit a V5b a ventP
    mondja, hogy a visszatérési cím csak a listáról jöhet; a tesztvilág sem kap „bármely https” tartalékot, mert a
    tesztvilág a valódi Vemoa-integráció próbaterepe — ami ott átmegy, az élesben is át kell menjen. Ára: a `v1.28.0`
    deploya előtt a `vemoa` tesztvilágának listáját fel kell tölteni (#165), különben a merchant-fizetés 422. A lista
-   origineket tárol (séma, hoszt, port), útvonalat nem; az egyedi séma (natív deep link) megengedett, a böngésző által
+   origineket tárol (séma, hoszt, port), útvonalat nem; az egyedi séma (natív deep link) fordított DNS-alakban (ponttal) megengedett, a böngésző- és áruház-trambulinok nem; a böngésző által
    futtatott vagy más appnak átadott sémák (`javascript`, `data`, `intent` …) és a sima `http` nem.
 2. **A lista kezelése: artisan parancs** (`ventpay:set-tenant-return-urls`), a bérlői ÁSZF (`ventpay:set-tenant-terms`)
    mintájára — nincs admin-képernyő. Ha a tulajdonos admin-felületet kér, az a Connectors képernyő bővítése (BACKLOG).
@@ -283,6 +283,13 @@ komponensei és a `venture-ui` Vue-wrappere (külön repók). Amit a V5b a ventP
    rekordból képződik (`merchant:<id>:hosted:<session>:<n>`), a számláló a hívás előtt nő — egy bukott hívás a
    20-as keretből fogy, megkerülni nem lehet. Az `embedded` mód idempotencia-kulcsa változatlan (`merchant:<id>:session:<sha256(kulcs)>`;
    a merchant a hívó appé, így a kulcs gyakorlatilag hívóhoz kötött).
+10. **A `/v1/merchant-payments` szigorítása tulajdonos által jóváhagyott kivétel (2026-12-12, #166).** A
+   `success_url`/`cancel_url` allow-listje egy kiadott végpont szigorítása; a „/v1: bővíteni szabad, változtatni nem”
+   alól kivétel, mert a Connect a `CONNECT_LIVE=false` mögött van, élő fogyasztója nincs, és a V2a óta jelezve volt.
+11. **A hosztolt onboarding saját originen (tulajdonosi döntés, 2026-12-12; ADR 0012 4., 7.):** `onboard.ventureco.app`
+   (`VENTPAY_HOSTED_ONBOARDING_URL`), mert az admin originjén harmadik fél szkriptje nem futhat. Egy globális
+   middleware (`SeparateHostedOnboardingOrigin`) mindkét irányban 404-et ad a routing és a munkamenet előtt —
+   route-domain helyett, mert az a boot-kori konfigurációt rögzítené. Edge: `deploy/onboard.caddy`, #167.
 
 ### A V4c eltérései (2026-12-12)
 

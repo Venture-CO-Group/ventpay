@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 3c24e8449ab8a8d4eeb0587b879e4fb73b2e6880cd759881cfb9c4dc95043baf
+// Source: d3f0338185e2629588a2cf31cd265f2aff1c98f4676f789ce094aa7003ea3032
 
-export const VENTPAY_OPENAPI_SHA256 = '3c24e8449ab8a8d4eeb0587b879e4fb73b2e6880cd759881cfb9c4dc95043baf'
+export const VENTPAY_OPENAPI_SHA256 = 'd3f0338185e2629588a2cf31cd265f2aff1c98f4676f789ce094aa7003ea3032'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -244,7 +244,7 @@ export interface OnboardingSession {
   components: OnboardingComponent[]
   /** Csak az első válaszban (idempotens ismétlésen null). Átlátszatlan, verziózott base64url blob: a fejléce mondja meg az SDK-nak, melyik szolgáltató komponensét töltse be, a teste a rövid életű session titkát hordozza. KIZÁRÓLAG az `@venture-co-group/sdk` bontja ki. A fogyasztó backend továbbadja, nem olvassa, NEM NAPLÓZZA és NEM TÁROLJA (hibakövetőbe sem kerülhet). `hosted` módban mindig null. */
   client_bootstrap: string | null
-  /** Csak `hosted` módban, és csak az első válaszban (idempotens ismétlésen null): a ventPay saját onboarding-oldala. Egyszer használható, 30 percig él; bearer-jog — nem naplózandó, nem tárolandó. `embedded` módban null. */
+  /** Csak `hosted` módban, és csak az első válaszban (idempotens ismétlésen null): a ventPay saját onboarding-oldala, a saját originjén (alapból `https://onboard.ventureco.app`, nem az API hosztja). Egyszer használható, 30 percig él; bearer-jog — nem naplózandó, nem tárolandó. `embedded` módban null. */
   hosted_url: string | null
   expires_at: string
 }

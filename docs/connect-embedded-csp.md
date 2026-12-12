@@ -36,7 +36,10 @@ szolgáltató saját elemeire (`stripe-connect`: `account-onboarding`, `account-
 ## 2. A CSP, amit a komponens megkövetel
 
 A szolgáltató adaptere mondja meg (`ConnectGateway::embeddedComponentSources()`); a ventPay hosztolt
-oldala (`/m/onboarding`, a POST után) **pontosan ezt** küldi, és csak ott (ADR 0012 7. kivétele).
+oldala (`/m/onboarding`, a POST után) **pontosan ezt** küldi, és csak ott (ADR 0012 7. kivétele) — **a saját
+originjén**, `https://onboard.ventureco.app` (`VENTPAY_HOSTED_ONBOARDING_URL`; tulajdonosi döntés, 2026-12-12):
+a `pay.ventureco.app` (admin, `/m/pay`, `/v1`) a `/m/onboarding`-ra 404-et ad, az onboarding-hoszt minden másra
+404-et, és sütit nem állít. A CSP `'self'`-je így az onboarding-hoszt, nem a fizetési oldalaké.
 
 ### `stripe-connect`
 

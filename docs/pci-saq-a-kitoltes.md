@@ -97,12 +97,13 @@ az ASV-vizsgálat kell (4. rész, 11.3.2).
   kártyamező, és nem töltődik be szolgáltatói szkript** (a CSP `script-src 'self'`:
   `docker/prod/caddy/snippets/security-headers.caddy`; a nyilvános ÁSZF-oldalaké `default-src 'none'`).
   **Egy kivétel van (Connect V5a, `v1.28.0`):** a merchant hosztolt onboardingja (`/m/onboarding/{token}`,
-  ADR 0012 7.) — egyetlen útvonal, **ugyanazon az originen, mint a `/m/pay`** (`pay.ventureco.app`) — betölti a
+  ADR 0012 7.) — egyetlen útvonal, **saját originen** (`onboard.ventureco.app`; tulajdonosi döntés, 2026-12-12), **nem
+  a fizetési oldalak és az admin originjén** (`pay.ventureco.app`, ahol a `/m/onboarding` 404) — betölti a
   Stripe Connect.js-t (`https://connect-js.stripe.com`, `https://js.stripe.com`), és azzal a Stripe
   **onboarding- és fiókkezelő** komponensét (cégadat, képviselő, bankszámla). Ez a komponens **kártyaadatot nem
   kér és nem kezel**; a kivétel CSP-je csak ezen az útvonalon él, és csak a fenti forrásokat nevezi
-  (`docs/connect-embedded-csp.md`). Hogy ez a szkript a FAQ 1588 szkript-feltétele szempontjából mit jelent
-  ugyanazon az originen, azt a tulajdonos erősíti meg (5. rész 11.).
+  (`docs/connect-embedded-csp.md`). Hogy ez a szkript a FAQ 1588 szkript-feltétele szempontjából mit jelent,
+  azt a tulajdonos erősíti meg (5. rész 11.).
 - A ventPay admin és API **soha nem kap kártyaszámot (PAN)**. Amit tárol: kártyamárka, utolsó négy
   számjegy, lejárati hó/év (a Stripe visszakérdezett válaszából, PAN nélkül — `CLAUDE.md` 4.,
   2. tiltás), a Stripe azonosítója.
@@ -185,8 +186,8 @@ oldalán dől el — `<TULAJDONOS>` (5. rész 10.).
 | 3 | Kártyaadatot a saját rendszereinkben nem tárolunk, nem dolgozunk fel és nem továbbítunk elektronikusan | **Igen** | `app/Modules/Payments/Domain/Contracts/Payments.php` (csak tokenizált hivatkozás); bejövő webhookból a kártyaadat a tárolás előtt eltávolítva: `app/Modules/Webhooks/Domain/PayloadRedaction.php`, teszt: `tests/Feature/Webhooks/PayloadRedactionTest.php`; Luhn-szűrés a naplókban: `app/Support/Security/LuhnCardNumber.php` |
 | 4 | Átnéztük a TPSP AOC-ját, és az lefedi az általunk használt szolgáltatásokat | **Igen, az AOC letöltése után** | a Stripe AOC-ja a Checkoutot és a Billing/Customer Portalt is lefedi; a letöltött példányt dátummal kell megőrizni (5. rész 1.). Elavon: az AOC-nak az EPG hosztolt fizetési oldalát, a kártyamentő oldalt (payment-method session) és a mentett kártyás terhelést kell lefednie — az Elavontól bekérendő (5. rész 7.); addig az Elavon-bérlőkre a válasz nem „Igen” |
 | 5 | Kártyaadatot csak papíron tartunk meg, elektronikusan nem kapunk | **Igen** (papíron sincs) | munkatárs nem fogad el kártyaadatot semmilyen csatornán — policy, `docs/vita-kepviseleti-eljaras.md` 4.2 |
-| 6 | A fizetési oldal minden eleme közvetlenül és kizárólag a PCI DSS-megfelelő szolgáltatótól (Stripe; az Elavon-bérlőknél az Elavon) érkezik | **Igen** | átirányításos modell: a Checkout és a Portal teljes egészében a Stripe domainjén fut; az Elavon-bérlőknél a hosztolt fizetési és kártyamentő oldal teljes egészében az Elavon domainjén (teljes oldalas átirányítás); a ventPay fizetési oldala nem ágyaz be iframe-et, és nem tölt be sem Stripe-, sem Elavon-szkriptet. Az egyetlen szolgáltatói szkript a merchant-onboarding útvonalán (`/m/onboarding`, ugyanazon az originen) él, kártyaadat nélküli komponensekkel (2. rész; 5. rész 11.) |
-| 7 | A kereskedő webhelye nem sérülékeny olyan szkriptalapú támadásra, amely az e-kereskedelmi rendszerét érintheti (r1 új feltétele) | **Igen** | ventPay (a fizetés átirányít, ott nem is alkalmazandó, FAQ 1588): a fizetési oldalakon CSP `script-src 'self'`, harmadik feles szkript nincs; a merchant-onboarding (`/m/onboarding`, ugyanazon az originen) útvonalon saját CSP-vel a Stripe Connect.js tölt, kártyaadat nélküli komponensekkel — a feltétel erre vonatkozó olvasatát a tulajdonos erősíti meg (5. rész 11.). Vemoa vendég-kártyamentés (beágyaz, alkalmazandó): kikényszerített CSP, a szkriptforrás csak a saját origó, a Stripe és a ventCookie-loader, inline szkript nincs (2.4) |
+| 6 | A fizetési oldal minden eleme közvetlenül és kizárólag a PCI DSS-megfelelő szolgáltatótól (Stripe; az Elavon-bérlőknél az Elavon) érkezik | **Igen** | átirányításos modell: a Checkout és a Portal teljes egészében a Stripe domainjén fut; az Elavon-bérlőknél a hosztolt fizetési és kártyamentő oldal teljes egészében az Elavon domainjén (teljes oldalas átirányítás); a ventPay fizetési oldala nem ágyaz be iframe-et, és nem tölt be sem Stripe-, sem Elavon-szkriptet. Az egyetlen szolgáltatói szkript a merchant-onboarding saját originjén (`onboard.ventureco.app/m/onboarding`) él, kártyaadat nélküli komponensekkel (2. rész; 5. rész 11.) |
+| 7 | A kereskedő webhelye nem sérülékeny olyan szkriptalapú támadásra, amely az e-kereskedelmi rendszerét érintheti (r1 új feltétele) | **Igen** | ventPay (a fizetés átirányít, ott nem is alkalmazandó, FAQ 1588): a fizetési oldalakon CSP `script-src 'self'`, harmadik feles szkript nincs; a merchant-onboarding saját originjén (`onboard.ventureco.app`, nem a fizetési oldalakén) saját CSP-vel a Stripe Connect.js tölt, kártyaadat nélküli komponensekkel — a feltétel erre vonatkozó olvasatát a tulajdonos erősíti meg (5. rész 11.). Vemoa vendég-kártyamentés (beágyaz, alkalmazandó): kikényszerített CSP, a szkriptforrás csak a saját origó, a Stripe és a ventCookie-loader, inline szkript nincs (2.4) |
 
 ---
 
@@ -307,7 +308,8 @@ Ha valaki elveszíti a ventPay-hozzáférési jogát (kilép, szerepe megszűnik
     visszatérési címeivel együtt). A Vemoa
     vendégoldali kártyamentésének új módja (2.4) is itt dől el.
 11. [ ] **A szkript-feltétel és a merchant-onboarding (Connect V5a):** megerősíteni (szükség esetén a
-    QSA-val vagy az acquirerrel), hogy a `pay.ventureco.app` originen, a `/m/onboarding` útvonalon betöltött
+    QSA-val vagy az acquirerrel), hogy a saját originen (`onboard.ventureco.app`, a fizetési oldalakétól elválasztva)
+    betöltött
     Stripe Connect.js — kártyaadat nélküli onboarding- és fiókkezelő komponensek, útvonalra szűkített CSP — a
     FAQ 1588 szkript-feltételét (3. rész 7. sor) és a 6. sor „Igen” válaszát nem változtatja meg. Javaslat: a
     Connect éles világa (`CONNECT_LIVE`) ne nyíljon e megerősítés előtt.

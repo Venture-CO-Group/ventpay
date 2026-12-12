@@ -7,16 +7,22 @@ recorded in `PHASE.md`.
 
 ADR 0012 4., 5., 7., 14. (c)(h), ADR 0007, PLAN V5 (the ventPay side; the SDK components are V5b). **`CONNECT_LIVE`
 stays `false`; two migrations (a new table `tenant_return_urls` with tenant + world RLS; columns on
-`merchant_onboarding_sessions` and two new `public_link_routes` kinds); `/v1` extended, nothing changed in shape.**
+`merchant_onboarding_sessions` and two new `public_link_routes` kinds); `/v1` extended, plus one owner-approved
+tightening of `POST /v1/merchant-payments` (below). The hosted onboarding has its own origin, `onboard.ventureco.app`
+(HUMAN-QUEUE #167 before it can be used).**
 
-### Breaking for callers without a list — operator step before deploying
+### Breaking (owner-approved, 2026-12-12) — operator step before deploying
+- **`POST /v1/merchant-payments`: `success_url` and `cancel_url`** must now have their origin on the tenant's list
+  (`tenant_return_urls`), else 422 on the field. An owner-approved exception to "/v1: extend, never change": Connect
+  is behind `CONNECT_LIVE=false` with no live consumer, the tightening was announced since V2a, and it is #151's
+  prerequisite (HUMAN-QUEUE #166).
 - **`tenant_return_urls`: a tenant's allowed return origins, one list per world.** `POST /v1/merchant-payments`
   `success_url`/`cancel_url` and the hosted onboarding's `return_url` must have their origin (scheme, host, port) on
   the list, else 422 on the field. **An empty list refuses every address, in the test world too** — there is no "any
   https" fallback (ADR 0012 7.; V4a security review S2). Set with
   `php artisan ventpay:set-tenant-return-urls <tenant> --add=https://… [--add=com.app.scheme://…] [--live]`
   (`--remove`, `--list`; audited `tenant.return_urls_changed`; at most 20 per world). An entry is an origin only: no
-  path, no wildcard, no plain http; a native app's own scheme is allowed for the onboarding deep link. Addresses with
+  path, no wildcard, no plain http; a native app's own reverse-DNS scheme is allowed for the onboarding deep link. Addresses with
   user info, backslashes or control characters are refused (they read differently in a browser). HUMAN-QUEUE #165.
 
 ### Added
@@ -42,6 +48,16 @@ stays `false`; two migrations (a new table `tenant_return_urls` with tenant + wo
 - Caddy web tier: `/m/onboarding/…` redacted in the access log (canonical, percent-encoded, `/index.php` forms);
   `Cross-Origin-Opener-Policy` and `Referrer-Policy` are defaults (`?`) so the token pages' own values win (the deferred
   header block had overwritten the pages' `no-referrer`). The trust-box edge needs the same redaction (HUMAN-QUEUE #162).
+
+### Hosted onboarding on its own origin (owner decision, 2026-12-12)
+- `/m/onboarding/*` (landing, component page, the nonce refresh, message pages) is answered only on
+  `ventpay.connect.hosted_onboarding_url`'s host (`VENTPAY_HOSTED_ONBOARDING_URL`, default
+  `https://onboard.ventureco.app`); the `hosted_url` is built from it. On the main host `/m/onboarding` is 404; on the
+  onboarding host everything else (admin, `/v1`, `/m/pay`, `/r`, webhooks, `/up`) is 404 — a global middleware,
+  before routing and sessions. The onboarding host sets no cookie; the session cookie stays host-only.
+- `ventpay:verify-deployment`: FAIL when the onboarding URL's host is `app.url`'s host, or `SESSION_DOMAIN` would
+  reach it. `init-env.sh` writes `VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app`; the edge site block is
+  `deploy/onboard.caddy` (fetched by `update-scripts.sh`). ADR 0012 4./7. amended; DNS and edge: HUMAN-QUEUE #167.
 
 ### Review fixes (V5a)
 - Audit on the hosted path: `merchant.onboarding_page_opened` (session, return origin, world; system actor) in one
