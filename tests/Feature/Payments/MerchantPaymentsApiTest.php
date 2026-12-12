@@ -341,8 +341,9 @@ it('S5: ha a hivatkozás rögzítése bukik a sikeres szolgáltatói hívás ut�
     mp_post($this->tenant->id, mp_body($this->merchant), key: 'first-ref')->assertCreated();
     mp_post($this->tenant->id, mp_body($this->merchant), key: 'second-ref')->assertStatus(500);
 
-    expect(mp_as_tenant(fn () => DB::table('merchant_payments')->orderBy('created_at')->pluck('status')->all()))
-        ->toBe(['requires_payment_method', 'canceled'])
+    // The clock is frozen: both rows share created_at, so the order is not asserted.
+    expect(mp_as_tenant(fn () => DB::table('merchant_payments')->pluck('status')->all()))
+        ->toEqualCanonicalizing(['requires_payment_method', 'canceled'])
         ->and(DB::table('payment_action_links')->count())->toBe(1);
 });
 

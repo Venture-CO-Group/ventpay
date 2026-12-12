@@ -552,3 +552,82 @@ it('NIT: a fizetés a nyitáskori fiókhoz kötött — a merchant fiókcseréje
     expect(mc_payment($id)->status)->toBe('succeeded')
         ->and(mc_payment($id)->account_reference)->toBe('acct_1CheckoutAlpha001');
 });
+
+/**
+ * A paid-and-saved read-back for the current session, with its own card.
+ */
+function mc_read_back_saved(string $card): void
+{
+    $intent = mc_fixture('checkout_session_paid_saved')['payment_intent'];
+    $intent['id'] = 'pi_3'.$card;
+    $intent['latest_charge'] = 'ch_3'.$card;
+    $intent['payment_method']['id'] = 'pm_1'.$card;
+
+    mc_read_back('checkout_session_paid_saved', ['payment_intent' => $intent]);
+}
+
+function mc_api_headers(): array
+{
+    return ['Authorization' => 'Bearer dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'vemoa', 'tenant_id' => test()->tenant->id, 'scope' => 'merchant_payments.read',
+    ])), 'Accept' => 'application/json'];
+}
+
+it('a mentett kártya a /v1-ben: márka, utolsó négy, lejárat, a mandátum ideje — szolgáltatói azonosító nélkül; a lista lekérdezésszáma nem nő a kártyákkal', function () {
+    mc_as_tenant(fn () => active_service_client(['client_id' => 'vemoa', 'name' => 'Vemoa', 'scopes' => ['merchant_payments.read'], 'customer_ref_prefix' => 'vemoa']));
+
+    $ids = [];
+    foreach (['CardOne0001', 'CardTwo0002'] as $i => $card) {
+        $this->session = "cs_test_a1SavedCard000{$i}";
+        $ids[] = mc_start(save: true);
+        mc_read_back_saved($card);
+        mc_deliver(mc_event('checkout.session.completed'));
+    }
+
+    $show = $this->withHeaders(mc_api_headers())->getJson("/v1/merchant-payments/{$ids[0]}")->assertOk()
+        ->assertJsonPath('data.status', 'succeeded')
+        ->assertJsonPath('data.payment_method.type', 'card')
+        ->assertJsonPath('data.payment_method.brand', 'visa')
+        ->assertJsonPath('data.payment_method.last4', '4242')
+        ->assertJsonPath('data.payment_method.exp_month', 12)
+        ->assertJsonPath('data.payment_method.exp_year', 2030)
+        ->assertJsonPath('data.payment_method.scope', 'merchant')
+        ->assertJsonPath('data.payment_method.mandate_recorded_at', '2026-12-12T12:00:00Z');
+    expect(psp_leaks((string) $show->getContent()))->toBe([]);
+
+    $count = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $list = $this->withHeaders(mc_api_headers())->getJson('/v1/merchant-payments')->assertOk();
+        DB::disableQueryLog();
+        expect(psp_leaks((string) $list->getContent()))->toBe([])
+            ->and(array_filter(array_column($list->json('data'), 'payment_method')))->each->toHaveKeys(['brand', 'last4', 'exp_month', 'exp_year', 'mandate_recorded_at']);
+
+        return count(DB::getQueryLog());
+    };
+
+    $withTwo = $count();
+
+    $this->session = 'cs_test_a1SavedCard0002';
+    mc_start(save: true);
+    mc_read_back_saved('CardThree0003');
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    expect($count())->toBe($withTwo);
+});
+
+it('a fizetés a saját tárolt szolgáltatóját és fiókját használja: a merchant fiókkapcsolatának cseréje után is rendeződik', function () {
+    $id = mc_start();
+    // The merchant's link now points elsewhere (the app role may not delete
+    // it): the payment still settles on the provider and account it was
+    // opened on, read from its own row.
+    $moved = mc_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', test()->merchant->id)
+        ->update(['provider' => 'null', 'account_reference' => 'null_acct_elsewhere']));
+    expect($moved)->toBe(1);
+    mc_read_back('checkout_session_paid');
+
+    $event = mc_deliver(mc_event('checkout.session.completed'));
+
+    expect(mc_state($event))->toBe('processed')
+        ->and(mc_payment($id)->status)->toBe('succeeded');
+});

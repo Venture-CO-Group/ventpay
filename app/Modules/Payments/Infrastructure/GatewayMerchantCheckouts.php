@@ -159,12 +159,12 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
             return CheckoutSettlement::Unknown;
         }
 
-        // The account the checkout was opened on, stored with it — not the
-        // merchant's current link, which a reconnection replaces.
-        [$storedProvider] = $this->account($payment->merchantId);
+        // The provider and the account the checkout was opened on, stored
+        // with the payment (`findByCheckout` matched the provider) — not the
+        // merchant's current link, which a reconnection replaces or removes.
         $storedAccount = $this->payments->accountOf($payment->id);
 
-        if ($storedProvider !== $provider || $storedAccount === null || ! hash_equals($storedAccount, $accountReference)) {
+        if ($storedAccount === null || ! hash_equals($storedAccount, $accountReference)) {
             Log::critical('A Connect checkout event names an account other than the merchant\'s; ignored.', [
                 'merchant_payment_id' => $payment->id,
             ]);
