@@ -29,6 +29,8 @@ final class LiveSwitches
         'FACILITATOR_LIVE' => 'ventpay.live.facilitator',
         // ADR 0012 10. (owner decisions, 2026-12-11): Connect.
         'CONNECT_LIVE' => 'ventpay.live.connect',
+        // ADR 0012 8. (Connect V7a): the merchants' own invoicers.
+        'INVOICING_MERCHANT_LIVE' => 'ventpay.live.invoicing_merchant',
         'WIZARD_ENABLED' => 'ventpay.live.wizard',
     ];
 

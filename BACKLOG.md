@@ -43,7 +43,9 @@
 - ✅ **V6a** admin-nézet (merchantok, merchant-fizetések, adatlapok, oldalfiók), CSV, admin-visszatérítés step-uppal (`v1.29.0`).
 - 🔒 **V6b** platform-szintű mentett kártya, klónozás a merchantra — #169 (és a sandbox-tények a #150 után).
 - ⬜ **V6a-utó:** állapotszűrő a merchant-fizetések listáján (a `MerchantPayments::page()` bővítése additív `?status`-szal) és lapozás a merchant-adatlap fizetésein.
-- ⬜ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer` — a kérésnapló ennek a törzsét se tárolja (`LogApiRequest::BODY_NOT_LOGGED`, az `agent_key`-t a redakció név szerint nem fogja).
+- ✅ **V7a** `merchant_invoicer_accounts` (kulcstárolás a #155 (a) szerint, saját kripto nélkül), `/merchants/{id}/invoicer`, kapcsolat-teszt, `INVOICING_MERCHANT_LIVE`, rotáció (`v1.30.0`); a kérésnapló a törzset nem tárolja.
+- 🛑 **V7b BLOKKOLÓ (V7a review, 2026-12-12):** a teszt világnak a kiállítás ELŐTT el kell utasítania az éles számlázó-kulcsot — különben a merchant megadott kulcsával a teszt világ valódi, NAV-hoz menő számlát állíthatna ki az éles fiókon. A V7b nem adható ki enélkül (pl. kiállítás a teszt világban csak kimondottan teszt-fiókra, vagy Null).
+- ⬜ **V7a-utó (a V7b-vel):** a `reduced` adókulcs-fajta két magyar kulcsot jelent (5%, 18%) — a kulcskód finomítása; az `invoicer_agent_api_not_in_plan` kód a Számlázz.hu hibakódjából (#3); a kulcs kms-re költözése (`ventpay:rotate-merchant-secrets` kms-dobozzal).
 - 🔒 **V7b** merchant-számlák kiállítása — #152.
 
 ## Élesítés után — nyitva a végleges élesítési döntések után (2026-10-28, `v1.20.0`)

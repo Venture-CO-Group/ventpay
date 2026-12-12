@@ -331,7 +331,7 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
   merchantonként más. A kripto gazdája a `@venture/crypto-core` és a `@venture/kms` (egy képesség — egy gazda); a
   repó eddig következetesen nem épített helyettük semmit (HUMAN-QUEUE #22, `config/ventpay.php` connector-titok).
   Két út volt; **a tulajdonos döntése (2026-12-11, #155 (a)): a (2) út.**
-  - **(1) Várunk a `@venture/kms`-re.** A V7a sémája és `/v1`-e megépülhet, de a `PUT /invoicer` `agent_key`-t nem
+  - **(1) Várunk a `@venture/kms`-re.** A V7a sémája és `/v1`-e megépülhet, de a `PUT /invoicer` `api_key`-t nem
     fogad (`409 invoicer-key-storage-unavailable`), és a V7b élesítése a kms-re vár.
   - **(2) Átmeneti, kimondott kivétel a meglévő mintával.** A repóban már használt keretrendszeri titkosító (a
     Laravel `Encrypter`, amivel a `DatabaseActionLinks` a szolgáltatói címet tárolja: `encryptString`) — **új
@@ -339,6 +339,13 @@ volna. A Stripe biztonsági útmutatója a SAQ-típusokról nem nyilatkozik
     `set-secret.sh`-val, nem az `APP_KEY`). A rejtjelszöveg a `tenant_id` + `livemode` + `merchant_id` hármast is
     tartalmazza, és visszafejtéskor egyezést követelünk (egy másik sorba másolt titok nem használható). A kms
     megjöttekor egy átkódoló parancs viszi át, és ez az út megszűnik.
+
+  *(Megépült, 2026-12-12, V7a, `v1.30.0`: `MerchantSecretBox` — AES-256-GCM a keretrendszer `Encrypter`-ével, a
+  plaintext JSON-boríték a cél + bérlő + világ + merchant négyesével, tárolva `vpms1.<kulcsazonosító>.<payload>`;
+  rotáció a `VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS` és a `ventpay:rotate-merchant-secrets` útján; a kms-re
+  költözés ugyanez a parancs. A `/v1` mezőneve szolgáltató-semleges: `api_key` (Számlázz.hu-nál az agent-kulcs; a
+  review nyomán, kiadás előtt). A kapcsolat-teszt a teszt világban a valódi adapterrel is megy, az élő világban csak
+  `INVOICING_MERCHANT_LIVE` mellett. Eltérések: PLAN „A V7a eltérései".)*
 
   Bármelyik úton: a kulcs **csak írható** (a `/v1` soha nem adja vissza; logba, auditba, hibaüzenetbe nem kerül;
   az audit csak a tényt és az időt rögzíti), és külön scope írja (`merchants.invoicer.write`). Titokkezelés, ezért

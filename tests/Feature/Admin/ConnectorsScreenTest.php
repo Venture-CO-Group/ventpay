@@ -125,6 +125,7 @@ it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a n
         'VENTMAIL_ENABLED' => false,
         'FACILITATOR_LIVE' => false,
         'CONNECT_LIVE' => false,
+        'INVOICING_MERCHANT_LIVE' => false,
         'WIZARD_ENABLED' => false,
     ]);
 });
@@ -265,7 +266,7 @@ it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
 
     expect($props['tenant'])->toBeNull()
         ->and($props['gateways'])->toBe([])
-        ->and($props['switches'])->toHaveCount(9);
+        ->and($props['switches'])->toHaveCount(10);
 });
 
 it('ha a bérlőnek csak inaktív invoicere van, azt jelzi: nincs aktív', function () {

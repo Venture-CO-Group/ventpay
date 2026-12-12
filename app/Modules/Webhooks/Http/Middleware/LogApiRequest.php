@@ -37,9 +37,10 @@ final class LogApiRequest
      * Requests whose body is never logged, whatever the redaction would
      * catch: a merchant's KYC prefill (legal name, tax number, address,
      * representative) is passed to the provider and kept nowhere in ventPay
-     * (ADR 0012 14. (g)) — the developer log included.
+     * (ADR 0012 14. (g)) — the developer log included. A merchant's invoicer
+     * agent key (V7a) is write-only, and its settings may name a person.
      */
-    private const BODY_NOT_LOGGED = ['v1/merchants', 'v1/merchants/{merchant}'];
+    private const BODY_NOT_LOGGED = ['v1/merchants', 'v1/merchants/{merchant}', 'v1/merchants/{merchant}/invoicer'];
 
     public function __construct(
         private readonly ApiRequestLog $log,

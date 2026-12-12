@@ -47,7 +47,7 @@ $ownership = [
     'Webhooks' => ['gateway_events', 'gateway_event_processing', 'api_request_logs'],
     'Fx' => ['fx_rates'],
     'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
-    'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts', 'fiscal_buyers', 'invoice_previews'],
+    'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts', 'fiscal_buyers', 'invoice_previews', 'merchant_invoicer_accounts'],
     // A mérés táblái, amik eddig hiányoztak a térképről — egy másik modul
     // nyersen lekérdezhette őket, és az őr nem szólt. A
     // `usage_reference_digests` a legélesebb: ő HORDOZZA az idempotenciát,

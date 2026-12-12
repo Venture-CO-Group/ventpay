@@ -23,6 +23,7 @@ echo "$line" >>"$CALLS"
 if [ -n "${FAKE_FAIL:-}" ] && [[ "$line" =~ $FAKE_FAIL ]]; then exit 1; fi
 if [ -n "${FAKE_RUNNING:-}" ] && [[ "$*" == ps* ]] && [[ "$*" == *"project=$FAKE_RUNNING"* ]]; then echo deadbeef; fi
 case "$*" in *key:generate*) echo "base64:${FAKE_APP_KEY:-x}" ;; esac
+case "$*" in *merchant-secrets-status*) printf 'previous abcdef0123456789 3\n%s\n' "${FAKE_SECRETS_STATUS:-}" ;; esac
 exit 0
 STUB
     chmod +x "$WORK/bin/docker"
@@ -173,7 +174,7 @@ expect "writes .env and owner.env with mode 600" '[ "$(stat -c %a "$APP_DIR/.env
 expect "never prints a secret" '! grep -qF "$FAKE_APP_KEY" <<<"$out" && ! grep -qF "$OWNER_PW" <<<"$out" && ! grep -qF "$APP_PW" <<<"$out"'
 expect "the serving .env holds the RUNTIME role, never the owner" 'grep -qx "DB_USERNAME=ventpay_app" "$APP_DIR/.env" && grep -qx "DB_PASSWORD=$APP_PW" "$APP_DIR/.env" && ! grep -qF "$OWNER_PW" "$APP_DIR/.env"'
 expect "owner.env holds the owner for migrations" 'grep -qx "DB_OWNER_USERNAME=ventpay" "$APP_DIR/owner.env" && grep -qx "DB_OWNER_PASSWORD=$OWNER_PW" "$APP_DIR/owner.env"'
-expect "test mode: every live switch false, Null drivers" 'for s in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE FACILITATOR_LIVE CONNECT_LIVE VENTVAULT_ENABLED VENTMAIL_ENABLED WIZARD_ENABLED; do grep -qx "$s=false" "$APP_DIR/.env" || exit 1; done; grep -qx "PAYMENTS_DRIVER=null" "$APP_DIR/.env" && grep -qx "INVOICING_DRIVER=null" "$APP_DIR/.env"'
+expect "test mode: every live switch false, Null drivers" 'for s in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE FACILITATOR_LIVE CONNECT_LIVE INVOICING_MERCHANT_LIVE VENTVAULT_ENABLED VENTMAIL_ENABLED WIZARD_ENABLED; do grep -qx "$s=false" "$APP_DIR/.env" || exit 1; done; grep -qx "PAYMENTS_DRIVER=null" "$APP_DIR/.env" && grep -qx "INVOICING_DRIVER=null" "$APP_DIR/.env"'
 expect "the production example exists and names the onboarding origin" '[ -f "$HERE/../production.env.example" ] && grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=" "$HERE/../production.env.example"'
 expect "sets every key the production example lists" \
     'missing=0; n=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../production.env.example"); do n=$((n+1)); grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$n" -gt 10 ] && [ "$missing" = 0 ]'
@@ -181,6 +182,8 @@ expect "production values" 'grep -qx "APP_ENV=production" "$APP_DIR/.env" && gre
 expect "the hosted onboarding on its own origin (owner decision 2026-12-12)" 'grep -qx "VENTPAY_HOSTED_ONBOARDING_URL=https://onboard.ventureco.app" "$APP_DIR/.env"'
 expect "provider keys start empty (set-secret.sh)" 'grep -qx "STRIPE_SECRET=" "$APP_DIR/.env" && grep -qx "VENTSSO_CLIENT_SECRET=" "$APP_DIR/.env"'
 expect "generates the webhook, usage and Redis secrets" 'hex64 VENTPAY_WEBHOOK_SIGNING_SECRET "$APP_DIR/.env" && hex64 VENTPAY_USAGE_REFERENCE_SECRET "$APP_DIR/.env" && hex64 REDIS_PASSWORD "$APP_DIR/.env"'
+expect "generates the merchant secrets key: base64: + 32 bytes, not the APP_KEY (V7a)" 'grep -Eqx "VENTPAY_MERCHANT_SECRETS_KEY=base64:[A-Za-z0-9+/]{43}=" "$APP_DIR/.env" && [ "$(sed -n "s/^VENTPAY_MERCHANT_SECRETS_KEY=//p" "$APP_DIR/.env")" != "$(sed -n "s/^APP_KEY=//p" "$APP_DIR/.env")" ]'
+expect "the merchant invoicing switch starts false, its driver null (V7a)" 'grep -qx "INVOICING_MERCHANT_LIVE=false" "$APP_DIR/.env" && grep -qx "INVOICING_MERCHANT_DRIVER=null" "$APP_DIR/.env"'
 expect "trusts only the edge proxy address" 'grep -qx "TRUSTED_PROXIES=172.30.0.2/32" "$APP_DIR/.env"'
 before="$(cat "$APP_DIR/.env")"
 "$INIT" v1.0.0 >/dev/null 2>&1
@@ -234,6 +237,37 @@ printf '%s\n' "$EL_SHARED" | "$SET" ELAVON_WEBHOOK_SECRET >/dev/null 2>&1
 expect "stores a base64 Elavon push secret" 'grep -qxF "ELAVON_WEBHOOK_SECRET=$EL_SHARED" "$APP_DIR/.env"'
 rc=0; printf '%s\n' "$EL_KEY" | "$SET" ELAVON_LIVE_SECRET_KEY >/dev/null 2>&1 || rc=$?
 expect "refuses the Elavon production slot while PAYMENTS_LIVE=false" '[ "$rc" -ne 0 ] && ! grep -q "^ELAVON_LIVE_SECRET_KEY=" "$APP_DIR/.env"'
+MS_KEY="base64:$(openssl rand -base64 32)"
+out="$(printf '%s\n' "$MS_KEY" | "$SET" VENTPAY_MERCHANT_SECRETS_KEY 2>&1)" || true
+expect "stores the merchant secrets key from the pipe, never echoing it (V7a)" 'grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_KEY" "$APP_DIR/.env" && ! grep -qF "$MS_KEY" <<<"$out"'
+MS_NEW="base64:$(openssl rand -base64 32)"
+rc=0; printf '%s\n' "$MS_NEW" | "$SET" VENTPAY_MERCHANT_SECRETS_KEY >/dev/null 2>&1 || rc=$?
+expect "refuses to replace the merchant secrets key while the old one is not kept (every key would be lost)" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_KEY" "$APP_DIR/.env"'
+printf '%s\n' "$MS_KEY" | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1
+printf '%s\n' "$MS_NEW" | "$SET" VENTPAY_MERCHANT_SECRETS_KEY >/dev/null 2>&1
+expect "rotation: with the old key among the previous ones, the new key is taken" 'grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env" && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY" "$APP_DIR/.env"'
+rc=0; printf 'base64:rovid\n' | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses a merchant secrets key that is not 32 bytes" '[ "$rc" -ne 0 ]'
+MS_OTHER="base64:$(openssl rand -base64 32)"
+rc=0; printf '%s\n' "$MS_OTHER" | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1 || rc=$?
+expect "the previous-key list is append-only: a value dropping an entry is refused" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY" "$APP_DIR/.env"'
+printf '%s\n' "$MS_KEY,$MS_OTHER" | "$SET" VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS >/dev/null 2>&1
+expect "... and appending keeps every entry" 'grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses without a deployed release to ask" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+echo v1.30.0 >"$APP_DIR/.deployed-tag"
+export FAKE_SECRETS_STATUS="current_rows=2 previous_rows=3 unknown_rows=0"
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses while rows are still sealed under a previous key" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+export FAKE_SECRETS_STATUS="garbage"
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear refuses an unreadable status (fail closed)" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=$MS_KEY,$MS_OTHER" "$APP_DIR/.env"'
+export FAKE_SECRETS_STATUS="current_rows=5 previous_rows=0 unknown_rows=0"
+out="$("$SET" --clear VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS </dev/null 2>&1)" || true
+expect "--clear empties the list when the deployed release reports previous_rows=0, asking its ops container" 'grep -qx "VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=" "$APP_DIR/.env" && grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env" && called "VENTPAY_TAG=v1.30.0 VENTPAY_COLOR=ops compose -p ventpay-ops .*--profile ops run --rm --no-deps -T ops artisan ventpay:merchant-secrets-status" && ! grep -qF "$MS_KEY" <<<"$out"'
+rc=0; "$SET" --clear VENTPAY_MERCHANT_SECRETS_KEY </dev/null >/dev/null 2>&1 || rc=$?
+expect "--clear is refused for any other key" '[ "$rc" -ne 0 ] && grep -qxF "VENTPAY_MERCHANT_SECRETS_KEY=$MS_NEW" "$APP_DIR/.env"'
+unset FAKE_SECRETS_STATUS
 teardown
 
 setup

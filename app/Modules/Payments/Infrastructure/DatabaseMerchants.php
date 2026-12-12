@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure;
 use App\Modules\Customers\Domain\ExternalRef;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
@@ -75,6 +76,7 @@ final class DatabaseMerchants implements Merchants
         private readonly GatewayObjectOwners $owners,
         private readonly Outbox $outbox,
         private readonly PublicLinkRoutes $routes,
+        private readonly MerchantInvoicers $invoicers,
     ) {}
 
     public function create(MerchantDraft $draft): Merchant
@@ -471,6 +473,12 @@ final class DatabaseMerchants implements Merchants
             }
 
             $this->table('merchants')->where('id', $merchantId)->update($columns + ['updated_at' => Carbon::now()]);
+
+            // Offboarding (ADR 0012 8., V7a): a merchant that can never charge
+            // again has no use for its invoicer key — gone in the same step.
+            if ($next->isFinal()) {
+                $this->invoicers->forget($merchantId, $next->value);
+            }
 
             $this->audit->record(
                 action: 'merchant.account_synced',

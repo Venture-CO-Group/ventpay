@@ -546,7 +546,7 @@ paths:
       summary: A merchant Számlázz.hu-kapcsolata (V7) — a kulcs CSAK ÍRHATÓ
       description: >
         Az agent-kulcs titkosítva tárolódik (ADR 0012 8., HUMAN-QUEUE #155 (a)), a `/v1`
-        soha nem adja vissza, logba, auditba, hibaüzenetbe nem kerül. `agent_key` nélkül a
+        soha nem adja vissza, logba, auditba, hibaüzenetbe nem kerül. `api_key` nélkül a
         meglévő kulcs marad (csak a beállítások változnak). Külön scope: aki a merchant
         kapcsolattartási adatát írhatja, a számlázó kulcsát még nem.
       operationId: putMerchantInvoicer
@@ -563,7 +563,7 @@ paths:
               type: object
               required: [settings, tax_profile]
               properties:
-                agent_key: { type: string, minLength: 16, maxLength: 255, writeOnly: true }
+                api_key: { type: string, minLength: 16, maxLength: 255, writeOnly: true }
                 settings:
                   type: object
                   required: [language, send_email]
@@ -720,7 +720,7 @@ components:
         `unsupported-currency`, `invalid-tax-number`, `unknown-business-category`,
         `amount-below-minimum`, `mandate-required`, `refund-exceeds-refundable`,
         `return-url-not-allowed`, `vat-rate-not-in-table`, `vat-rate-on-exempt-merchant`,
-        `agent-key-required`, `mandate-exceeded`, értelmezhetetlen cursor.
+        `api-key-required`, `mandate-exceeded`, értelmezhetetlen cursor.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

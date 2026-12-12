@@ -258,8 +258,15 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
         return $this->inner->updateConnectedAccount($update);
     }
 
+    /** Runs in the inner gateway's place on an account read-back when set (V7a: a disconnection). */
+    public ?Closure $onRetrieveAccount = null;
+
     public function retrieveConnectedAccount(string $reference): ConnectedAccountState
     {
+        if ($this->onRetrieveAccount !== null) {
+            return ($this->onRetrieveAccount)($reference);
+        }
+
         return $this->inner->retrieveConnectedAccount($reference);
     }
 

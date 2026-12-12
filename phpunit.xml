@@ -56,6 +56,7 @@
         <env name="LEDGER_AUTHORITATIVE" value="false" force="true"/>
         <env name="FACILITATOR_LIVE" value="false" force="true"/>
         <env name="CONNECT_LIVE" value="false" force="true"/>
+        <env name="INVOICING_MERCHANT_LIVE" value="false" force="true"/>
         <env name="WIZARD_ENABLED" value="false" force="true"/>
         <env name="VENTVAULT_ENABLED" value="false" force="true"/>
         <!-- The signature-free SSO verifiers are for tests and local work only. -->

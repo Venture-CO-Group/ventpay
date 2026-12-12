@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Http\Controllers;
 
 use App\Http\Problem\Problem;
+use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
+use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicing;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Merchant\BusinessCategory;
 use App\Modules\Payments\Domain\Merchant\LegalForm;
@@ -44,6 +46,7 @@ final class MerchantController
         private readonly Repository $config,
         private readonly Currencies $currencies,
         private readonly TenantReturnOrigins $returnOrigins,
+        private readonly MerchantInvoicers $invoicers,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -139,8 +142,11 @@ final class MerchantController
             throw ValidationException::withMessages(['cursor' => 'The cursor is not usable.']);
         }
 
+        // One query for the page's invoicers, not one per merchant.
+        $invoicing = $this->invoicers->views(array_map(fn (Merchant $merchant): string => $merchant->id, $page->merchants));
+
         return response()->json([
-            'data' => array_map(fn (Merchant $merchant): array => $this->shape($merchant), $page->merchants),
+            'data' => array_map(fn (Merchant $merchant): array => $this->shape($merchant, $invoicing[$merchant->id]), $page->merchants),
             'meta' => ['next_cursor' => $page->nextCursor, 'limit' => $limit],
         ]);
     }
@@ -232,7 +238,7 @@ final class MerchantController
     /**
      * @return array<string, mixed>
      */
-    private function shape(Merchant $merchant): array
+    private function shape(Merchant $merchant, ?MerchantInvoicing $invoicing = null): array
     {
         $codes = fn (array $list): array => array_map(fn (RequirementCode $c): string => $c->value, $list);
 
@@ -259,13 +265,9 @@ final class MerchantController
                 'percent_bps' => 0,
                 'fixed' => Money::zero($this->currencies->get($merchant->currency))->toArrayLocalized(MoneyDisplay::requestLocale()),
             ],
-            // The merchant's own invoicer arrives in V7a.
-            'invoicing' => [
-                'status' => 'not_configured',
-                'last_success_at' => null,
-                'last_error_code' => null,
-                'key_set_at' => null,
-            ],
+            // The merchant's own invoicer (V7a, ADR 0012 8.): its state and the
+            // key's last four characters — never the key.
+            'invoicing' => ($invoicing ?? $this->invoicers->view($merchant->id))->toArray(),
             'created_at' => $merchant->createdAt->toIso8601ZuluString(),
             'updated_at' => $merchant->updatedAt->toIso8601ZuluString(),
         ];

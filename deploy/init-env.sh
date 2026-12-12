@@ -87,12 +87,14 @@ FX_LIVE=false
 LEDGER_AUTHORITATIVE=false
 FACILITATOR_LIVE=false
 CONNECT_LIVE=false
+INVOICING_MERCHANT_LIVE=false
 VENTVAULT_ENABLED=false
 VENTMAIL_ENABLED=false
 WIZARD_ENABLED=false
 
 PAYMENTS_DRIVER=null
 INVOICING_DRIVER=null
+INVOICING_MERCHANT_DRIVER=null
 INVOICING_ARCHIVE_DRIVER=pending
 FX_PROVIDER=null
 VIES_DRIVER=null
@@ -162,6 +164,10 @@ VENTPAY_ALERT_EMAIL=
 VENTPAY_WEBHOOK_SIGNING_SECRET=$(openssl rand -hex 32)
 VENTPAY_USAGE_REFERENCE_KEY_ID=v1
 VENTPAY_USAGE_REFERENCE_SECRET=$(openssl rand -hex 32)
+# The merchants' invoicer keys are sealed under this (HUMAN-QUEUE #155 (a)); losing it
+# loses every merchant's key. Rotation: ventpay:rotate-merchant-secrets.
+VENTPAY_MERCHANT_SECRETS_KEY=base64:$(openssl rand -base64 32)
+VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS=
 
 DB_CONNECTION=pgsql
 DB_HOST=$(value DB_HOST db.env)
