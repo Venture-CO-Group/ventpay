@@ -233,6 +233,16 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
    és vendég-PII nem kell hozzá.
 6. Sikertelen szolgáltatói hívás → a fizetés `canceled`, a válasz 500 (a V2a merchant-útjával egyezően).
 7. Hibatípusok: `merchant-cannot-charge` (409), `merchant-payment-not-found` (404).
+8. A `/r/{token}` link a létrehozó válasz része, ezért az idempotencia-tár (`idempotency_keys.response_body`) 24 órán át
+   őrzi — szándékosan, a `payment.requires_action` `action_url`-jéhez hasonlóan: az ugyanazzal a kulccsal megismételt
+   kérés ugyanazt a linket kapja, és nem nyit második Checkoutot.
+9. **Visszhang nélkül nincs mandátum (review, 2026-12-12):** ha a Checkout visszakérdezése nem adja vissza a
+   `custom_text.submit.message`-et, a fizetés sikeres, de mandátum és kártya nem rögzül — az ADR 0012 7. szerint a
+   mentés ilyenkor a V4c `/m/pay` oldalán át megy. A #160 sandbox-rögzítése dönti el, melyik út él.
+10. A fizetés a nyitáskori merchant-fiókot is tárolja (`merchant_payments.account_reference`); az esemény ehhez mérődik,
+    így a merchant fiókcseréje után a régi fiókon nyitott fizetések is rendeződnek.
+11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
+    létrehozás), nem üres lista.
 
 ### A V3a eltérései (2026-12-12)
 

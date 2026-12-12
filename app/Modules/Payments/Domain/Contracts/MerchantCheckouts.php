@@ -15,6 +15,13 @@ use App\Modules\Payments\Domain\MerchantPayment\StartedMerchantCheckout;
 interface MerchantCheckouts
 {
     /**
+     * The checks `start()` opens with — `CONNECT_LIVE` in the live world, a
+     * visible merchant that can take payments — on their own, so a caller can
+     * run them before it writes anything of its own (a new guest).
+     */
+    public function assertCanStart(string $merchantId): void;
+
+    /**
      * Records the payment, opens the hosted checkout on the merchant's account
      * with a key derived from the payment's id
      * (`merchant-payment:<id>:checkout:<n>`, ADR 0012 12.), and hands back

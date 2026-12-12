@@ -104,6 +104,10 @@ final class MerchantPaymentController
             throw ValidationException::withMessages(['mandate' => 'A mandate is given only with save_payment_method_for: off_session.']);
         }
 
+        // Before anything of ours is written — the guest included: a refused
+        // payment leaves no customer behind.
+        $this->checkouts->assertCanStart($merchant->id);
+
         // The guest is a platform customer known by the app's own reference;
         // a new one is named by that reference — no guest PII (PLAN 5., V4).
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
@@ -148,11 +152,15 @@ final class MerchantPaymentController
         $customerId = null;
 
         if (isset($validated['customer_ref'])) {
-            $customerId = $this->customers->findByExternalRef($validated['customer_ref'])?->id;
+            // The same answer as `store`: a reference this caller may not use,
+            // or one that names nobody, is not a filter (ADR 0012 14. (b)).
+            $customer = $this->customers->findByExternalRef($validated['customer_ref']);
 
-            if ($customerId === null) {
-                return response()->json(['data' => [], 'meta' => ['next_cursor' => null, 'limit' => $limit]]);
+            if ($customer === null || ! $this->customers->visibleToCaller($customer->id)) {
+                return self::unknownReference('customer_ref');
             }
+
+            $customerId = $customer->id;
         }
 
         try {

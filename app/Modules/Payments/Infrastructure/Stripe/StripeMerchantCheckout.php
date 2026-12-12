@@ -33,6 +33,9 @@ final class StripeMerchantCheckout
     /** The API's own limit for `custom_text[submit][message]`. */
     public const MANDATE_TEXT_LIMIT = 1200;
 
+    /** The hosted Checkout page's host (Create a Session: `url`). */
+    private const HOSTED_PAGE_HOST = 'checkout.stripe.com';
+
     private const SESSION = '/^cs_(test|live)_[A-Za-z0-9]{1,200}\z/';
 
     public function __construct(
@@ -98,7 +101,8 @@ final class StripeMerchantCheckout
         $reference = is_string($body['id'] ?? null) ? $body['id'] : '';
         $url = is_string($body['url'] ?? null) ? $body['url'] : '';
 
-        if (preg_match(self::SESSION, $reference) !== 1 || ! str_starts_with($url, 'https://')) {
+        // Only the provider's own hosted page goes behind ventPay's `/r/` link.
+        if (preg_match(self::SESSION, $reference) !== 1 || ! self::isHostedPage($url)) {
             throw GatewayCallFailed::because('open a merchant checkout', GatewayFailure::TemporarilyUnavailable);
         }
 
@@ -107,6 +111,16 @@ final class StripeMerchantCheckout
             url: $url,
             expiresAt: is_int($body['expires_at'] ?? null) ? Carbon::createFromTimestampUTC($body['expires_at']) : Carbon::now()->addDay(),
         );
+    }
+
+    private static function isHostedPage(string $url): bool
+    {
+        $parts = parse_url($url);
+
+        return is_array($parts)
+            && ($parts['scheme'] ?? null) === 'https'
+            && ($parts['host'] ?? null) === self::HOSTED_PAGE_HOST
+            && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['port']);
     }
 
     public function retrieve(string $accountReference, string $reference): MerchantCheckoutReadback

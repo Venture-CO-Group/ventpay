@@ -637,11 +637,11 @@ final class DatabaseMerchantPayments implements MerchantPayments
         }
     }
 
-    public function attachCheckout(string $id, string $checkoutReference): void
+    public function attachCheckout(string $id, string $checkoutReference, string $accountReference): void
     {
         $this->assertConnectAllowed('payment update');
 
-        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($id, $checkoutReference): void {
+        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($id, $checkoutReference, $accountReference): void {
             $row = $this->lockedPayment($id);
 
             if ($row->checkout_reference !== null) {
@@ -654,6 +654,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
 
             $this->table('merchant_payments')->where('id', $id)->update([
                 'checkout_reference' => $checkoutReference,
+                'account_reference' => $accountReference,
                 'updated_at' => Carbon::now(),
             ]);
 
@@ -672,6 +673,17 @@ final class DatabaseMerchantPayments implements MerchantPayments
             ->first();
 
         return $row === null ? null : $this->view($row);
+    }
+
+    public function accountOf(string $id): ?string
+    {
+        if (! Str::isUuid($id)) {
+            return null;
+        }
+
+        $account = $this->table('merchant_payments')->where('id', $id)->value('account_reference');
+
+        return is_string($account) ? $account : null;
     }
 
     public function findVisible(string $id): ?MerchantPaymentView
@@ -712,8 +724,10 @@ final class DatabaseMerchantPayments implements MerchantPayments
         $rows = array_slice($rows, 0, $limit);
         $last = $rows === [] ? null : $rows[count($rows) - 1];
 
+        $methods = $this->methodViews(array_values(array_filter(array_map(fn (object $row): ?string => $row->payment_method_id === null ? null : (string) $row->payment_method_id, $rows))));
+
         return new MerchantPaymentPage(
-            payments: array_map(fn (object $row): MerchantPaymentView => $this->view($row), $rows),
+            payments: array_map(fn (object $row): MerchantPaymentView => $this->view($row, $methods), $rows),
             nextCursor: $more && $last !== null
                 ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
                 : null,
@@ -759,15 +773,18 @@ final class DatabaseMerchantPayments implements MerchantPayments
 
             $methodId = $to === MerchantPaymentStatus::Succeeded ? $this->keepCard($row, $readback, $now) : null;
 
-            $this->table('merchant_payments')->where('id', $id)->update(array_filter([
+            $this->table('merchant_payments')->where('id', $id)->update([
                 'status' => $to->value,
+                // Set on a failure, cleared otherwise.
                 'failure_code' => $failure?->value,
-                'succeeded_at' => $to === MerchantPaymentStatus::Succeeded ? $now : null,
+                // Set on success only; a later state keeps the moment.
+                'succeeded_at' => $to === MerchantPaymentStatus::Succeeded ? $now : $row->succeeded_at,
+                // The first reference the provider gave stays.
                 'intent_reference' => $row->intent_reference ?? $readback->intentReference,
                 'charge_reference' => $row->charge_reference ?? $readback->chargeReference,
                 'payment_method_id' => $row->payment_method_id ?? $methodId,
                 'updated_at' => $now,
-            ], fn (mixed $v): bool => $v !== null) + ['failure_code' => $failure?->value]);
+            ]);
 
             $this->audit->record(
                 action: 'merchant_payment.status_changed',
@@ -787,7 +804,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
      * The guest's card, kept from the provider's confirmation only (12.3):
      * the payment asked to save it, the provider says it was set up for
      * off-session use and attached to the guest's customer on the merchant's
-     * account, and the text the hosted page carried is the one offered. The
+     * account, and the text the hosted page carried — read back, not assumed —
+     * is the one offered. The
      * mandate row is written here, with the time of the confirmation; the
      * country of the guest's request is not known on this path and stays null
      * (never an IP — 12th prohibition).
@@ -810,9 +828,19 @@ final class DatabaseMerchantPayments implements MerchantPayments
             return null;
         }
 
-        if ($readback->shownMandateText !== null && $readback->shownMandateText !== (string) $row->mandate_text) {
-            // The guest saw a different text from the one on record: no
-            // mandate can be claimed for it.
+        // The confirmation the mandate stands on is the hosted page's own text
+        // read back (12.3). No echo is no confirmation — the same as another
+        // text: the card is not kept here, and saving goes through ventPay's
+        // own page (`/m/pay`, V4c; ADR 0012 7.).
+        if ($readback->shownMandateText === null) {
+            Log::warning('The provider did not read back the mandate text the guest saw; the card is not kept.', [
+                'merchant_payment_id' => (string) $row->id,
+            ]);
+
+            return null;
+        }
+
+        if ($readback->shownMandateText !== (string) $row->mandate_text) {
             Log::critical('The hosted page showed a mandate text other than the one offered; the card is not kept.', [
                 'merchant_payment_id' => (string) $row->id,
             ]);
@@ -823,14 +851,39 @@ final class DatabaseMerchantPayments implements MerchantPayments
         $merchantId = (string) $row->merchant_id;
         $customerId = (string) $row->customer_id;
 
+        // Every refusal before the first write: no orphan mandate, no
+        // half-recorded guest.
         $known = $this->table('merchant_customers')
             ->where('merchant_id', $merchantId)
             ->where('customer_id', $customerId)
             ->first();
 
+        if ($known !== null && (string) $known->provider_reference !== $card->customerReference) {
+            Log::critical('A saved card belongs to a provider customer other than the guest\'s at this merchant; not kept.', [
+                'merchant_payment_id' => (string) $row->id,
+            ]);
+
+            return null;
+        }
+
+        $existing = $this->table('merchant_payment_methods')
+            ->where('merchant_id', $merchantId)
+            ->where('provider_reference', $card->paymentMethodToken)
+            ->first();
+
+        if ($existing !== null && (string) $existing->customer_id !== $customerId) {
+            Log::critical('A saved card is already on record for another guest at this merchant; not kept.', [
+                'merchant_payment_id' => (string) $row->id,
+            ]);
+
+            return null;
+        }
+
         if ($known === null) {
+            $merchantCustomerId = (string) Str::uuid();
+
             $this->table('merchant_customers')->insert([
-                'id' => (string) Str::uuid(),
+                'id' => $merchantCustomerId,
                 'tenant_id' => $this->tenants->id(),
                 'livemode' => $this->tenants->mode()->isLive(),
                 'merchant_id' => $merchantId,
@@ -839,12 +892,15 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-        } elseif ((string) $known->provider_reference !== $card->customerReference) {
-            Log::critical('A saved card belongs to a provider customer other than the guest\'s at this merchant; not kept.', [
-                'merchant_payment_id' => (string) $row->id,
-            ]);
 
-            return null;
+            // Who is now known at which merchant — not the provider's id.
+            $this->audit->record(
+                action: 'merchant_customer.recorded',
+                resourceType: 'merchant_customer',
+                resourceId: $merchantCustomerId,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => $merchantId, 'customer_id' => $customerId],
+            );
         }
 
         $mandateId = (string) Str::uuid();
@@ -866,20 +922,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'updated_at' => $now,
         ]);
 
-        $existing = $this->table('merchant_payment_methods')
-            ->where('merchant_id', $merchantId)
-            ->where('provider_reference', $card->paymentMethodToken)
-            ->first();
-
         if ($existing !== null) {
-            if ((string) $existing->customer_id !== $customerId) {
-                Log::critical('A saved card is already on record for another guest at this merchant; not kept.', [
-                    'merchant_payment_id' => (string) $row->id,
-                ]);
-
-                return null;
-            }
-
             // The same card saved again: the newer consent is the one in force.
             $this->table('merchant_payment_methods')->where('id', $existing->id)->update([
                 'mandate_id' => $mandateId,
@@ -960,25 +1003,40 @@ final class DatabaseMerchantPayments implements MerchantPayments
         ));
     }
 
-    private function methodView(string $methodId): ?MerchantPaymentMethodView
+    /**
+     * The cards behind a set of payments, with their mandates' times, in two
+     * queries whatever the number of payments.
+     *
+     * @param  list<string>  $methodIds
+     * @return array<string, MerchantPaymentMethodView>
+     */
+    private function methodViews(array $methodIds): array
     {
-        $method = $this->table('merchant_payment_methods')->where('id', $methodId)->first();
-
-        if ($method === null) {
-            return null;
+        if ($methodIds === []) {
+            return [];
         }
 
-        $acceptedAt = $this->table('merchant_mandates')->where('id', $method->mandate_id)->value('accepted_at');
+        $methods = $this->table('merchant_payment_methods')->whereIn('id', array_values(array_unique($methodIds)))->get()->all();
+        $acceptedAt = $this->table('merchant_mandates')
+            ->whereIn('id', array_map(fn (object $m): string => (string) $m->mandate_id, $methods))
+            ->pluck('accepted_at', 'id')
+            ->all();
 
-        return new MerchantPaymentMethodView(
-            id: (string) $method->id,
-            scope: (string) $method->scope,
-            brand: CardBrand::from((string) $method->brand),
-            last4: (string) $method->last4,
-            expMonth: (int) $method->exp_month,
-            expYear: (int) $method->exp_year,
-            mandateRecordedAt: new DateTimeImmutable((string) $acceptedAt),
-        );
+        $views = [];
+
+        foreach ($methods as $method) {
+            $views[(string) $method->id] = new MerchantPaymentMethodView(
+                id: (string) $method->id,
+                scope: (string) $method->scope,
+                brand: CardBrand::from((string) $method->brand),
+                last4: (string) $method->last4,
+                expMonth: (int) $method->exp_month,
+                expYear: (int) $method->exp_year,
+                mandateRecordedAt: new DateTimeImmutable((string) $acceptedAt[(string) $method->mandate_id]),
+            );
+        }
+
+        return $views;
     }
 
     /**
@@ -1017,7 +1075,10 @@ final class DatabaseMerchantPayments implements MerchantPayments
             ?? throw MerchantPaymentNotFound::for('payment');
     }
 
-    private function view(object $row): MerchantPaymentView
+    /**
+     * @param  array<string, MerchantPaymentMethodView>|null  $methods  preloaded for a page; null reads the one card
+     */
+    private function view(object $row, ?array $methods = null): MerchantPaymentView
     {
         $currency = (string) $row->currency;
 
@@ -1037,7 +1098,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
             externalRef: $row->external_ref === null ? null : (string) $row->external_ref,
             createdAt: new DateTimeImmutable((string) $row->created_at),
             succeededAt: $row->succeeded_at === null ? null : new DateTimeImmutable((string) $row->succeeded_at),
-            paymentMethod: $row->payment_method_id === null ? null : $this->methodView((string) $row->payment_method_id),
+            paymentMethod: $row->payment_method_id === null ? null
+                : ($methods === null ? $this->methodViews([(string) $row->payment_method_id]) : $methods)[(string) $row->payment_method_id] ?? null,
         );
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Merchant\BusinessCategory;
 use App\Modules\Payments\Domain\Merchant\LegalForm;
 use App\Modules\Payments\Domain\Merchant\MerchantDraft;
@@ -67,6 +68,7 @@ beforeEach(function () {
     $this->account = 'acct_1CheckoutAlpha001';
     $this->session = 'cs_test_a1MerchantAlpha0001';
     $this->readBack = null;
+    $this->checkoutUrl = null;
 
     Http::fake(function (Request $request) {
         $url = $request->url();
@@ -78,7 +80,7 @@ beforeEach(function () {
         if ($request->method() === 'POST' && str_ends_with($url, '/v1/checkout/sessions')) {
             return Http::response(mc_fixture('checkout_session_created', [
                 'id' => test()->session,
-                'url' => 'https://checkout.stripe.com/c/pay/'.test()->session,
+                'url' => test()->checkoutUrl ?? 'https://checkout.stripe.com/c/pay/'.test()->session,
             ]));
         }
 
@@ -184,7 +186,10 @@ function mc_deliver(string $payload): string
         'HTTP_STRIPE_SIGNATURE' => 't='.$t.',v1='.hash_hmac('sha256', $t.'.'.$payload, MC_SIGNING),
     ], $payload)->assertOk();
 
-    $id = (string) DB::table('gateway_events')->where('provider', 'stripe-connect')->orderByDesc('received_at')->value('id');
+    // By the provider's event id: the clock is frozen, so "the latest received"
+    // would not tell two deliveries apart.
+    $providerId = (string) json_decode($payload, true)['id'];
+    $id = (string) DB::table('gateway_events')->where('provider', 'stripe-connect')->where('external_event_id', $providerId)->value('id');
     app(GatewayEventProcessor::class)->process($id);
 
     return $id;
@@ -423,4 +428,127 @@ it('a még nyitott Checkout visszakérdezése nem mozdít semmit', function () {
     mc_deliver(mc_event('checkout.session.completed'));
 
     expect(mc_payment($id)->status)->toBe('requires_payment_method');
+});
+
+/*
+ * The review round (2026-12-12): the confirmation the mandate is recorded from,
+ * the order of the refusals, and the state machine's edges.
+ */
+
+it('BLOCKING: ha a visszakérdezés NEM adja vissza a mandátum szövegét, se mandátum, se kártya nem rögzül (a mentés a V4c /m/pay útja)', function () {
+    $id = mc_start(save: true);
+    mc_read_back('checkout_session_paid_saved', ['custom_text' => ['after_submit' => null, 'shipping_address' => null, 'submit' => null, 'terms_of_service_acceptance' => null]]);
+
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    expect(mc_as_tenant(fn () => [DB::table('merchant_mandates')->count(), DB::table('merchant_payment_methods')->count(), DB::table('merchant_customers')->count()]))
+        ->toBe([0, 0, 0])
+        ->and(mc_payment($id)->status)->toBe('succeeded')
+        ->and(mc_payment($id)->payment_method_id)->toBeNull();
+});
+
+it('a vendég-ügyfél rögzítése auditált', function () {
+    mc_start(save: true);
+    mc_read_back('checkout_session_paid_saved');
+
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    $audit = mc_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_customer.recorded')->first());
+    expect($audit)->not->toBeNull()
+        ->and((string) $audit->changes)->not->toContain('cus_');
+});
+
+it('ha a vendég ennél a merchantnál MÁS szolgáltatói ügyfélhez tartozik, nincs mandátum (árva sem) és kártya', function () {
+    $id = mc_start(save: true);
+    mc_as_tenant(fn () => DB::table('merchant_customers')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => test()->tenant->id, 'livemode' => false,
+        'merchant_id' => test()->merchant->id, 'customer_id' => test()->guest->id,
+        'provider_reference' => 'cus_SomebodyElse0001', 'created_at' => now(), 'updated_at' => now(),
+    ]));
+    mc_read_back('checkout_session_paid_saved');
+
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    expect(mc_as_tenant(fn () => [DB::table('merchant_mandates')->count(), DB::table('merchant_payment_methods')->count()]))->toBe([0, 0])
+        ->and(mc_payment($id)->status)->toBe('succeeded');
+});
+
+it('ha ugyanez a kártya egy MÁSIK vendégé ennél a merchantnál, nincs mandátum (árva sem), és a kártya nem mozdul', function () {
+    mc_start(save: true);
+    $other = mc_as_tenant(function () {
+        $other = app(Customers::class)->create('vemoa:guest-2', null, 'vemoa:guest-2');
+        $mandate = (string) Str::uuid();
+        DB::table('merchant_mandates')->insert([
+            'id' => $mandate, 'tenant_id' => test()->tenant->id, 'livemode' => false, 'merchant_id' => test()->merchant->id,
+            'customer_id' => $other->id, 'text_version' => 'v0', 'text' => 'régi', 'purposes' => '["balance"]',
+            'max_amount_minor' => 1000, 'currency' => 'HUF', 'accepted_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('merchant_payment_methods')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => test()->tenant->id, 'livemode' => false, 'merchant_id' => test()->merchant->id,
+            'customer_id' => $other->id, 'mandate_id' => $mandate, 'scope' => 'merchant', 'type' => 'card', 'brand' => 'visa',
+            'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030, 'provider_reference' => 'pm_1GuestCardAlpha0001',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $other;
+    });
+    mc_read_back('checkout_session_paid_saved');
+
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    expect(mc_as_tenant(fn () => [DB::table('merchant_mandates')->count(), DB::table('merchant_payment_methods')->where('customer_id', $other->id)->count()]))->toBe([1, 1]);
+});
+
+it('állapotgép: completed + unpaid + processing intent → processing; utána az async_payment_succeeded → succeeded, egyetlen kimenő eseménnyel', function () {
+    $id = mc_start();
+    mc_read_back('checkout_session_paid', [
+        'payment_status' => 'unpaid',
+        'payment_intent' => ['id' => 'pi_3MerchantAlpha0002', 'object' => 'payment_intent', 'status' => 'processing', 'latest_charge' => null, 'setup_future_usage' => null, 'payment_method' => null],
+    ]);
+
+    mc_deliver(mc_event('checkout.session.completed'));
+    expect(mc_payment($id)->status)->toBe('processing')
+        ->and(mc_outbox('merchant_payment.succeeded'))->toBe([]);
+
+    mc_read_back('checkout_session_paid');
+    mc_deliver(mc_event('checkout.session.async_payment_succeeded'));
+    mc_deliver(mc_event('checkout.session.async_payment_succeeded'));
+
+    expect(mc_payment($id)->status)->toBe('succeeded')
+        ->and(mc_outbox('merchant_payment.succeeded'))->toHaveCount(1);
+});
+
+it('állapotgép: egy késő, visszafelé mozdító visszakérdezés semmit nem ír', function () {
+    $id = mc_start();
+    mc_read_back('checkout_session_paid');
+    mc_deliver(mc_event('checkout.session.completed'));
+    $before = mc_payment($id);
+    $audits = mc_as_tenant(fn () => DB::table('audit_logs')->count());
+
+    mc_read_back('checkout_session_paid', [
+        'payment_status' => 'unpaid',
+        'payment_intent' => ['id' => 'pi_3MerchantAlpha0002', 'object' => 'payment_intent', 'status' => 'processing', 'latest_charge' => null, 'setup_future_usage' => null, 'payment_method' => null],
+    ]);
+    mc_deliver(mc_event('checkout.session.async_payment_succeeded'));
+
+    expect(mc_payment($id))->toEqual($before)
+        ->and(mc_as_tenant(fn () => DB::table('audit_logs')->count()))->toBe($audits);
+});
+
+it('NIT: a Checkout címe csak a szolgáltató saját hostja lehet; más host → a fizetés canceled', function () {
+    $this->checkoutUrl = 'https://checkout.stripe.com.evil.example/c/pay/x';
+
+    expect(fn () => mc_start())->toThrow(GatewayCallFailed::class);
+    expect(mc_as_tenant(fn () => DB::table('merchant_payments')->pluck('status')->all()))->toBe(['canceled']);
+});
+
+it('NIT: a fizetés a nyitáskori fiókhoz kötött — a merchant fiókcseréje után a régi fiók eseménye is rendeződik', function () {
+    $id = mc_start();
+    mc_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', test()->merchant->id)->update(['account_reference' => 'acct_1CheckoutAlpha002']));
+    mc_read_back('checkout_session_paid');
+
+    mc_deliver(mc_event('checkout.session.completed'));
+
+    expect(mc_payment($id)->status)->toBe('succeeded')
+        ->and(mc_payment($id)->account_reference)->toBe('acct_1CheckoutAlpha001');
 });

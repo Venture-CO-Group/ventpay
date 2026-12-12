@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 925208d1dd5213ca0d3077909061423f294d8f4c2f3fbe5544c2366d9db9e26b
+// Source: 209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d
 
-export const VENTPAY_OPENAPI_SHA256 = '925208d1dd5213ca0d3077909061423f294d8f4c2f3fbe5544c2366d9db9e26b'
+export const VENTPAY_OPENAPI_SHA256 = '209886a124f61cdb6182f92d16308d4483b61ee706e5dc86334d17546c135f4d'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -23,6 +23,7 @@ export interface MoneyInput {
 /** A jövőbeli, merchant által kezdeményezett terhelésekhez adott hozzájárulás szövege (12.3). A VENDÉG a hosztolt oldalon látja és fogadja el; a ventPay a szöveget, a verziót és az időt a visszakérdezett megerősítésből rögzíti. Vendég-PII (név, e-mail) nem kerülhet bele. */
 export interface MandateInput {
   text_version: string
+  /** A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége — a szöveg a merchant mandátum-sablonja, nem a vendég adata. */
   text: string
   /** A célok, amelyekre a vendég a későbbi terhelést engedi. */
   purposes: MerchantPaymentPurpose[]
@@ -32,7 +33,7 @@ export interface MandateInput {
 
 export interface MerchantPaymentCreate {
   merchant: string
-  /** A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`). */
+  /** A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`). Ismeretlen hivatkozásra a ventPay új ügyfelet hoz létre NÉV NÉLKÜL: a neve maga a hivatkozás (vendég-PII nem kell és nem kerül a ventPay-be). Ugyanez az ügyfél a bérlő többi végpontján is ezzel a hivatkozással mint névvel látszik. */
   customer_ref: string
   amount: MoneyInput
   purpose: MerchantPaymentPurpose
@@ -40,10 +41,12 @@ export interface MerchantPaymentCreate {
   description?: string
   save_payment_method_for?: 'off_session' | 'none'
   mandate?: MandateInput
+  /** Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után. */
   success_url: string
+  /** Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja. */
   cancel_url: string
   metadata?: {
-    /** A hívó saját hivatkozása (pl. foglalás); vendég-PII nélkül. */
+    /** A hívó saját hivatkozása (pl. foglalás). A szerver csak az e-mail-címet utasítja el (422); más vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége. */
     external_ref?: string
   }
 }
@@ -75,7 +78,7 @@ export interface MerchantPayment {
   off_session: boolean
   /** Csak a létrehozó válaszban; utána null. */
   next_action: {
-    type?: 'redirect' | 'authenticate'
+    type: 'redirect' | 'authenticate'
     /** A ventPay `/r/{token}` címe a hosztolt fizetőoldalhoz. */
     redirect_url?: string | null
     action_url?: string | null

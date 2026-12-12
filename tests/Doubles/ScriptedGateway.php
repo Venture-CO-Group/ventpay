@@ -51,6 +51,13 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     /** Whether the next merchant checkout the provider is asked for fails. */
     public bool $failMerchantCheckout = false;
 
+    /**
+     * Answers a merchant checkout in the provider's place when set.
+     *
+     * @var (Closure(MerchantCheckoutRequest): MerchantCheckoutSession)|null
+     */
+    public ?Closure $onMerchantCheckout = null;
+
     /** @var list<array{string, string}> */
     public array $cancels = [];
 
@@ -213,7 +220,7 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
             throw GatewayCallFailed::because('open a merchant checkout', GatewayFailure::TemporarilyUnavailable);
         }
 
-        return $this->inner->createMerchantCheckout($request);
+        return $this->onMerchantCheckout !== null ? ($this->onMerchantCheckout)($request) : $this->inner->createMerchantCheckout($request);
     }
 
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback

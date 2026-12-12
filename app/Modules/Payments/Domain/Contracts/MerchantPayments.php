@@ -88,10 +88,14 @@ interface MerchantPayments
     public function recordDispute(string $paymentId, MerchantDisputeDraft $draft): string;
 
     /**
-     * Stores the provider's checkout reference — from its answer only — and
-     * claims it in the owner register in the same transaction (V4a).
+     * Stores the provider's checkout reference — from its answer only — with
+     * the merchant account it was opened on, and claims it in the owner
+     * register in the same transaction (V4a).
      */
-    public function attachCheckout(string $id, string $checkoutReference): void;
+    public function attachCheckout(string $id, string $checkoutReference, string $accountReference): void;
+
+    /** The merchant account the payment's checkout was opened on. */
+    public function accountOf(string $id): ?string;
 
     /** The payment behind a checkout, on the bound tenant and world. */
     public function findByCheckout(string $provider, string $checkoutReference): ?MerchantPaymentView;

@@ -38,6 +38,15 @@ columns on `merchant_payments`); `/v1` extended (new endpoints only); two new ou
   and `custom_fields`.
 - `merchant_payments.read` / `merchant_payments.write` service scopes.
 
+### Changed (review round)
+- No read-back echo of the mandate text → no mandate and no card (saving waits for V4c's `/m/pay`); every refusal
+  runs before the first mandate write; recording a merchant customer is audited.
+- `CONNECT_LIVE` and can-charge are checked before a new guest is created; a failed reference write after a
+  successful provider call cancels the payment (and a failed cancel never hides the original error).
+- The payment stores the account its checkout was opened on (`account_reference`), and events are held against it.
+- The list's `customer_ref` filter answers 422 `unknown-reference` for a foreign or unknown reference; the cards of a
+  page are loaded in two queries. The hosted page's URL must be on `checkout.stripe.com`.
+
 ### Notes
 - The Checkout fixtures are documentation-derived until #150 (`tests/Fixtures/stripe/connect/README.md`).
 - The mandate's `accepted_country` stays null: the guest's request country is not known on the Checkout path (no IP is

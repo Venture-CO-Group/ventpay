@@ -2335,7 +2335,12 @@ components:
         e-mail) nem kerülhet bele.
       properties:
         text_version: { type: string, maxLength: 64 }
-        text: { type: string, maxLength: 1200 }
+        text:
+          type: string
+          maxLength: 1200
+          description: >
+            A szerver csak az e-mail-címet tartalmazó szöveget utasítja el (422); más vendég-PII (név,
+            telefonszám) kiszűrése a hívó felelőssége — a szöveg a merchant mandátum-sablonja, nem a vendég adata.
         purposes:
           type: array
           minItems: 1
@@ -2355,7 +2360,11 @@ components:
         customer_ref:
           type: string
           maxLength: 140
-          description: A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`).
+          description: >
+            A vendég a hívó app saját hivatkozásával (`<előtag>:<átlátszatlan-azonosító>`). Ismeretlen
+            hivatkozásra a ventPay új ügyfelet hoz létre NÉV NÉLKÜL: a neve maga a hivatkozás (vendég-PII
+            nem kell és nem kerül a ventPay-be). Ugyanez az ügyfél a bérlő többi végpontján is ezzel a
+            hivatkozással mint névvel látszik.
         amount:
           $ref: '#/components/schemas/MoneyInput'
         purpose:
@@ -2367,15 +2376,25 @@ components:
         save_payment_method_for: { type: string, enum: [off_session, none], default: none }
         mandate:
           $ref: '#/components/schemas/MandateInput'
-        success_url: { type: string, format: uri, maxLength: 2048 }
-        cancel_url: { type: string, format: uri, maxLength: 2048 }
+        success_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Kötelezően `https://` cím; ide tér vissza a vendég sikeres fizetés után.
+        cancel_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Kötelezően `https://` cím; ide tér vissza a vendég, ha megszakítja.
         metadata:
           type: object
           properties:
             external_ref:
               type: string
               maxLength: 255
-              description: A hívó saját hivatkozása (pl. foglalás); vendég-PII nélkül.
+              description: >
+                A hívó saját hivatkozása (pl. foglalás). A szerver csak az e-mail-címet utasítja el (422); más
+                vendég-PII (név, telefonszám) kiszűrése a hívó felelőssége.
     MerchantPaymentMethod:
       type: object
       required: [id, type, brand, last4, exp_month, exp_year, scope, mandate_recorded_at]
@@ -2421,6 +2440,7 @@ components:
           type: object
           nullable: true
           description: Csak a létrehozó válaszban; utána null.
+          required: [type]
           properties:
             type: { type: string, enum: [redirect, authenticate] }
             redirect_url:

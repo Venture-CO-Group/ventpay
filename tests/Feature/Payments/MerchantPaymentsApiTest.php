@@ -2,12 +2,24 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Doubles\ScriptedGateway;
@@ -195,11 +207,13 @@ it('a platformdíj kérésben nem adható meg: a mező figyelmen kívül marad, 
 
 it('fizetni még nem tudó merchantra 409 merchant-cannot-charge, és semmi nem íródik', function () {
     $pending = mp_merchant($this->tenant->id, 'vemoa:salon_2', canCharge: false);
+    $audits = mp_as_tenant(fn () => DB::table('audit_logs')->count());
 
     mp_post($this->tenant->id, mp_body($pending))->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/merchant-cannot-charge');
 
-    expect(mp_as_tenant(fn () => DB::table('merchant_payments')->count()))->toBe(0);
+    expect(mp_as_tenant(fn () => [DB::table('merchant_payments')->count(), DB::table('customers')->count(), DB::table('audit_logs')->count()]))
+        ->toBe([0, 0, $audits]);
 });
 
 it('idegen bérlő, más app előtagja vagy nem létező merchant: ugyanaz a 404', function () {
@@ -256,8 +270,8 @@ it('lekérés és lista: előtag-szűrt, meta.next_cursor, rossz cursor 422; ide
         ->assertJsonPath('data.0.id', $ids[1])->assertJsonCount(1, 'data');
     test()->withHeaders(mp_headers($this->tenant->id))->getJson('/v1/merchant-payments?customer_ref=vemoa:guest_1&merchant='.$this->merchant)->assertOk()
         ->assertJsonCount(3, 'data');
-    test()->withHeaders(mp_headers($this->tenant->id))->getJson('/v1/merchant-payments?customer_ref=vemoa:nobody')->assertOk()
-        ->assertJsonCount(0, 'data');
+    test()->withHeaders(mp_headers($this->tenant->id))->getJson('/v1/merchant-payments?customer_ref=vemoa:nobody')->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/unknown-reference');
 });
 
 it('éles merchantra a kapcsoló kikapcsolása után a fizetésindítás 409 connect-not-live, és semmi nem íródik', function () {
@@ -271,12 +285,16 @@ it('éles merchantra a kapcsoló kikapcsolása után a fizetésindítás 409 con
         ])->assertCreated()->json('data.id');
 
     config()->set('ventpay.live.connect', false);
+    $this->context->bind($this->tenant->id, Mode::Live);
+    $audits = DB::table('audit_logs')->count();
+    $this->context->forget();
 
     mp_post($this->tenant->id, mp_body($live, ['customer_ref' => 'vlive:guest_1']), 'vemoa-live')->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/connect-not-live');
 
     $this->context->bind($this->tenant->id, Mode::Live);
-    expect(DB::table('merchant_payments')->count())->toBe(0);
+    expect([DB::table('merchant_payments')->count(), DB::table('customers')->where('external_ref', 'vlive:guest_1')->count(), DB::table('audit_logs')->count()])
+        ->toBe([0, 0, $audits]);
     $this->context->forget();
 });
 
@@ -302,4 +320,49 @@ it('ha a szolgáltató nem nyit Checkoutot, a fizetés canceled lesz, link nincs
     $gateway->failMerchantCheckout = false;
     mp_post($this->tenant->id, mp_body($this->merchant), key: 'fail-2')->assertCreated()
         ->assertJsonPath('data.status', 'requires_payment_method');
+});
+
+it('S6: a lista idegen előtagú customer_ref-re 422 unknown-reference, mint a létrehozás', function () {
+    mp_post($this->tenant->id, mp_body($this->merchant))->assertCreated();
+    $othersMerchant = mp_merchant($this->tenant->id, 'other:salon_1', 'other');
+    mp_post($this->tenant->id, mp_body($othersMerchant, ['customer_ref' => 'other:guest_1']), 'other')->assertCreated();
+
+    test()->withHeaders(mp_headers($this->tenant->id))->getJson('/v1/merchant-payments?customer_ref=other:guest_1')
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/unknown-reference');
+    test()->withHeaders(mp_headers($this->tenant->id))->getJson('/v1/merchant-payments?customer_ref=other:nobody')
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/unknown-reference');
+});
+
+it('S5: ha a hivatkozás rögzítése bukik a sikeres szolgáltatói hívás után, a fizetés canceled lesz', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
+    $gateway->onMerchantCheckout = fn () => new MerchantCheckoutSession('null_mcs_the_same_one', 'https://checkout.null.invalid/x', Carbon::now()->addDay());
+
+    mp_post($this->tenant->id, mp_body($this->merchant), key: 'first-ref')->assertCreated();
+    mp_post($this->tenant->id, mp_body($this->merchant), key: 'second-ref')->assertStatus(500);
+
+    expect(mp_as_tenant(fn () => DB::table('merchant_payments')->orderBy('created_at')->pluck('status')->all()))
+        ->toBe(['requires_payment_method', 'canceled'])
+        ->and(DB::table('payment_action_links')->count())->toBe(1);
+});
+
+it('S5: ha a canceled-re állítás is bukik, az EREDETI hiba megy tovább, és mindkettő a naplóba kerül', function () {
+    $gateway = new ScriptedGateway(app(NullGateway::class));
+    app()->instance(NullGateway::class, $gateway);
+    $gateway->onMerchantCheckout = function (MerchantCheckoutRequest $request) {
+        // The payment moved on meanwhile: canceling it is a forbidden transition.
+        DB::table('merchant_payments')->where('id', $request->paymentId)->update(['status' => 'failed', 'failure_code' => 'other']);
+
+        throw GatewayCallFailed::because('open a merchant checkout', GatewayFailure::TemporarilyUnavailable);
+    };
+    Log::spy();
+
+    $start = fn () => mp_as_tenant(fn () => app(MerchantCheckouts::class)->start(new MerchantCheckoutStart(
+        merchantId: $this->merchant, customerId: app(Customers::class)->create('vemoa:guest_x', null, 'vemoa:guest_x')->id,
+        purpose: MerchantPaymentPurpose::Deposit, amount: Money::of(12000, app(Currencies::class)->get('HUF')),
+        description: 'x', successUrl: 'https://vemoa.test/ok', cancelUrl: 'https://vemoa.test/no', externalRef: null, mandateOffer: null,
+    )));
+
+    expect($start)->toThrow(GatewayCallFailed::class);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $message) => str_contains($message, 'could not be canceled'))->once();
 });

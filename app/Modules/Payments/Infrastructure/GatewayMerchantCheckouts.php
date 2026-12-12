@@ -11,6 +11,7 @@ use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
+use App\Modules\Payments\Domain\Merchant\Merchant;
 use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCannotCharge;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
@@ -46,19 +47,14 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
         private Repository $config,
     ) {}
 
+    public function assertCanStart(string $merchantId): void
+    {
+        $this->startable($merchantId);
+    }
+
     public function start(MerchantCheckoutStart $start): StartedMerchantCheckout
     {
-        // First, before the merchant's state can say anything else: in the
-        // live world nothing moves without CONNECT_LIVE (ADR 0012 10.).
-        if ($this->tenants->mode()->isLive() && $this->config->get('ventpay.live.connect') !== true) {
-            throw ConnectNotLive::of('payment');
-        }
-
-        $merchant = $this->merchants->find($start->merchantId) ?? throw MerchantPaymentNotFound::for('merchant');
-
-        if (! $merchant->chargesEnabled || $merchant->status->isFinal()) {
-            throw MerchantCannotCharge::make();
-        }
+        $merchant = $this->startable($start->merchantId);
 
         [$provider, $account] = $this->account($merchant->id);
         $gateway = $this->gatewayFor($provider);
@@ -95,21 +91,64 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
                 idempotencyKey: "merchant-payment:{$id}:checkout:1",
             ));
         } catch (Throwable $failed) {
-            // Nobody was given a page to pay on: the payment ends here. An
-            // unanswered call may still have opened a session, which expires
-            // on its own with nobody holding its address.
-            $this->payments->moveTo($id, MerchantPaymentStatus::Canceled);
+            // An unanswered call may still have opened a session, which
+            // expires on its own with nobody holding its address.
+            $this->cancel($id, $failed);
 
             throw $failed;
         }
 
-        $this->payments->attachCheckout($id, $session->reference);
+        try {
+            $this->payments->attachCheckout($id, $session->reference, $account);
+            $redirect = $this->links->issue($id, $session->url);
+        } catch (Throwable $failed) {
+            $this->cancel($id, $failed);
+
+            throw $failed;
+        }
 
         return new StartedMerchantCheckout(
             payment: $this->payments->find($id) ?? $payment,
-            redirectUrl: $this->links->issue($id, $session->url),
+            redirectUrl: $redirect,
             expiresAt: $session->expiresAt,
         );
+    }
+
+    /**
+     * First, before the merchant's state can say anything else: in the live
+     * world nothing moves without CONNECT_LIVE (ADR 0012 10.); then the
+     * merchant must be able to take payments. Nothing is written by either.
+     */
+    private function startable(string $merchantId): Merchant
+    {
+        if ($this->tenants->mode()->isLive() && $this->config->get('ventpay.live.connect') !== true) {
+            throw ConnectNotLive::of('payment');
+        }
+
+        $merchant = $this->merchants->find($merchantId) ?? throw MerchantPaymentNotFound::for('merchant');
+
+        if (! $merchant->chargesEnabled || $merchant->status->isFinal()) {
+            throw MerchantCannotCharge::make();
+        }
+
+        return $merchant;
+    }
+
+    /**
+     * Nobody holds a page to pay on: the payment ends. If even that fails, the
+     * ORIGINAL failure is what the caller hears; both are logged.
+     */
+    private function cancel(string $id, Throwable $cause): void
+    {
+        try {
+            $this->payments->moveTo($id, MerchantPaymentStatus::Canceled);
+        } catch (Throwable $cancelFailed) {
+            Log::critical('A merchant payment whose checkout failed could not be canceled.', [
+                'merchant_payment_id' => $id,
+                'cause' => $cause::class,
+                'cancel_failure' => $cancelFailed::class,
+            ]);
+        }
     }
 
     public function settle(string $provider, string $accountReference, string $checkoutReference, bool $livemode): CheckoutSettlement
@@ -120,9 +159,12 @@ final readonly class GatewayMerchantCheckouts implements MerchantCheckouts
             return CheckoutSettlement::Unknown;
         }
 
-        [$storedProvider, $storedAccount] = $this->account($payment->merchantId);
+        // The account the checkout was opened on, stored with it — not the
+        // merchant's current link, which a reconnection replaces.
+        [$storedProvider] = $this->account($payment->merchantId);
+        $storedAccount = $this->payments->accountOf($payment->id);
 
-        if ($storedProvider !== $provider || ! hash_equals($storedAccount, $accountReference)) {
+        if ($storedProvider !== $provider || $storedAccount === null || ! hash_equals($storedAccount, $accountReference)) {
             Log::critical('A Connect checkout event names an account other than the merchant\'s; ignored.', [
                 'merchant_payment_id' => $payment->id,
             ]);

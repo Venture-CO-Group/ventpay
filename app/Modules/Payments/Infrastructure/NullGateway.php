@@ -227,17 +227,18 @@ final class NullGateway implements ConnectGateway, PaymentGateway
     /**
      * A merchant checkout that nobody can pay: the hosted page is a reserved
      * `.invalid` name. What it returns is enough for the whole `/v1` path to
-     * run with zero credentials (ADR 0012 10.).
+     * run with zero credentials (ADR 0012 10.). Held per instance — the
+     * driver is bound once per request or job, so a test never sees another's.
      *
      * @var array<string, MerchantCheckoutReadback>
      */
-    private static array $merchantCheckouts = [];
+    private array $merchantCheckouts = [];
 
     public function createMerchantCheckout(MerchantCheckoutRequest $request): MerchantCheckoutSession
     {
         $reference = $this->reference('mcs', $request->idempotencyKey);
 
-        self::$merchantCheckouts[$reference] = new MerchantCheckoutReadback(
+        $this->merchantCheckouts[$reference] = new MerchantCheckoutReadback(
             reference: $reference,
             accountReference: $request->accountReference,
             livemode: false,
@@ -260,7 +261,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
 
     public function retrieveMerchantCheckout(string $accountReference, string $reference): MerchantCheckoutReadback
     {
-        $found = self::$merchantCheckouts[$reference] ?? null;
+        $found = $this->merchantCheckouts[$reference] ?? null;
 
         if ($found === null || $found->accountReference !== $accountReference) {
             throw GatewayCallFailed::unanswered('read a merchant checkout');
