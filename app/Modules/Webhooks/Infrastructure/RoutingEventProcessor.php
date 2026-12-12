@@ -6,7 +6,9 @@ namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
@@ -122,8 +124,8 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
     /**
      * The Connect events V3b acts on: each is about the account, and each is
      * answered the same way — the account is read back. The checkout events
-     * are V4a's (below); every other Connect type (V4b's refunds, V4c's
-     * disputes) is stored and ignored for now.
+     * are V4a's, the charge and refund events V4b's (below); every other
+     * Connect type (V4c's disputes) is stored and ignored for now.
      */
     private const CONNECT_ACCOUNT_EVENTS = [
         'account.updated',
@@ -143,6 +145,30 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'checkout.session.async_payment_failed',
     ];
 
+    /**
+     * V4b: an off-session charge on a merchant's account. Each is answered by
+     * reading the charge back from that account.
+     */
+    private const CONNECT_INTENT_EVENTS = [
+        'payment_intent.succeeded',
+        'payment_intent.payment_failed',
+        'payment_intent.requires_action',
+        'payment_intent.processing',
+    ];
+
+    /**
+     * V4b: refunds on a merchant's account — ventPay's own, or one the
+     * merchant gave on the provider's dashboard on a charge of ours.
+     * `charge.refunded` names the charge; the others name the refund.
+     */
+    private const CONNECT_REFUND_EVENTS = [
+        'charge.refunded',
+        'charge.refund.updated',
+        'refund.created',
+        'refund.updated',
+        'refund.failed',
+    ];
+
     private const DEAUTHORIZED = 'account.application.deauthorized';
 
     private const UNKNOWN_ACCOUNT_WINDOW_MINUTES = 15;
@@ -155,6 +181,8 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         private Checkouts $checkouts,
         private Merchants $merchants,
         private MerchantCheckouts $merchantCheckouts,
+        private MerchantCharges $merchantCharges,
+        private MerchantRefunds $merchantRefunds,
     ) {}
 
     /**
@@ -165,7 +193,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
      */
     public static function connectEvents(): array
     {
-        return [...self::CONNECT_ACCOUNT_EVENTS, ...self::CONNECT_CHECKOUT_EVENTS];
+        return [...self::CONNECT_ACCOUNT_EVENTS, ...self::CONNECT_CHECKOUT_EVENTS, ...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS];
     }
 
     /**
@@ -311,6 +339,12 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
     private function processConnect(StoredEvent $event): void
     {
         if ($event->livemode && Config::get('ventpay.live.connect') !== true) {
+            return;
+        }
+
+        if (in_array($event->type, [...self::CONNECT_INTENT_EVENTS, ...self::CONNECT_REFUND_EVENTS], true)) {
+            $this->processConnectMoney($event);
+
             return;
         }
 
@@ -467,6 +501,89 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             CheckoutSettlement::Settled => $this->settle($event, $owner->tenantId, superseded: false),
             CheckoutSettlement::Unknown => $this->events->markFailed($event->id, 'No merchant payment in this world holds the checkout.'),
             CheckoutSettlement::Mismatch => $this->events->markFailed($event->id, 'The checkout\'s account, world or amount does not match the merchant payment.'),
+            // Only an off-session charge answers NotYet; a checkout never does.
+            CheckoutSettlement::NotYet => $this->events->markFailed($event->id, 'No merchant payment in this world holds the checkout.'),
+        };
+    }
+
+    /**
+     * A Connect charge or refund event (V4b). The tenant is found through the
+     * merchant ACCOUNT ventPay created and claimed — the charge or refund it
+     * names may be new to us (a refund given on the provider's dashboard) —
+     * and the object is then resolved, inside that tenant and world, only
+     * through a charge ventPay stored on that account (B1). One that is not
+     * ours is the merchant's own business: stored and ignored, never
+     * imported, never an alarm.
+     */
+    private function processConnectMoney(StoredEvent $event): void
+    {
+        $reference = $event->objectReference;
+        $account = $event->relatedReference;
+
+        if ($reference === null || $account === null) {
+            $this->events->markFailed($event->id, "A {$event->type} event names no object or no account.");
+
+            return;
+        }
+
+        $provider = substr($event->provider, 0, -strlen(self::CONNECT_SUFFIX));
+        $owner = $this->owners->find($provider, $account);
+
+        if ($owner === null) {
+            if ($this->pastUnknownAccountWindow($event)) {
+                Log::warning('A Connect payment event names an account no merchant holds; ignored.', [
+                    'gateway_event_id' => $event->id,
+                    'type' => $event->type,
+                ]);
+                $this->events->markIgnored($event->id);
+
+                return;
+            }
+
+            throw UnresolvedGatewayObject::reference($event->provider, $account);
+        }
+
+        if ($owner->kind !== GatewayObjectKind::ConnectedAccount) {
+            $this->events->markFailed($event->id, "A {$event->type} event names an account reference that is not a connected account.");
+
+            return;
+        }
+
+        try {
+            $outcome = $this->tenants->runFor(
+                $owner->tenantId,
+                fn (): CheckoutSettlement => match (true) {
+                    in_array($event->type, self::CONNECT_INTENT_EVENTS, true) => $this->merchantCharges->settleIntent($provider, $account, $reference, $event->livemode),
+                    $event->type === 'charge.refunded' => $this->merchantRefunds->syncChargeRefunds($provider, $account, $reference, $event->livemode),
+                    default => $this->merchantRefunds->syncRefund($provider, $account, $reference, $event->livemode),
+                },
+                Mode::fromLivemode($event->livemode),
+            );
+        } catch (GatewayCallFailed $e) {
+            if ($e->failure === GatewayFailure::TemporarilyUnavailable) {
+                throw $e;
+            }
+
+            $this->events->markFailed($event->id, "The provider refused the read-back ({$e->failure->value}).");
+
+            return;
+        }
+
+        if ($outcome === CheckoutSettlement::NotYet) {
+            // An off-session charge on this account is in flight and its
+            // answer not yet recorded: this may be its intent. Retried, like
+            // an account not yet claimed (V3b), until the window passes.
+            if (! $this->pastUnknownAccountWindow($event)) {
+                throw UnresolvedGatewayObject::reference($event->provider, $reference);
+            }
+
+            $outcome = CheckoutSettlement::Unknown;
+        }
+
+        match ($outcome) {
+            CheckoutSettlement::Settled => $this->settle($event, $owner->tenantId, superseded: false),
+            CheckoutSettlement::Unknown => $this->events->markIgnored($event->id),
+            CheckoutSettlement::Mismatch => $this->events->markFailed($event->id, 'The object\'s account, world or amount does not match the merchant payment.'),
         };
     }
 

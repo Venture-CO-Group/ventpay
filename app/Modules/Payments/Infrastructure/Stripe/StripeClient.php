@@ -80,6 +80,17 @@ final class StripeClient
     }
 
     /**
+     * The checks `post()` makes before a request leaves, on their own: a
+     * caller that must tell "never sent" from "sent, answer unknown" runs
+     * them first (Connect V4b review). `post()` still makes them.
+     */
+    public function assertSendable(?string $onAccount = null): void
+    {
+        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+        $this->onAccount($onAccount);
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */

@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\MerchantPayment\DisputeReasonCode;
 use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
@@ -221,7 +223,9 @@ it('fizetés, visszatérítés és elvesztett vita után a főkönyv ÉRINTETLEN
 
     expect(DB::table('journal_entries')->count())->toBe($entries)
         ->and(DB::table('journal_lines')->count())->toBe(0)
-        ->and(DB::table('outbox_events')->count())->toBe($outbox);
+        // V4b: the one outbound event is the consumer's `merchant_payment.refunded`
+        // (ADR 0012 13.) — nothing of the ledger's.
+        ->and(DB::table('outbox_events')->skip($outbox)->take(PHP_INT_MAX)->orderBy('sequence')->pluck('name')->all())->toBe(['merchant_payment.refunded']);
 });
 
 it('az éles világban CONNECT_LIVE nélkül futásidőben 409 connect-not-live, és semmi nem íródik', function () {
@@ -434,6 +438,8 @@ it('az éles világban CONNECT_LIVE nélkül MINDEN írás 409 — állapotvált
 it('ha a ventPay által nyitott visszatérítés hivatkozása nem került fel, a visszakérdezés ÁTVESZI a sort — nincs dupla számolás', function () {
     $id = mirror_succeeded(1_000, PlatformFeeSchedule::of(0, Money::of(10, $this->huf)));
     $opened = $this->payments->openRefund($id, Money::of(600, $this->huf));
+    // Only a row whose provider call left can be adopted (V4b review N1).
+    $this->payments->markRefundSent($opened);
 
     $adopted = mirror_refund($id, 600, 'null_re_readback01', MerchantRefundStatus::Succeeded);
 
@@ -474,4 +480,91 @@ it('szolgáltatói eredetű visszatérítés hivatkozás nélkül nem létezhet 
 
     expect(fn () => DB::transaction(fn () => DB::table('merchant_refunds')->where('id', $refund)->update(['origin' => 'provider'])))
         ->toThrow(QueryException::class);
+});
+
+// ── Connect V4b: the off-session charge in the mirror ────────────────────
+
+function mirror_off_session(string $account = 'acct_1MirrorAlpha0001'): string
+{
+    return app(MerchantPayments::class)->record(new MerchantPaymentDraft(
+        merchantId: test()->merchant,
+        customerId: test()->customer,
+        purpose: MerchantPaymentPurpose::Balance,
+        amount: Money::of(30_000, new Currency('HUF', 0)),
+        feeSchedule: PlatformFeeSchedule::none(new Currency('HUF', 0)),
+        provider: 'null',
+        offSession: true,
+        initialStatus: MerchantPaymentStatus::Processing,
+        accountReference: $account,
+    ));
+}
+
+function mirror_read(string $reference, MerchantIntentState $state, string $account = 'acct_1MirrorAlpha0001', int $amount = 30_000): MerchantIntentReadback
+{
+    return new MerchantIntentReadback($reference, $account, false, $state, Money::of($amount, new Currency('HUF', 0)),
+        $state === MerchantIntentState::Succeeded ? 'ch_'.$reference : null, null);
+}
+
+it('V4b: a processing születés csak nevesített fiókú off-session terhelésé', function () {
+    expect(fn () => app(MerchantPayments::class)->record(new MerchantPaymentDraft(
+        merchantId: test()->merchant, customerId: test()->customer, purpose: MerchantPaymentPurpose::Balance,
+        amount: Money::of(1_000, $this->huf), feeSchedule: PlatformFeeSchedule::none($this->huf), provider: 'null',
+        offSession: true, initialStatus: MerchantPaymentStatus::Processing,
+    )))->toThrow(InvalidArgumentException::class);
+});
+
+it('V4b: a szándék csatolása idempotens; másik szándék vagy másik fiók ütközés, nem felülírás', function () {
+    $id = mirror_off_session();
+
+    $this->payments->attachIntent($id, 'pi_3MirrorOne0001', 'acct_1MirrorAlpha0001');
+    $this->payments->attachIntent($id, 'pi_3MirrorOne0001', 'acct_1MirrorAlpha0001');
+
+    expect(fn () => $this->payments->attachIntent($id, 'pi_3MirrorTwo0001', 'acct_1MirrorAlpha0001'))->toThrow(MerchantReferenceReused::class)
+        ->and(fn () => $this->payments->attachIntent(mirror_off_session(), 'pi_3MirrorThree001', 'acct_1MirrorOther0001'))->toThrow(MerchantReferenceReused::class)
+        ->and(DB::table('merchant_payments')->where('id', $id)->value('intent_reference'))->toBe('pi_3MirrorOne0001');
+});
+
+it('V4b: a visszakérdezett szándék állapota: lemondott → canceled; más szándék ütközés; visszafelé nem lép', function () {
+    $canceled = mirror_off_session();
+    $this->payments->attachIntent($canceled, 'pi_3MirrorCancel01', 'acct_1MirrorAlpha0001');
+    $this->payments->settleIntent($canceled, mirror_read('pi_3MirrorCancel01', MerchantIntentState::Canceled));
+
+    expect($this->payments->find($canceled)->status)->toBe(MerchantPaymentStatus::Canceled)
+        ->and(fn () => $this->payments->settleIntent($canceled, mirror_read('pi_3MirrorElse0001', MerchantIntentState::Succeeded)))->toThrow(MerchantReferenceReused::class);
+
+    $paid = mirror_off_session();
+    $this->payments->attachIntent($paid, 'pi_3MirrorPaid0001', 'acct_1MirrorAlpha0001');
+    $this->payments->settleIntent($paid, mirror_read('pi_3MirrorPaid0001', MerchantIntentState::Succeeded));
+    $this->payments->settleIntent($paid, mirror_read('pi_3MirrorPaid0001', MerchantIntentState::Processing));
+
+    expect($this->payments->find($paid)->status)->toBe(MerchantPaymentStatus::Succeeded);
+});
+
+it('V4b: az elutasítás idempotens, a sikeres fizetést nem utasítja el', function () {
+    $refused = mirror_off_session();
+    $this->payments->refuse($refused, MerchantPaymentFailureCode::CardDeclined);
+    $this->payments->refuse($refused, MerchantPaymentFailureCode::CardDeclined);
+
+    expect(DB::table('outbox_events')->where('name', 'merchant_payment.failed')->count())->toBe(1);
+
+    $paid = mirror_off_session();
+    $this->payments->attachIntent($paid, 'pi_3MirrorPaid0002', 'acct_1MirrorAlpha0001');
+    $this->payments->settleIntent($paid, mirror_read('pi_3MirrorPaid0002', MerchantIntentState::Succeeded));
+
+    expect(fn () => $this->payments->refuse($paid, MerchantPaymentFailureCode::CardDeclined))->toThrow(ForbiddenMerchantTransition::class);
+});
+
+it('V4b: a visszatérítések listája idegen azonosítóra üres', function () {
+    expect($this->payments->refundsOf('not-a-uuid'))->toBe([])
+        ->and($this->payments->refundsOf((string) Str::uuid()))->toBe([]);
+});
+
+it('V4b: a hosztolt oldal csatolása idempotens; másik oldal ütközés; az off-session fizetés oldala csak a saját fiókján nyílhat', function () {
+    $id = mirror_off_session();
+    $this->payments->attachCheckout($id, 'cs_test_Mirror0001', 'acct_1MirrorAlpha0001');
+    $this->payments->attachCheckout($id, 'cs_test_Mirror0001', 'acct_1MirrorAlpha0001');
+
+    expect(fn () => $this->payments->attachCheckout($id, 'cs_test_Mirror0002', 'acct_1MirrorAlpha0001'))->toThrow(MerchantReferenceReused::class)
+        ->and(fn () => $this->payments->attachCheckout(mirror_off_session(), 'cs_test_Mirror0003', 'acct_1MirrorOther0001'))->toThrow(MerchantReferenceReused::class)
+        ->and(DB::table('merchant_payments')->where('id', $id)->value('checkout_reference'))->toBe('cs_test_Mirror0001');
 });

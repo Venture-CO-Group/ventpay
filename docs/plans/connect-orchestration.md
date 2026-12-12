@@ -244,6 +244,72 @@ A review-k nyomán, mind szigorítás vagy szűkítés egy még nem kiadott vég
 11. A lista `customer_ref` szűrője ismeretlen vagy idegen előtagú hivatkozásra 422 `unknown-reference` (mint a
     létrehozás), nem üres lista.
 
+### A V4b eltérései (2026-12-12)
+
+1. **A bizonytalan kimenetelű off-session terhelés 201 `processing`, nem hiba.** Az idempotencia-tár a 4xx/5xx választ
+   elengedi, így egy hibaválasz után ugyanazzal a kulccsal ismételt kérés ÚJ fizetést és második terhelést nyitna. Ezért
+   ha a szolgáltató nem válaszol (vagy a válasza után a rögzítés bukik el), a fizetés `processing`, a válasz 201 (a kulcs
+   megjegyezve), és a 15 percenkénti söprögető (`ventpay:sweep-merchant-payments`) a rekord saját kulcsával
+   (`merchant-payment:<id>:charge`) kérdez újra — 23 órán belül; utána nem terhel újra, hanem `critical` naplót ír és a
+   futás elbukik: hogy megtörtént-e, egy ember dönti el a merchant Dashboardján (BACKLOG).
+2. Az elutasított kártya a `/v1`-en **402 `payment-declined`** (`failure_code`, `instance` a fizetésre), és a fizetés
+   `failed` (`merchant_payment.failed` is kimegy). A nem kártyás, végleges elutasítás (`failure_code: other`) is 402.
+3. **`authentication_required` → új hosztolt Checkout a merchant fiókján** (`merchant-payment:<id>:checkout:1`, mentés
+   nélkül), a ventPay `/r/{token}` linkjével; a `next_action` `{type: authenticate, action_url, expires_at}`, és
+   `merchant_payment.requires_action` megy ki. Ha az oldal nem nyílik meg, a söprögető nyitja meg.
+4. Off-session terheléshez is kötelező a `success_url`/`cancel_url`: a hitelesítő oldal ezekre tér vissza.
+5. **A visszatérítés:** `POST /v1/merchant-payments/{id}/refunds` (`merchant_refunds.write`), összeg nélkül a teljes
+   hátralévő összeg, `reason` a ventPay zárt listájából (a Stripe-ra képezve; az `appointment_canceled_by_merchant` →
+   `requested_by_customer`). Válasz nélkül 201 `pending`; elutasítva 409 `merchant-refund-refused`, a sor `canceled`.
+   A `refund_application_fee` csak nem nulla díjnál megy ki (a díj 0). A söprögető a hivatkozás nélküli nyitott sort
+   23 órán belül ugyanazzal a kulccsal hívja újra, utána a terhelés teljes visszatérítés-listája dönt (nincs benne →
+   `canceled`).
+6. **Az esemény-feloldás:** a fizetési szándék- és visszatérítés-események a merchant FIÓKJÁN át találják meg a bérlőt
+   (nincs `PaymentIntent`/`Refund` owner-claim), azon belül csak a ventPay tárolt szándék- vagy terhelés-azonosítóján
+   át oldódnak fel, a tárolt fiókkal, világgal és összeggel egyeztetve. Ami nem a miénk: `ignored`, nem riasztás. A
+   hosztolt Checkout saját szándékának eseménye is `ignored` (azt a Checkout-esemény rendezi).
+7. A napi egyeztetés (`ventpay:reconcile-merchant-payments`, `ventpay.connect.reconcile_days` = 30) a saját fizetéseinket
+   olvassa vissza tárolt azonosító szerint; a merchant fiókját nem listázza, így annak saját forgalma nem kerülhet be.
+8. A mentett kártya törlése a mandátumot ITT vonja vissza előbb, aztán választja le a szolgáltatónál
+   (`merchant-payment-method:<id>:detach`); a szolgáltatói hiba naplózott, a törlés nem vonódik vissza.
+9. A Refund objektumnak nincs `livemode` mezője: a visszakérdezett világ a kérdező kulcs világa (#160 erősíti meg).
+10. A `MerchantPayment` válaszban nincs `refunds` tömb (a tervezet sem kéri); a visszatérítéseket a
+    `merchant_payment.refunded` webhook, az `amount_refunded` és — a review után — a
+    `GET /v1/merchant-payments/{id}/refunds` mutatja (minden állapot, az elutasított is).
+
+#### A V4b review utáni javítások (2026-12-12)
+
+11. **A rekord a hívás ELŐTT véglegesített.** Az off-session fizetés `processing`-ként, a fiókjával születik és
+    commitolódik, mielőtt a szolgáltatói hívás elindul; a `/v1` `Idempotency-Key` a hívóval együtt hash-elve (mint a
+    #157 ujjlenyomata) a rekordhoz kötődik (`request_key`, bérlő + világ szerint egyedi), a visszatérítésnél is. A kötés
+    túléli a 24 órás idempotencia-ablakot. A hívás közben elhaló folyamat után a
+    megismételt kérés ugyanazt a rekordot és ugyanazt a szolgáltatói kulcsot kapja; a söprögető a hívás nélkül maradt
+    sort is ugyanazzal a kulccsal rendezi. A 3. pontbeli `canceled` csak a **ki sem ment** kérésé
+    (`GatewayRequestNotSent`: rossz azonosító, kifejezhetetlen összeg) — ilyenkor a kulcs felszabadul. Minden más, a
+    kérés elindulása utáni saját hiba `processing`/`pending` + `critical`.
+12. **Ellopott vagy csalárd kártya:** nulla újrapróbálás, a mandátum visszavonva és a kártya leválasztva egy
+    tranzakcióban, aztán a szolgáltatónál is; a publikus `failure_code` marad `card_declined`.
+13. **Idempotencia-ütközés nem elutasítás:** a Stripe `idempotency_error` / `idempotency_key_in_use` válasza „nincs
+    válasz”, nem `failed`. A söprögető ismétlésére jövő nem kártyás elutasítás, a már nem érvényes mandátum, a leválasztott
+    kártya vagy a terhelni már nem tudó merchant: **emberre vár** (`needs_attention_at`, egy `critical`), a söprögető
+    kihagyja. A 23 órán túli kimenetel nélküli terhelés és a nap óta meg nem nyíló helyreállító oldal is így. Az ismétlés
+    a fizetéssel tárolt fiókot használja, nem a merchant mostani kapcsolatát.
+14. Az SCA-helyreállító Checkout előtt a declined PaymentIntent lemondva (`merchant-payment:<id>:cancel-intent`): egyszerre
+    egy terhelni képes objektum él. A Checkout, a link és az esemény egy tranzakcióban rögzül.
+15. A leválasztás szolgáltatói hibáját (nincs válasz) a söprögető ugyanazzal a kulccsal pótolja (`provider_detached_at`);
+    a szolgáltató végleges elutasítása (pl. már leválasztott kártya) egy `critical` után lezárt, nem ismétlődik; a ki
+    sem küldhető leválasztás és az elutasított visszatérítés-ismétlés emberre vár (`needs_attention_at`, egy riasztás).
+16. A mentett kártyák listája lapozott (`limit`, `cursor`, `meta.next_cursor`); a `payment_method` uuid.
+17. A napi egyeztetés (terhelés és visszatérítés) futásonként legfeljebb `ventpay.connect.reconcile_ceiling` (500) terhelést olvas, a
+    legújabbtól; a szolgáltató korlátozása (429) vagy hallgatása a futást megállítja, semmit nem jelöl hibásnak.
+18. Az `appointment_canceled_by_merchant` ok a Stripe felé nem megy ki (egyik Stripe-ok sem igaz rá). A Dashboardon adott
+    visszatérítés csak olyan nyitott sorunkat veheti át összeg szerint, amelynek a hívása ténylegesen elment; a
+    plafont csak egy nyitott sorunk miatt túllépő szolgáltatói visszatérítés auditba kerül + `critical`, nem kivétel.
+    A még rögzítés alatt álló off-session hívás szándékának friss eseménye újrapróbálásra vár, nem vész el.
+19. A Connect pénz-események tárolt törzséből a `receipt_url`, a `description` és a `metadata` kimarad.
+20. **A mandátum plafonja terhelésenként értendő, darabszám- vagy gyakoriság-korlát nélkül** — termékdöntés,
+    HUMAN-QUEUE #161.
+
 ### A V3a eltérései (2026-12-12)
 
 1. **A fixture-ök dokumentációból valók, nem rögzítettek** (`tests/Fixtures/stripe/connect/README.md`): a platformfiók

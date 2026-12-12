@@ -17,10 +17,15 @@ use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\MerchantChargeRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutSession;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantRefundRequest;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -31,6 +36,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Domain\Merchant\RequirementCode;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
@@ -268,6 +274,101 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         }
 
         return $found;
+    }
+
+    /**
+     * Off-session charges and refunds on a merchant's account (Connect V4b),
+     * held per instance like the checkouts: every charge succeeds and every
+     * refund succeeds at once — enough for the whole path to run with zero
+     * credentials. Nothing is decided on read-back that was not answered.
+     *
+     * @var array<string, MerchantIntentReadback>
+     */
+    private array $merchantIntents = [];
+
+    /** @var array<string, MerchantRefundReadback> */
+    private array $merchantRefunds = [];
+
+    public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
+    {
+        $reference = $this->reference('mpi', $request->idempotencyKey);
+
+        return $this->merchantIntents[$reference] = new MerchantIntentReadback(
+            reference: $reference,
+            accountReference: $request->accountReference,
+            livemode: false,
+            state: MerchantIntentState::Succeeded,
+            amount: $request->amount,
+            chargeReference: $this->reference('mch', $request->idempotencyKey),
+            failure: null,
+        );
+    }
+
+    public function retrieveMerchantIntent(string $accountReference, string $reference): MerchantIntentReadback
+    {
+        $found = $this->merchantIntents[$reference] ?? null;
+
+        if ($found === null || $found->accountReference !== $accountReference) {
+            throw GatewayCallFailed::unanswered('read a merchant charge');
+        }
+
+        return $found;
+    }
+
+    public function refundMerchantPayment(MerchantRefundRequest $request): MerchantRefundReadback
+    {
+        $reference = $this->reference('mre', $request->idempotencyKey);
+        $intent = $this->merchantIntents[$request->intentReference] ?? null;
+
+        return $this->merchantRefunds[$reference] = new MerchantRefundReadback(
+            reference: $reference,
+            accountReference: $request->accountReference,
+            livemode: false,
+            chargeReference: $intent?->chargeReference,
+            amount: $request->amount,
+            status: MerchantRefundStatus::Succeeded,
+        );
+    }
+
+    public function retrieveMerchantRefund(string $accountReference, string $reference): MerchantRefundReadback
+    {
+        $found = $this->merchantRefunds[$reference] ?? null;
+
+        if ($found === null || $found->accountReference !== $accountReference) {
+            throw GatewayCallFailed::unanswered('read a merchant refund');
+        }
+
+        return $found;
+    }
+
+    public function listMerchantChargeRefunds(string $accountReference, string $chargeReference): array
+    {
+        return array_values(array_filter(
+            $this->merchantRefunds,
+            fn (MerchantRefundReadback $r): bool => $r->accountReference === $accountReference && $r->chargeReference === $chargeReference,
+        ));
+    }
+
+    public function detachMerchantPaymentMethod(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        // Nothing is held at a provider, so there is nothing to detach.
+    }
+
+    public function cancelMerchantIntent(string $accountReference, string $reference, string $idempotencyKey): void
+    {
+        $found = $this->merchantIntents[$reference] ?? null;
+
+        if ($found !== null && $found->accountReference === $accountReference) {
+            $this->merchantIntents[$reference] = new MerchantIntentReadback(
+                reference: $found->reference,
+                accountReference: $found->accountReference,
+                livemode: $found->livemode,
+                state: MerchantIntentState::Canceled,
+                amount: $found->amount,
+                chargeReference: $found->chargeReference,
+                failure: $found->failure,
+            );
+        }
     }
 
     private function freshAccount(string $reference): ConnectedAccountState

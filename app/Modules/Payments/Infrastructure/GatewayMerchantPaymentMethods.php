@@ -1,0 +1,293 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Infrastructure;
+
+use App\Modules\Payments\Domain\Contracts\ConnectGateway;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
+use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
+use App\Modules\Payments\Domain\MerchantPayment\CardBrand;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentMethodPage;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentMethodView;
+use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Paging\KeysetCursor;
+use DateTimeImmutable;
+use Illuminate\Contracts\Config\Repository;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Throwable;
+
+/**
+ * A guest's cards saved at a merchant (Connect V4b, ADR 0012 12.3).
+ *
+ * Detaching is the guest's way out of the mandate: it is revoked HERE first,
+ * in one transaction with the card — from then on nothing of ventPay's
+ * charges it, whatever the provider says — and the card is detached at the
+ * provider after, with its own key. A provider that does not answer leaves a
+ * card nobody can charge through ventPay; `provider_detached_at` stays empty
+ * and the sweeper detaches it again with the same key.
+ */
+final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMethods
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private GatewayFactory $gateways,
+        private TenantContext $tenants,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+        private Repository $config,
+    ) {}
+
+    public function forCustomer(string $merchantId, string $customerId, ?string $cursor = null, int $limit = 50): MerchantPaymentMethodPage
+    {
+        $after = KeysetCursor::decode($cursor);
+
+        if ($cursor !== null && $after === null) {
+            throw new InvalidArgumentException('The cursor is not one this API issued.');
+        }
+
+        if (! Str::isUuid($merchantId) || ! Str::isUuid($customerId)) {
+            return new MerchantPaymentMethodPage([], null);
+        }
+
+        // One query: the card and its mandate together (no N+1).
+        $rows = $this->table('merchant_payment_methods as m')
+            ->join('merchant_mandates as d', 'd.id', '=', 'm.mandate_id')
+            ->where('m.merchant_id', $merchantId)
+            ->where('m.customer_id', $customerId)
+            ->whereNull('m.detached_at')
+            ->whereNull('d.revoked_at')
+            ->when($after !== null, fn (Builder $q) => $q->whereRaw('(m.created_at, m.id) > (?, ?)', $after?->boundary() ?? []))
+            ->orderBy('m.created_at')
+            ->orderBy('m.id')
+            ->limit($limit + 1)
+            ->get(['m.id', 'm.scope', 'm.brand', 'm.last4', 'm.exp_month', 'm.exp_year', 'm.created_at', 'd.accepted_at'])
+            ->all();
+
+        $more = count($rows) > $limit;
+        $rows = array_slice($rows, 0, $limit);
+        $last = $rows === [] ? null : $rows[count($rows) - 1];
+
+        return new MerchantPaymentMethodPage(
+            methods: array_map(fn (object $row): MerchantPaymentMethodView => new MerchantPaymentMethodView(
+                id: (string) $row->id,
+                scope: (string) $row->scope,
+                brand: CardBrand::from((string) $row->brand),
+                last4: (string) $row->last4,
+                expMonth: (int) $row->exp_month,
+                expYear: (int) $row->exp_year,
+                mandateRecordedAt: new DateTimeImmutable((string) $row->accepted_at),
+            ), $rows),
+            nextCursor: $more && $last !== null
+                ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
+                : null,
+        );
+    }
+
+    public function detach(string $merchantId, string $customerId, string $paymentMethodId): bool
+    {
+        if (! Str::isUuid($merchantId) || ! Str::isUuid($customerId) || ! Str::isUuid($paymentMethodId)) {
+            return false;
+        }
+
+        $this->assertConnectAllowed();
+
+        $card = $this->revoke(
+            fn (Builder $q) => $q->where('id', $paymentMethodId)->where('merchant_id', $merchantId)->where('customer_id', $customerId),
+            'guest',
+        );
+
+        if ($card === null) {
+            return false;
+        }
+
+        $this->detachAtProvider($card);
+
+        return true;
+    }
+
+    public function revokeForFraud(string $paymentMethodId): void
+    {
+        $this->assertConnectAllowed();
+
+        $card = $this->revoke(fn (Builder $q) => $q->where('id', $paymentMethodId), 'card_stolen_or_fraudulent');
+
+        if ($card !== null) {
+            Log::warning('A saved card was refused as stolen or fraudulent; its mandate is revoked and the card detached.', [
+                'merchant_payment_method_id' => $paymentMethodId,
+            ]);
+            $this->detachAtProvider($card);
+        }
+    }
+
+    public function sweep(): array
+    {
+        $counts = ['detached' => 0, 'attention' => 0, 'failed' => 0];
+
+        $pending = $this->table('merchant_payment_methods')
+            ->whereNotNull('detached_at')
+            ->whereNull('provider_detached_at')
+            ->whereNull('needs_attention_at')
+            ->orderBy('detached_at')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($pending as $card) {
+            $counts[$this->detachAtProvider($card)]++;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Revokes the mandate and detaches the card here, in one transaction;
+     * null when there is no such attached card.
+     *
+     * @param  callable(Builder): Builder  $which
+     */
+    private function revoke(callable $which, string $by): ?object
+    {
+        return $this->database->connection()->transaction(function () use ($which, $by): ?object {
+            $card = $which($this->table('merchant_payment_methods'))
+                ->whereNull('detached_at')
+                ->lockForUpdate()
+                ->first();
+
+            if ($card === null) {
+                return null;
+            }
+
+            $now = Carbon::now();
+            $this->table('merchant_payment_methods')->where('id', $card->id)->update(['detached_at' => $now, 'updated_at' => $now]);
+            $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')
+                ->update(['revoked_at' => $now, 'updated_at' => $now]);
+
+            $this->audit->record(
+                action: 'merchant_payment_method.detached',
+                resourceType: 'merchant_payment_method',
+                resourceId: (string) $card->id,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => (string) $card->merchant_id, 'mandate_revoked' => true, 'by' => $by],
+            );
+
+            return $card;
+        });
+    }
+
+    /**
+     * The provider side, with the card's own key. A failure is logged for
+     * the sweeper, never undone here: the card is revoked either way.
+     */
+    /**
+     * @return 'detached'|'attention'|'failed'
+     */
+    private function detachAtProvider(object $card): string
+    {
+        $id = (string) $card->id;
+        $link = $this->table('merchant_gateway_accounts')->where('merchant_id', $card->merchant_id)->first(['provider', 'account_reference']);
+
+        if ($link === null) {
+            return $this->attention($id, 'A saved card was revoked here, but its merchant has no provider account to detach it from');
+        }
+
+        try {
+            $this->gatewayFor((string) $link->provider)->detachMerchantPaymentMethod(
+                (string) $link->account_reference,
+                (string) $card->provider_reference,
+                "merchant-payment-method:{$id}:detach",
+            );
+        } catch (GatewayRequestNotSent) {
+            // Ours, before anything left — the same next time.
+            return $this->attention($id, 'The provider detach of a saved card revoked here cannot be sent');
+        } catch (GatewayCallFailed $e) {
+            if (! in_array($e->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
+                // The provider's definitive word — typically the card is not
+                // attached any more. Asking again with the same key cannot
+                // change it; the card is revoked here either way. One alert,
+                // then done.
+                Log::critical('The provider refused the detach of a saved card revoked here; not retried, a person may check the merchant\'s account.', [
+                    'merchant_payment_method_id' => $id,
+                    'failure' => $e->failure->value,
+                ]);
+                $this->markDetached($id);
+
+                return 'detached';
+            }
+
+            Log::error('A saved card was revoked here but not detached at the provider; the sweeper tries again.', [
+                'merchant_payment_method_id' => $id,
+                'exception' => $e::class,
+            ]);
+
+            return 'failed';
+        } catch (Throwable $e) {
+            Log::error('A saved card was revoked here but not detached at the provider; the sweeper tries again.', [
+                'merchant_payment_method_id' => $id,
+                'exception' => $e::class,
+            ]);
+
+            return 'failed';
+        }
+
+        $this->markDetached($id);
+
+        return 'detached';
+    }
+
+    /**
+     * Not the machine's to finish: flagged once, alerted once, skipped by the
+     * sweeper after. The card stays revoked here either way.
+     */
+    private function attention(string $id, string $why): string
+    {
+        $flagged = $this->table('merchant_payment_methods')->where('id', $id)->whereNull('needs_attention_at')
+            ->update(['needs_attention_at' => Carbon::now(), 'updated_at' => Carbon::now()]) === 1;
+
+        if ($flagged) {
+            Log::critical("{$why}; a person decides.", ['merchant_payment_method_id' => $id]);
+        }
+
+        return $flagged ? 'attention' : 'failed';
+    }
+
+    private function markDetached(string $id): void
+    {
+        $this->table('merchant_payment_methods')->where('id', $id)->whereNull('provider_detached_at')
+            ->update(['provider_detached_at' => Carbon::now(), 'updated_at' => Carbon::now()]);
+    }
+
+    private function assertConnectAllowed(): void
+    {
+        if ($this->tenants->mode()->isLive() && $this->config->get('ventpay.live.connect') !== true) {
+            throw ConnectNotLive::of('saved-card detach');
+        }
+    }
+
+    private function gatewayFor(string $provider): ConnectGateway
+    {
+        $gateway = $this->gateways->make($provider);
+        $gateway->capabilities()->require('connect');
+
+        if (! $gateway instanceof ConnectGateway) {
+            throw UnsupportedCapability::of('connect');
+        }
+
+        return $gateway;
+    }
+
+    private function table(string $table): Builder
+    {
+        return $this->database->connection()->table($table);
+    }
+}

@@ -19,7 +19,22 @@
 - ⬜ **V3a-utó** (security review): a szolgáltató `invalid_request_error`-ja saját kódos 422 legyen 500 helyett (szolgáltatói szöveg nélkül; pl. rossz formátumú telefonszám a `support_phone`-ban vagy adószám); árvafiók-egyeztető (24 órán túli újrapróbálás második Stripe-fiókot nyithat) és a Stripe-oldali fiók a GDPR-törlési útban. **A `CONNECT_LIVE` bekapcsolása előtt lezárandó.**
 - 🟡 **V3b** Connect-webhook (`/webhooks/stripe-connect`, külön titok-rés), visszakérdezés, `merchant.updated` — kész a dokumentáció alapján (`v1.26.2`); az eseménytestek és a leválasztás utáni visszakérdezési hiba alakja a #150 után igazolandó, a végpont a #160 szerint.
 - 🟡 **V4a** Checkout direct charge a merchant fiókján, kártyamentés + mandátum (12.3), `/r/{token}`, `merchant_payment.succeeded/failed`, `/v1/merchant-payments` — kész a dokumentáció alapján (`v1.27.0`); a Checkout-fixture-ök a #150 után rögzítendők, a `--connect` végpont a #160 szerint (most már a négy Checkout-eseménnyel).
-- ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); a mentett kártyák listája és törlése (`/merchants/{id}/customers/{customer}/payment-methods`, V4b).
+- ⬜ **V4a-utó:** a mandátum `accepted_country`-ja (a vendég kérésének országa a ventPay saját oldalán — a Checkout-úton ma ismeretlen, `null`); a `success_url`/`cancel_url` a bérlő engedélyezett listájáról (`tenant_return_urls`, V5); ~~a mentett kártyák listája és törlése~~ (kész, V4b).
+- ⬜ **V4b-utó:** (a) az emberre váró merchant-fizetés (`needs_attention_at`: 23 órán túl kimenetel nélkül, a mandátum
+  vagy a merchant már nem fedi az ismétlést, vagy a helyreállító oldal egy napja nem nyílik) ma egyetlen `critical` napló
+  + egy bukó söprögető-futás — admin-felület vagy outbox-riasztás kell, amelyen egy ember a merchant Dashboardja alapján
+  rendezi, és a jelzőt leveszi; ~~(b) visszatérítés-listázó végpont~~ (kész: `GET /v1/merchant-payments/{id}/refunds`;
+  `refunds` tömb a `MerchantPayment` válaszban továbbra sincs); (c) nincs `merchant_refund.failed` kimenő esemény (a
+  fogyasztó a listázó végpontból látja); ~~(d) újrapróbáló leválasztás~~ (kész, `provider_detached_at`); (e) a napi
+  egyeztetés ma futásonként plafonnal (`reconcile_ceiling`, a legújabbtól) olvas, és 429-nél megáll: a plafonon túli
+  régebbi terhelések csak eseményből frissülnek — körbejáró cursor (tenantonként tárolt „hol tartok”) kell, hogy a
+  30 napos ablak minden terhelése sorra kerüljön; (f) a szolgáltatói visszatérítés, ami csak egy nyitott sorunk miatt
+  lépné túl a plafont, auditba és `critical` naplóba kerül, minden egyeztetéskor újra — a nyitott sor rendeződése után
+  tükröződik; (g) a mandátum-plafon gyakoriság-korlátja: HUMAN-QUEUE #161; (h) a `needs_attention` jelzésű függő
+  visszatérítésre 23 óra után is fusson le a lista-döntés (ma emberig `pending`, és addig a visszatéríthető maradékba
+  számít — a runbookba is); (i) a middleware a lejárt, befejezetlen claimet a fingerprint nélkül veszi át: egy
+  összeomlás utáni ismétlés MÁS service clienttel (új `clientId`) új rekordot nyitna — átvétel csak azonos
+  fingerprint mellett (a #157 rése is).
 - ⬜ **V4b–c** off-session + `requires_action`, refund, napi egyeztető, fizetési link, vita.
 - 🔒 **V5** SDK + hosztolt oldalak — #149.
 - ⬜ **V6** platform-szintű mentett kártya (klónozás), admin-nézet, CSV.

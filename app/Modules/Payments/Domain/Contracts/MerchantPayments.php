@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\Contracts;
 
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantDisputeDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
@@ -12,7 +13,9 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPage;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Platform\Domain\Money\Money;
 
 /**
@@ -58,7 +61,7 @@ interface MerchantPayments
      *
      * @return string the refund's id
      */
-    public function openRefund(string $paymentId, Money $amount): string;
+    public function openRefund(string $paymentId, Money $amount, ?MerchantRefundReason $reason = null, ?string $requestKey = null): string;
 
     /**
      * The provider's refund id, once it answered. The same one again is a
@@ -116,4 +119,65 @@ interface MerchantPayments
      * `.failed` event. Repeating it changes nothing.
      */
     public function settleCheckout(string $id, MerchantCheckoutReadback $readback): void;
+
+    /**
+     * Stores the provider's charge reference of an off-session payment — from
+     * its answer only — with the merchant account it was made on (V4b).
+     */
+    public function attachIntent(string $id, string $intentReference, string $accountReference): void;
+
+    /**
+     * Brings an off-session payment to its charge as the provider answered or
+     * READ BACK reports it: the state, the charge reference, and the
+     * `merchant_payment.succeeded` / `.failed` event. A read that would move
+     * the payment backwards changes nothing. `RequiresAction` moves the state
+     * only; the link goes out with `requireAction()`.
+     */
+    public function settleIntent(string $id, MerchantIntentReadback $readback): void;
+
+    /**
+     * The provider refused the charge before any intent existed: `failed`,
+     * with the `merchant_payment.failed` event.
+     */
+    public function refuse(string $id, MerchantPaymentFailureCode $failure): void;
+
+    /**
+     * `merchant_payment.requires_action` with ventPay's own link, once per
+     * payment and link.
+     */
+    public function requireAction(string $id, string $actionUrl): void;
+
+    /** The off-session payment behind a charge, on the bound tenant and world. */
+    public function findByIntent(string $provider, string $intentReference): ?MerchantPaymentView;
+
+    /** The payment behind a charge made on this account. */
+    public function findByCharge(string $provider, string $accountReference, string $chargeReference): ?MerchantPaymentView;
+
+    public function findRefund(string $refundId): ?MerchantRefundView;
+
+    /** The payment a /v1 request with this `Idempotency-Key` made (V4b review, B1). */
+    public function findByRequestKey(string $requestKey): ?MerchantPaymentView;
+
+    /** The refund a /v1 request with this `Idempotency-Key` opened. */
+    public function findRefundByRequestKey(string $requestKey): ?MerchantRefundView;
+
+    /**
+     * The refund's provider call is about to leave: from now on a refund read
+     * back by amount may be this one (V4b review, N1).
+     */
+    public function markRefundSent(string $refundId): void;
+
+    /**
+     * The machines stopped on this payment; a person decides. The sweeper
+     * skips it. True only the first time (one alert).
+     */
+    public function flagForAttention(string $id): bool;
+
+    /**
+     * A payment's refunds, oldest first — every status, so a refused or
+     * returned refund is visible too.
+     *
+     * @return list<MerchantRefundView>
+     */
+    public function refundsOf(string $paymentId): array;
 }

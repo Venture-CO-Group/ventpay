@@ -3,6 +3,73 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
+
+ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; two migrations (nullable columns on
+`merchant_payments`, `merchant_refunds` and `merchant_payment_methods`, two partial unique indexes, CHECKs adjusted);
+`/v1` extended (new fields, query parameters and endpoints only); two new outbound events; a new service scope; no ledger
+entry.**
+
+### Added
+- Off-session charge: `POST /v1/merchant-payments` with `off_session: true` and `payment_method` (a card the guest
+  saved at THIS merchant). One Stripe call on the merchant's account (`off_session=true`, `confirm=true`), keyed by the
+  record (`merchant-payment:<id>:charge`). Only under the guest's own mandate at that merchant, within its purposes,
+  currency and ceiling: 422 `mandate-required` / `mandate-exceeded`; a foreign, other-merchant or detached card 422
+  `unknown-reference` — every refusal before any write. A declined card: 402 `payment-declined` with `failure_code`.
+  `authentication_required`: `requires_action`, a new hosted Checkout on the merchant's account behind ventPay's
+  `/r/{token}` link (`next_action.type: authenticate`), and `merchant_payment.requires_action`. No answer from the
+  provider: 201 `processing`, the key memoised, the same provider key replayed by the sweeper.
+- `POST /v1/merchant-payments/{id}/refunds` (new scope `merchant_refunds.write`, `Idempotency-Key`): full or partial,
+  with an optional reason; the row first (`merchant-refund:<id>` is the provider key), the ceiling checked before the
+  money moves. Refused: 409 `merchant-refund-refused`; no answer: 201 `pending`. The fee's share goes back via
+  `PlatformFeeRefund` (0 while the fee is 0; `refund_application_fee` only sent for a non-zero fee).
+- `GET /v1/merchants/{m}/customers/{c}/payment-methods` and `DELETE …/payment-methods/{id}`: the guest's chargeable
+  cards (brand, last four, expiry), and the way out — the mandate is revoked here first, then the card is detached at
+  the provider (`merchant-payment-method:<id>:detach`).
+- Connect events `payment_intent.succeeded|payment_failed|requires_action|processing`, `charge.refunded`,
+  `charge.refund.updated`, `refund.created|updated|failed`: the tenant through the merchant's account, the object only
+  through ventPay's stored intent or charge reference, matched to the stored account, world and amount (B1). A refund
+  given on the Dashboard on a charge of ours: `origin: provider`. The merchant's own sales: ignored, never imported.
+  `deploy/stripe-webhook-endpoint.sh --connect` subscribes to them.
+- `ventpay:sweep-merchant-payments` (every 15 minutes) and `ventpay:reconcile-merchant-payments` (daily, 30 days).
+- Outbound events `merchant_payment.requires_action` (`action_url`) and `merchant_payment.refunded`
+  (`docs/webhook-consumers.md` 1.4, 3.0.10).
+
+- `GET /v1/merchant-payments/{id}/refunds` (`merchant_payments.read`): every refund of a payment, any status — a refused
+  one too, which no event announces.
+- `limit` / `cursor` paging on the saved-card list (`meta.next_cursor`, an unusable cursor 422).
+
+### Changed
+- The V4a 422 on `off_session` / `payment_method` is lifted (an extension of the request body); `payment_method` is a
+  uuid.
+
+### Fixed (review, before release)
+- **No second charge or payout after a crash mid-call.** An off-session payment is written `processing` with its account
+  and committed BEFORE the provider call, and the caller's `Idempotency-Key` (hashed with the caller, as #157's
+  fingerprint) is bound to the payment or refund (`request_key`, unique per tenant and world; it outlives the 24-hour
+  idempotency window): a retry after the process died finds the same record and the same
+  provider key; the sweeper settles a record whose call never came back with that key.
+- A stolen or fraudulent card: zero retries — the mandate is revoked and the card detached in one transaction, then at
+  the provider. The public `failure_code` stays `card_declined`.
+- A Stripe idempotency conflict is "no answer", never a refusal; only a request that never left
+  (`GatewayRequestNotSent`) cancels the record. Anything thrown after the request left parks it (`processing` /
+  `pending`) with a critical log.
+- The sweeper replays on the account stored with the payment; a replay the mandate, card or merchant no longer covers, a
+  non-card refusal of a replay, a charge past the key's memory, or a recovery page unopened for a day is flagged for a
+  person once (`needs_attention_at`) and skipped after. The sweeper lock outlasts a run (`withoutOverlapping(60)`).
+- The declined off-session PaymentIntent is canceled before the recovery Checkout opens; the Checkout, its link and the
+  event are recorded in one transaction.
+- An unanswered provider detach is retried by the sweeper with the same key (`provider_detached_at`); a definitive
+  refusal (e.g. already detached) is alerted once and not retried.
+- The daily reconciliation (charges and refunds) reads at most `ventpay.connect.reconcile_ceiling` (500) payments,
+  newest first, and stops without failing on a rate limit.
+- A refused refund replay, or a card detach that cannot be sent, is flagged for a person once (`needs_attention_at`),
+  not alerted every 15 minutes. The Stripe client's own pre-send checks count as "not sent".
+- A fresh intent event for an off-session charge still being recorded is retried, not dropped. A Dashboard refund is
+  adopted onto a pending row of ours only if that row's call was sent; one over the ceiling only because of our pending
+  row is audited and alerted, not thrown. `appointment_canceled_by_merchant` sends no reason to Stripe.
+- Stored Connect money events drop `receipt_url`, `description` and `metadata`.
+
 ## [1.27.0] — unreleased — Connect V4a: a guest pays a merchant on the hosted page
 
 ADR 0012 2., 7., 11., 12., 12.3, 13., 14., PLAN V4a. **`CONNECT_LIVE` stays `false`; one migration (five nullable

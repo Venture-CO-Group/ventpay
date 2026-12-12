@@ -1,0 +1,15 @@
+{
+  "id": "pi_3OffSessionAlpha0001",
+  "object": "payment_intent",
+  "amount": 3000000,
+  "amount_received": 3000000,
+  "currency": "huf",
+  "status": "succeeded",
+  "livemode": false,
+  "customer": "cus_GuestAlpha0001",
+  "payment_method": "pm_1GuestCardAlpha0001",
+  "latest_charge": "ch_3OffSessionAlpha0001",
+  "application_fee_amount": null,
+  "last_payment_error": null,
+  "metadata": {"ventpay_merchant_payment": "PLACEHOLDER"}
+}

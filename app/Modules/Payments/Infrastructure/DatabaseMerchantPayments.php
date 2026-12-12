@@ -11,6 +11,8 @@ use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
 use App\Modules\Payments\Domain\Merchant\ConnectNotLive;
 use App\Modules\Payments\Domain\MerchantPayment\CardBrand;
 use App\Modules\Payments\Domain\MerchantPayment\ForbiddenMerchantTransition;
@@ -28,7 +30,9 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantReferenceReused;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundExceedsPayment;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundView;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeRefund;
 use App\Modules\Payments\Domain\MerchantPayment\RefundOrigin;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -82,6 +86,11 @@ final class DatabaseMerchantPayments implements MerchantPayments
     {
         $this->assertConnectAllowed('payment');
 
+        if (! in_array($draft->initialStatus, [MerchantPaymentStatus::RequiresPaymentMethod, MerchantPaymentStatus::Processing], true)
+            || ($draft->initialStatus === MerchantPaymentStatus::Processing) !== ($draft->offSession && $draft->accountReference !== null)) {
+            throw new InvalidArgumentException('A merchant payment is born gathering a card, or — an off-session charge on a named account — processing.');
+        }
+
         // The one rounding of the fee, in one place.
         $fee = $draft->feeSchedule->feeFor($draft->amount);
 
@@ -96,7 +105,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'customer_id' => $draft->customerId,
                 'payment_method_id' => $draft->paymentMethodId,
                 'purpose' => $draft->purpose->value,
-                'status' => MerchantPaymentStatus::RequiresPaymentMethod->value,
+                'status' => $draft->initialStatus->value,
                 'currency' => $draft->amount->currency->code,
                 'amount_minor' => $draft->amount->amountMinor,
                 'platform_fee_minor' => $fee->amountMinor,
@@ -111,6 +120,11 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'mandate_text' => $draft->mandateOffer?->text,
                 'mandate_purposes' => $draft->mandateOffer === null ? null : json_encode($draft->mandateOffer->purposeValues(), JSON_THROW_ON_ERROR),
                 'mandate_max_amount_minor' => $draft->mandateOffer?->maxAmount->amountMinor,
+                'description' => $draft->description,
+                'success_url' => $draft->successUrl,
+                'cancel_url' => $draft->cancelUrl,
+                'account_reference' => $draft->accountReference,
+                'request_key' => $draft->requestKey,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -182,17 +196,17 @@ final class DatabaseMerchantPayments implements MerchantPayments
         });
     }
 
-    public function openRefund(string $paymentId, Money $amount): string
+    public function openRefund(string $paymentId, Money $amount, ?MerchantRefundReason $reason = null, ?string $requestKey = null): string
     {
         $this->assertConnectAllowed('refund');
 
         // The row first, pending and without a provider reference: its id is
         // the provider idempotency key (ADR 0012 12.), and the "not more than
         // the charge" check runs BEFORE the money moves, under the lock.
-        return $this->database->connection()->transaction(function () use ($paymentId, $amount): string {
+        return $this->database->connection()->transaction(function () use ($paymentId, $amount, $reason, $requestKey): string {
             $payment = $this->lockedPayment($paymentId);
 
-            return $this->insertRefund($payment, $amount, RefundOrigin::Api, MerchantRefundStatus::Pending, null);
+            return $this->insertRefund($payment, $amount, RefundOrigin::Api, MerchantRefundStatus::Pending, null, $reason, $requestKey);
         });
     }
 
@@ -265,6 +279,9 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 ->whereNull('provider_reference')
                 ->where('origin', RefundOrigin::Api->value)
                 ->where('status', MerchantRefundStatus::Pending->value)
+                // Only a row whose call actually left can be the provider's
+                // refund; one never sent is a different refund (review N1).
+                ->whereNotNull('provider_called_at')
                 ->where('amount_minor', $draft->amount->amountMinor)
                 ->orderBy('created_at')
                 ->orderBy('id')
@@ -423,7 +440,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
      * a provider fact, recorded as it is: no refundable-state or ceiling
      * check, and no fee share — it gave nothing back.
      */
-    private function insertRefund(object $payment, Money $amount, RefundOrigin $origin, MerchantRefundStatus $status, ?string $providerReference): string
+    private function insertRefund(object $payment, Money $amount, RefundOrigin $origin, MerchantRefundStatus $status, ?string $providerReference, ?MerchantRefundReason $reason = null, ?string $requestKey = null): string
     {
         $currency = (string) $payment->currency;
 
@@ -470,6 +487,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
             'origin' => $origin->value,
             'provider' => $payment->provider,
             'provider_reference' => $providerReference,
+            'reason' => $reason?->value,
+            'request_key' => $requestKey,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -489,6 +508,10 @@ final class DatabaseMerchantPayments implements MerchantPayments
         );
 
         $this->recomputeTotals((string) $payment->id);
+
+        if ($status === MerchantRefundStatus::Succeeded) {
+            $this->announceRefund($id);
+        }
 
         return $id;
     }
@@ -571,6 +594,10 @@ final class DatabaseMerchantPayments implements MerchantPayments
         );
 
         $this->recomputeTotals((string) $refund->merchant_payment_id);
+
+        if ($to === MerchantRefundStatus::Succeeded) {
+            $this->announceRefund((string) $refund->id);
+        }
     }
 
     /**
@@ -650,6 +677,12 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 }
 
                 return;
+            }
+
+            if ($row->account_reference !== null && (string) $row->account_reference !== $accountReference) {
+                // An off-session payment's hosted page opens on the account
+                // its charge was made on, never another (V4b).
+                throw MerchantReferenceReused::for('account');
             }
 
             $this->table('merchant_payments')->where('id', $id)->update([
@@ -779,9 +812,15 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'failure_code' => $failure?->value,
                 // Set on success only; a later state keeps the moment.
                 'succeeded_at' => $to === MerchantPaymentStatus::Succeeded ? $now : $row->succeeded_at,
-                // The first reference the provider gave stays.
-                'intent_reference' => $row->intent_reference ?? $readback->intentReference,
-                'charge_reference' => $row->charge_reference ?? $readback->chargeReference,
+                // The first reference the provider gave stays — except that the
+                // checkout which PAID names the charge the money is on: an
+                // off-session payment the issuer sent to a hosted page (V4b)
+                // keeps its refused intent until then, and a refund must reach
+                // the charge that succeeded.
+                'intent_reference' => $to === MerchantPaymentStatus::Succeeded && $readback->intentReference !== null
+                    ? $readback->intentReference : ($row->intent_reference ?? $readback->intentReference),
+                'charge_reference' => $to === MerchantPaymentStatus::Succeeded && $readback->chargeReference !== null
+                    ? $readback->chargeReference : ($row->charge_reference ?? $readback->chargeReference),
                 'payment_method_id' => $row->payment_method_id ?? $methodId,
                 'updated_at' => $now,
             ]);
@@ -971,6 +1010,266 @@ final class DatabaseMerchantPayments implements MerchantPayments
         return $methodId;
     }
 
+    public function attachIntent(string $id, string $intentReference, string $accountReference): void
+    {
+        $this->assertConnectAllowed('payment update');
+
+        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($id, $intentReference, $accountReference): void {
+            $row = $this->lockedPayment($id);
+
+            if ($row->intent_reference !== null) {
+                if ((string) $row->intent_reference !== $intentReference || (string) $row->account_reference !== $accountReference) {
+                    throw MerchantReferenceReused::for('charge');
+                }
+
+                return;
+            }
+
+            if ($row->account_reference !== null && (string) $row->account_reference !== $accountReference) {
+                throw MerchantReferenceReused::for('account');
+            }
+
+            $this->table('merchant_payments')->where('id', $id)->update([
+                'intent_reference' => $intentReference,
+                'account_reference' => $accountReference,
+                'updated_at' => Carbon::now(),
+            ]);
+        }));
+    }
+
+    public function settleIntent(string $id, MerchantIntentReadback $readback): void
+    {
+        $this->assertConnectAllowed('payment update');
+
+        $to = match ($readback->state) {
+            MerchantIntentState::Processing => MerchantPaymentStatus::Processing,
+            MerchantIntentState::Succeeded => MerchantPaymentStatus::Succeeded,
+            MerchantIntentState::RequiresAction => MerchantPaymentStatus::RequiresAction,
+            MerchantIntentState::Failed => MerchantPaymentStatus::Failed,
+            MerchantIntentState::Canceled => MerchantPaymentStatus::Canceled,
+        };
+
+        $this->guarded(fn () => $this->database->connection()->transaction(function () use ($id, $to, $readback): void {
+            $row = $this->lockedPayment($id);
+            $from = MerchantPaymentStatus::from((string) $row->status);
+
+            if ($row->intent_reference === null || (string) $row->intent_reference !== $readback->reference) {
+                // Only the charge stored on this payment speaks for it (B1).
+                throw MerchantReferenceReused::for('charge');
+            }
+
+            if ($from === $to || ($to === MerchantPaymentStatus::Succeeded && $from->isRefundState())) {
+                return;
+            }
+
+            if (! $from->canMoveTo($to)) {
+                // A late read of an older moment, or a refused intent the
+                // guest has since paid past on the hosted page.
+                Log::warning('A merchant charge read-back would move a payment backwards; left as it is.', [
+                    'merchant_payment_id' => $id, 'from' => $from->value, 'to' => $to->value,
+                ]);
+
+                return;
+            }
+
+            $now = Carbon::now();
+            $failure = $to === MerchantPaymentStatus::Failed ? MerchantPaymentFailureCode::fromGateway($readback->failure) : null;
+
+            $this->table('merchant_payments')->where('id', $id)->update([
+                'status' => $to->value,
+                'failure_code' => $failure?->value,
+                'succeeded_at' => $to === MerchantPaymentStatus::Succeeded ? $now : $row->succeeded_at,
+                'charge_reference' => $row->charge_reference ?? $readback->chargeReference,
+                'updated_at' => $now,
+            ]);
+
+            $this->audit->record(
+                action: 'merchant_payment.status_changed',
+                resourceType: 'merchant_payment',
+                resourceId: $id,
+                actor: $this->actors->actor(),
+                changes: ['from' => $from->value, 'to' => $to->value],
+            );
+
+            if ($to === MerchantPaymentStatus::Succeeded || $to === MerchantPaymentStatus::Failed) {
+                $this->announce($row, $to, $failure);
+            }
+        }));
+    }
+
+    public function refuse(string $id, MerchantPaymentFailureCode $failure): void
+    {
+        $this->assertConnectAllowed('payment update');
+
+        $this->database->connection()->transaction(function () use ($id, $failure): void {
+            $row = $this->lockedPayment($id);
+            $from = MerchantPaymentStatus::from((string) $row->status);
+
+            if ($from === MerchantPaymentStatus::Failed) {
+                return;
+            }
+
+            if (! $from->canMoveTo(MerchantPaymentStatus::Failed)) {
+                throw ForbiddenMerchantTransition::between('payment', $from->value, MerchantPaymentStatus::Failed->value);
+            }
+
+            $this->table('merchant_payments')->where('id', $id)->update([
+                'status' => MerchantPaymentStatus::Failed->value,
+                'failure_code' => $failure->value,
+                'updated_at' => Carbon::now(),
+            ]);
+
+            $this->audit->record(
+                action: 'merchant_payment.status_changed',
+                resourceType: 'merchant_payment',
+                resourceId: $id,
+                actor: $this->actors->actor(),
+                changes: ['from' => $from->value, 'to' => MerchantPaymentStatus::Failed->value],
+            );
+
+            $this->announce($row, MerchantPaymentStatus::Failed, $failure);
+        });
+    }
+
+    public function requireAction(string $id, string $actionUrl): void
+    {
+        $this->assertConnectAllowed('payment update');
+
+        $row = $this->table('merchant_payments')->where('id', $id)->first() ?? throw MerchantPaymentNotFound::for('payment');
+
+        $this->outbox->recordOnce(
+            new OutboxEvent('merchant_payment.requires_action', $this->eventPayload($row, MerchantPaymentStatus::RequiresAction) + [
+                // ventPay's own short-lived address, never the provider's.
+                'action_url' => $actionUrl,
+            ]),
+            // Hashed: the dedupe key carries no capability of its own.
+            'merchant_payment.requires_action:'.$id.':'.substr(hash('sha256', $actionUrl), 0, 16),
+        );
+    }
+
+    public function findByIntent(string $provider, string $intentReference): ?MerchantPaymentView
+    {
+        $row = $this->table('merchant_payments')
+            ->where('provider', $provider)
+            ->where('intent_reference', $intentReference)
+            ->first();
+
+        return $row === null ? null : $this->view($row);
+    }
+
+    public function findByCharge(string $provider, string $accountReference, string $chargeReference): ?MerchantPaymentView
+    {
+        $row = $this->table('merchant_payments')
+            ->where('provider', $provider)
+            ->where('account_reference', $accountReference)
+            ->where('charge_reference', $chargeReference)
+            ->first();
+
+        return $row === null ? null : $this->view($row);
+    }
+
+    public function findByRequestKey(string $requestKey): ?MerchantPaymentView
+    {
+        $row = $this->table('merchant_payments')->where('request_key', $requestKey)->first();
+
+        return $row === null ? null : $this->view($row);
+    }
+
+    public function findRefundByRequestKey(string $requestKey): ?MerchantRefundView
+    {
+        $id = $this->table('merchant_refunds')->where('request_key', $requestKey)->value('id');
+
+        return $id === null ? null : $this->findRefund((string) $id);
+    }
+
+    public function markRefundSent(string $refundId): void
+    {
+        $this->table('merchant_refunds')->where('id', $refundId)->whereNull('provider_called_at')
+            ->update(['provider_called_at' => Carbon::now(), 'updated_at' => Carbon::now()]);
+    }
+
+    public function flagForAttention(string $id): bool
+    {
+        return $this->database->connection()->transaction(function () use ($id): bool {
+            $flagged = $this->table('merchant_payments')->where('id', $id)->whereNull('needs_attention_at')
+                ->update(['needs_attention_at' => Carbon::now(), 'updated_at' => Carbon::now()]) === 1;
+
+            if ($flagged) {
+                $this->audit->record(
+                    action: 'merchant_payment.needs_attention',
+                    resourceType: 'merchant_payment',
+                    resourceId: $id,
+                    actor: $this->actors->actor(),
+                    changes: ['by' => 'sweeper'],
+                );
+            }
+
+            return $flagged;
+        });
+    }
+
+    public function refundsOf(string $paymentId): array
+    {
+        if (! Str::isUuid($paymentId)) {
+            return [];
+        }
+
+        // One query, not one per refund.
+        return array_map(
+            fn (object $row): MerchantRefundView => $this->refundView($row),
+            $this->table('merchant_refunds')->where('merchant_payment_id', $paymentId)->orderBy('created_at')->orderBy('id')->get()->all(),
+        );
+    }
+
+    public function findRefund(string $refundId): ?MerchantRefundView
+    {
+        if (! Str::isUuid($refundId)) {
+            return null;
+        }
+
+        $row = $this->table('merchant_refunds')->where('id', $refundId)->first();
+
+        return $row === null ? null : $this->refundView($row);
+    }
+
+    private function refundView(object $row): MerchantRefundView
+    {
+        $currency = (string) $row->currency;
+
+        return new MerchantRefundView(
+            id: (string) $row->id,
+            paymentId: (string) $row->merchant_payment_id,
+            amount: $this->money((int) $row->amount_minor, $currency),
+            platformFeeRefunded: $this->money((int) $row->platform_fee_refunded_minor, $currency),
+            status: MerchantRefundStatus::from((string) $row->status),
+            origin: RefundOrigin::from((string) $row->origin),
+            reason: $row->reason === null ? null : MerchantRefundReason::from((string) $row->reason),
+            createdAt: new DateTimeImmutable((string) $row->created_at),
+        );
+    }
+
+    /**
+     * `merchant_payment.refunded` (ADR 0012 13.): once per refund, when its
+     * money counts as given back — ventPay's own refund or one the merchant
+     * gave on the provider's dashboard (`origin: provider`). In the same
+     * transaction as the state it announces, after the totals moved.
+     */
+    private function announceRefund(string $refundId): void
+    {
+        $refund = $this->table('merchant_refunds')->where('id', $refundId)->first() ?? throw MerchantPaymentNotFound::for('refund');
+        $payment = $this->table('merchant_payments')->where('id', $refund->merchant_payment_id)->first() ?? throw MerchantPaymentNotFound::for('payment');
+
+        $this->outbox->recordOnce(
+            new OutboxEvent('merchant_payment.refunded', $this->eventPayload($payment, MerchantPaymentStatus::from((string) $payment->status)) + [
+                'merchant_refund_id' => (string) $refund->id,
+                'refund_amount_minor' => (int) $refund->amount_minor,
+                'amount_refunded_minor' => (int) $payment->amount_refunded_minor,
+                'origin' => (string) $refund->origin,
+            ]),
+            'merchant_payment.refunded:'.$refundId,
+        );
+    }
+
     /**
      * `merchant_payment.succeeded` / `.failed` (ADR 0012 13.), in the same
      * transaction as the state it announces. Scalars only; `customer_ref` and
@@ -978,20 +1277,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
      */
     private function announce(object $row, MerchantPaymentStatus $to, ?MerchantPaymentFailureCode $failure): void
     {
-        $customerRef = $this->customers->externalRefOf((string) $row->customer_id);
-        $merchantRef = $this->table('merchants')->where('id', $row->merchant_id)->value('external_ref');
-
-        $payload = [
-            'merchant_payment_id' => (string) $row->id,
-            'merchant_id' => (string) $row->merchant_id,
-            'status' => $to->value,
-            'purpose' => (string) $row->purpose,
-            'amount_minor' => (int) $row->amount_minor,
-            'currency' => (string) $row->currency,
-            'external_ref' => $row->external_ref === null ? null : (string) $row->external_ref,
-            'customer_ref' => is_string($customerRef) ? $customerRef : null,
-            'merchant_ref' => is_string($merchantRef) ? $merchantRef : null,
-        ];
+        $payload = $this->eventPayload($row, $to);
 
         if ($to === MerchantPaymentStatus::Failed) {
             $payload['failure_code'] = $failure?->value;
@@ -1001,6 +1287,31 @@ final class DatabaseMerchantPayments implements MerchantPayments
             $to === MerchantPaymentStatus::Succeeded ? 'merchant_payment.succeeded' : 'merchant_payment.failed',
             $payload,
         ));
+    }
+
+    /**
+     * The scalars every `merchant_payment.*` event carries. The published
+     * field list orders them; `customer_ref` and `merchant_ref` both fall
+     * under the endpoint's prefix filter.
+     *
+     * @return array<string, mixed>
+     */
+    private function eventPayload(object $row, MerchantPaymentStatus $status): array
+    {
+        $customerRef = $this->customers->externalRefOf((string) $row->customer_id);
+        $merchantRef = $this->table('merchants')->where('id', $row->merchant_id)->value('external_ref');
+
+        return [
+            'merchant_payment_id' => (string) $row->id,
+            'merchant_id' => (string) $row->merchant_id,
+            'status' => $status->value,
+            'purpose' => (string) $row->purpose,
+            'amount_minor' => (int) $row->amount_minor,
+            'currency' => (string) $row->currency,
+            'external_ref' => $row->external_ref === null ? null : (string) $row->external_ref,
+            'customer_ref' => is_string($customerRef) ? $customerRef : null,
+            'merchant_ref' => is_string($merchantRef) ? $merchantRef : null,
+        ];
     }
 
     /**
