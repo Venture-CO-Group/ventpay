@@ -71,6 +71,8 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             // A platform card ventPay cloned here counts once the provider
             // confirmed it attached (V6b); before that it is nothing to list.
             ->where(fn (Builder $q) => $q->where('m.scope', 'merchant')->orWhereNotNull('m.provider_attached_at'))
+            // A mandate still pending its first successful charge is no mandate yet.
+            ->whereNull('d.pending_since')
             ->when($after !== null, fn (Builder $q) => $q->whereRaw('(m.created_at, m.id) > (?, ?)', $after?->boundary() ?? []))
             ->orderBy('m.created_at')
             ->orderBy('m.id')
@@ -132,6 +134,84 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             ]);
             $this->detachAtProvider($card);
         }
+    }
+
+    public function abandonPending(string $methodId, string $why): bool
+    {
+        if (! Str::isUuid($methodId)) {
+            return false;
+        }
+
+        $this->assertConnectAllowed();
+
+        $card = $this->revoke(
+            fn (Builder $q) => $q->where('id', $methodId)->whereIn('mandate_id', $this->table('merchant_mandates')->whereNotNull('pending_since')->select('id')),
+            $why,
+        );
+
+        if ($card === null) {
+            return false;
+        }
+
+        $this->detachAtProvider($card);
+
+        return true;
+    }
+
+    public function sweepPending(): int
+    {
+        $cutoff = Carbon::now()->subMinutes(max(1, (int) $this->config->get('ventpay.connect.pending_clone_minutes', 120)));
+        $open = ['processing', 'requires_payment_method', 'requires_action'];
+        $ended = ['failed', 'canceled', 'expired'];
+
+        $ids = $this->table('merchant_payment_methods as m')
+            ->join('merchant_mandates as d', 'd.id', '=', 'm.mandate_id')
+            ->where('m.scope', 'platform')
+            ->whereNull('m.detached_at')
+            ->whereNotNull('d.pending_since')
+            // Money may still be on its way: not the sweeper's to cut off.
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('merchant_payments as p')
+                ->whereColumn('p.payment_method_id', 'm.id')->where('p.status', 'processing'))
+            ->where(fn (Builder $q) => $q->where('d.pending_since', '<', $cutoff)
+                ->orWhereExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereIn('p.status', $ended))
+                ->orWhereNotExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereIn('p.status', $open)))
+            ->orderBy('m.created_at')->orderBy('m.id')
+            ->pluck('m.id')->all();
+
+        $abandoned = 0;
+
+        foreach ($ids as $id) {
+            $abandoned += $this->abandonPending((string) $id, 'first_charge_not_succeeded') ? 1 : 0;
+        }
+
+        return $abandoned;
+    }
+
+    public function revokeClonesOf(string $platformPaymentMethodId, string $by): int
+    {
+        if (! Str::isUuid($platformPaymentMethodId)) {
+            return 0;
+        }
+
+        $ids = $this->table('merchant_payment_methods')
+            ->where('cloned_from_payment_method_id', $platformPaymentMethodId)
+            ->whereNull('detached_at')
+            ->pluck('id')->all();
+
+        $revoked = 0;
+
+        foreach ($ids as $id) {
+            $card = $this->revoke(fn (Builder $q) => $q->where('id', (string) $id), $by);
+
+            if ($card !== null) {
+                $this->detachAtProvider($card);
+                $revoked++;
+            }
+        }
+
+        return $revoked;
     }
 
     public function revokePlatformCards(string $merchantId, bool $providerReachable): int

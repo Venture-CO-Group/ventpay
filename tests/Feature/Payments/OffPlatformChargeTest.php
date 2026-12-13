@@ -116,12 +116,12 @@ function op_clone(string $merchant, string $customerRef = 'vemoa:guest_1', ?stri
 }
 
 /** The provider's word about a charge: the intent read back, on the merchant's account. */
-function op_intent(string $reference, ?string $method, int $amount = 20000, MerchantIntentState $state = MerchantIntentState::Succeeded, bool $livemode = false): Closure
+function op_intent(string $reference, ?string $method, int $amount = 20000, MerchantIntentState $state = MerchantIntentState::Succeeded, bool $livemode = false, ?string $label = null): Closure
 {
     return fn (string $account, string $asked) => new MerchantIntentReadback(
         reference: $asked, accountReference: $account, livemode: $livemode, state: $state,
         amount: Money::of($amount, app(Currencies::class)->get('HUF')), chargeReference: 'null_ch_'.$reference, failure: null,
-        paymentMethodReference: $method,
+        paymentMethodReference: $method, paymentLabel: $label,
     );
 }
 
@@ -258,20 +258,46 @@ it('a ventPay saját terhelése nem megfigyelés — a tárolt azonosítója sze
     expect(pc_as_tenant(fn () => DB::table('merchant_off_platform_charges')->count()))->toBe(0)->and($payment)->not->toBe('');
 });
 
-it('a még kimenetel nélküli saját terhelés szándéka nem megfigyelés, hanem újrapróbálandó (NotYet) — a kor sem számít', function () {
-    pc_as_tenant(function () {
-        $now = now()->subHours(3);
+/** @return string a processing off-session payment of ours on the clone, with no intent recorded — the crash between the provider call and its record */
+function op_stranded(Carbon $at): string
+{
+    return pc_as_tenant(function () use ($at) {
+        $id = (string) Str::uuid();
         DB::table('merchant_payments')->insert([
-            'id' => (string) Str::uuid(), 'tenant_id' => test()->tenant->id, 'livemode' => false, 'merchant_id' => test()->merchant, 'customer_id' => test()->guest,
+            'id' => $id, 'tenant_id' => test()->tenant->id, 'livemode' => false, 'merchant_id' => test()->merchant, 'customer_id' => test()->guest,
             'payment_method_id' => test()->clone, 'purpose' => 'balance', 'status' => 'processing', 'currency' => 'HUF', 'amount_minor' => 20000,
             'off_session' => true, 'provider' => 'null', 'account_reference' => test()->account, 'intent_reference' => null,
-            'created_at' => $now, 'updated_at' => $now,
+            'created_at' => $at, 'updated_at' => $at,
         ]);
+
+        return $id;
     });
-    $this->gateway->onMerchantIntentRead = op_intent('maybe_ours', $this->cloneRef, 20000);
+}
+
+it('a ventPay saját, még kimenetel nélküli terhelésének szándéka (a címke egy nála lévő, folyamatban lévő fizetést nevez) nem megfigyelés, hanem újrapróbálandó (NotYet)', function () {
+    $own = op_stranded(now()->subHours(3));
+    $this->gateway->onMerchantIntentRead = op_intent('maybe_ours', $this->cloneRef, 20000, label: $own);
 
     expect(op_observe('null_pi_maybe_ours'))->toBe(CheckoutSettlement::NotYet)
         ->and(pc_as_tenant(fn () => DB::table('merchant_off_platform_charges')->count()))->toBe(0);
+});
+
+it('commit és csatolás/kimenet közti összeomlás után a merchant Dashboard-terhelése (címke nélkül) akkor is megfigyelés, ha a klónon áll egy kimenetel nélküli saját fizetés — a címke csak címke', function () {
+    op_stranded(now()->subHours(3));
+    $this->gateway->onMerchantIntentRead = op_intent('dashboard1', $this->cloneRef, 20000);
+
+    expect(op_observe())->toBe(CheckoutSettlement::Settled)
+        ->and(pc_as_tenant(fn () => DB::table('merchant_off_platform_charges')->count()))->toBe(1);
+});
+
+it('a hamisított vagy elavult címke nem mentesít: ismeretlen, a 23 órán túli, nem folyamatban lévő vagy más kártyás fizetést nevező címkére is megfigyelés lesz', function () {
+    $old = op_stranded(now()->subHours(30));
+    $this->gateway->onMerchantIntentRead = op_intent('forged1', $this->cloneRef, 20000, label: (string) Str::uuid());
+    expect(op_observe('null_pi_forged1'))->toBe(CheckoutSettlement::Settled);
+
+    $this->gateway->onMerchantIntentRead = op_intent('forged2', $this->cloneRef, 20000, label: $old);
+    expect(op_observe('null_pi_forged2'))->toBe(CheckoutSettlement::Settled)
+        ->and(pc_as_tenant(fn () => DB::table('merchant_off_platform_charges')->count()))->toBe(2);
 });
 
 it('a bérlők elkülönülnek: a másik bérlő merchantjának megfigyelése nem látszik', function () {

@@ -17,12 +17,14 @@ untouched); `/v1` extended only; the ledger is not touched.
   `save_payment_method_for: off_session` and a mandate). `POST /m/pay/{token}/card`: the mandate text's digest is the
   echo, the page's `attempt` the request key; customer on the merchant account, clone, attach, then a customer-present
   charge (`setup_future_usage=off_session`); a challenge opens ventPay's own `/r/` link. A refused or unanswered clone
-  leaves no mandate, card or payment; a failed attach revokes the card and mandate at once.
+  leaves no mandate, card or payment. ventPay never attaches the card itself: the mandate is PENDING and the first,
+  customer-present charge (`setup_future_usage=off_session`, 3-D Secure requested) is what attaches it on success; a failed,
+  canceled or abandoned first charge detaches the clone and revokes the mandate (sweeper deadline for abandoned challenges).
 - Detection of charges made outside ventPay on a cloned card: the Connect `payment_intent.*` event is a trigger, the
   intent is read back, a charge on a ventPay clone with no ventPay payment is a `merchant_off_platform_charges`
   observation (no money mirror, no ledger entry), shown read-only on the merchant's admin page, and announced once as
   `merchant.off_platform_charge_detected` (webhook-consumers 1.7, 3.0.13). A merchant with no clone is never asked about.
-- Clones are revoked with the mandate, and with the merchant's offboarding (`rejected` / `disconnected`).
+- Clones are revoked with the platform card's detach, the customer's forget, and the merchant's offboarding (`rejected` / `disconnected`); a reused clone revokes its older mandate in the same transaction.
 - Migration (expand-only): `merchant_payment_links.offer_saved_cards`, `merchant_payments.guest_present` (a guest-present
   payment is `off_session: false` in `/v1` and counts toward neither the daily limit nor the declined-attempt cap),
   `merchant_payment_methods.cloned_from_payment_method_id` / `provider_attached_at`, `merchant_off_platform_charges`.

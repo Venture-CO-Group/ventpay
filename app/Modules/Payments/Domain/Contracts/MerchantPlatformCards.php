@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardChoice;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardClone;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardNotOffered;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardPending;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardRequest;
 use DateTimeImmutable;
 
@@ -20,9 +21,13 @@ use DateTimeImmutable;
  *
  * Three steps, so that nothing is half-done: `clone()` touches only the
  * provider (a refused or unanswered clone leaves no row of ours — no mandate,
- * no card); `keep()` writes the mandate and the card, inside the caller's
- * transaction, as not-yet-attached; `attach()` makes it chargeable, or revokes
- * it again on the provider's refusal.
+ * no card); `keep()` writes the mandate (PENDING) and the card, inside the
+ * caller's transaction; `activate()` — after the first guest-present charge
+ * succeeded, which is also what attaches the card at the provider — puts the
+ * mandate in force. A card whose first charge fails, is canceled or is
+ * abandoned is detached and its mandate revoked (`MerchantPaymentMethods`).
+ * ventPay never attaches a card on its own: consent is not worth a card that
+ * may be attached with no payment behind it (V6b review, BLOCKING).
  */
 interface MerchantPlatformCards
 {
@@ -41,6 +46,7 @@ interface MerchantPlatformCards
      * at this merchant, nothing at all (`existingMethodId`).
      *
      * @throws PlatformCardNotOffered the card is not the guest's to use here
+     * @throws PlatformCardPending another attempt with the card is in flight
      * @throws GatewayCallFailed refused, or no answer
      */
     public function clone(PlatformCardRequest $request): PlatformCardClone;
@@ -54,13 +60,10 @@ interface MerchantPlatformCards
     public function keep(PlatformCardClone $clone, MandateOffer $offer, DateTimeImmutable $acceptedAt): string;
 
     /**
-     * Attaches the clone to the guest's customer at the provider and records it
-     * (`provider_attached_at`). A card already attached is a no-op. On a
-     * refusal — or no answer — the card is revoked here at once, and detached
-     * at the provider, and the failure is rethrown: nothing may charge a card
-     * that may be attached with no mandate behind it.
-     *
-     * @throws GatewayCallFailed
+     * The first guest-present charge on the card SUCCEEDED: the mandate is in
+     * force (`pending_since` cleared) and the provider's `setup_future_usage`
+     * has attached the card — recorded now, never before. Nothing before this
+     * moment may charge the card off-session or list it. Idempotent.
      */
-    public function attach(string $methodId): void;
+    public function activate(string $methodId): void;
 }

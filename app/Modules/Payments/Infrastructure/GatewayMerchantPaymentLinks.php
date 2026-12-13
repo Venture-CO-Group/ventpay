@@ -18,11 +18,11 @@ use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
-use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentFailureCode;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardClone;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardNotOffered;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardPending;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardRequest;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeSchedule;
 use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
@@ -348,6 +348,8 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                 ));
             } catch (PlatformCardNotOffered) {
                 return new MerchantPaymentLinkCardOutcome(null, $page, 'card_not_available');
+            } catch (PlatformCardPending) {
+                return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, 'processing'));
             }
 
             $started = $this->recordAttempt($linkId, $link, $clone, $offer, $requestKey);
@@ -356,17 +358,13 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                 return $started;
             }
 
-            [$paymentId, $methodId] = $started;
+            [$paymentId] = $started;
 
-            try {
-                $this->cards->attach($methodId);
-            } catch (Throwable $failed) {
-                // The card is revoked (`attach()`); no charge was made.
-                $this->payments->refuse($paymentId, MerchantPaymentFailureCode::ProcessingError);
-
-                throw $failed;
-            }
-
+            // The first charge is guest-present, with the customer and
+            // `setup_future_usage`: the PROVIDER attaches the card when it succeeds, and the
+            // mandate comes into force then (`afterGuestPresent`). A failure, a cancellation
+            // or an abandoned challenge detaches the clone and revokes the mandate. ventPay
+            // never attaches a card on its own (review BLOCKING).
             try {
                 $charged = $this->charges->chargeRecorded($paymentId);
             } catch (GatewayRequestNotSent) {
@@ -435,6 +433,8 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
                 return [$paymentId, $methodId];
             });
+        } catch (PlatformCardPending) {
+            return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, 'processing'));
         } catch (UniqueConstraintViolationException $race) {
             // The same attempt, sent twice at once: the first one's payment.
             $existing = $this->payments->findByRequestKey($requestKey);

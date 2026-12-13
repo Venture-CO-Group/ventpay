@@ -11,6 +11,7 @@ use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantOffPlatformCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\MerchantPlatformCards;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -107,6 +108,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         private MerchantPaymentMethods $methods,
         private PaymentLinkOutcomes $linkOutcomes,
         private MerchantOffPlatformCharges $offPlatform,
+        private MerchantPlatformCards $cards,
     ) {}
 
     public function charge(MerchantChargeStart $start): ChargedMerchantPayment
@@ -243,6 +245,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
         // A payment link paid by a saved card (V6b) is paid by this event too.
         $this->linkOutcomes->settled($payment->id);
+        $this->afterGuestPresent($payment->id);
 
         return CheckoutSettlement::Settled;
     }
@@ -454,6 +457,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             // The provider decided before any charge existed.
             $this->payments->refuse($id, MerchantPaymentFailureCode::fromGateway($failed->failure));
             $this->afterRefusal($id, $failed->failure);
+            $this->afterGuestPresent($id);
 
             return null;
         } catch (Throwable $failed) {
@@ -471,6 +475,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
         // The guest was on a payment link's page (V6b): its outcome is the link's.
         $this->linkOutcomes->settled($id);
+        $this->afterGuestPresent($id);
 
         return $link;
     }
@@ -507,6 +512,36 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         $this->afterRefusal($id, $answer->state === MerchantIntentState::Failed ? $answer->failure : null);
 
         return $answer->state === MerchantIntentState::RequiresAction ? $this->openHostedPage($id) : null;
+    }
+
+    /**
+     * V6b (review, BLOCKING): a cloned platform card's mandate is pending until
+     * the first guest-present charge on it succeeded. Success puts it in force (the
+     * provider attached the card with `setup_future_usage`); a charge that ended
+     * without money takes the card and the mandate away again. In flight, or
+     * waiting for the guest (`requires_action`), nothing changes — the sweeper
+     * ends what stays pending past its deadline. Never throws: the payment is
+     * already recorded.
+     */
+    private function afterGuestPresent(string $id): void
+    {
+        try {
+            $payment = $this->payments->find($id);
+
+            if ($payment === null || ! $payment->guestPresent || $payment->paymentMethod === null) {
+                return;
+            }
+
+            $method = $payment->paymentMethod->id;
+
+            match ($payment->status) {
+                MerchantPaymentStatus::Succeeded, MerchantPaymentStatus::PartiallyRefunded, MerchantPaymentStatus::Refunded => $this->cards->activate($method),
+                MerchantPaymentStatus::Failed, MerchantPaymentStatus::Canceled, MerchantPaymentStatus::Expired => $this->methods->abandonPending($method, 'first_charge_not_succeeded'),
+                default => null,
+            };
+        } catch (Throwable $e) {
+            Log::error('A cloned card could not follow its first charge; the sweeper decides.', ['merchant_payment_id' => $id, 'exception' => $e::class]);
+        }
     }
 
     /**
@@ -615,6 +650,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     {
         try {
             $this->payments->moveTo($id, MerchantPaymentStatus::Canceled);
+            $this->afterGuestPresent($id);
             // Nothing was sent: the caller's key may make a new attempt.
             $this->table('merchant_payments')->where('id', $id)->update(['request_key' => null, 'updated_at' => Carbon::now()]);
         } catch (Throwable $cancelFailed) {
@@ -689,7 +725,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
         $mandate = $this->table('merchant_mandates')->where('id', $method->mandate_id)->first();
 
-        if ($mandate === null || $mandate->revoked_at !== null) {
+        if ($mandate === null || $mandate->revoked_at !== null || $mandate->pending_since !== null) {
             throw MandateRequired::make();
         }
 
@@ -789,9 +825,13 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         $row = $this->table('merchant_payments')->where('id', $id)->first() ?? throw MerchantPaymentNotFound::for('payment');
         $method = $row->payment_method_id === null ? null
             : $this->table('merchant_payment_methods')->where('id', $row->payment_method_id)->whereNull('detached_at')
-                ->where(fn (Builder $q) => $q->where('scope', 'merchant')->orWhereNotNull('provider_attached_at'))->first();
+                // A guest-present first charge IS what attaches a cloned card (V6b);
+                // any other charge needs the card attached and its mandate in force.
+                ->when(! (bool) $row->guest_present, fn (Builder $q) => $q->where(fn (Builder $w) => $w->where('scope', 'merchant')->orWhereNotNull('provider_attached_at')))
+                ->first();
         $mandate = $method === null ? null
-            : $this->table('merchant_mandates')->where('id', $method->mandate_id)->whereNull('revoked_at')->first();
+            : $this->table('merchant_mandates')->where('id', $method->mandate_id)->whereNull('revoked_at')
+                ->when(! (bool) $row->guest_present, fn (Builder $q) => $q->whereNull('pending_since'))->first();
         $merchant = $this->merchants->find((string) $row->merchant_id);
         $customer = $this->table('merchant_customers')
             ->where('merchant_id', $row->merchant_id)

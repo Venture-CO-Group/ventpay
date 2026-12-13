@@ -5,18 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
-use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPlatformCards;
 use App\Modules\Payments\Domain\Gateway\ClonePaymentMethodRequest;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
-use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\MerchantPayment\CardBrand;
 use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
-use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentNotFound;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardChoice;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardClone;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardNotOffered;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardPending;
 use App\Modules\Payments\Domain\MerchantPayment\PlatformCardRequest;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -27,7 +25,6 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
-use Throwable;
 
 /**
  * A guest's platform saved card at a merchant (Connect V6b, ADR 0012 14. (a),
@@ -52,7 +49,6 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
-        private MerchantPaymentMethods $methods,
     ) {}
 
     public function choicesFor(string $merchantId, string $customerId): array
@@ -89,15 +85,22 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
             throw PlatformCardNotOffered::make();
         }
 
-        $live = $this->table('merchant_payment_methods')
-            ->where('merchant_id', $request->merchantId)
-            ->where('customer_id', $request->customerId)
-            ->where('cloned_from_payment_method_id', $request->platformPaymentMethodId)
-            ->whereNull('detached_at')
-            ->first();
+        $live = $this->table('merchant_payment_methods as m')
+            ->join('merchant_mandates as d', 'd.id', '=', 'm.mandate_id')
+            ->where('m.merchant_id', $request->merchantId)
+            ->where('m.customer_id', $request->customerId)
+            ->where('m.cloned_from_payment_method_id', $request->platformPaymentMethodId)
+            ->whereNull('m.detached_at')
+            ->first(['m.id', 'm.provider_reference', 'm.brand', 'm.last4', 'm.exp_month', 'm.exp_year', 'm.provider_attached_at', 'd.pending_since']);
 
-        if ($live !== null && $live->provider_attached_at !== null) {
-            // The same card already attached here: nothing to clone.
+        if ($live !== null && ($live->provider_attached_at === null || $live->pending_since !== null)) {
+            // An earlier attempt with this card is still waiting for its first
+            // charge: not ours to race, and not to cut off from under it.
+            throw PlatformCardPending::make();
+        }
+
+        if ($live !== null) {
+            // The same card already attached, its mandate in force: nothing to clone.
             return new PlatformCardClone(
                 merchantId: $request->merchantId,
                 customerId: $request->customerId,
@@ -111,13 +114,6 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
                 expYear: (int) $live->exp_year,
                 existingMethodId: (string) $live->id,
             );
-        }
-
-        if ($live !== null) {
-            // A pending clone an earlier attempt left (its attachment never
-            // finished): revoked first, so its slot is free and nothing keeps a
-            // consent the guest is about to give again.
-            $this->methods->detach($request->merchantId, $request->customerId, (string) $live->id);
         }
 
         $gateway = $this->gatewayFor($provider);
@@ -199,6 +195,20 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
                 );
             }
 
+            // The card's row, under the caller's lock on the link: a second attempt
+            // that got here by another path finds the first one's and stops.
+            $current = $this->table('merchant_payment_methods')
+                ->where('merchant_id', $clone->merchantId)
+                ->where('customer_id', $clone->customerId)
+                ->where('cloned_from_payment_method_id', $clone->platformPaymentMethodId)
+                ->whereNull('detached_at')
+                ->lockForUpdate()
+                ->first(['id', 'mandate_id']);
+
+            if (($current === null) !== ($clone->existingMethodId === null) || ($current !== null && (string) $current->id !== $clone->existingMethodId)) {
+                throw PlatformCardPending::make();
+            }
+
             $mandateId = (string) Str::uuid();
 
             $this->table('merchant_mandates')->insert([
@@ -216,12 +226,24 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
                 'accepted_at' => $acceptedAt,
                 // No geo source, and never from the IP (12th prohibition).
                 'accepted_country' => null,
+                // In force only after the first guest-present charge succeeded.
+                'pending_since' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
 
             if ($clone->existingMethodId !== null) {
-                // The same clone again: the newer consent is the one in force.
+                // The same clone again: the older consent ends with this one's
+                // start, in the same transaction — never two in force on a card.
+                $this->table('merchant_mandates')->where('id', $current->mandate_id)->whereNull('revoked_at')
+                    ->update(['revoked_at' => $now, 'updated_at' => $now]);
+                $this->audit->record(
+                    action: 'merchant_mandate.revoked',
+                    resourceType: 'merchant_mandate',
+                    resourceId: (string) $current->mandate_id,
+                    actor: $this->actors->actor(),
+                    changes: ['merchant_id' => $clone->merchantId, 'by' => 'replaced_by_newer_consent'],
+                );
                 $this->table('merchant_payment_methods')->where('id', $clone->existingMethodId)->update([
                     'mandate_id' => $mandateId,
                     'updated_at' => $now,
@@ -283,54 +305,38 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
         });
     }
 
-    public function attach(string $methodId): void
+    public function activate(string $methodId): void
     {
-        $card = Str::isUuid($methodId) ? $this->table('merchant_payment_methods')->where('id', $methodId)->first() : null;
-
-        if ($card === null) {
-            throw MerchantPaymentNotFound::for('payment_method');
-        }
-
-        if ($card->provider_attached_at !== null) {
+        if (! Str::isUuid($methodId)) {
             return;
         }
 
-        $link = $this->table('merchant_gateway_accounts')->where('merchant_id', $card->merchant_id)->first(['provider', 'account_reference']);
-        $customer = $this->table('merchant_customers')
-            ->where('merchant_id', $card->merchant_id)->where('customer_id', $card->customer_id)->value('provider_reference');
+        $this->database->connection()->transaction(function () use ($methodId): void {
+            $card = $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('detached_at')->lockForUpdate()->first();
 
-        try {
-            if ($link === null || ! is_string($customer)) {
-                throw new GatewayRequestNotSent('The merchant has no provider account, or the guest no customer there.');
+            if ($card === null) {
+                return;
             }
 
-            $this->gatewayFor((string) $link->provider)->attachMerchantPaymentMethod(
-                (string) $link->account_reference,
-                (string) $card->provider_reference,
-                $customer,
-                "merchant-payment-method:{$methodId}:attach",
+            $now = Carbon::now();
+            $in = $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')->whereNotNull('pending_since')
+                ->update(['pending_since' => null, 'updated_at' => $now]);
+
+            if ($in === 0) {
+                return;
+            }
+
+            $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('provider_attached_at')
+                ->update(['provider_attached_at' => $now, 'updated_at' => $now]);
+
+            $this->audit->record(
+                action: 'merchant_mandate.activated',
+                resourceType: 'merchant_mandate',
+                resourceId: (string) $card->mandate_id,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => (string) $card->merchant_id, 'merchant_payment_method_id' => $methodId],
             );
-        } catch (Throwable $failed) {
-            // Refused, or no answer: the card MAY be attached, and no mandate is
-            // worth that. Revoked here at once and detached at the provider (with
-            // the card's own key; the sweeper finishes it if that does not answer).
-            $this->methods->detach((string) $card->merchant_id, (string) $card->customer_id, $methodId);
-
-            throw $failed;
-        }
-
-        $now = Carbon::now();
-
-        $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('provider_attached_at')
-            ->update(['provider_attached_at' => $now, 'updated_at' => $now]);
-
-        $this->audit->record(
-            action: 'merchant_payment_method.attached',
-            resourceType: 'merchant_payment_method',
-            resourceId: $methodId,
-            actor: $this->actors->actor(),
-            changes: ['merchant_id' => (string) $card->merchant_id],
-        );
+        });
     }
 
     /**

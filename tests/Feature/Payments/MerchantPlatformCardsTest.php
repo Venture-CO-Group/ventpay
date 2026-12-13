@@ -2,13 +2,16 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Application\ForgetCustomer;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
 use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
@@ -179,7 +182,7 @@ it('hozzájárulás után: kliens, klón, csatolás, terhelés — ebben a sorre
 
     pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303)->assertRedirect('/m/pay/done');
 
-    expect($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach', 'charge']);
+    expect($this->gateway->cardSequence)->toBe(['customer', 'clone', 'charge'])->and($this->gateway->attaches)->toBe([]);
 
     $clone = $this->gateway->clones[0];
     $platformToken = pc_as_tenant(fn () => DB::table('payment_methods')->where('id', $this->guestCard)->value('gateway_token'));
@@ -202,7 +205,7 @@ it('hozzájárulás után: kliens, klón, csatolás, terhelés — ebben a sorre
         ->and($method->brand)->toBe('visa')->and($method->last4)->toBe('4242')
         ->and($method->cloned_from_payment_method_id)->toBe($this->guestCard)
         ->and($method->provider_attached_at)->not->toBeNull()->and($method->detached_at)->toBeNull()
-        ->and($method->provider_reference)->toBe($this->gateway->attaches[0]->reference)
+        ->and($method->provider_reference)->toStartWith('null_mpm_')->and($mandate->pending_since)->toBeNull()
         ->and($payment->status)->toBe('succeeded')->and($payment->payment_link_id)->toBe($linkId)
         ->and($payment->payment_method_id)->toBe($method->id)->and($payment->guest_present)->toBeTrue()
         ->and($link->status)->toBe('paid')->and($link->merchant_payment_id)->toBe($payment->id)
@@ -299,47 +302,153 @@ it('a vendég kliense a merchant fiókján egyszer jön létre, és a következ�
         ->and(array_count_values($this->gateway->cardSequence)['customer'])->toBe(1);
 });
 
-it('a csatolás hibája: a kártya és a mandátum visszavont, nincs terhelés, a fizetés sikertelen, a link nyitva', function () {
+it('a mandátum függő és a kártya csatolatlan a terhelés pillanatában: a ventPay maga sosem csatol, a vendég-jelenlétes terhelés kéri a szolgáltatót — a mandátum csak a siker után lép életbe', function () {
     [, $token] = pc_link();
-    $this->gateway->onAttach = fn () => throw GatewayCallFailed::because('attach a saved card', GatewayFailure::RequestRejected);
+    $during = [];
+    $this->gateway->onMerchantCharge = function ($request) use (&$during) {
+        // Already inside the tenant's context: read directly (pc_rows would leave it).
+        $during = ['mandate' => DB::table('merchant_mandates')->first(), 'method' => DB::table('merchant_payment_methods')->first()];
 
-    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(422);
+        return $this->null->chargeMerchantOffSession($request);
+    };
 
-    [$method] = pc_rows('merchant_payment_methods');
-    [$mandate] = pc_rows('merchant_mandates');
-    [$payment] = pc_rows('merchant_payments');
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
 
-    expect($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach'])
-        ->and($method->detached_at)->not->toBeNull()->and($method->provider_attached_at)->toBeNull()
-        ->and($mandate->revoked_at)->not->toBeNull()
-        ->and($payment->status)->toBe('failed')->and($payment->intent_reference)->toBeNull()
-        // A klónt a szolgáltatónál is leválasztjuk a saját kulcsával.
-        ->and($this->gateway->detached)->toHaveCount(1)
-        ->and($this->gateway->detached[0][2])->toBe("merchant-payment-method:{$method->id}:detach")
-        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open');
+    $customer = pc_as_tenant(fn () => DB::table('merchant_customers')->value('provider_reference'));
+    [$request] = $this->gateway->charges;
+
+    expect($during['mandate']->pending_since)->not->toBeNull()->and($during['method']->provider_attached_at)->toBeNull()
+        ->and($request->guestPresent)->toBeTrue()->and($request->customerReference)->toBe($customer)
+        ->and($request->paymentMethodReference)->toBe(pc_rows('merchant_payment_methods')[0]->provider_reference)
+        ->and($this->gateway->attaches)->toBe([])
+        ->and(pc_rows('merchant_mandates')[0]->pending_since)->toBeNull()
+        ->and(pc_rows('merchant_payment_methods')[0]->provider_attached_at)->not->toBeNull()
+        ->and(pc_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_mandate.activated')->count()))->toBe(1);
 });
 
-it('válasz nélküli csatolás után sem terhelünk: a kártya itt azonnal visszavont', function () {
-    [, $token] = pc_link();
-    $this->gateway->onAttach = fn () => throw GatewayCallFailed::unanswered('attach a saved card');
-
-    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(503);
-
-    expect($this->gateway->cardSequence)->not->toContain('charge')
-        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
-        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull();
-});
-
-it('az elutasított terhelés a fizetést bukottá teszi, a kártya és a mandátum marad, a link nyitva', function () {
+it('az elutasított első terhelés: a fizetés bukott, a klón leválasztva (a saját kulcsával), a mandátum visszavont, a link nyitva és újra próbálható', function () {
     [, $token] = pc_link();
     $this->gateway->onMerchantCharge = fn ($request) => throw GatewayCallFailed::because('charge a saved card', GatewayFailure::Declined);
 
     pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(422);
 
+    [$method] = pc_rows('merchant_payment_methods');
+
     expect(pc_rows('merchant_payments')[0]->status)->toBe('failed')->and(pc_rows('merchant_payments')[0]->failure_code)->toBe('card_declined')
+        ->and($method->detached_at)->not->toBeNull()->and($method->provider_attached_at)->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull()
+        ->and($this->gateway->attaches)->toBe([])
+        ->and($this->gateway->detached)->toHaveCount(1)
+        ->and($this->gateway->detached[0][2])->toBe("merchant-payment-method:{$method->id}:detach")
+        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open')
+        ->and(pc_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_payment_method.detached')->count()))->toBe(1);
+
+    // A következő próbálkozás friss klónnal indul (a régi sor leválasztott).
+    $this->gateway->onMerchantCharge = null;
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    expect(pc_rows('merchant_payment_links')[0]->status)->toBe('paid')
+        ->and(collect(pc_rows('merchant_payment_methods'))->whereNull('detached_at')->count())->toBe(1);
+});
+
+it('a meg nem küldött (canceled) első terhelés is visszavonja a klónt és a mandátumot', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => throw new GatewayRequestNotSent('nem ment ki');
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(503);
+
+    expect(pc_rows('merchant_payments')[0]->status)->toBe('canceled')
+        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull();
+});
+
+it('válasz nélküli első terhelés: a mandátum függő marad (a kártya se listázott, se terhelhető), a söprögető megismétli, és a siker aktiválja', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => throw GatewayCallFailed::unanswered('charge a saved card');
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    $method = pc_rows('merchant_payment_methods')[0];
+    expect(pc_rows('merchant_payments')[0]->status)->toBe('processing')
+        ->and(pc_rows('merchant_mandates')[0]->pending_since)->not->toBeNull()->and($method->detached_at)->toBeNull();
+    $this->withHeaders(pc_headers())->getJson("/v1/merchants/{$this->merchant}/customers/{$method->customer_id}/payment-methods")->assertOk()->assertJsonCount(0, 'data');
+
+    // A folyamatban lévő terhelést a pending-söprés nem vágja el.
+    pc_as_tenant(fn () => DB::table('merchant_mandates')->update(['pending_since' => now()->subDay()]));
+    pc_as_tenant(fn () => DB::table('merchant_payments')->update(['created_at' => now()->subMinutes(30)]));
+    expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(0);
+
+    $this->gateway->onMerchantCharge = null;
+    $this->artisan('ventpay:sweep-merchant-payments')->run();
+
+    expect(pc_rows('merchant_payments')[0]->status)->toBe('succeeded')
+        ->and(pc_rows('merchant_mandates')[0]->pending_since)->toBeNull()
+        ->and(pc_rows('merchant_payment_methods')[0]->provider_attached_at)->not->toBeNull();
+});
+
+it('a félbehagyott kihívás (requires_action) után a határidőn túl a klón leválasztott és a mandátum visszavont; előtte függő', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => new MerchantIntentReadback(
+        'null_pi_sca', $request->accountReference, false, MerchantIntentState::RequiresAction, $request->amount, null, GatewayFailure::AuthenticationRequired,
+    );
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(0)
         ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->toBeNull()
-        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->toBeNull()
-        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open');
+        ->and(pc_rows('merchant_mandates')[0]->pending_since)->not->toBeNull();
+
+    pc_as_tenant(fn () => DB::table('merchant_mandates')->update(['pending_since' => now()->subHours(3)]));
+
+    expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(1)
+        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull();
+
+    $this->artisan('ventpay:sweep-merchant-payments')->run();
+    expect($this->gateway->detached)->toHaveCount(1);
+});
+
+it('a platform-kártya leválasztása (és a platform-mandátum visszavonása) minden merchant-klónt leválaszt és a mandátumukat visszavonja — az ügyfél elfelejtése is', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $second = (string) pc_platform_card('vemoa:guest_1', ['last_four' => '9999']);
+    [, $again] = pc_link();
+    pc_pay($again, pc_form($again, $second))->assertStatus(303);
+    expect(collect(pc_rows('merchant_payment_methods'))->whereNull('detached_at')->count())->toBe(2);
+
+    pc_as_tenant(fn () => app(Payments::class)->detachPaymentMethod($this->guestCard, 'guest_request'));
+
+    $rows = collect(pc_rows('merchant_payment_methods'));
+    $gone = $rows->firstWhere('cloned_from_payment_method_id', $this->guestCard);
+    expect($gone->detached_at)->not->toBeNull()
+        ->and(collect(pc_rows('merchant_mandates'))->firstWhere('id', $gone->mandate_id)->revoked_at)->not->toBeNull()
+        ->and($rows->firstWhere('cloned_from_payment_method_id', $second)->detached_at)->toBeNull()
+        ->and($this->gateway->detached)->toHaveCount(1);
+
+    // Az ügyfél elfelejtése a megmaradt platform-kártyán át a másik klónt is viszi.
+    $customer = pc_as_tenant(fn () => DB::table('customers')->value('id'));
+    pc_as_tenant(fn () => app(ForgetCustomer::class)->handle($customer));
+
+    expect(collect(pc_rows('merchant_payment_methods'))->whereNull('detached_at')->count())->toBe(0)
+        ->and(collect(pc_rows('merchant_mandates'))->whereNull('revoked_at')->count())->toBe(0)
+        ->and($this->gateway->detached)->toHaveCount(2);
+});
+
+it('két párhuzamos kísérlet ugyanazzal a kártyával: a második nem vágja el az elsőt — a függő klón nem klónozódik újra és nem választódik le', function () {
+    [, $first] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => throw GatewayCallFailed::unanswered('charge a saved card');
+    pc_pay($first, pc_form($first, $this->guestCard))->assertStatus(303);
+    $method = pc_rows('merchant_payment_methods')[0];
+    $clonesBefore = count($this->gateway->clones);
+
+    // Másik link, ugyanaz a vendég és kártya: az első még függő.
+    [, $second] = pc_link();
+    $this->gateway->onMerchantCharge = null;
+    pc_pay($second, pc_form($second, $this->guestCard))->assertStatus(200);
+
+    expect(count($this->gateway->clones))->toBe($clonesBefore)
+        ->and(pc_rows('merchant_payment_methods'))->toHaveCount(1)
+        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->toBeNull()
+        ->and(pc_rows('merchant_payment_methods')[0]->id)->toBe($method->id)
+        ->and($this->gateway->detached)->toBe([]);
 });
 
 it('ha az kibocsátó a vendéget kéri: a ventPay saját /r/ linkjére visz, új hosztolt oldal nyílik, csendes újrapróbálás nincs', function () {
@@ -397,7 +506,7 @@ it('élő hosztolt oldal esetén előbb az lejár, és csak utána költ a ventP
     pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
 
     expect($this->gateway->sequence)->toBe(['expire'])
-        ->and($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach', 'charge']);
+        ->and($this->gateway->cardSequence)->toBe(['customer', 'clone', 'charge']);
 });
 
 it('a meglévő, csatolt klón újrafelhasználódik: nincs második klón és csatolás, az új mandátum lép érvénybe', function () {
@@ -415,7 +524,11 @@ it('a meglévő, csatolt klón újrafelhasználódik: nincs második klón és c
 
     expect(array_slice($this->gateway->cardSequence, count($before)))->toBe(['charge'])
         ->and(pc_rows('merchant_payment_methods'))->toHaveCount(1)->and($mandates)->toHaveCount(2)
-        ->and(pc_rows('merchant_payment_methods')[0]->mandate_id)->toBe($newerMandate);
+        ->and(pc_rows('merchant_payment_methods')[0]->mandate_id)->toBe($newerMandate)
+        // A régi hozzájárulás ugyanabban a tranzakcióban vonódik vissza, auditálva.
+        ->and($mandates->firstWhere('id', $olderMandate)->revoked_at)->not->toBeNull()
+        ->and($mandates->firstWhere('id', $newerMandate)->revoked_at)->toBeNull()
+        ->and(pc_as_tenant(fn () => DB::table('audit_logs')->where('action', 'merchant_mandate.revoked')->where('resource_id', $olderMandate)->count()))->toBe(1);
 });
 
 it('a klónra a mandátum plafonja és napi korlátja ugyanúgy érvényes — és a vendég jelenlétében történt fizetés nem számít bele', function () {
@@ -558,21 +671,28 @@ it('az oldal nem mutat vendégadatot, a fejlécei a link oldaláéi: nincs keret
         ->and((string) $response->getContent())->not->toContain('vemoa:guest_1')->and((string) $response->getContent())->not->toContain('null_ppm_');
 });
 
-it('a söprögető a csatolatlan klónra nem ismétel terhelést — emberre vár', function () {
+it('a söprögető az első (vendég-jelenlétes) terhelést a csatolatlan klónon is megismétli — az az, ami csatol —, de a többi terhelést csatolatlan klónra emberre bízza', function () {
     [, $token] = pc_link();
     pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
-    // A folyamat a csatolás előtt elhalt: a kártya csatolatlan, a fizetés kimenetel nélkül processing.
-    pc_as_tenant(function () {
+    $stranded = fn (bool $guestPresent) => pc_as_tenant(function () use ($guestPresent) {
+        DB::table('merchant_mandates')->update(['pending_since' => now()]);
         DB::table('merchant_payment_methods')->update(['provider_attached_at' => null]);
-        DB::table('merchant_payments')->update(['status' => 'processing', 'intent_reference' => null, 'charge_reference' => null, 'succeeded_at' => null, 'created_at' => now()->subMinutes(30)]);
+        DB::table('merchant_payments')->update(['guest_present' => $guestPresent, 'status' => 'processing', 'intent_reference' => null, 'charge_reference' => null, 'succeeded_at' => null, 'created_at' => now()->subMinutes(30)]);
     });
-    $charges = fn (): int => count(array_filter($this->gateway->cardSequence, fn (string $s): bool => $s === 'charge'));
+    $charges = fn (): int => count($this->gateway->charges);
+
+    // Nem vendég-jelenlétes, csatolatlan: nem a gép dolga.
+    $stranded(false);
     $before = $charges();
-
     $this->artisan('ventpay:sweep-merchant-payments')->run();
+    expect($charges())->toBe($before)->and(pc_rows('merchant_payments')[0]->needs_attention_at)->not->toBeNull();
 
-    expect($charges())->toBe($before)
-        ->and(pc_rows('merchant_payments')[0]->needs_attention_at)->not->toBeNull();
+    // Vendég-jelenlétes: ugyanazzal a kulccsal megismétli, a siker aktivál.
+    pc_as_tenant(fn () => DB::table('merchant_payments')->update(['needs_attention_at' => null]));
+    $stranded(true);
+    $this->artisan('ventpay:sweep-merchant-payments')->run();
+    expect($charges())->toBe($before + 1)->and(pc_rows('merchant_payments')[0]->status)->toBe('succeeded')
+        ->and(pc_rows('merchant_mandates')[0]->pending_since)->toBeNull();
 });
 
 it('a MerchantCheckoutRequest továbbra sem visz kártyaadatot a kártyás úton (nincs hosztolt oldal a sikeres úton)', function () {

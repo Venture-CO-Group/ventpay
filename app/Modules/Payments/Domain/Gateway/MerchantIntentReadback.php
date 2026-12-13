@@ -33,5 +33,12 @@ final readonly class MerchantIntentReadback
          * names none.
          */
         public ?string $paymentMethodReference = null,
+        /**
+         * The label ventPay put on a charge it made (its own payment id, in the
+         * intent's metadata) — a LABEL, never a key: anyone with the merchant's
+         * dashboard can write one, so it only ever names a payment ventPay itself
+         * holds as in flight, and decides nothing else.
+         */
+        public ?string $paymentLabel = null,
     ) {}
 }

@@ -443,6 +443,9 @@ return [
         // Review SHOULD 2: how many hosted pages one link may open, and the
         // page's per-token rate (per address: twice that).
         'payment_link_max_openings' => 20,
+        // V6b: a cloned platform card whose first guest-present charge has not succeeded this
+        // long after the guest agreed loses its mandate and is detached.
+        'pending_clone_minutes' => 120,
         'payment_link_rate_limit_per_minute' => 30,
         // The hosted page `/m/pay` sends the guest on to (through ventPay's
         // own `/r/` link): the one origin its form may lead to. CSP

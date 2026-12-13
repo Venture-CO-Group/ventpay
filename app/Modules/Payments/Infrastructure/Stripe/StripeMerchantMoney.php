@@ -106,6 +106,9 @@ final class StripeMerchantMoney
             // `card` only: a redirect-based method has nowhere to return to.
             $payload['setup_future_usage'] = 'off_session';
             $payload['payment_method_types'] = ['card'];
+            // 3-D Secure asked for on this first charge (review): the guest is here to
+            // answer it, and a card saved for later charges is better saved with it.
+            $payload['payment_method_options'] = ['card' => ['request_three_d_secure' => 'any']];
         } else {
             // Merchant-initiated under the guest's mandate (12.3): the guest
             // is not here to answer a challenge.
@@ -390,6 +393,7 @@ final class StripeMerchantMoney
             chargeReference: is_string($intent['latest_charge'] ?? null) && preg_match(self::CHARGE, $intent['latest_charge']) === 1 ? $intent['latest_charge'] : null,
             failure: in_array($state, [MerchantIntentState::Failed, MerchantIntentState::RequiresAction], true) ? $failure : null,
             paymentMethodReference: self::methodOf($intent['payment_method'] ?? null),
+            paymentLabel: self::labelOf($intent['metadata'] ?? null),
         );
     }
 
@@ -397,6 +401,13 @@ final class StripeMerchantMoney
      * The card a charge used — the provider's plain id, or the expanded object's.
      * Anything that is not a card reference is no answer, not a guess.
      */
+    private static function labelOf(mixed $metadata): ?string
+    {
+        $label = is_array($metadata) ? ($metadata['ventpay_merchant_payment'] ?? null) : null;
+
+        return is_string($label) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/', $label) === 1 ? $label : null;
+    }
+
     private static function methodOf(mixed $method): ?string
     {
         $id = is_array($method) ? ($method['id'] ?? null) : $method;

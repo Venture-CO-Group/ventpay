@@ -337,6 +337,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
             chargeReference: $this->reference('mch', $request->idempotencyKey),
             failure: null,
             paymentMethodReference: $request->paymentMethodReference,
+            paymentLabel: $request->paymentId,
         );
     }
 
@@ -423,8 +424,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
         return new ClonedPaymentMethod(
             reference: $this->reference('mpm', $request->idempotencyKey),
             brand: 'visa',
-            // The well-known test card's last four (spelled so it is no ledger account code).
-            lastFour: (string) 4242,
+            lastFour: '4242',
             expMonth: 12,
             expYear: ((int) Carbon::now()->year) + 3,
             livemode: false,

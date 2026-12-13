@@ -480,7 +480,7 @@ A packetek elfogadási feltételei ezeket tartalmazzák (a PLAN 5. pontja hivatk
   csatolt kártyát a merchant a Dashboardról a mandátumon kívül is terhelheti (technikailag nem akadályozható). **Az
   enyhítés (V6b, kötelező):** a ventPay által klónozott kártyán, ventPayen kívül tett terhelést a Connect-eseményből
   (visszakérdezve) észleljük — `merchant_off_platform_charges`, admin-jelzés, `merchant.off_platform_charge_detected` —
-  pénztükör és főkönyv nélkül. A klón a mandátum visszavonásakor és a merchant lekapcsolásakor leválasztódik. A mandátum
+  pénztükör és főkönyv nélkül. **A kártya csak az első, sikeres vendég-jelenlétes terhelés után csatolódik** (a szolgáltató `setup_future_usage`-szal), a mandátum addig függő; sikertelen vagy félbehagyott első terhelésnél a klón leválik. A klón a mandátum visszavonásakor, a platform-kártya leválasztásakor, az ügyfél elfelejtésekor és a merchant lekapcsolásakor is leválasztódik. A mandátum
   rögzíti a célt vagy célokat (`deposit`, `balance`, `pass` …) és egy felső összeget; a ventPay kikényszeríti (422
   `mandate-exceeded`). Negatív tesztek mindháromra. A visszatérítés külön scope-ot kap (`merchant_refunds.write`).
 - **(b) Előtag-szűrés olvasáskor is (S1).** A Customers mintáján (`externalRefVisibleToCaller`): egy előtaggal

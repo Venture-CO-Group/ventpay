@@ -43,6 +43,9 @@ use Illuminate\Support\Str;
  */
 final readonly class GatewayMerchantOffPlatformCharges implements MerchantOffPlatformCharges
 {
+    /** The provider remembers an idempotency key this long (less an hour): past it nothing of ours is in flight. */
+    private const REPLAY_WINDOW_HOURS = 23;
+
     public function __construct(
         private DatabaseManager $database,
         private GatewayFactory $gateways,
@@ -77,25 +80,28 @@ final readonly class GatewayMerchantOffPlatformCharges implements MerchantOffPla
             return CheckoutSettlement::Unknown;
         }
 
-        $stranded = $this->table('merchant_payments')
-            ->whereIn('payment_method_id', array_map(fn (object $c): string => (string) $c->id, $clones))
-            ->where('off_session', true)
-            ->where('status', MerchantPaymentStatus::Processing->value)
-            ->whereNull('intent_reference')
-            ->exists();
-
-        if ($stranded) {
-            // A charge of ours with no recorded outcome, on one of these cards:
-            // this may be its intent. Retried — never taken for the merchant's.
-            return CheckoutSettlement::NotYet;
-        }
-
         $read = $this->gatewayFor($provider)->retrieveMerchantIntent($accountReference, $intentReference);
 
         if ($read->reference !== $intentReference || $read->accountReference !== $accountReference || $read->livemode !== $livemode) {
             Log::critical('A Connect charge read back with another account or world than the event named; ignored.', ['provider' => $provider]);
 
             return CheckoutSettlement::Mismatch;
+        }
+
+        // A charge of ours whose answer was not recorded (the process died between
+        // the call and its record): the label ventPay put on it names a payment it
+        // holds as in flight on one of these cards, no older than the provider remembers
+        // its key. That is ours — retried until the sweeper has recorded it — never the
+        // merchant's. A label that names anything else decides nothing.
+        if ($read->paymentLabel !== null && Str::isUuid($read->paymentLabel) && $this->table('merchant_payments')
+            ->where('id', $read->paymentLabel)
+            ->whereIn('payment_method_id', array_map(fn (object $c): string => (string) $c->id, $clones))
+            ->where('off_session', true)
+            ->where('status', MerchantPaymentStatus::Processing->value)
+            ->whereNull('intent_reference')
+            ->where('created_at', '>', Carbon::now()->subHours(self::REPLAY_WINDOW_HOURS))
+            ->exists()) {
+            return CheckoutSettlement::NotYet;
         }
 
         $clone = null;

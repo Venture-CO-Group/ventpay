@@ -24,8 +24,9 @@ use Illuminate\Support\Facades\Schema;
  *   FORCE RLS in production).
  * - `merchant_payment_methods.cloned_from_payment_method_id`: which platform
  *   card a `platform`-scope card was cloned from (ventPay's own id, never a
- *   provider reference); `provider_attached_at`: when the provider confirmed
- *   the attachment. Until then the card is not chargeable and not listed.
+ *   provider reference); `provider_attached_at`: when the provider attached
+ *   the card — by the first, successful guest-present charge (`setup_future_usage`), never
+ *   before. Until then the card is not chargeable off-session and not listed.
  *   Nullable, so every existing `merchant`-scope row stays valid.
  * - `merchant_payments.guest_present`: the guest was on ventPay's page — a
  *   customer-present charge on a card ventPay had just cloned. Not an
@@ -49,6 +50,11 @@ return new class extends Migration
     {
         DB::statement('alter table merchant_payment_links add column offer_saved_cards boolean not null default false');
         DB::statement('alter table merchant_payments add column guest_present boolean not null default false');
+
+        // A mandate given for a cloned platform card is PENDING until the first guest-present
+        // charge on it succeeded (review BLOCKING): nothing may charge, list or attach the
+        // card under it before. NULL = in force, as every existing mandate is.
+        DB::statement('alter table merchant_mandates add column pending_since timestamptz null');
 
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
             $table->uuid('cloned_from_payment_method_id')->nullable();
@@ -121,6 +127,7 @@ return new class extends Migration
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
             $table->dropColumn(['cloned_from_payment_method_id', 'provider_attached_at']);
         });
+        DB::statement('alter table merchant_mandates drop column if exists pending_since');
         DB::statement('alter table merchant_payments drop column if exists guest_present');
         DB::statement('alter table merchant_payment_links drop column if exists offer_saved_cards');
     }

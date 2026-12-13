@@ -130,6 +130,9 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     /** @var list<ClonePaymentMethodRequest> */
     public array $clones = [];
 
+    /** @var list<MerchantChargeRequest> every Connect charge asked, in order */
+    public array $charges = [];
+
     /** @var (Closure(ClonePaymentMethodRequest): ClonedPaymentMethod)|null */
     public ?Closure $onClone = null;
 
@@ -396,6 +399,7 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
     public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
     {
         $this->connectKeys[] = $request->idempotencyKey;
+        $this->charges[] = $request;
 
         if ($request->guestPresent) {
             $this->cardSequence[] = 'charge';

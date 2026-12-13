@@ -579,22 +579,32 @@ technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés és
 4. **A kérés-kulcs az oldal kísérletéből** (`attempt`, oldalmegjelenítésenként egy): `sha256(merchant-payment-link:<link>:saved-card:<attempt>)`;
    dupla küldés = ugyanaz a fizetés, ugyanaz a kimenet; ugyanaz a kísérlet másik kártyával 409. A klón szolgáltatói
    kulcsa ebből (`merchant-pm-clone:…`), a csatolásé és a leválasztásé a kártya rekordjából.
-5. **Sorrend, részleges állapot nélkül:** (olvasás-ellenőrzés) → a vendég kliense a merchant fiókján (ha még nincs) → **klón**
-   (ez az első írás előtti hívás: elutasított vagy válasz nélküli klón után nincs mandátum, kártya, fizetés) → egy
-   tranzakció (a link sorzárja, élő hosztolt oldal lejáratása, mandátum + `merchant_payment_methods` sor `scope=platform`,
-   `provider_attached_at` nélkül, a `processing` fizetés) → **csatolás** → terhelés. A csatolás hibája vagy hallgatása
-   után a kártya és a mandátum azonnal visszavont (a szolgáltatónál a saját kulcsával leválasztva, a söprögető befejezi), a
-   fizetés `failed`, terhelés nincs. Csatolatlan klón sem nem listázott, sem nem terhelhető, a söprögető sem terheli (emberre
-   jelöli).
-6. **Az első terhelés vendég-jelenlétes** (`setup_future_usage=off_session`, nem `off_session=true`): a vendég az oldalon
-   van, az első terhelés SCA-ra kérhető — ilyenkor a ventPay saját `/r/` linkje új hosztolt oldalra visz (a V4b
-   helyreállító útja); a későbbi off-session terhelések a mandátum szerint mennek. A `merchant_payments.guest_present`
-   oszlop mondja ki: a `/v1`-en `off_session: false`, és **nem számít a mandátum napi korlátjába és a #168 elbukott
-   kísérletei közé sem** (a vendég jelen volt).
+5. **Sorrend, részleges állapot nélkül, és a ventPay maga SOSEM csatol (a security és a venture-reviewer BLOCKING
+   észrevétele után):** (olvasás-ellenőrzés) → a vendég kliense a merchant fiókján (ha még nincs) → **klón** (az első
+   írás előtti hívás: elutasított vagy válasz nélküli klón után nincs mandátum, kártya, fizetés) → egy tranzakció (a link
+   sorzárja, élő hosztolt oldal lejáratása, **függő** mandátum (`merchant_mandates.pending_since`) + `merchant_payment_methods`
+   sor `scope=platform`, `provider_attached_at` nélkül, a `processing` fizetés) → **vendég-jelenlétes terhelés** a
+   merchant-ügyféllel és `setup_future_usage=off_session`-nal: a szolgáltató csatolja a kártyát, ha a terhelés sikerül.
+   **Siker** → a mandátum életbe lép (`pending_since` törölve, `provider_attached_at` kitöltve, audit
+   `merchant_mandate.activated`). **Bukott / canceled / expired** → a klón leválasztva (helyben azonnal, a szolgáltatónál a saját
+   kulcsával, a söprögető befejezi), a mandátum visszavont, auditálva. **Félbehagyott `requires_action`** (vagy bármi, ami a
+   határidőig — `ventpay.connect.pending_clone_minutes`, 120 — függő marad, és nincs folyamatban lévő pénz) → a söprögető
+   (`sweepPending`) ugyanígy leválasztja. A függő mandátumú kártya nem listázott, és off-session nem terhelhető; a söprögető
+   a vendég-jelenlétes első terhelést a csatolatlan klónon is megismétli (az az, ami csatol), minden mást emberre bíz.
+6. **Az első terhelés vendég-jelenlétes és 3DS-t kér** (`setup_future_usage=off_session`,
+   `payment_method_options[card][request_three_d_secure]=any`, nem `off_session=true`): a vendég az oldalon van; ha a kibocsátó
+   a vendéget kéri, a ventPay saját `/r/` linkje új hosztolt oldalra visz (a V4b helyreállító útja). Ha a vendég a helyreállító
+   oldalon fizet, az a kártyát nem menti — a klón függő marad és a határidő után leválik. A későbbi off-session terhelések
+   a mandátum szerint mennek. A `merchant_payments.guest_present` oszlop mondja ki: a `/v1`-en `off_session: false`, és
+   **nem számít a mandátum napi korlátjába és a #168 elbukott kísérletei közé sem** (a vendég jelen volt).
 7. **A mandátum plafonja és napi korlátja (#161/#168) a klónra ugyanúgy él** — az off-session terhelések a megszokott
-   `context()`-en és `withinDailyLimit()`-en át. A korábbi, ugyanarra a kártyára szóló csatolt klón újrafelhasználódik
-   (nincs második klón és csatolás; az újabb mandátum lép érvénybe).
-8. **A visszavonás** a vendég kártya-törlésével (`DELETE …/payment-methods/{id}`) a megszokott úton megy, és a **merchant
+   `context()`-en és `withinDailyLimit()`-en át. A korábbi, ugyanarra a kártyára szóló aktív klón újrafelhasználódik
+   (nincs második klón; a régi mandátum ugyanabban a tranzakcióban visszavont és auditált, az újabb függő, a sikeres terhelés
+   aktiválja; bukásnál a klón leválik). Ha a kártyával már van folyamatban lévő kísérlet, a második nem klónoz és nem vág el
+   semmit (409-szerű „folyamatban” oldal).
+8. **A visszavonás** a vendég kártya-törlésével (`DELETE …/payment-methods/{id}`) a megszokott úton megy; **a platform-kártya
+   leválasztása (a platform-mandátum visszavonása) és az ügyfél elfelejtése (`ForgetCustomer`) minden belőle klónozott
+   merchant-klónt leválaszt és a mandátumukat visszavonja** (`cloned_from_payment_method_id` szerint, auditálva); és a **merchant
    lekapcsolásakor** (`rejected` / `disconnected`) a `scope=platform` kártyák mandátuma helyben azonnal visszavont; a
    szolgáltatónál a söprögető választja le (a `disconnected` fiókon nincs mit hívni: ott a `provider_detached_at`
    azonnal kitöltődik). A merchant saját mentett kártyái (V4a) érintetlenek.
@@ -603,7 +613,10 @@ technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés és
    kártyája egy ventPay-klón → `merchant_off_platform_charges` megfigyelés (egyedi: szolgáltató + világ + intent), auditálva
    és kimenő `merchant.off_platform_charge_detected` eseménnyel (egyszer). **Nincs pénztükör, nincs főkönyvi tétel.** Ha
    a merchantnak nincs klónozott kártyája, **semmit nem kérdezünk vissza** (a saját forgalma nem terheli a szolgáltató
-   limitjét). Ha egy saját, eredmény nélküli ventPay-terhelés van a klónok valamelyikén, `NotYet` (nem tévesztjük össze).
+   limitjét). A saját, a válasz rögzítése előtt megszakadt terhelést a visszakérdezett szándék **címkéje** (`metadata`: a ventPay
+   saját fizetés-azonosítója) különbözteti meg: csak ha a címke egy, a klónon folyamatban lévő (`processing`, szándék nélküli,
+   23 óránál fiatalabb) ventPay-fizetést nevez, `NotYet`; a címke csak címke — a Dashboardon bárki írhat ilyet, ezért minden
+   más (ismeretlen, elavult, más kártyás) címke megfigyelés lesz.
    A szolgáltatói hallgatás újrapróbálást jelent. **Korlát (nyíltan):** csak a ventPay által klónozott kártyára; a
    merchant más kártyáin tett terhelés a merchant ügye. A jelzés a Stripe Connect-eseményére épül: amíg az esemény
    nem érkezik meg, a terhelés nem látszik (a reconcile csak saját rekordokat kérdez vissza).

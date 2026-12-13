@@ -210,6 +210,7 @@ it('a vendég jelenlétében történő terhelés nem off_session: kártyára é
             && ! array_key_exists('off_session', $body)
             && ($body['confirm'] ?? null) === 'true'
             && ($body['setup_future_usage'] ?? null) === 'off_session'
+            && ($body['payment_method_options']['card']['request_three_d_secure'] ?? null) === 'any'
             && ($body['customer'] ?? null) === 'cus_GuestAlpha0001'
             && ($body['payment_method'] ?? null) === 'pm_1ClonedAlpha0001'
             && ($body['payment_method_types'] ?? null) === ['card'];
@@ -227,7 +228,7 @@ it('a meglévő off-session terhelés kérése változatlan: off_session=true, m
     Http::assertSent(function (Request $r) {
         $body = spc_body($r);
 
-        return ($body['off_session'] ?? null) === 'true' && ! array_key_exists('setup_future_usage', $body) && ! array_key_exists('payment_method_types', $body);
+        return ($body['off_session'] ?? null) === 'true' && ! array_key_exists('setup_future_usage', $body) && ! array_key_exists('payment_method_types', $body) && ! array_key_exists('payment_method_options', $body);
     });
 });
 
@@ -240,4 +241,15 @@ it('a visszakérdezett szándék kártyája kibontott objektumból és sima azon
 
     $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', ['payment_method' => 'not-a-method']));
     expect(spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'))->paymentMethodReference)->toBeNull();
+});
+
+it('a visszakérdezett szándék a ventPay címkéjét (a metadata-ban a saját fizetés azonosítója) olvasja, és csak uuid-alakút', function () {
+    $id = (string) Str::uuid();
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', ['metadata' => ['ventpay_merchant_payment' => $id]]));
+    $read = spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'));
+
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', ['metadata' => ['ventpay_merchant_payment' => 'nem-uuid']]));
+    $other = spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'));
+
+    expect($read->paymentLabel)->toBe($id)->and($other->paymentLabel)->toBeNull();
 });
