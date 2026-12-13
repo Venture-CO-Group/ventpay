@@ -109,6 +109,10 @@ final class StripeMerchantMoney
             // 3-D Secure asked for on this first charge (review): the guest is here to
             // answer it, and a card saved for later charges is better saved with it.
             $payload['payment_method_options'] = ['card' => ['request_three_d_secure' => 'any']];
+            // The challenge happens on the provider's page and comes back to ventPay's.
+            if ($request->returnUrl !== null) {
+                $payload['return_url'] = $request->returnUrl;
+            }
         } else {
             // Merchant-initiated under the guest's mandate (12.3): the guest
             // is not here to answer a challenge.
@@ -394,6 +398,7 @@ final class StripeMerchantMoney
             failure: in_array($state, [MerchantIntentState::Failed, MerchantIntentState::RequiresAction], true) ? $failure : null,
             paymentMethodReference: self::methodOf($intent['payment_method'] ?? null),
             paymentLabel: self::labelOf($intent['metadata'] ?? null),
+            nextActionUrl: self::challengeOf($intent['next_action'] ?? null),
         );
     }
 
@@ -401,6 +406,13 @@ final class StripeMerchantMoney
      * The card a charge used — the provider's plain id, or the expanded object's.
      * Anything that is not a card reference is no answer, not a guess.
      */
+    private static function challengeOf(mixed $action): ?string
+    {
+        $url = is_array($action) && is_array($action['redirect_to_url'] ?? null) ? ($action['redirect_to_url']['url'] ?? null) : null;
+
+        return is_string($url) && str_starts_with($url, 'https://') && strlen($url) <= 2048 ? $url : null;
+    }
+
     private static function labelOf(mixed $metadata): ?string
     {
         $label = is_array($metadata) ? ($metadata['ventpay_merchant_payment'] ?? null) : null;

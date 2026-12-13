@@ -32,5 +32,10 @@ final readonly class MerchantChargeRequest
          * the default: every other charge is merchant-initiated.
          */
         public bool $guestPresent = false,
+        /**
+         * V6b: where the provider's own challenge page (3-D Secure) sends the guest back
+         * — ventPay's own page, never the merchant's. Only for a guest-present charge.
+         */
+        public ?string $returnUrl = null,
     ) {}
 }

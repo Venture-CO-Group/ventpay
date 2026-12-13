@@ -59,6 +59,9 @@ return new class extends Migration
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
             $table->uuid('cloned_from_payment_method_id')->nullable();
             $table->timestampTz('provider_attached_at')->nullable();
+            // A reused, already active clone: the newer consent waits here, pending, while the
+            // card keeps the mandate in force (`mandate_id`) until the new first charge succeeds.
+            $table->uuid('pending_mandate_id')->nullable();
         });
 
         DB::statement('alter table merchant_payment_methods add constraint merchant_payment_methods_cloned_from_foreign
@@ -125,7 +128,7 @@ return new class extends Migration
         DB::statement('alter table merchant_payment_methods drop constraint if exists merchant_payment_methods_clone_source_check');
         DB::statement('alter table merchant_payment_methods drop constraint if exists merchant_payment_methods_cloned_from_foreign');
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
-            $table->dropColumn(['cloned_from_payment_method_id', 'provider_attached_at']);
+            $table->dropColumn(['cloned_from_payment_method_id', 'provider_attached_at', 'pending_mandate_id']);
         });
         DB::statement('alter table merchant_mandates drop column if exists pending_since');
         DB::statement('alter table merchant_payments drop column if exists guest_present');

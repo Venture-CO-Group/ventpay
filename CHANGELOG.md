@@ -24,10 +24,11 @@ untouched); `/v1` extended only; the ledger is not touched.
   intent is read back, a charge on a ventPay clone with no ventPay payment is a `merchant_off_platform_charges`
   observation (no money mirror, no ledger entry), shown read-only on the merchant's admin page, and announced once as
   `merchant.off_platform_charge_detected` (webhook-consumers 1.7, 3.0.13). A merchant with no clone is never asked about.
-- Clones are revoked with the platform card's detach, the customer's forget, and the merchant's offboarding (`rejected` / `disconnected`); a reused clone revokes its older mandate in the same transaction.
+- Clones are revoked with the platform card's detach, the customer's forget, and the merchant's offboarding (`rejected` / `disconnected`); a reused clone keeps its older mandate in force (the newer one waits as `pending_mandate_id`) until the new first charge succeeds, and `activate()` swaps them in one transaction (`merchant_mandate.revoked` audit); a failed or abandoned new attempt revokes only the new mandate and never detaches the attached card.
+- 3-D Secure is the main path: the guest-present charge's challenge runs on the intent's own page (`next_action`, https only, `return_url` back to `/m/pay/done`) behind ventPay's `/r/` link — no intent cancel, no save-less recovery Checkout; the provider event (read back) activates and attaches. A guest-present first charge stuck in `processing` past 23 hours flags attention, and its text says the pending clone's fate is a person's decision too; a provider refusal to detach a never-attached clone is a `warning`, an attached one stays `critical`.
 - Migration (expand-only): `merchant_payment_links.offer_saved_cards`, `merchant_payments.guest_present` (a guest-present
   payment is `off_session: false` in `/v1` and counts toward neither the daily limit nor the declined-attempt cap),
-  `merchant_payment_methods.cloned_from_payment_method_id` / `provider_attached_at`, `merchant_off_platform_charges`.
+  `merchant_payment_methods.cloned_from_payment_method_id` / `provider_attached_at` / `pending_mandate_id`, `merchant_off_platform_charges`.
 - The Stripe adapter: `StripeMerchantCards` (customer, clone, attach); the Stripe request/response shapes are
   documentation-derived until the sandbox (#150).
 

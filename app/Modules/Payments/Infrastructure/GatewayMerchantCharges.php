@@ -239,8 +239,9 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         $this->payments->settleIntent($payment->id, $read);
         $this->afterRefusal($payment->id, $read->state === MerchantIntentState::Failed ? $read->failure : null);
 
-        if ($read->state === MerchantIntentState::RequiresAction) {
-            $this->openHostedPage($payment->id);
+        // A guest-present challenge already has its link; a repeated event does not issue another.
+        if ($read->state === MerchantIntentState::RequiresAction && ! ($payment->guestPresent && $payment->status === MerchantPaymentStatus::RequiresAction)) {
+            $this->openHostedPage($payment->id, $read->nextActionUrl);
         }
 
         // A payment link paid by a saved card (V6b) is paid by this event too.
@@ -276,7 +277,9 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 // Past the provider's memory of the key: a replay would be a
                 // second charge. Whether the first happened is a person's
                 // question, asked on the merchant's dashboard.
-                $counts['attention'] += $this->attention($id, 'An off-session merchant charge has no known outcome and is past the replay window');
+                $counts['attention'] += $this->attention($id, $this->isGuestPresent($id)
+                    ? 'A guest-present merchant charge has no known outcome and is past the replay window; the fate of its pending cloned card and mandate (keep, or detach and revoke) is a person\'s decision too'
+                    : 'An off-session merchant charge has no known outcome and is past the replay window');
 
                 continue;
             }
@@ -305,6 +308,8 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             ->where('off_session', true)
             ->where('status', MerchantPaymentStatus::RequiresAction->value)
             ->whereNull('checkout_reference')
+            // A guest-present challenge is on the intent's own page, not a hosted Checkout (V6b).
+            ->where('guest_present', false)
             ->whereNull('needs_attention_at')
             ->orderBy('created_at')
             ->orderBy('id')
@@ -424,6 +429,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 // From the record, never from the caller (ADR 0012 12.).
                 idempotencyKey: "merchant-payment:{$id}:charge",
                 guestPresent: $payment->guestPresent,
+                returnUrl: $payment->guestPresent ? (string) $this->table('merchant_payments')->where('id', $id)->value('success_url') : null,
             ));
         } catch (GatewayRequestNotSent $notSent) {
             if ($replay) {
@@ -511,7 +517,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
         $this->afterRefusal($id, $answer->state === MerchantIntentState::Failed ? $answer->failure : null);
 
-        return $answer->state === MerchantIntentState::RequiresAction ? $this->openHostedPage($id) : null;
+        return $answer->state === MerchantIntentState::RequiresAction ? $this->openHostedPage($id, $answer->nextActionUrl) : null;
     }
 
     /**
@@ -579,7 +585,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
      *
      * @return array{0: string, 1: Carbon}|null the link and when it ends
      */
-    private function openHostedPage(string $id): ?array
+    private function openHostedPage(string $id, ?string $nextActionUrl = null): ?array
     {
         try {
             $row = $this->table('merchant_payments')->where('id', $id)->first() ?? throw MerchantPaymentNotFound::for('payment');
@@ -591,6 +597,28 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
 
             if ($row->success_url === null || $row->cancel_url === null || $row->account_reference === null) {
                 throw new LogicException('An off-session payment without its return addresses or account.');
+            }
+
+            if ($payment->guestPresent) {
+                // V6b: the guest is on ventPay's page with a card ventPay just cloned. The
+                // challenge is completed on the INTENT'S own page — the one that saves the
+                // card on success (`setup_future_usage`) — behind ventPay's `/r/` link; the
+                // intent is NOT canceled and no Checkout is opened. The provider's event
+                // settles it, and `afterGuestPresent` activates the mandate.
+                if ($nextActionUrl === null) {
+                    Log::warning('A guest-present charge wants the guest but the provider named no challenge page; the sweeper ends the pending card.', ['merchant_payment_id' => $id]);
+
+                    return null;
+                }
+
+                $url = $this->database->connection()->transaction(function () use ($id, $nextActionUrl): string {
+                    $url = $this->links->issue($id, $nextActionUrl);
+                    $this->payments->requireAction($id, $url);
+
+                    return $url;
+                });
+
+                return [$url, Carbon::now()->addMinutes(max(1, (int) $this->config->get('ventpay.connect.pending_clone_minutes', 120)))];
             }
 
             $gateway = $this->gatewayFor((string) $row->provider);
@@ -644,6 +672,11 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         Log::critical("{$why}; a person decides.", ['merchant_payment_id' => $id]);
 
         return 1;
+    }
+
+    private function isGuestPresent(string $id): bool
+    {
+        return (bool) $this->table('merchant_payments')->where('id', $id)->value('guest_present');
     }
 
     private function cancelNotSent(string $id, Throwable $cause): void

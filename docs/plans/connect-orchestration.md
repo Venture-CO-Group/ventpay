@@ -528,7 +528,11 @@ komponensei és a `venture-ui` Vue-wrappere (külön repók). Amit a V5b a ventP
 13. **Idempotencia-ütközés nem elutasítás:** a Stripe `idempotency_error` / `idempotency_key_in_use` válasza „nincs
     válasz”, nem `failed`. A söprögető ismétlésére jövő nem kártyás elutasítás, a már nem érvényes mandátum, a leválasztott
     kártya vagy a terhelni már nem tudó merchant: **emberre vár** (`needs_attention_at`, egy `critical`), a söprögető
-    kihagyja. A 23 órán túli kimenetel nélküli terhelés és a nap óta meg nem nyíló helyreállító oldal is így. Az ismétlés
+    kihagyja. A 23 órán túli kimenetel nélküli terhelés és a nap óta meg nem nyíló helyreállító oldal is így. **A 23 órán túl
+    `processing`-ben ragadt vendég-jelenlétes első terhelésnél a függő klón és mandátum sorsa (megtartás, vagy leválasztás és
+    visszavonás) is emberi döntés** — a `critical` szövege ezt kimondja; a `ventpay:reopen`-nel újranyitott fizetés
+    döntésénél ezt kell mérlegelni. A soha nem csatolt klón leválasztásának szolgáltatói elutasítása csak `warning`
+    (nincs mit leválasztani); a csatolté marad `critical`. Az ismétlés
     a fizetéssel tárolt fiókot használja, nem a merchant mostani kapcsolatát.
 14. Az SCA-helyreállító Checkout előtt a declined PaymentIntent lemondva (`merchant-payment:<id>:cancel-intent`): egyszerre
     egy terhelni képes objektum él. A Checkout, a link és az esemény egy tranzakcióban rögzül.
@@ -593,14 +597,20 @@ technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés és
    a vendég-jelenlétes első terhelést a csatolatlan klónon is megismétli (az az, ami csatol), minden mást emberre bíz.
 6. **Az első terhelés vendég-jelenlétes és 3DS-t kér** (`setup_future_usage=off_session`,
    `payment_method_options[card][request_three_d_secure]=any`, nem `off_session=true`): a vendég az oldalon van; ha a kibocsátó
-   a vendéget kéri, a ventPay saját `/r/` linkje új hosztolt oldalra visz (a V4b helyreállító útja). Ha a vendég a helyreállító
-   oldalon fizet, az a kártyát nem menti — a klón függő marad és a határidő után leválik. A későbbi off-session terhelések
+   a vendéget kéri (3DS — a `any` mellett a jellemző út), a ventPay saját `/r/` linkje **ugyanannak a PaymentIntentnek a saját
+   kihívás-oldalára** (`next_action.redirect_to_url`, https-re korlátozva) visz, `return_url`-lel a ventPay `/m/pay/done`
+   oldalára. A szándékot **nem** mondjuk le és **nincs** mentés nélküli helyreállító Checkout (V4b ezen az úton nem fut): a
+   mentés a szándékon él (`setup_future_usage`), a siker eseménye (visszakérdezve) a megszokott `afterGuestPresent` úton
+   aktivál és csatol; a kudarc leválaszt, a félbehagyott kihívást a söprögető a határidő után (a nyitott szándék
+   lemondásával együtt) zárja. Az ismételt esemény nem ad ki új linket. A későbbi off-session terhelések
    a mandátum szerint mennek. A `merchant_payments.guest_present` oszlop mondja ki: a `/v1`-en `off_session: false`, és
    **nem számít a mandátum napi korlátjába és a #168 elbukott kísérletei közé sem** (a vendég jelen volt).
 7. **A mandátum plafonja és napi korlátja (#161/#168) a klónra ugyanúgy él** — az off-session terhelések a megszokott
    `context()`-en és `withinDailyLimit()`-en át. A korábbi, ugyanarra a kártyára szóló aktív klón újrafelhasználódik
-   (nincs második klón; a régi mandátum ugyanabban a tranzakcióban visszavont és auditált, az újabb függő, a sikeres terhelés
-   aktiválja; bukásnál a klón leválik). Ha a kártyával már van folyamatban lévő kísérlet, a második nem klónoz és nem vág el
+   (nincs második klón; **a régi mandátum érvényben marad**, az újabb függő (`merchant_payment_methods.pending_mandate_id`),
+   és csak a sikeres első terhelés `activate()`-je cseréli: a régit ugyanabban a tranzakcióban vonja vissza, auditálva
+   (`merchant_mandate.revoked`). Bukásnál vagy elhagyott kihíváson csak az ÚJ, függő mandátum vonódik vissza — a kártya
+   csatolt és a régi mandátum él: egy továbbított link birtokosa nem ölheti meg a vendég meglévő mandátumát). Ha a kártyával már van folyamatban lévő kísérlet, a második nem klónoz és nem vág el
    semmit (409-szerű „folyamatban” oldal).
 8. **A visszavonás** a vendég kártya-törlésével (`DELETE …/payment-methods/{id}`) a megszokott úton megy; **a platform-kártya
    leválasztása (a platform-mandátum visszavonása) és az ügyfél elfelejtése (`ForgetCustomer`) minden belőle klónozott

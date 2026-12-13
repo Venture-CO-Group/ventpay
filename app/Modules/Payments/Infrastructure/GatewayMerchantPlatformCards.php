@@ -91,9 +91,9 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
             ->where('m.customer_id', $request->customerId)
             ->where('m.cloned_from_payment_method_id', $request->platformPaymentMethodId)
             ->whereNull('m.detached_at')
-            ->first(['m.id', 'm.provider_reference', 'm.brand', 'm.last4', 'm.exp_month', 'm.exp_year', 'm.provider_attached_at', 'd.pending_since']);
+            ->first(['m.id', 'm.provider_reference', 'm.brand', 'm.last4', 'm.exp_month', 'm.exp_year', 'm.provider_attached_at', 'm.pending_mandate_id', 'd.pending_since']);
 
-        if ($live !== null && ($live->provider_attached_at === null || $live->pending_since !== null)) {
+        if ($live !== null && ($live->provider_attached_at === null || $live->pending_since !== null || $live->pending_mandate_id !== null)) {
             // An earlier attempt with this card is still waiting for its first
             // charge: not ours to race, and not to cut off from under it.
             throw PlatformCardPending::make();
@@ -233,19 +233,12 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
             ]);
 
             if ($clone->existingMethodId !== null) {
-                // The same clone again: the older consent ends with this one's
-                // start, in the same transaction — never two in force on a card.
-                $this->table('merchant_mandates')->where('id', $current->mandate_id)->whereNull('revoked_at')
-                    ->update(['revoked_at' => $now, 'updated_at' => $now]);
-                $this->audit->record(
-                    action: 'merchant_mandate.revoked',
-                    resourceType: 'merchant_mandate',
-                    resourceId: (string) $current->mandate_id,
-                    actor: $this->actors->actor(),
-                    changes: ['merchant_id' => $clone->merchantId, 'by' => 'replaced_by_newer_consent'],
-                );
+                // The same clone again: the older consent STAYS in force — the card is
+                // the guest's, and whoever holds a forwarded link must not be able to
+                // end it by failing a challenge. The newer one waits, pending, and
+                // `activate()` swaps them when the new first charge succeeds.
                 $this->table('merchant_payment_methods')->where('id', $clone->existingMethodId)->update([
-                    'mandate_id' => $mandateId,
+                    'pending_mandate_id' => $mandateId,
                     'updated_at' => $now,
                 ]);
                 $methodId = $clone->existingMethodId;
@@ -319,20 +312,40 @@ final readonly class GatewayMerchantPlatformCards implements MerchantPlatformCar
             }
 
             $now = Carbon::now();
-            $in = $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')->whereNotNull('pending_since')
+            $becoming = $card->pending_mandate_id !== null ? (string) $card->pending_mandate_id : (string) $card->mandate_id;
+
+            $in = $this->table('merchant_mandates')->where('id', $becoming)->whereNull('revoked_at')->whereNotNull('pending_since')
                 ->update(['pending_since' => null, 'updated_at' => $now]);
 
             if ($in === 0) {
                 return;
             }
 
-            $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('provider_attached_at')
-                ->update(['provider_attached_at' => $now, 'updated_at' => $now]);
+            if ($card->pending_mandate_id !== null) {
+                // The reused card: the older consent ends as the newer begins, in this
+                // transaction — never two in force on a card, never a gap.
+                $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')
+                    ->update(['revoked_at' => $now, 'updated_at' => $now]);
+                $this->audit->record(
+                    action: 'merchant_mandate.revoked',
+                    resourceType: 'merchant_mandate',
+                    resourceId: (string) $card->mandate_id,
+                    actor: $this->actors->actor(),
+                    changes: ['merchant_id' => (string) $card->merchant_id, 'by' => 'replaced_by_newer_consent'],
+                );
+            }
+
+            $this->table('merchant_payment_methods')->where('id', $methodId)->update([
+                'mandate_id' => $becoming,
+                'pending_mandate_id' => null,
+                'provider_attached_at' => $card->provider_attached_at ?? $now,
+                'updated_at' => $now,
+            ]);
 
             $this->audit->record(
                 action: 'merchant_mandate.activated',
                 resourceType: 'merchant_mandate',
-                resourceId: (string) $card->mandate_id,
+                resourceId: $becoming,
                 actor: $this->actors->actor(),
                 changes: ['merchant_id' => (string) $card->merchant_id, 'merchant_payment_method_id' => $methodId],
             );

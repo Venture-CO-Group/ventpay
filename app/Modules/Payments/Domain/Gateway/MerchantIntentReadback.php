@@ -40,5 +40,11 @@ final readonly class MerchantIntentReadback
          * holds as in flight, and decides nothing else.
          */
         public ?string $paymentLabel = null,
+        /**
+         * V6b: the provider's own page for the challenge the issuer asked of the
+         * guest (`requires_action` on a guest-present charge) — an https address
+         * ventPay hides behind its own `/r/` link. Never in `/v1`.
+         */
+        public ?string $nextActionUrl = null,
     ) {}
 }

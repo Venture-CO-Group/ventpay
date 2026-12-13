@@ -253,3 +253,34 @@ it('a visszakérdezett szándék a ventPay címkéjét (a metadata-ban a saját 
 
     expect($read->paymentLabel)->toBe($id)->and($other->paymentLabel)->toBeNull();
 });
+
+it('a vendég-jelenlétes terhelés a kihívás után a ventPay oldalára tér vissza (return_url), és a szándék saját kihívás-oldala https-ként kiolvasható', function () {
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', [
+        'status' => 'requires_action',
+        'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => 'https://hooks.stripe.com/3d_secure_2/hosted?x=1', 'return_url' => 'https://pay.ventureco.app/m/pay/done']],
+    ]));
+    $huf = fn (int $minor) => Money::of($minor, app(Currencies::class)->get('HUF'));
+
+    $read = spc_as_tenant(fn () => spc_gateway()->chargeMerchantOffSession(new MerchantChargeRequest(
+        SPC_ACCOUNT, (string) Str::uuid(), $huf(30000), $huf(0), 'cus_GuestAlpha0001', 'pm_1ClonedAlpha0001', 'merchant-payment:x:charge',
+        guestPresent: true, returnUrl: 'https://pay.ventureco.app/m/pay/done',
+    )));
+
+    expect($read->nextActionUrl)->toBe('https://hooks.stripe.com/3d_secure_2/hosted?x=1');
+    Http::assertSent(fn (Request $r) => (spc_body($r)['return_url'] ?? null) === 'https://pay.ventureco.app/m/pay/done');
+});
+
+it('a kihívás címe csak https lehet; más nem címe a kihívásnak, és return_url csak a vendég-jelenlétes kérésben megy', function () {
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', [
+        'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => 'javascript:alert(1)']],
+    ]));
+    expect(spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'))->nextActionUrl)->toBeNull();
+
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded'));
+    $huf = fn (int $minor) => Money::of($minor, app(Currencies::class)->get('HUF'));
+    spc_as_tenant(fn () => spc_gateway()->chargeMerchantOffSession(new MerchantChargeRequest(
+        SPC_ACCOUNT, (string) Str::uuid(), $huf(30000), $huf(0), 'cus_GuestAlpha0001', 'pm_1GuestCardAlpha0001', 'merchant-payment:x:charge', returnUrl: 'https://pay.ventureco.app/m/pay/done',
+    )));
+
+    Http::assertSent(fn (Request $r) => ! array_key_exists('return_url', spc_body($r)));
+});
