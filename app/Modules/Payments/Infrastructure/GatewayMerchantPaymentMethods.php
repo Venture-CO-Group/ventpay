@@ -68,6 +68,9 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             ->where('m.customer_id', $customerId)
             ->whereNull('m.detached_at')
             ->whereNull('d.revoked_at')
+            // A platform card ventPay cloned here counts once the provider
+            // confirmed it attached (V6b); before that it is nothing to list.
+            ->where(fn (Builder $q) => $q->where('m.scope', 'merchant')->orWhereNotNull('m.provider_attached_at'))
             ->when($after !== null, fn (Builder $q) => $q->whereRaw('(m.created_at, m.id) > (?, ?)', $after?->boundary() ?? []))
             ->orderBy('m.created_at')
             ->orderBy('m.id')
@@ -129,6 +132,55 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             ]);
             $this->detachAtProvider($card);
         }
+    }
+
+    public function revokePlatformCards(string $merchantId, bool $providerReachable): int
+    {
+        if (! Str::isUuid($merchantId)) {
+            return 0;
+        }
+
+        // In the caller's transaction (the merchant's own state change): the
+        // cards go with the merchant or not at all. Only the cards ventPay
+        // cloned — the guest's own saved ones at the merchant are the merchant's.
+        $cards = $this->table('merchant_payment_methods')
+            ->where('merchant_id', $merchantId)
+            ->where('scope', 'platform')
+            ->whereNull('detached_at')
+            ->lockForUpdate()
+            ->get();
+
+        $now = Carbon::now();
+
+        foreach ($cards as $card) {
+            $this->table('merchant_payment_methods')->where('id', $card->id)->update([
+                'detached_at' => $now,
+                // Nothing to call at an account that is gone; otherwise the sweeper detaches.
+                'provider_detached_at' => $providerReachable ? null : $now,
+                'updated_at' => $now,
+            ]);
+            $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')
+                ->update(['revoked_at' => $now, 'updated_at' => $now]);
+
+            $this->audit->record(
+                action: 'merchant_payment_method.detached',
+                resourceType: 'merchant_payment_method',
+                resourceId: (string) $card->id,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => $merchantId, 'mandate_revoked' => true, 'by' => 'merchant_offboarded'],
+            );
+        }
+
+        if (! $providerReachable) {
+            // A card an earlier step (the merchant's rejection) left for the
+            // sweeper has nothing to be detached from either, now.
+            $this->table('merchant_payment_methods')
+                ->where('merchant_id', $merchantId)->where('scope', 'platform')
+                ->whereNotNull('detached_at')->whereNull('provider_detached_at')
+                ->update(['provider_detached_at' => $now, 'updated_at' => $now]);
+        }
+
+        return $cards->count();
     }
 
     public function sweep(): array

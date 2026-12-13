@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\PaymentLink;
 
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardChoice;
 use App\Modules\Platform\Domain\Money\Money;
 
 /**
@@ -27,10 +28,19 @@ final readonly class MerchantPaymentLinkPage
         public bool $livemode,
         // How many charges a day the mandate allows (#161); null without one.
         public ?int $mandateChargesPerDay = null,
+        /**
+         * V6b: the guest's own platform cards the page offers, and the digest of
+         * the mandate text shown beside them — empty and null unless the link
+         * asked for it, has a mandate, and is open.
+         *
+         * @var list<PlatformCardChoice>
+         */
+        public array $savedCards = [],
+        public ?string $mandateDigest = null,
     ) {}
 
     public function withState(string $state): self
     {
-        return new self($state, $this->merchantName, $this->amount, $this->purpose, $this->description, $this->mandateText, $this->livemode, $this->mandateChargesPerDay);
+        return new self($state, $this->merchantName, $this->amount, $this->purpose, $this->description, $this->mandateText, $this->livemode, $this->mandateChargesPerDay, $this->savedCards, $this->mandateDigest);
     }
 }

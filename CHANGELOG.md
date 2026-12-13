@@ -3,6 +3,32 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.32.0] — unreleased — Connect V6b: a guest's platform card on the merchant, after the mandate
+
+**Owner decision, 2026-12-13 (HUMAN-QUEUE #169 (b), Tamás).** The guest's platform-level saved card is cloned onto the
+merchant's account and attached to the guest's customer there — only after the guest accepted the merchant-addressed
+mandate on ventPay's own page. The price the owner accepted: the merchant can charge the attached card from their own
+Dashboard, outside the mandate. The required mitigation is built. Every live switch stays `false` (`CONNECT_LIVE`
+untouched); `/v1` extended only; the ledger is not touched.
+
+### Added
+- `/m/pay/{token}` offers the guest's OWN platform cards (brand, last four, expiry — never a provider token or a name)
+  when the link asked for it: `offer_saved_cards` (additive `/v1` field, default `false`, only with
+  `save_payment_method_for: off_session` and a mandate). `POST /m/pay/{token}/card`: the mandate text's digest is the
+  echo, the page's `attempt` the request key; customer on the merchant account, clone, attach, then a customer-present
+  charge (`setup_future_usage=off_session`); a challenge opens ventPay's own `/r/` link. A refused or unanswered clone
+  leaves no mandate, card or payment; a failed attach revokes the card and mandate at once.
+- Detection of charges made outside ventPay on a cloned card: the Connect `payment_intent.*` event is a trigger, the
+  intent is read back, a charge on a ventPay clone with no ventPay payment is a `merchant_off_platform_charges`
+  observation (no money mirror, no ledger entry), shown read-only on the merchant's admin page, and announced once as
+  `merchant.off_platform_charge_detected` (webhook-consumers 1.7, 3.0.13). A merchant with no clone is never asked about.
+- Clones are revoked with the mandate, and with the merchant's offboarding (`rejected` / `disconnected`).
+- Migration (expand-only): `merchant_payment_links.offer_saved_cards`, `merchant_payments.guest_present` (a guest-present
+  payment is `off_session: false` in `/v1` and counts toward neither the daily limit nor the declined-attempt cap),
+  `merchant_payment_methods.cloned_from_payment_method_id` / `provider_attached_at`, `merchant_off_platform_charges`.
+- The Stripe adapter: `StripeMerchantCards` (customer, clone, attach); the Stripe request/response shapes are
+  documentation-derived until the sandbox (#150).
+
 ## [1.31.0] — unreleased — Connect V7b: invoices issued in the merchant's name
 
 **Owner decisions, 2026-12-12 (HUMAN-QUEUE #152 (a)-(f), the tax advisor approved all).** Every live switch stays

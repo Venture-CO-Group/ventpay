@@ -1489,6 +1489,11 @@ export default {
         currency: 'Pénznem',
         created: 'Létrehozva',
         colDate: 'Dátum',
+        offPlatform: 'ventPay-n kívüli terhelések',
+        offPlatformLede: 'A merchant által egy, a ventPay által a vendégnek klónozott kártyán végzett, a ventPay-n kívüli (saját dashboardos) terhelések. Csak megfigyelés: itt pénz nem mozdult, és nem könyveltünk semmit.',
+        offPlatformFlag: '{count} terhelés a ventPay-n kívül | {count} terhelés a ventPay-n kívül',
+        offPlatformDetected: 'Észlelve',
+        offPlatformCard: 'Kártya',
     },
     merchantPayments: {
         lede: 'A vendégek fizetései a merchantoknak, a merchantok saját fiókján. Csak olvasható; visszatérítés a fizetés oldaláról.',

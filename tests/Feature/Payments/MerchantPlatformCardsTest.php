@@ -1,0 +1,590 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
+use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
+use App\Modules\Payments\Domain\Gateway\ConnectedAccountUnreachable;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\MerchantCheckoutRequest;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentReadback;
+use App\Modules\Payments\Domain\Gateway\MerchantIntentState;
+use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedGateway;
+
+require_once __DIR__.'/../../Support/platform_cards.php';
+
+uses(RefreshesSchema::class);
+
+/*
+ * Connect V6b (ADR 0012 14. (a), HUMAN-QUEUE #169 — owner decision (b), 2026-12-13):
+ * a guest's platform-level saved card is CLONED onto the merchant's account and
+ * ATTACHED to the guest's customer there — but only after the guest accepted
+ * the merchant-addressed mandate on ventPay's own page (`/m/pay/{token}`), and
+ * only the guest's OWN cards are offered. A refused or unanswered clone leaves
+ * no partial state; the mandate's caps (#161/#168) hold for the clone like for
+ * any saved card; revoking the mandate and offboarding the merchant detach it.
+ */
+
+const PC_SCOPES = 'merchants.read merchants.write merchant_payments.read merchant_payments.write merchant_refunds.write';
+const PC_TEXT = 'A szalon a foglalás maradékát és a lemondási díjat erről a kártyáról terhelheti, legfeljebb a megadott összegig.';
+
+beforeEach(function () {
+    Http::preventStrayRequests();
+    $this->withoutVite();
+    config()->set('ventpay.payments.driver', 'null');
+    // The return addresses a payment keeps are https (a stored constraint); production's APP_URL is.
+    config()->set('app.url', 'https://pay.ventureco.app');
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'pc-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $scopes = explode(' ', PC_SCOPES);
+    $this->context->bind($this->tenant->id, Mode::Test);
+    active_service_client(['client_id' => 'vemoa', 'name' => 'Vemoa', 'scopes' => $scopes, 'customer_ref_prefix' => 'vemoa']);
+    $this->context->forget();
+
+    $this->null = app(NullGateway::class);
+    $this->gateway = new ScriptedGateway($this->null);
+    app()->instance(NullGateway::class, $this->gateway);
+
+    $this->merchant = pc_merchant();
+    $this->guestCard = pc_platform_card('vemoa:guest_1');
+});
+
+function pc_headers(): array
+{
+    return ['Authorization' => 'Bearer dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'vemoa', 'tenant_id' => test()->tenant->id, 'scope' => PC_SCOPES,
+    ])), 'Accept' => 'application/json'];
+}
+
+function pc_merchant(string $ref = 'vemoa:salon_1'): string
+{
+    $id = (string) test()->withHeaders(pc_headers() + ['Idempotency-Key' => 'm-'.Str::random(12)])
+        ->postJson('/v1/merchants', [
+            'external_ref' => $ref, 'legal_form' => 'company', 'legal_name' => 'Szalon Kft.',
+            'display_name' => 'Anna Szalon', 'email' => 'salon@example.test', 'business_category' => 'hair_salon',
+            'country' => 'HU', 'currency' => 'HUF',
+        ])->assertCreated()->json('data.id');
+
+    pc_as_tenant(fn () => DB::table('merchants')->where('id', $id)->update(['status' => 'active', 'charges_enabled' => true]));
+
+    return $id;
+}
+
+/** @return array{0: string, 1: string} the link id and its token */
+function pc_link(array $overrides = [], bool $offer = true, int $perDay = 1): array
+{
+    $body = $overrides + [
+        'merchant' => test()->merchant,
+        'customer_ref' => 'vemoa:guest_1',
+        'amount' => ['amount_minor' => 12000, 'currency' => 'HUF'],
+        'purpose' => 'deposit',
+        'description' => 'Foglaló — hajvágás',
+        'metadata' => ['external_ref' => 'booking_1'],
+        'save_payment_method_for' => 'off_session',
+        'mandate' => [
+            'text_version' => 'salon-2026-12', 'text' => PC_TEXT, 'purposes' => ['balance', 'pass'],
+            'max_amount' => ['amount_minor' => 50000, 'currency' => 'HUF'], 'max_charges_per_day' => $perDay,
+        ],
+    ] + ($offer ? ['offer_saved_cards' => true] : []);
+
+    $response = test()->withHeaders(pc_headers() + ['Idempotency-Key' => 'pl-'.Str::random(12)])
+        ->postJson('/v1/merchant-payment-links', array_filter($body, fn ($v) => $v !== null))->assertCreated();
+    $url = (string) $response->json('data.url');
+
+    return [(string) $response->json('data.id'), substr($url, strrpos($url, '/') + 1)];
+}
+
+/** What the page puts in the form: the mandate digest and a fresh attempt. */
+function pc_form(string $token, string $card, array $over = []): array
+{
+    $html = (string) test()->get('/m/pay/'.$token)->assertOk()->getContent();
+    preg_match('/name="mandate_digest" value="([0-9a-f]{64})"/', $html, $digest);
+    preg_match('/name="attempt" value="([0-9a-f-]{36})"/', $html, $attempt);
+
+    return $over + [
+        'payment_method' => $card, 'accept_mandate' => '1',
+        'mandate_digest' => $digest[1] ?? '', 'attempt' => $attempt[1] ?? (string) Str::uuid(),
+    ];
+}
+
+function pc_pay(string $token, array $form)
+{
+    return test()->post('/m/pay/'.$token.'/card', $form);
+}
+
+/** @return list<object> */
+function pc_rows(string $table): array
+{
+    return pc_as_tenant(fn () => DB::table($table)->orderBy('created_at')->orderBy('id')->get()->all());
+}
+
+function pc_calls(): int
+{
+    return count(test()->gateway->cardSequence);
+}
+
+it('az oldal csak a vendég SAJÁT, mandátummal mentett kártyáit listázza — márka, utolsó négy számjegy, lejárat', function () {
+    pc_platform_card('vemoa:guest_2', ['last_four' => '1111']);            // másik vendég
+    pc_platform_card('vemoa:guest_1', ['last_four' => '2222', 'detached_at' => now(), 'detached_reason' => 'replaced']);  // leválasztott
+    pc_platform_card('vemoa:guest_1', ['last_four' => '3333', 'provider' => 'elavon']);  // másik szolgáltató
+    pc_platform_card('vemoa:guest_1', ['last_four' => '4444'], mandate: false);          // nem mentett (mandátum nélkül)
+    [, $token] = pc_link();
+
+    $html = (string) $this->get('/m/pay/'.$token)->assertOk()->getContent();
+
+    expect($html)->toContain('4242')->and($html)->toContain('12/2030')->and($html)->toContain('name="payment_method"')
+        ->and($html)->toContain('value="'.$this->guestCard.'"')
+        ->and($html)->not->toContain('1111')->and($html)->not->toContain('2222')
+        ->and($html)->not->toContain('3333')->and($html)->not->toContain('4444')
+        // Se szolgáltatói token, se vendégnév: a link továbbítható.
+        ->and($html)->not->toContain('null_ppm_')->and($html)->not->toContain('vemoa:guest_1');
+});
+
+it('a kártyaválasztó csak ott jelenik meg, ahol a fogyasztó kérte, és mandátum is tartozik hozzá', function () {
+    [, $without] = pc_link(offer: false);
+    [, $noMandate] = pc_link(['save_payment_method_for' => 'none', 'mandate' => null], offer: false);
+
+    expect((string) $this->get('/m/pay/'.$without)->getContent())->not->toContain('name="payment_method"')
+        ->and((string) $this->get('/m/pay/'.$noMandate)->getContent())->not->toContain('name="payment_method"');
+
+    // Mandátum nélkül a kártyaválasztás kérése 422 a létrehozáskor.
+    test()->withHeaders(pc_headers() + ['Idempotency-Key' => 'x-'.Str::random(8)])
+        ->postJson('/v1/merchant-payment-links', [
+            'merchant' => $this->merchant, 'customer_ref' => 'vemoa:guest_1', 'amount' => ['amount_minor' => 1000, 'currency' => 'HUF'],
+            'purpose' => 'deposit', 'offer_saved_cards' => true,
+        ])->assertUnprocessable();
+
+    // A választó nélküli linken a kártyás POST semmit nem indít.
+    $form = pc_form($without, $this->guestCard, ['mandate_digest' => str_repeat('a', 64)]);
+    pc_pay($without, $form)->assertStatus(422);
+    expect(pc_calls())->toBe(0)->and(pc_rows('merchant_mandates'))->toBe([]);
+});
+
+it('hozzájárulás után: kliens, klón, csatolás, terhelés — ebben a sorrendben, a mandátum és a kártya rögzül, a link kifizetett', function () {
+    [$linkId, $token] = pc_link();
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303)->assertRedirect('/m/pay/done');
+
+    expect($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach', 'charge']);
+
+    $clone = $this->gateway->clones[0];
+    $platformToken = pc_as_tenant(fn () => DB::table('payment_methods')->where('id', $this->guestCard)->value('gateway_token'));
+    $platformCustomer = pc_as_tenant(fn () => DB::table('gateway_customers')->value('gateway_reference'));
+    expect($clone->platformPaymentMethodReference)->toBe($platformToken)
+        ->and($clone->platformCustomerReference)->toBe($platformCustomer)
+        ->and($clone->idempotencyKey)->toStartWith('merchant-pm-clone:');
+
+    [$mandate] = pc_rows('merchant_mandates');
+    [$method] = pc_rows('merchant_payment_methods');
+    [$payment] = pc_rows('merchant_payments');
+    [$link] = pc_rows('merchant_payment_links');
+
+    expect($mandate->merchant_id)->toBe($this->merchant)
+        ->and($mandate->text)->toBe(PC_TEXT)->and($mandate->text_version)->toBe('salon-2026-12')
+        ->and($mandate->accepted_country)->toBeNull()
+        ->and($mandate->max_amount_minor)->toBe(50000)->and($mandate->max_charges_per_day)->toBe(1)
+        ->and($mandate->revoked_at)->toBeNull()
+        ->and($method->scope)->toBe('platform')->and($method->mandate_id)->toBe($mandate->id)
+        ->and($method->brand)->toBe('visa')->and($method->last4)->toBe('4242')
+        ->and($method->cloned_from_payment_method_id)->toBe($this->guestCard)
+        ->and($method->provider_attached_at)->not->toBeNull()->and($method->detached_at)->toBeNull()
+        ->and($method->provider_reference)->toBe($this->gateway->attaches[0]->reference)
+        ->and($payment->status)->toBe('succeeded')->and($payment->payment_link_id)->toBe($linkId)
+        ->and($payment->payment_method_id)->toBe($method->id)->and($payment->guest_present)->toBeTrue()
+        ->and($link->status)->toBe('paid')->and($link->merchant_payment_id)->toBe($payment->id)
+        ->and($this->gateway->connectKeys)->toContain("merchant-payment:{$payment->id}:charge");
+
+    // A /v1 igazat mond: a vendég ott volt, ez nem off-session fizetés.
+    $this->withHeaders(pc_headers())->getJson('/v1/merchant-payments/'.$payment->id)->assertOk()
+        ->assertJsonPath('data.off_session', false)->assertJsonPath('data.status', 'succeeded');
+});
+
+it('az audit rögzíti a klónozást és a mandátumot — szolgáltatói azonosító nélkül', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    $audits = pc_as_tenant(fn () => DB::table('audit_logs')->whereIn('action', ['merchant_payment_method.cloned', 'merchant_mandate.recorded'])->get());
+
+    expect($audits->pluck('action')->all())->toContain('merchant_payment_method.cloned', 'merchant_mandate.recorded');
+
+    foreach ($audits as $audit) {
+        expect((string) $audit->changes)->not->toContain('null_')->and((string) $audit->changes)->not->toContain('4242');
+    }
+});
+
+it('hozzájárulás nélkül nincs semmi: se szolgáltatói hívás, se sor', function () {
+    [, $token] = pc_link();
+
+    pc_pay($token, pc_form($token, $this->guestCard, ['accept_mandate' => '0']))->assertStatus(422);
+    $form = pc_form($token, $this->guestCard);
+    unset($form['accept_mandate']);
+    pc_pay($token, $form)->assertStatus(422);
+
+    expect(pc_calls())->toBe(0)
+        ->and(pc_rows('merchant_mandates'))->toBe([])->and(pc_rows('merchant_payment_methods'))->toBe([])->and(pc_rows('merchant_payments'))->toBe([]);
+});
+
+it('a megjelenített szöveg lenyomata nélkül, vagy másikkal nincs mandátum', function () {
+    [, $token] = pc_link();
+
+    pc_pay($token, pc_form($token, $this->guestCard, ['mandate_digest' => hash('sha256', 'egy másik szöveg')]))->assertStatus(422);
+    pc_pay($token, pc_form($token, $this->guestCard, ['mandate_digest' => '']))->assertStatus(422);
+
+    expect(pc_calls())->toBe(0)->and(pc_rows('merchant_mandates'))->toBe([]);
+});
+
+it('másik vendég, leválasztott, mandátum nélküli vagy nem létező kártya egyformán elutasított — klónozás nélkül', function () {
+    [, $token] = pc_link();
+    $other = pc_platform_card('vemoa:guest_2');
+    $detached = pc_platform_card('vemoa:guest_1', ['detached_at' => now(), 'detached_reason' => 'replaced']);
+    $unsaved = pc_platform_card('vemoa:guest_1', [], mandate: false);
+
+    foreach ([$other, $detached, $unsaved, (string) Str::uuid(), 'nem-uuid'] as $card) {
+        pc_pay($token, pc_form($token, $card))->assertStatus(422);
+    }
+
+    expect(pc_calls())->toBe(0)->and(pc_rows('merchant_payment_methods'))->toBe([])->and(pc_rows('merchant_mandates'))->toBe([]);
+});
+
+it('elutasított klón: nincs részleges állapot — se mandátum, se kártya, se fizetés, a link nyitva, és újra lehet próbálni', function () {
+    [$linkId, $token] = pc_link();
+    $this->gateway->onClone = fn () => throw GatewayCallFailed::because('clone a saved card', GatewayFailure::RequestRejected);
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(422);
+
+    expect($this->gateway->cardSequence)->toBe(['customer', 'clone'])
+        ->and(pc_rows('merchant_mandates'))->toBe([])->and(pc_rows('merchant_payment_methods'))->toBe([])->and(pc_rows('merchant_payments'))->toBe([])
+        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open');
+
+    $this->gateway->onClone = null;
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    expect(pc_rows('merchant_payments'))->toHaveCount(1)->and(pc_rows('merchant_payment_links')[0]->status)->toBe('paid');
+});
+
+it('válasz nélküli klón: 503, semmi sem íródik, és nincs csatolás vagy terhelés', function () {
+    [, $token] = pc_link();
+    $this->gateway->onClone = fn () => throw GatewayCallFailed::unanswered('clone a saved card');
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(503);
+
+    expect($this->gateway->cardSequence)->toBe(['customer', 'clone'])
+        ->and(pc_rows('merchant_mandates'))->toBe([])->and(pc_rows('merchant_payment_methods'))->toBe([])->and(pc_rows('merchant_payments'))->toBe([]);
+});
+
+it('a vendég kliense a merchant fiókján egyszer jön létre, és a következő mentésnél újrahasznosul', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    expect(pc_rows('merchant_customers'))->toHaveCount(1);
+
+    // A fizetett link után egy új link, másik kártyával: nincs második kliens.
+    $second = pc_platform_card('vemoa:guest_1', ['last_four' => '9999']);
+    [, $again] = pc_link();
+    pc_pay($again, pc_form($again, $second))->assertStatus(303);
+
+    expect(pc_rows('merchant_customers'))->toHaveCount(1)
+        ->and(array_count_values($this->gateway->cardSequence)['customer'])->toBe(1);
+});
+
+it('a csatolás hibája: a kártya és a mandátum visszavont, nincs terhelés, a fizetés sikertelen, a link nyitva', function () {
+    [, $token] = pc_link();
+    $this->gateway->onAttach = fn () => throw GatewayCallFailed::because('attach a saved card', GatewayFailure::RequestRejected);
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(422);
+
+    [$method] = pc_rows('merchant_payment_methods');
+    [$mandate] = pc_rows('merchant_mandates');
+    [$payment] = pc_rows('merchant_payments');
+
+    expect($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach'])
+        ->and($method->detached_at)->not->toBeNull()->and($method->provider_attached_at)->toBeNull()
+        ->and($mandate->revoked_at)->not->toBeNull()
+        ->and($payment->status)->toBe('failed')->and($payment->intent_reference)->toBeNull()
+        // A klónt a szolgáltatónál is leválasztjuk a saját kulcsával.
+        ->and($this->gateway->detached)->toHaveCount(1)
+        ->and($this->gateway->detached[0][2])->toBe("merchant-payment-method:{$method->id}:detach")
+        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open');
+});
+
+it('válasz nélküli csatolás után sem terhelünk: a kártya itt azonnal visszavont', function () {
+    [, $token] = pc_link();
+    $this->gateway->onAttach = fn () => throw GatewayCallFailed::unanswered('attach a saved card');
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(503);
+
+    expect($this->gateway->cardSequence)->not->toContain('charge')
+        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull();
+});
+
+it('az elutasított terhelés a fizetést bukottá teszi, a kártya és a mandátum marad, a link nyitva', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => throw GatewayCallFailed::because('charge a saved card', GatewayFailure::Declined);
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(422);
+
+    expect(pc_rows('merchant_payments')[0]->status)->toBe('failed')->and(pc_rows('merchant_payments')[0]->failure_code)->toBe('card_declined')
+        ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->toBeNull()
+        ->and(pc_rows('merchant_payment_links')[0]->status)->toBe('open');
+});
+
+it('ha az kibocsátó a vendéget kéri: a ventPay saját /r/ linkjére visz, új hosztolt oldal nyílik, csendes újrapróbálás nincs', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = fn ($request) => new MerchantIntentReadback(
+        'null_pi_sca', $request->accountReference, false, MerchantIntentState::RequiresAction, $request->amount, null, GatewayFailure::AuthenticationRequired,
+    );
+
+    $response = pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    expect((string) $response->headers->get('Location'))->toContain('/r/')
+        ->and(pc_rows('merchant_payments')[0]->status)->toBe('requires_action')
+        ->and($this->gateway->sequence)->toBe(['cancel-intent', 'checkout']);
+});
+
+it('ugyanaz a kísérlet kétszer (dupla küldés): egy klón, egy csatolás, egy terhelés, ugyanaz a fizetés', function () {
+    [, $token] = pc_link();
+    $form = pc_form($token, $this->guestCard);
+
+    pc_pay($token, $form)->assertStatus(303);
+    $calls = $this->gateway->cardSequence;
+    pc_pay($token, $form)->assertStatus(303);
+
+    expect($this->gateway->cardSequence)->toBe($calls)
+        ->and(pc_rows('merchant_payments'))->toHaveCount(1)->and(pc_rows('merchant_mandates'))->toHaveCount(1)
+        ->and(pc_rows('merchant_payments')[0]->request_key)->toBe(hash('sha256', 'merchant-payment-link:'.pc_rows('merchant_payment_links')[0]->id.':saved-card:'.$form['attempt']));
+});
+
+it('ugyanaz a kísérlet másik kártyával kulcsütközés, nem újrajátszás', function () {
+    [, $token] = pc_link();
+    $form = pc_form($token, $this->guestCard);
+    $other = pc_platform_card('vemoa:guest_1', ['last_four' => '9999']);
+
+    pc_pay($token, $form)->assertStatus(303);
+    pc_pay($token, ['payment_method' => $other] + $form)->assertStatus(409);
+
+    expect(pc_rows('merchant_payments'))->toHaveCount(1);
+});
+
+it('a kifizetett link nem fogad második kártyás fizetést', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $calls = pc_calls();
+
+    pc_pay($token, ['attempt' => (string) Str::uuid(), 'payment_method' => $this->guestCard, 'accept_mandate' => '1', 'mandate_digest' => str_repeat('0', 64)])->assertStatus(410);
+
+    expect(pc_calls())->toBe($calls);
+});
+
+it('élő hosztolt oldal esetén előbb az lejár, és csak utána költ a ventPay a kártyán', function () {
+    [, $token] = pc_link();
+    $this->post('/m/pay/'.$token)->assertStatus(303);   // hosztolt oldal nyílik
+    $this->gateway->sequence = [];
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    expect($this->gateway->sequence)->toBe(['expire'])
+        ->and($this->gateway->cardSequence)->toBe(['customer', 'clone', 'attach', 'charge']);
+});
+
+it('a meglévő, csatolt klón újrafelhasználódik: nincs második klón és csatolás, az új mandátum lép érvénybe', function () {
+    [, $first] = pc_link();
+    pc_pay($first, pc_form($first, $this->guestCard))->assertStatus(303);
+    $before = $this->gateway->cardSequence;
+    // By id, not by row order: two rows written in the same instant sort by their random ids.
+    $olderMandate = pc_rows('merchant_mandates')[0]->id;
+
+    [, $second] = pc_link();
+    pc_pay($second, pc_form($second, $this->guestCard))->assertStatus(303);
+
+    $mandates = collect(pc_rows('merchant_mandates'));
+    $newerMandate = $mandates->first(fn ($m) => $m->id !== $olderMandate)->id;
+
+    expect(array_slice($this->gateway->cardSequence, count($before)))->toBe(['charge'])
+        ->and(pc_rows('merchant_payment_methods'))->toHaveCount(1)->and($mandates)->toHaveCount(2)
+        ->and(pc_rows('merchant_payment_methods')[0]->mandate_id)->toBe($newerMandate);
+});
+
+it('a klónra a mandátum plafonja és napi korlátja ugyanúgy érvényes — és a vendég jelenlétében történt fizetés nem számít bele', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $card = pc_rows('merchant_payment_methods')[0]->id;
+
+    $charge = fn (int $minor, string $purpose = 'balance') => $this->withHeaders(pc_headers() + ['Idempotency-Key' => 'c-'.Str::random(10)])
+        ->postJson('/v1/merchant-payments', [
+            'merchant' => $this->merchant, 'customer_ref' => 'vemoa:guest_1', 'purpose' => $purpose,
+            'amount' => ['amount_minor' => $minor, 'currency' => 'HUF'], 'off_session' => true, 'payment_method' => $card,
+            'success_url' => 'https://vemoa.test/ok', 'cancel_url' => 'https://vemoa.test/no',
+        ]);
+
+    pc_as_tenant(fn () => null);
+    allow_return_origins($this->tenant->id);
+
+    $charge(50001)->assertStatus(422)->assertJsonPath('type', fn ($t) => str_contains((string) $t, 'mandate-exceeded'));
+    $charge(1000, 'full')->assertStatus(422)->assertJsonPath('type', fn ($t) => str_contains((string) $t, 'mandate-exceeded'));
+    // A napi korlát 1, és az on-session foglaló ma már megtörtént — mégis ez az első off-session terhelés.
+    $charge(20000)->assertCreated()->assertJsonPath('data.off_session', true);
+    $charge(20000)->assertStatus(422)->assertJsonPath('type', fn ($t) => str_contains((string) $t, 'mandate-exceeded'));
+});
+
+it('csatolatlan klón (a csatolás még nem sikerült) nem listázható és off-session nem terhelhető', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $card = pc_rows('merchant_payment_methods')[0];
+    pc_as_tenant(fn () => DB::table('merchant_payment_methods')->where('id', $card->id)->update(['provider_attached_at' => null]));
+    allow_return_origins($this->tenant->id);
+
+    $guest = $card->customer_id;
+    $this->withHeaders(pc_headers())->getJson("/v1/merchants/{$this->merchant}/customers/{$guest}/payment-methods")->assertOk()->assertJsonCount(0, 'data');
+
+    $this->withHeaders(pc_headers() + ['Idempotency-Key' => 'u-'.Str::random(8)])->postJson('/v1/merchant-payments', [
+        'merchant' => $this->merchant, 'customer_ref' => 'vemoa:guest_1', 'purpose' => 'balance',
+        'amount' => ['amount_minor' => 1000, 'currency' => 'HUF'], 'off_session' => true, 'payment_method' => $card->id,
+        'success_url' => 'https://vemoa.test/ok', 'cancel_url' => 'https://vemoa.test/no',
+    ])->assertStatus(422);
+});
+
+it('a mandátum visszavonása (a kártya törlése) itt visszavon, a szolgáltatónál a klónt leválasztja', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $card = pc_rows('merchant_payment_methods')[0];
+
+    $this->withHeaders(pc_headers() + ['Idempotency-Key' => 'd-'.Str::random(8)])
+        ->deleteJson("/v1/merchants/{$this->merchant}/customers/{$card->customer_id}/payment-methods/{$card->id}")->assertSuccessful();
+
+    expect(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull()
+        ->and(collect($this->gateway->detached)->pluck(1)->all())->toContain($card->provider_reference);
+});
+
+it('a merchant lekapcsolásakor (offboarding) a klónozott kártyák mandátuma visszavont és a kártyák leválasztottak', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    $card = pc_rows('merchant_payment_methods')[0];
+
+    $this->gateway->onRetrieveAccount = fn (string $reference) => new ConnectedAccountState(
+        reference: $reference, chargesEnabled: false, payoutsEnabled: false, started: true, submitted: true, rejected: true,
+        disconnected: false, currentlyDue: [], pastDue: [], eventuallyDue: [], pendingVerification: [], disabledReason: null, currentDeadline: null,
+    );
+    $account = pc_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', $this->merchant)->value('account_reference'));
+
+    pc_as_tenant(fn () => app(Merchants::class)->syncAccount('null', (string) $account, false));
+
+    // Helyben azonnal visszavont (a tranzakcióban nincs szolgáltatói hívás); a szolgáltatónál a söprögető választja le.
+    expect(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_payment_methods')[0]->provider_detached_at)->toBeNull()
+        ->and($this->gateway->detached)->toBe([]);
+
+    pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweep());
+
+    expect(pc_rows('merchant_payment_methods')[0]->provider_detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull()
+        ->and(pc_as_tenant(fn () => DB::table('merchants')->where('id', $this->merchant)->value('status')))->toBe('rejected')
+        ->and(collect($this->gateway->detached)->pluck(1)->all())->toContain($card->provider_reference);
+});
+
+it('lekapcsolt (disconnected) merchantnál a szolgáltatói hívás nem megy ki, a helyi visszavonás igen', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    $this->gateway->onRetrieveAccount = fn (string $reference) => throw new ConnectedAccountUnreachable('gone');
+    $account = pc_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', $this->merchant)->value('account_reference'));
+
+    pc_as_tenant(fn () => app(Merchants::class)->syncAccount('null', (string) $account, true));
+
+    expect(pc_rows('merchant_payment_methods')[0]->detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_payment_methods')[0]->provider_detached_at)->not->toBeNull()
+        ->and(pc_rows('merchant_mandates')[0]->revoked_at)->not->toBeNull()
+        ->and($this->gateway->detached)->toBe([]);
+});
+
+it('a nem klónozott (merchant-scope) kártyákat az offboarding nem érinti', function () {
+    $card = mr_saved_card_for_pc($this->merchant);
+
+    $this->gateway->onRetrieveAccount = fn (string $reference) => new ConnectedAccountState(
+        reference: $reference, chargesEnabled: false, payoutsEnabled: false, started: true, submitted: true, rejected: true,
+        disconnected: false, currentlyDue: [], pastDue: [], eventuallyDue: [], pendingVerification: [], disabledReason: null, currentDeadline: null,
+    );
+    $account = pc_as_tenant(fn () => DB::table('merchant_gateway_accounts')->where('merchant_id', $this->merchant)->value('account_reference'));
+    pc_as_tenant(fn () => app(Merchants::class)->syncAccount('null', (string) $account, false));
+
+    expect(pc_as_tenant(fn () => DB::table('merchant_payment_methods')->where('id', $card)->value('detached_at')))->toBeNull();
+});
+
+function mr_saved_card_for_pc(string $merchant): string
+{
+    return pc_as_tenant(function () use ($merchant) {
+        $customer = app(Customers::class)->findByExternalRef('vemoa:guest_1');
+        $now = Carbon::now();
+        $tenant = test()->tenant->id;
+        $mandate = (string) Str::uuid();
+        $card = (string) Str::uuid();
+        DB::table('merchant_mandates')->insert([
+            'id' => $mandate, 'tenant_id' => $tenant, 'livemode' => false, 'merchant_id' => $merchant, 'customer_id' => $customer->id,
+            'text_version' => 'v1', 'text' => 'x', 'purposes' => json_encode(['balance']), 'max_amount_minor' => 1000, 'currency' => 'HUF',
+            'accepted_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('merchant_payment_methods')->insert([
+            'id' => $card, 'tenant_id' => $tenant, 'livemode' => false, 'merchant_id' => $merchant, 'customer_id' => $customer->id,
+            'mandate_id' => $mandate, 'scope' => 'merchant', 'type' => 'card', 'brand' => 'visa', 'last4' => '4242',
+            'exp_month' => 12, 'exp_year' => 2030, 'provider_reference' => 'null_pm_'.Str::random(8), 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        return $card;
+    });
+}
+
+it('az oldal nem mutat vendégadatot, a fejlécei a link oldaláéi: nincs keretezés, tárolás, hivatkozó', function () {
+    [, $token] = pc_link();
+
+    $response = pc_pay($token, pc_form($token, $this->guestCard, ['accept_mandate' => '0']));
+
+    expect($response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($response->headers->get('Content-Security-Policy'))->toContain("frame-ancestors 'none'")
+        ->and($response->headers->get('Referrer-Policy'))->toBe('no-referrer')
+        ->and((string) $response->getContent())->not->toContain('vemoa:guest_1')->and((string) $response->getContent())->not->toContain('null_ppm_');
+});
+
+it('a söprögető a csatolatlan klónra nem ismétel terhelést — emberre vár', function () {
+    [, $token] = pc_link();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    // A folyamat a csatolás előtt elhalt: a kártya csatolatlan, a fizetés kimenetel nélkül processing.
+    pc_as_tenant(function () {
+        DB::table('merchant_payment_methods')->update(['provider_attached_at' => null]);
+        DB::table('merchant_payments')->update(['status' => 'processing', 'intent_reference' => null, 'charge_reference' => null, 'succeeded_at' => null, 'created_at' => now()->subMinutes(30)]);
+    });
+    $charges = fn (): int => count(array_filter($this->gateway->cardSequence, fn (string $s): bool => $s === 'charge'));
+    $before = $charges();
+
+    $this->artisan('ventpay:sweep-merchant-payments')->run();
+
+    expect($charges())->toBe($before)
+        ->and(pc_rows('merchant_payments')[0]->needs_attention_at)->not->toBeNull();
+});
+
+it('a MerchantCheckoutRequest továbbra sem visz kártyaadatot a kártyás úton (nincs hosztolt oldal a sikeres úton)', function () {
+    [, $token] = pc_link();
+    $seen = [];
+    $this->gateway->onMerchantCheckout = function (MerchantCheckoutRequest $r) use (&$seen) {
+        $seen[] = $r;
+
+        return $this->null->createMerchantCheckout($r);
+    };
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+
+    expect($seen)->toBe([]);
+});

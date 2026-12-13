@@ -1,0 +1,8 @@
+{
+  "id": "cus_GuestAlpha0001",
+  "object": "customer",
+  "livemode": false,
+  "email": null,
+  "name": null,
+  "metadata": {"ventpay_customer": "PLACEHOLDER"}
+}

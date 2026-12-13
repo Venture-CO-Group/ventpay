@@ -6,6 +6,9 @@ namespace App\Modules\Payments\Http\Controllers;
 
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkCardChoice;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkExhausted;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkPage;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
@@ -52,7 +55,7 @@ final class PaymentLinkPageController
 
         $page = $this->links->page($token);
 
-        return $page === null ? $this->notFound($request) : $this->render($request, $page);
+        return $page === null ? $this->notFound($request) : $this->render($request, $page, $token);
     }
 
     public function open(Request $request, string $token): BaseResponse
@@ -79,10 +82,61 @@ final class PaymentLinkPageController
         }
 
         if ($opening->redirectUrl === null) {
-            return $this->render($request, $opening->page);
+            return $this->render($request, $opening->page, $token);
         }
 
         return redirect()->away($opening->redirectUrl, 303)->withHeaders($this->headers($this->locale($request)));
+    }
+
+    /**
+     * V6b (HUMAN-QUEUE #169 (b)): the guest pays with one of their own saved
+     * cards, after agreeing to the merchant's terms on this page. The posted
+     * mandate digest is the echo of the text they were shown; the attempt is
+     * the page's, so a double submit is one payment. 422 re-shows the page
+     * with what to fix; no answer from the provider is 503 and nothing was kept.
+     */
+    public function card(Request $request, string $token): BaseResponse
+    {
+        if (! $this->canonical($request, $token, '/card')) {
+            return $this->notFound($request);
+        }
+
+        $choice = new MerchantPaymentLinkCardChoice(
+            cardId: $this->text($request, 'payment_method'),
+            acceptMandate: $request->input('accept_mandate') === '1',
+            mandateDigest: $this->text($request, 'mandate_digest'),
+            attempt: $this->text($request, 'attempt'),
+        );
+
+        try {
+            $outcome = $this->links->payWithSavedCard($token, $choice, $this->locale($request));
+        } catch (MerchantPaymentLinkExhausted) {
+            return $this->message($request, 'exhausted', 410);
+        } catch (GatewayCallFailed $failed) {
+            Log::warning('A payment link could not be paid with a saved card.', ['reason' => $failed::class]);
+
+            if (in_array($failed->failure, [GatewayFailure::TemporarilyUnavailable, GatewayFailure::Unknown], true)) {
+                return $this->message($request, 'unavailable', 503);
+            }
+
+            return $this->again($request, $token, 'card_not_available');
+        } catch (RequestKeyReused|Conflict $conflict) {
+            // The attempt was used for another card, or the merchant cannot
+            // take money now: nothing was charged.
+            Log::warning('A payment link could not be paid with a saved card.', ['reason' => $conflict::class]);
+
+            return $this->message($request, 'unavailable', 409);
+        }
+
+        if ($outcome === null) {
+            return $this->notFound($request);
+        }
+
+        if ($outcome->redirectUrl !== null) {
+            return redirect()->away($outcome->redirectUrl, 303)->withHeaders($this->headers($this->locale($request)));
+        }
+
+        return $this->render($request, $outcome->page, $token, $outcome->problem);
     }
 
     /** Where the provider's page sends the guest back: no token in it. */
@@ -96,7 +150,21 @@ final class PaymentLinkPageController
         return $this->message($request, 'canceled', 200);
     }
 
-    private function render(Request $request, MerchantPaymentLinkPage $page): Response
+    private function again(Request $request, string $token, string $problem): BaseResponse
+    {
+        $page = $this->links->page($token);
+
+        return $page === null ? $this->notFound($request) : $this->render($request, $page, $token, $problem);
+    }
+
+    private function text(Request $request, string $key): string
+    {
+        $value = $request->input($key);
+
+        return is_string($value) ? $value : '';
+    }
+
+    private function render(Request $request, MerchantPaymentLinkPage $page, ?string $token = null, ?string $problem = null): Response
     {
         if ($page->state === 'revoked') {
             // ADR 0007: revoked and unknown cannot be told apart — no
@@ -118,7 +186,19 @@ final class PaymentLinkPageController
                 ? Str::ucfirst(trans_choice('pay.mandate_daily_limit', $page->mandateChargesPerDay, ['count' => $page->mandateChargesPerDay], $locale)).'.'
                 : null,
             'testMode' => ! $page->livemode,
-        ], self::STATUS[$page->state] ?? 200)->withHeaders($this->headers($locale));
+            // V6b: the guest's own saved cards, beside the text they would agree to.
+            'cardAction' => $token === null ? null : '/m/pay/'.$token.'/card',
+            'cards' => array_map(fn ($card): array => [
+                'id' => $card->id,
+                'label' => $card->expMonth === null || $card->expYear === null
+                    ? __('pay.card_label_no_expiry', ['brand' => Str::ucfirst($card->brand->value), 'last4' => $card->lastFour], $locale)
+                    : __('pay.card_label', ['brand' => Str::ucfirst($card->brand->value), 'last4' => $card->lastFour, 'expiry' => sprintf('%02d/%d', $card->expMonth, $card->expYear)], $locale),
+            ], $page->state === 'open' && $token !== null ? $page->savedCards : []),
+            'mandateDigest' => $page->mandateDigest,
+            // One per render: the guest's submit of THIS page is one payment.
+            'attempt' => (string) Str::uuid(),
+            'cardError' => $problem === null ? null : __('pay.card_errors.'.$problem, [], $locale),
+        ], $problem === null ? (self::STATUS[$page->state] ?? 200) : 422)->withHeaders($this->headers($locale));
     }
 
     private function message(Request $request, string $state, int $status): Response
@@ -139,9 +219,9 @@ final class PaymentLinkPageController
      * percent-encoded or `/index.php`-prefixed form would reach the page
      * while slipping past the access-log redaction.
      */
-    private function canonical(Request $request, string $token): bool
+    private function canonical(Request $request, string $token, string $suffix = ''): bool
     {
-        return strtok($request->getRequestUri(), '?') === '/m/pay/'.$token;
+        return strtok($request->getRequestUri(), '?') === '/m/pay/'.$token.$suffix;
     }
 
     private function locale(Request $request): string

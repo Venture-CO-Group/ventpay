@@ -62,3 +62,17 @@ nem a szolgáltató szava — egy rögzítéskor talált eltérés az adaptert j
   1. the `du_…` id shape on a connected account (the platform's own sandbox issued `du_…`, HUMAN-QUEUE #21);
   2. `balance_transactions` expanded on the dispute object as on the platform (the withdrawal is read from it);
   3. a HUF `amount` in the two-decimal API form (#148).
+
+## Connect V6b (2026-12-13)
+
+- `payment_method_cloned.json` / `payment_method_attached.json` / `customer_created.json`: the answers to
+  [Clone a PaymentMethod](https://docs.stripe.com/connect/direct-charges-multiple-accounts) (`POST /v1/payment_methods`
+  with `customer` and `payment_method` of the PLATFORM, `Stripe-Account` of the merchant),
+  [Attach](https://docs.stripe.com/api/payment_methods/attach) and
+  [Create a Customer](https://docs.stripe.com/api/customers/create) on the merchant's account. **Documentation-derived
+  until #150.** The adapter takes the card's brand, last four and expiry (UI v2 D1) from the CLONE's answer — the provider's
+  own object read at the moment of cloning, never a webhook payload. Open points for the recording: whether the clone's
+  `card` object carries the same four facts the source had (it does in the documentation), and whether an on-session
+  confirmation with `setup_future_usage=off_session` on a cloned-and-attached card needs a mandate of its own on the
+  merchant's account (the adapter sends none: Stripe's `mandate_data` online acceptance carries an IP address and a
+  user agent, and ventPay stores no raw IP — 12th prohibition).

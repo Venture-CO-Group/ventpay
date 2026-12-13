@@ -25,5 +25,12 @@ final readonly class MerchantChargeRequest
         public string $customerReference,
         public string $paymentMethodReference,
         public string $idempotencyKey,
+        /**
+         * V6b: the guest is on ventPay's page, paying with a card ventPay just
+         * cloned and attached for them — a customer-present charge that also
+         * sets the card up for the mandate's later off-session charges. Never
+         * the default: every other charge is merchant-initiated.
+         */
+        public bool $guestPresent = false,
     ) {}
 }

@@ -66,6 +66,8 @@ final class MerchantPaymentLinkController
             'description' => ['sometimes', 'nullable', 'string', 'max:255', 'not_regex:'.self::EMAIL],
             'expires_at' => ['sometimes', 'date'],
             'save_payment_method_for' => ['sometimes', 'string', 'in:off_session,none'],
+            // V6b: offer the guest's own saved cards on the page; only with the mandate.
+            'offer_saved_cards' => ['sometimes', 'boolean'],
             'mandate' => ['required_if:save_payment_method_for,off_session', 'array'],
             'mandate.text_version' => ['required_with:mandate', 'string', 'max:64'],
             'mandate.text' => ['required_with:mandate', 'string', 'max:'.MandateOffer::PAGE_TEXT_LIMIT, 'not_regex:'.self::EMAIL],
@@ -108,6 +110,13 @@ final class MerchantPaymentLinkController
             throw ValidationException::withMessages(['mandate' => 'A mandate is given only with save_payment_method_for: off_session.']);
         }
 
+        $offerSavedCards = (bool) ($validated['offer_saved_cards'] ?? false);
+
+        if ($offerSavedCards && $offer === null) {
+            // A card is never shared with a merchant without the guest's consent to a mandate.
+            throw ValidationException::withMessages(['offer_saved_cards' => 'Saved cards are offered only with save_payment_method_for: off_session and a mandate.']);
+        }
+
         // Before anything of ours is written — the guest included.
         $this->checkouts->assertCanStart($merchant->id);
 
@@ -133,6 +142,7 @@ final class MerchantPaymentLinkController
             expiresAt: $expiresAt->toDateTimeImmutable(),
             requestKey: $this->requestKey($request),
             requestHash: $this->requestHash($validated),
+            offerSavedCards: $offerSavedCards,
         ));
 
         return response()->json(['data' => $this->shape($issued->link, $issued->url)], 201);

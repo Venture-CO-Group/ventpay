@@ -95,12 +95,22 @@ final class StripeMerchantMoney
             // One call, not create-then-confirm: two calls are two keys and a
             // window where the first worked and the second did not.
             'confirm' => 'true',
-            // Merchant-initiated under the guest's mandate (12.3): the guest
-            // is not here to answer a challenge.
-            'off_session' => 'true',
             // A label for the merchant's dashboard; never a lookup key (B1).
             'metadata' => ['ventpay_merchant_payment' => $request->paymentId],
         ];
+
+        if ($request->guestPresent) {
+            // V6b: the guest is on ventPay's page with a card just cloned and
+            // attached. A customer-present charge — it may be challenged — that
+            // also sets the card up for the mandate's later off-session ones.
+            // `card` only: a redirect-based method has nowhere to return to.
+            $payload['setup_future_usage'] = 'off_session';
+            $payload['payment_method_types'] = ['card'];
+        } else {
+            // Merchant-initiated under the guest's mandate (12.3): the guest
+            // is not here to answer a challenge.
+            $payload['off_session'] = 'true';
+        }
 
         if (! $request->platformFee->isZero()) {
             // Zero is not sent at all (ADR 0012 2.).
@@ -379,7 +389,19 @@ final class StripeMerchantMoney
             amount: $this->amounts->fromStripe($intent['amount'], strtoupper($intent['currency'])),
             chargeReference: is_string($intent['latest_charge'] ?? null) && preg_match(self::CHARGE, $intent['latest_charge']) === 1 ? $intent['latest_charge'] : null,
             failure: in_array($state, [MerchantIntentState::Failed, MerchantIntentState::RequiresAction], true) ? $failure : null,
+            paymentMethodReference: self::methodOf($intent['payment_method'] ?? null),
         );
+    }
+
+    /**
+     * The card a charge used — the provider's plain id, or the expanded object's.
+     * Anything that is not a card reference is no answer, not a guess.
+     */
+    private static function methodOf(mixed $method): ?string
+    {
+        $id = is_array($method) ? ($method['id'] ?? null) : $method;
+
+        return is_string($id) && preg_match(self::METHOD, $id) === 1 ? $id : null;
     }
 
     /**

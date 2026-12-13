@@ -16,6 +16,8 @@ Route::middleware('throttle:ventpay-pay-link')->group(function (): void {
     Route::get('/m/pay/canceled', [PaymentLinkPageController::class, 'canceled'])->name('pay.canceled');
     Route::get('/m/pay/{token}', [PaymentLinkPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link');
     Route::post('/m/pay/{token}', [PaymentLinkPageController::class, 'open'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link.open');
+    // Connect V6b: pay with one of the guest's own saved cards.
+    Route::post('/m/pay/{token}/card', [PaymentLinkPageController::class, 'card'])->where('token', '[A-Za-z0-9_-]{43}')->name('pay.link.card');
 });
 
 // Connect V5a (ADR 0012 4., 14. (c)): the hosted onboarding page, the same

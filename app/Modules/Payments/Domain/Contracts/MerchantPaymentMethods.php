@@ -38,6 +38,17 @@ interface MerchantPaymentMethods
     public function revokeForFraud(string $paymentMethodId): void;
 
     /**
+     * Offboarding (V6b): a merchant that can never charge again — rejected or
+     * disconnected — keeps no card ventPay cloned onto its account. Every
+     * attached or pending `platform`-scope card of the merchant has its mandate
+     * revoked and is detached HERE, in the caller's transaction; at the provider
+     * the sweeper detaches it — unless the account is no longer reachable
+     * (`disconnected`), where there is nothing to call and the card is marked
+     * detached there too. Returns how many it revoked.
+     */
+    public function revokePlatformCards(string $merchantId, bool $providerReachable): int;
+
+    /**
      * The sweeper: a card detached here whose provider side did not answer
      * is detached again with the same key. One whose detach cannot be sent
      * at all is flagged for a person once (`attention`) and skipped after.

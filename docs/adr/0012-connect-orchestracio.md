@@ -464,7 +464,7 @@ merchantjainak eseményét kapja, a `merchant.updated`-et is (amiben nincs `cust
 listája (`reason_code`), nem a szolgáltató kódja (a szabad szöveges `reason` a 3.0.0 szerint úgysem publikálható). Új eseménytípusok, verzióugrással a
 `docs/webhook-consumers.md`-ben: `merchant.updated`, `merchant_payment.succeeded`, `merchant_payment.requires_action`
 (`action_url`), `merchant_payment.failed`, `merchant_payment.refunded`, `merchant_payment.disputed`,
-`merchant_dispute.closed`, `merchant_invoice.issued`, `merchant_invoice.failed`. A követelménylista tömb, ezért nem
+`merchant_dispute.closed`, `merchant_invoice.issued`, `merchant_invoice.failed`, `merchant.off_platform_charge_detected` (V6b). A követelménylista tömb, ezért nem
 publikálható: a `merchant.updated` jelzi a változást, a fogyasztó `GET /v1/merchants/{id}`-vel kérdez vissza.
 
 ### 14. Biztonsági követelmények (a V0 `venture-security` review-ja, 2026-12-11)
@@ -474,7 +474,13 @@ A packetek elfogadási feltételei ezeket tartalmazzák (a PLAN 5. pontja hivatk
 - **(a) Mandátum merchantonként, plafonnal (B2, S6).** A vendég hozzájárulása (12.3) **egy adott merchantnak** szól.
   Off-session terhelés csak olyan kártyára mehet, amelynek mandátuma **erre a merchantra** szól (422
   `mandate-required`). A V6 platform-szintű kártyája (`scope: platform`) egy merchantnál csak on-session használható,
-  vagy ahhoz a merchanthoz kötött saját mandátummal; MIT/off-session klónozott kártyán mandátum nélkül soha. A mandátum
+  vagy ahhoz a merchanthoz kötött saját mandátummal; MIT/off-session klónozott kártyán mandátum nélkül soha.
+  **Tulajdonosi döntés (2026-12-13, #169 (b)):** a platform-kártya a merchant fiókjára klónozható és a vendég ottani
+  ügyfeléhez csatolható — kizárólag a merchantra szóló mandátum elfogadása után, a ventPay hosztolt oldalán. **Az ár:** a
+  csatolt kártyát a merchant a Dashboardról a mandátumon kívül is terhelheti (technikailag nem akadályozható). **Az
+  enyhítés (V6b, kötelező):** a ventPay által klónozott kártyán, ventPayen kívül tett terhelést a Connect-eseményből
+  (visszakérdezve) észleljük — `merchant_off_platform_charges`, admin-jelzés, `merchant.off_platform_charge_detected` —
+  pénztükör és főkönyv nélkül. A klón a mandátum visszavonásakor és a merchant lekapcsolásakor leválasztódik. A mandátum
   rögzíti a célt vagy célokat (`deposit`, `balance`, `pass` …) és egy felső összeget; a ventPay kikényszeríti (422
   `mandate-exceeded`). Negatív tesztek mindháromra. A visszatérítés külön scope-ot kap (`merchant_refunds.write`).
 - **(b) Előtag-szűrés olvasáskor is (S1).** A Customers mintáján (`externalRefVisibleToCaller`): egy előtaggal

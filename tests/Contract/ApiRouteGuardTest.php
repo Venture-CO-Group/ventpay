@@ -379,6 +379,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST m/onboarding/session',
         'POST m/onboarding/{token}',
         'POST m/pay/{token}',
+        // Connect V6b (#169 (b)): the same page's saved-card form — the token is the whole credential,
+        // the same throttle group, no session; the mandate echo and the page's attempt are verified server-side.
+        'POST m/pay/{token}/card',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
         // ADR 0012 11. (Connect V3b): a Connect-végpont, saját titokkal, zárt listával.

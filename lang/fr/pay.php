@@ -31,4 +31,16 @@ return [
         'unavailable' => ['title' => 'Le paiement ne peut pas démarrer', 'body' => 'Aucun montant n’a été débité. Réessayez dans quelques minutes.'],
         'not_found' => ['title' => 'Lien de paiement introuvable', 'body' => 'Vérifiez le lien ou demandez-en un nouveau au commerçant.'],
     ],
+    // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
+    'cards_heading' => 'Payer avec une carte enregistrée',
+    'cards_intro' => 'Utilisez une carte enregistrée chez nous. Elle n\'est transmise à :merchant que si vous acceptez ci-dessous.',
+    'card_label' => ':brand se terminant par :last4, expire :expiry',
+    'card_label_no_expiry' => ':brand se terminant par :last4',
+    'card_button' => 'Payer :amount avec cette carte',
+    'card_accept' => 'J\'accepte que :merchant puisse débiter cette carte plus tard, comme décrit dans les conditions d\'enregistrement de carte ci-dessus.',
+    'card_errors' => [
+        'mandate_not_accepted' => 'Veuillez cocher la case pour accepter les conditions avant de payer.',
+        'card_not_available' => 'Cette carte ne peut pas être utilisée pour ce paiement. Veuillez en choisir une autre.',
+        'card_declined' => 'La carte a été refusée. Rien n\'a été débité. Veuillez essayer une autre carte.',
+    ],
 ];

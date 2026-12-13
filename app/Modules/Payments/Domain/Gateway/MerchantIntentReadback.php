@@ -26,5 +26,12 @@ final readonly class MerchantIntentReadback
         public Money $amount,
         public ?string $chargeReference,
         public ?GatewayFailure $failure,
+        /**
+         * The card the charge used, as the provider reports it when asked
+         * (V6b): what lets ventPay tell a charge on a card it cloned onto the
+         * merchant from the merchant's own traffic. Null when the provider
+         * names none.
+         */
+        public ?string $paymentMethodReference = null,
     ) {}
 }

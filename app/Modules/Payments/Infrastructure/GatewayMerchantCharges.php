@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
+use App\Modules\Payments\Domain\Contracts\MerchantOffPlatformCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
@@ -104,6 +105,8 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         private Repository $config,
         private MerchantCheckouts $checkouts,
         private MerchantPaymentMethods $methods,
+        private PaymentLinkOutcomes $linkOutcomes,
+        private MerchantOffPlatformCharges $offPlatform,
     ) {}
 
     public function charge(MerchantChargeStart $start): ChargedMerchantPayment
@@ -162,6 +165,26 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         );
     }
 
+    public function chargeRecorded(string $paymentId): ChargedMerchantPayment
+    {
+        $context = $this->replayContext($paymentId);
+
+        if ($context === null) {
+            // Nothing in force to charge: the guest's card or consent is gone.
+            $this->cancelNotSent($paymentId, MandateRequired::make());
+
+            throw MandateRequired::make();
+        }
+
+        $link = $this->call($paymentId, $context, replay: false);
+
+        return new ChargedMerchantPayment(
+            payment: $this->payments->find($paymentId) ?? throw MerchantPaymentNotFound::for('payment'),
+            actionUrl: $link[0] ?? null,
+            actionExpiresAt: $link[1] ?? null,
+        );
+    }
+
     public function settleIntent(string $provider, string $accountReference, string $intentReference, bool $livemode): CheckoutSettlement
     {
         $payment = $this->payments->findByIntent($provider, $intentReference);
@@ -169,12 +192,19 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         if ($payment === null) {
             // An off-session charge on this account whose answer is not
             // recorded yet: this may be its intent. Retried, not dropped.
-            return $this->inFlight($provider, $accountReference) ? CheckoutSettlement::NotYet : CheckoutSettlement::Unknown;
+            if ($this->inFlight($provider, $accountReference)) {
+                return CheckoutSettlement::NotYet;
+            }
+
+            // Not ours. A charge on a card ventPay cloned onto this account,
+            // made outside ventPay, is an observation (V6b, #169 (b)); anything
+            // else is the merchant's own business.
+            return $this->offPlatform->observe($provider, $accountReference, $intentReference, $livemode);
         }
 
         // A hosted checkout's own charge is settled through its checkout; only
         // an off-session charge is ours to read here.
-        if (! $payment->offSession) {
+        if (! $payment->viaIntent) {
             return CheckoutSettlement::Unknown;
         }
 
@@ -210,6 +240,9 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         if ($read->state === MerchantIntentState::RequiresAction) {
             $this->openHostedPage($payment->id);
         }
+
+        // A payment link paid by a saved card (V6b) is paid by this event too.
+        $this->linkOutcomes->settled($payment->id);
 
         return CheckoutSettlement::Settled;
     }
@@ -387,6 +420,7 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 paymentMethodReference: $context['method'],
                 // From the record, never from the caller (ADR 0012 12.).
                 idempotencyKey: "merchant-payment:{$id}:charge",
+                guestPresent: $payment->guestPresent,
             ));
         } catch (GatewayRequestNotSent $notSent) {
             if ($replay) {
@@ -433,7 +467,12 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
             return null;
         }
 
-        return $this->apply($id, $context['account'], $payment->amount, $answer);
+        $link = $this->apply($id, $context['account'], $payment->amount, $answer);
+
+        // The guest was on a payment link's page (V6b): its outcome is the link's.
+        $this->linkOutcomes->settled($id);
+
+        return $link;
     }
 
     /**
@@ -631,7 +670,10 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                 ->where('id', $start->paymentMethodId)
                 ->where('merchant_id', $merchant->id)
                 ->where('customer_id', $start->customerId)
-                ->where('scope', 'merchant')
+                // A card the guest saved here, or a platform card ventPay cloned
+                // here and the provider confirmed attached (V6b): never one
+                // whose attachment is unknown.
+                ->where(fn (Builder $q) => $q->where('scope', 'merchant')->orWhereNotNull('provider_attached_at'))
                 ->whereNull('detached_at')
                 ->first()
             : null;
@@ -699,6 +741,8 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
         $today = fn () => $this->table('merchant_payments')
             ->whereIn('payment_method_id', $this->table('merchant_payment_methods')->where('mandate_id', $mandateId)->select('id'))
             ->where('off_session', true)
+            // The guest was on ventPay's page (V6b): not an off-session charge.
+            ->where('guest_present', false)
             // Bound in UTC: the query binds a bare date-time, without its zone.
             ->where('created_at', '>=', $dayStart->copy()->utc())
             ->where('created_at', '<', $dayStart->copy()->addDay()->utc());
@@ -744,7 +788,8 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
     {
         $row = $this->table('merchant_payments')->where('id', $id)->first() ?? throw MerchantPaymentNotFound::for('payment');
         $method = $row->payment_method_id === null ? null
-            : $this->table('merchant_payment_methods')->where('id', $row->payment_method_id)->whereNull('detached_at')->first();
+            : $this->table('merchant_payment_methods')->where('id', $row->payment_method_id)->whereNull('detached_at')
+                ->where(fn (Builder $q) => $q->where('scope', 'merchant')->orWhereNotNull('provider_attached_at'))->first();
         $mandate = $method === null ? null
             : $this->table('merchant_mandates')->where('id', $method->mandate_id)->whereNull('revoked_at')->first();
         $merchant = $this->merchants->find((string) $row->merchant_id);

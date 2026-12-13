@@ -31,4 +31,16 @@ return [
         'unavailable' => ['title' => 'Payment cannot start now', 'body' => 'Nothing was charged. Please try again in a few minutes.'],
         'not_found' => ['title' => 'Payment link not found', 'body' => 'Please check the link, or ask the merchant for a new one.'],
     ],
+    // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
+    'cards_heading' => 'Pay with a saved card',
+    'cards_intro' => 'Use a card you saved with us. It is shared with :merchant only if you agree below.',
+    'card_label' => ':brand ending :last4, expires :expiry',
+    'card_label_no_expiry' => ':brand ending :last4',
+    'card_button' => 'Pay :amount with this card',
+    'card_accept' => 'I agree that :merchant may use this card to charge me later, as described in the card-saving terms above.',
+    'card_errors' => [
+        'mandate_not_accepted' => 'Please tick the box to agree to the terms before paying.',
+        'card_not_available' => 'That card cannot be used for this payment. Please choose another.',
+        'card_declined' => 'The card was declined. Nothing was charged. Please try another card.',
+    ],
 ];

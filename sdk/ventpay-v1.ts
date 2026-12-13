@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 66f20fad511154355184ddc255c89b8d4c2de5d12ad8ad185f81917d7bca7943
+// Source: 66556a20c04e5679f91fc063a520919b8b7fc521b62e0693c080250291ffb7a4
 
-export const VENTPAY_OPENAPI_SHA256 = '66f20fad511154355184ddc255c89b8d4c2de5d12ad8ad185f81917d7bca7943'
+export const VENTPAY_OPENAPI_SHA256 = '66556a20c04e5679f91fc063a520919b8b7fc521b62e0693c080250291ffb7a4'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -99,6 +99,8 @@ export interface MerchantPaymentLinkCreate {
   /** A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap. */
   expires_at?: string
   save_payment_method_for?: 'off_session' | 'none'
+  /** A `/m/pay` oldal a vendég SAJÁT, a ventPay-nél (platformszinten) mentett kártyáit is felkínálja, a hosztolt oldal mellett. Csak `save_payment_method_for: off_session` és mandátum mellett (különben 422): a kártya csak azután kerül a merchant fiókjára, hogy a vendég a merchantnak szóló mandátumot a ventPay oldalán elfogadta. A vendég jelenlétében, azonnal terhelődik (a `merchant_payment.off_session` ekkor `false`), és a mandátum a későbbi off-session terhelésekre érvényes. A kártyaadat (márka, utolsó négy számjegy, lejárat) csak a vendég oldalán látszik. */
+  offer_saved_cards?: boolean
   mandate?: MandatePageInput
   metadata?: {
     /** A hívó saját hivatkozása (például foglalásazonosító). Vendég neve vagy más PII nem lehet benne. */

@@ -270,11 +270,13 @@ A V6 két részre vált, mert a platform-kártya klónozásának hozzájárulás
      legkevésbé meglepő). A végrehajtás a V4b `MerchantRefunds::refund()` — szolgáltatói kulcs a rekordból
      (`merchant-refund:<id>`), az admin `Idempotency-Key`-je a kérés-kulcs (`request_key`), audit a kód és az ok
      hivatkozása (a szöveg a `reasons`-ben). `CONNECT_LIVE=false` mellett az élő világban 409 (a meglévő szabály).
-- **V6b (a #169 után): platform-szintű mentett kártya, klónozás a merchantra.** A platform-kártya a meglévő
-  `payment_methods` sora (a bérlő platform-ügyfele, a platform fiókján). A klónozás (`POST /v1/payment_methods` +
-  `Stripe-Account`) a merchant fiókján új PaymentMethodot ad, amelyet csatolás nélkül csak egyszer lehet használni;
-  ismételt off-session terheléshez a merchant fiókján lévő ügyfélhez kell csatolni — onnan viszont a merchant a saját
-  Dashboardjáról mandátum nélkül is terhelhetné. Ezért a hozzájárulás módja a tulajdonosé (#169); addig a V6b nem épül.
+- **V6b — platform-szintű mentett kártya, klónozás a merchantra (`v1.32.0`; a #169 (b) döntése szerint).**
+  A platform-kártya a meglévő `payment_methods` sora (a bérlő platform-ügyfele, a platform fiókján). A klónozás
+  (`POST /v1/payment_methods` + `Stripe-Account`) a merchant fiókján új PaymentMethodot ad, amelyet csatolás nélkül
+  csak egyszer lehet használni; ismételt off-session terheléshez a merchant fiókján lévő ügyfélhez csatoljuk — onnan a
+  merchant a saját Dashboardjáról mandátum nélkül is terhelhetné. **A tulajdonos döntése (2026-12-13, #169): (b)** —
+  klón + csatolás, de csak a merchantra szóló mandátum elfogadása után, a ventPay hosztolt oldalán; a kötelező enyhítés a
+  ventPayen kívüli terhelések észlelése. Lásd lent: „A V6b terve és eltérései”.
 
 ### A V7a terve (2026-12-12)
 
@@ -554,3 +556,59 @@ komponensei és a `venture-ui` Vue-wrappere (külön repók). Amit a V5b a ventP
 3. A szolgáltató `invalid_request_error`-ja (pl. rossz adószám-formátum) ma 500 a `/v1`-en, szolgáltatói szöveg nélkül;
    saját kódos 422 a BACKLOG-ban. Az idempotencia-kulcs 24 órás élete utáni újrapróbálás második Stripe-fiókot nyithat
    (árva fiók PII-vel): az árvafiók-egyeztető és a Stripe-oldali törlés a #156 GDPR-útjában a BACKLOG-ban.
+
+### A V6b terve és eltérései (2026-12-13)
+
+**A döntés (#169 (b), Tamás, 2026-12-13):** a vendég platform-szintű mentett kártyája a merchant fiókjára klónozódik és
+a vendég ottani ügyfeléhez csatolódik — de csak azután, hogy a vendég a merchantra szóló mandátumot a ventPay hosztolt
+oldalán elfogadta (ugyanaz a szöveg és ugyanaz a visszhang-rögzítés, mint a V4a-ban). **Az ár, amit a tulajdonos vállalt:**
+a csatolt kártyát a merchant a Stripe Dashboardról a ventPay mandátumán kívül is terhelheti (a merchant ÁSZF-je tiltja,
+technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés észlelése.
+
+**Eltérések és megvalósítási döntések** (a tervhez képest, a #169 szövegén túl):
+1. **A felkínálás a linken kérhető: `offer_saved_cards` (additív `/v1` mező, alapértelmezés `false`).** Csak
+   `save_payment_method_for: off_session` + mandátum mellett (különben 422) — a kártya mandátum nélkül sosem megy a
+   merchantra. Nélküle a `/m/pay` oldal a V4c-vel azonos.
+2. **A vendég a `/m/pay/{token}` oldalon látja a SAJÁT platform-kártyáit** (márka, utolsó négy számjegy, lejárat —
+   UI v2 D1; a szolgáltatói visszakérdezésből tárolt adat), a link vendégének kártyáit, nem mást: a kártya a link
+   `customer_id`-jához tartozik, platform-mandátummal, nem leválasztva, a merchant szolgáltatójánál. Se vendégnév, se
+   token az oldalon (a link továbbítható). Az űrlap: `POST /m/pay/{token}/card` (`payment_method`, `accept_mandate`,
+   `mandate_digest`, `attempt`).
+3. **A visszhang a megjelenített szöveg lenyomata** (`sha256(text_version "\n" text)`), amelyet a szerver a link
+   mandátum-ajánlatából újraszámol; eltérő, hiányzó vagy „nem fogadom el” → 422, nincs szolgáltatói hívás.
+4. **A kérés-kulcs az oldal kísérletéből** (`attempt`, oldalmegjelenítésenként egy): `sha256(merchant-payment-link:<link>:saved-card:<attempt>)`;
+   dupla küldés = ugyanaz a fizetés, ugyanaz a kimenet; ugyanaz a kísérlet másik kártyával 409. A klón szolgáltatói
+   kulcsa ebből (`merchant-pm-clone:…`), a csatolásé és a leválasztásé a kártya rekordjából.
+5. **Sorrend, részleges állapot nélkül:** (olvasás-ellenőrzés) → a vendég kliense a merchant fiókján (ha még nincs) → **klón**
+   (ez az első írás előtti hívás: elutasított vagy válasz nélküli klón után nincs mandátum, kártya, fizetés) → egy
+   tranzakció (a link sorzárja, élő hosztolt oldal lejáratása, mandátum + `merchant_payment_methods` sor `scope=platform`,
+   `provider_attached_at` nélkül, a `processing` fizetés) → **csatolás** → terhelés. A csatolás hibája vagy hallgatása
+   után a kártya és a mandátum azonnal visszavont (a szolgáltatónál a saját kulcsával leválasztva, a söprögető befejezi), a
+   fizetés `failed`, terhelés nincs. Csatolatlan klón sem nem listázott, sem nem terhelhető, a söprögető sem terheli (emberre
+   jelöli).
+6. **Az első terhelés vendég-jelenlétes** (`setup_future_usage=off_session`, nem `off_session=true`): a vendég az oldalon
+   van, az első terhelés SCA-ra kérhető — ilyenkor a ventPay saját `/r/` linkje új hosztolt oldalra visz (a V4b
+   helyreállító útja); a későbbi off-session terhelések a mandátum szerint mennek. A `merchant_payments.guest_present`
+   oszlop mondja ki: a `/v1`-en `off_session: false`, és **nem számít a mandátum napi korlátjába és a #168 elbukott
+   kísérletei közé sem** (a vendég jelen volt).
+7. **A mandátum plafonja és napi korlátja (#161/#168) a klónra ugyanúgy él** — az off-session terhelések a megszokott
+   `context()`-en és `withinDailyLimit()`-en át. A korábbi, ugyanarra a kártyára szóló csatolt klón újrafelhasználódik
+   (nincs második klón és csatolás; az újabb mandátum lép érvénybe).
+8. **A visszavonás** a vendég kártya-törlésével (`DELETE …/payment-methods/{id}`) a megszokott úton megy, és a **merchant
+   lekapcsolásakor** (`rejected` / `disconnected`) a `scope=platform` kártyák mandátuma helyben azonnal visszavont; a
+   szolgáltatónál a söprögető választja le (a `disconnected` fiókon nincs mit hívni: ott a `provider_detached_at`
+   azonnal kitöltődik). A merchant saját mentett kártyái (V4a) érintetlenek.
+9. **Az észlelés (a kötelező enyhítés):** a Connect `payment_intent.*` esemény csak trigger. Ha nincs ventPay-fizetés az
+   intentre, és a merchantnak van klónozott kártyája, a PaymentIntentet visszakérdezzük (fiók, világ ellenőrizve); ha a
+   kártyája egy ventPay-klón → `merchant_off_platform_charges` megfigyelés (egyedi: szolgáltató + világ + intent), auditálva
+   és kimenő `merchant.off_platform_charge_detected` eseménnyel (egyszer). **Nincs pénztükör, nincs főkönyvi tétel.** Ha
+   a merchantnak nincs klónozott kártyája, **semmit nem kérdezünk vissza** (a saját forgalma nem terheli a szolgáltató
+   limitjét). Ha egy saját, eredmény nélküli ventPay-terhelés van a klónok valamelyikén, `NotYet` (nem tévesztjük össze).
+   A szolgáltatói hallgatás újrapróbálást jelent. **Korlát (nyíltan):** csak a ventPay által klónozott kártyára; a
+   merchant más kártyáin tett terhelés a merchant ügye. A jelzés a Stripe Connect-eseményére épül: amíg az esemény
+   nem érkezik meg, a terhelés nem látszik (a reconcile csak saját rekordokat kérdez vissza).
+10. **Admin:** a merchant adatlapja (`finance`, csak olvasható) jelzést és listát mutat (ventPay-azonosítók, összeg, állapot,
+    a kártya márkája és utolsó négy számjegye; szolgáltatói hivatkozás nincs). A merchantok listájának sorai változatlanok.
+11. **Dokumentáció-alapú a #150-ig:** a Stripe klónozási/csatolási kérések és válaszok alakja
+    (`tests/Fixtures/stripe/connect/README.md`, „Connect V6b”) a dokumentációból származik; a sandbox-futás után
+    frissítendő. A `CONNECT_LIVE` kapcsoló érintetlen (kikapcsolva az éles világ 409-cel utasít el, a klónozás is).

@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.6 (2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.7 (2026-12-13: `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -525,6 +525,26 @@ Mezők: `merchant_fiscal_document_id`, `merchant_payment_id`, `merchant_id`, `ki
 `external_ref`, `merchant_ref`, `customer_ref`. A vevő neve, címe és adószáma egyik eseményen sincs.
 
 Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
+
+### 3.0.13 `merchant.off_platform_charge_detected` (Connect V6b, ADR 0012 14. (a), HUMAN-QUEUE #169 (b), 2026-12-13)
+
+Egy vendég platform-szintű mentett kártyáját a vendég a merchantra szóló mandátum elfogadása után a merchant fiókjára
+klónoztatta és csatolta (`offer_saved_cards`). A csatolt kártyát a merchant a saját Stripe Dashboardjáról a ventPay
+mandátumán **kívül** is terhelheti — ezt technikailag nem lehet megakadályozni, ezért jelezzük. Az esemény azt mondja:
+a ventPay egy olyan terhelést látott a merchant fiókján, amely a ventPay által klónozott kártyán történt, és amelyet a
+ventPay nem indított.
+
+Mezők: `merchant_off_platform_charge_id`, `merchant_id`, `merchant_payment_method_id` (a klón ventPay-azonosítója, a
+`GET /v1/merchants/{id}/customers/{id}/payment-methods` listában is ez), `amount_minor`, `currency`, `state`
+(`succeeded` · `processing` · `requires_action` · `failed` · `canceled`), `customer_ref`, `merchant_ref`. Kártyaadat,
+szolgáltatói azonosító nincs benne. **Megfigyelés, nem pénzmozgás:** a ventPay nem könyvel semmit, nincs hozzá
+`merchant_payment` sor és főkönyvi tétel, és nem is térít vissza.
+
+Terhelésenként egyszer jön (a későbbi állapotváltozás — például `processing` után `succeeded` — a megfigyelés sorát
+frissíti, de új eseményt nem küld). A teendő a fogyasztó appé: a vendég tájékoztatása vagy a merchant megkeresése, és ha a
+vendég a mandátumon kívüli terhelést nem fogadja el, a kártya-törlés (`DELETE …/payment-methods/{id}`) a klónt a
+merchantnál leválasztja. A ventPay csak a saját klónozott kártyáit figyeli; a merchant más kártyáin tett terhelés a
+merchant ügye. Előtag-szűrő alá esik, mint a 3.0.9.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

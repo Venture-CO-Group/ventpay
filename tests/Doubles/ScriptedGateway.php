@@ -10,6 +10,8 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\ClonedPaymentMethod;
+use App\Modules\Payments\Domain\Gateway\ClonePaymentMethodRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
@@ -115,6 +117,30 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
 
     /** @var list<string> the order of the Connect money calls that matter for sequencing */
     public array $sequence = [];
+
+    /**
+     * V6b: the platform-card calls in order — `customer`, `clone`, `attach`,
+     * and `charge` for a guest-present charge — kept apart from `$sequence`,
+     * which the V4 tests read as it was.
+     *
+     * @var list<string>
+     */
+    public array $cardSequence = [];
+
+    /** @var list<ClonePaymentMethodRequest> */
+    public array $clones = [];
+
+    /** @var (Closure(ClonePaymentMethodRequest): ClonedPaymentMethod)|null */
+    public ?Closure $onClone = null;
+
+    /** @var list<object{accountReference: string, reference: string, customerReference: string, idempotencyKey: string}> */
+    public array $attaches = [];
+
+    /** @var (Closure(string, string, string, string): void)|null */
+    public ?Closure $onAttach = null;
+
+    /** @var (Closure(string, string, string): string)|null */
+    public ?Closure $onCreateCustomer = null;
 
     /** @var list<array{string, string}> */
     public array $cancels = [];
@@ -333,9 +359,47 @@ final class ScriptedGateway implements ConnectGateway, PaymentGateway
         return $state;
     }
 
+    public function createMerchantCustomer(string $accountReference, string $customerId, string $idempotencyKey): string
+    {
+        $this->cardSequence[] = 'customer';
+        $this->connectKeys[] = $idempotencyKey;
+
+        return $this->onCreateCustomer !== null
+            ? ($this->onCreateCustomer)($accountReference, $customerId, $idempotencyKey)
+            : $this->inner->createMerchantCustomer($accountReference, $customerId, $idempotencyKey);
+    }
+
+    public function cloneMerchantPaymentMethod(ClonePaymentMethodRequest $request): ClonedPaymentMethod
+    {
+        $this->cardSequence[] = 'clone';
+        $this->connectKeys[] = $request->idempotencyKey;
+        $this->clones[] = $request;
+
+        return $this->onClone !== null ? ($this->onClone)($request) : $this->inner->cloneMerchantPaymentMethod($request);
+    }
+
+    public function attachMerchantPaymentMethod(string $accountReference, string $reference, string $customerReference, string $idempotencyKey): void
+    {
+        $this->cardSequence[] = 'attach';
+        $this->connectKeys[] = $idempotencyKey;
+        $this->attaches[] = (object) ['accountReference' => $accountReference, 'reference' => $reference, 'customerReference' => $customerReference, 'idempotencyKey' => $idempotencyKey];
+
+        if ($this->onAttach !== null) {
+            ($this->onAttach)($accountReference, $reference, $customerReference, $idempotencyKey);
+
+            return;
+        }
+
+        $this->inner->attachMerchantPaymentMethod($accountReference, $reference, $customerReference, $idempotencyKey);
+    }
+
     public function chargeMerchantOffSession(MerchantChargeRequest $request): MerchantIntentReadback
     {
         $this->connectKeys[] = $request->idempotencyKey;
+
+        if ($request->guestPresent) {
+            $this->cardSequence[] = 'charge';
+        }
 
         return $this->onMerchantCharge !== null ? ($this->onMerchantCharge)($request) : $this->inner->chargeMerchantOffSession($request);
     }

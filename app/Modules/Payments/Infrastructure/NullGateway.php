@@ -10,6 +10,8 @@ use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\ClonedPaymentMethod;
+use App\Modules\Payments\Domain\Gateway\ClonePaymentMethodRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
@@ -334,6 +336,7 @@ final class NullGateway implements ConnectGateway, PaymentGateway
             amount: $request->amount,
             chargeReference: $this->reference('mch', $request->idempotencyKey),
             failure: null,
+            paymentMethodReference: $request->paymentMethodReference,
         );
     }
 
@@ -402,6 +405,35 @@ final class NullGateway implements ConnectGateway, PaymentGateway
                 failure: $found->failure,
             );
         }
+    }
+
+    /**
+     * The guest's customer, the clone of their platform card and its
+     * attachment on a merchant's account (Connect V6b): answered at once, the
+     * same call with the same key getting the same reference — enough for the
+     * whole page flow to run with zero credentials.
+     */
+    public function createMerchantCustomer(string $accountReference, string $customerId, string $idempotencyKey): string
+    {
+        return $this->reference('mcu', $idempotencyKey);
+    }
+
+    public function cloneMerchantPaymentMethod(ClonePaymentMethodRequest $request): ClonedPaymentMethod
+    {
+        return new ClonedPaymentMethod(
+            reference: $this->reference('mpm', $request->idempotencyKey),
+            brand: 'visa',
+            // The well-known test card's last four (spelled so it is no ledger account code).
+            lastFour: (string) 4242,
+            expMonth: 12,
+            expYear: ((int) Carbon::now()->year) + 3,
+            livemode: false,
+        );
+    }
+
+    public function attachMerchantPaymentMethod(string $accountReference, string $reference, string $customerReference, string $idempotencyKey): void
+    {
+        // Nothing is held at a provider, so there is nothing to attach to.
     }
 
     /**
