@@ -31,5 +31,7 @@ final readonly class FiscalParty
          * domestic place is a wrong invoice.
          */
         public ?string $euVatNumber = null,
+        /** Only a merchant's guest may carry one (Connect V7b): where the provider sends the document. */
+        public ?string $email = null,
     ) {}
 }

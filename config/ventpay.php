@@ -186,6 +186,9 @@ return [
             'tenant_return_urls',
             // Connect V7a (ADR 0012 8.): the merchants' own invoicer accounts.
             'merchant_invoicer_accounts',
+            // Connect V7b (ADR 0012 8.): the merchants' fiscal documents and the guests' billing details.
+            'merchant_fiscal_documents',
+            'merchant_fiscal_buyers',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -239,6 +242,8 @@ return [
             'merchant_payment_links',
             'tenant_return_urls',
             'merchant_invoicer_accounts',
+            'merchant_fiscal_documents',
+            'merchant_fiscal_buyers',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -840,6 +845,10 @@ return [
             // `dispute_status`; `outcome` is won/lost. No ledger behind them.
             'merchant_payment.disputed' => ['merchant_payment_id', 'merchant_id', 'status', 'purpose', 'amount_minor', 'currency', 'merchant_dispute_id', 'dispute_status', 'reason_code', 'dispute_amount_minor', 'evidence_due_by', 'inquiry', 'external_ref', 'customer_ref', 'merchant_ref'],
             'merchant_dispute.closed' => ['merchant_dispute_id', 'merchant_payment_id', 'merchant_id', 'outcome', 'funds_withdrawn', 'dispute_amount_minor', 'currency', 'external_ref', 'customer_ref', 'merchant_ref'],
+            // Connect V7b (ADR 0012 8., 13.): a fiscal document in the merchant's name
+            // was issued by the merchant's own invoicer, or could not be.
+            'merchant_invoice.issued' => ['merchant_fiscal_document_id', 'merchant_payment_id', 'merchant_id', 'kind', 'number', 'external_ref', 'merchant_ref', 'customer_ref'],
+            'merchant_invoice.failed' => ['merchant_fiscal_document_id', 'merchant_payment_id', 'merchant_id', 'kind', 'error_code', 'retryable', 'external_ref', 'merchant_ref', 'customer_ref'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
@@ -915,6 +924,9 @@ return [
             // Connect V4c (ADR 0012 13.).
             'merchant_payment.disputed',
             'merchant_dispute.closed',
+            // Connect V7b (ADR 0012 8.).
+            'merchant_invoice.issued',
+            'merchant_invoice.failed',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a
@@ -975,6 +987,63 @@ return [
             'driver' => env('INVOICING_MERCHANT_DRIVER') ?: 'null',
             'secrets_key' => env('VENTPAY_MERCHANT_SECRETS_KEY', ''),
             'previous_secrets_keys' => env('VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS', ''),
+
+            /*
+             * Connect V7b (ADR 0012 8., HUMAN-QUEUE #152, owner decisions
+             * 2026-12-12): issuing in the merchant's name.
+             *
+             * `subject_exempt_note` — the text an alanyi adómentes merchant's
+             * document must carry (owner decision (d), 2026-12-12). It comes
+             * from here and NEVER from code: a document of such a merchant
+             * with no text configured is not issued (`tax_profile_incomplete`).
+             * `subject_exempt_vat_code` is the provider's word for the rate
+             * of such a line (Számlázz.hu: `AAM`).
+             *
+             * `test_key_fingerprints` — THE TEST WORLD'S GUARD. The real
+             * adapter issues in the test world only with a key whose SHA-256
+             * (hex) is listed here by the operator: a key put in the test
+             * world is the consumer's word, and the consumer's word is not
+             * evidence that the account behind it is a test account. A live
+             * account's key in the test world would issue real, NAV-reported
+             * invoices. Not a secret (a fingerprint); comma-separated.
+             *
+             * `agent_api_not_in_plan_codes` / `key_invalid_codes` — which
+             * provider refusal codes mean "the plan has no Agent API" /
+             * "the key is wrong" (HUMAN-QUEUE #3 (f)). Empty until the
+             * provider's codes are confirmed in a sandbox: an unconfirmed
+             * code is not mapped, the refusal stays the generic
+             * `invoicer_rejected`.
+             */
+            'subject_exempt_note' => env('INVOICING_MERCHANT_EXEMPT_NOTE', ''),
+            'subject_exempt_vat_code' => env('INVOICING_MERCHANT_EXEMPT_VAT_CODE') ?: 'AAM',
+            'test_key_fingerprints' => array_values(array_filter(array_map(
+                static fn (string $fingerprint): string => strtolower(trim($fingerprint)),
+                explode(',', (string) env('INVOICING_MERCHANT_TEST_KEY_FINGERPRINTS', ''))
+            ))),
+            'agent_api_not_in_plan_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('INVOICING_MERCHANT_AGENT_API_NOT_IN_PLAN_CODES', ''))
+            ))),
+            'key_invalid_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('INVOICING_MERCHANT_KEY_INVALID_CODES', ''))
+            ))),
+            // What the document's one line is called, by what the payment was
+            // for. Hungarian, like the platform's own line; an accountant owns
+            // the wording (#152 (c): the missed-appointment fee is a service).
+            // How long a merchant document's attempt counts as in flight. The merchant
+            // adapter's worst attempt is a query-back plus the send, each up to its timeout
+            // plus its connect timeout (2 x 40 s): the lease must outlast both, or a slow
+            // attempt is mistaken for a dead worker and the document is sent twice.
+            'claim_lease_seconds' => (int) env('INVOICING_MERCHANT_CLAIM_LEASE_SECONDS', 150),
+            // The reason a storno or a correction states (the invoicer prints it).
+            'reversal_reason' => env('INVOICING_MERCHANT_REVERSAL_REASON', 'Visszatérítés a vendég részére'),
+            'line_descriptions' => [
+                'deposit' => env('INVOICING_MERCHANT_LINE_DEPOSIT', 'Előleg'),
+                'balance' => env('INVOICING_MERCHANT_LINE_BALANCE', 'Szolgáltatás'),
+                'full' => env('INVOICING_MERCHANT_LINE_FULL', 'Szolgáltatás'),
+                'pass' => env('INVOICING_MERCHANT_LINE_PASS', 'Szolgáltatás díja (le nem mondott időpont)'),
+            ],
         ],
 
         // The issuing companies live in config/issuers/<key>.php (Laravel
@@ -1505,6 +1574,8 @@ return [
         // invoice PDFs go at the start of the ninth year after the fiscal year
         // they belong to. Never below eight — the command refuses.
         'fiscal_years' => 8,
+        // The merchants' own documents (Connect V7b, HUMAN-QUEUE #152, owner decision 2026-12-11): ten years.
+        'merchant_fiscal_years' => 10,
         // A year kept on top of the eight while the start of the count is an
         // open legal reading (HUMAN-QUEUE #79). Keeping longer is lawful.
         'fiscal_margin_years' => 1,

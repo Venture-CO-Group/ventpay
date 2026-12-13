@@ -51,5 +51,7 @@ final readonly class CorrectionRequest
          * VAT invoice bearing a rate that is not a domestic one.
          */
         public bool $outsideHungarianVat = false,
+        /** The merchant's own number-series prefix (Connect V7b). */
+        public ?string $numberPrefix = null,
     ) {}
 }

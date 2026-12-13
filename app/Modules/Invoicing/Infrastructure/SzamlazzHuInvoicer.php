@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
+use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
@@ -654,6 +655,11 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 : $this->oneLine($request->lineDescription),
             negate: false,
             withoutHungarianVat: $request->outsideHungarianVat,
+            role: $request->role,
+            advanceNumber: $request->advanceNumber,
+            numberPrefix: $request->numberPrefix,
+            sendEmail: $request->sendEmail,
+            paid: $request->paid,
         );
     }
 
@@ -691,6 +697,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             negate: true,
             withoutHungarianVat: $request->outsideHungarianVat,
             corrects: $request->number,
+            numberPrefix: $request->numberPrefix,
         );
     }
 
@@ -713,6 +720,11 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         bool $negate,
         bool $withoutHungarianVat,
         ?string $corrects = null,
+        InvoiceRole $role = InvoiceRole::Standard,
+        ?string $advanceNumber = null,
+        ?string $numberPrefix = null,
+        bool $sendEmail = false,
+        bool $paid = false,
     ): string {
         $key = $this->agentKey();
         $version = self::RESPONSE_VERSION;
@@ -742,6 +754,28 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             $this->escape($corrects),
         );
 
+        // The advance / final invoice flags, in the schema's order: after the
+        // order number, before the correction's. A final invoice names the
+        // advance it deducts by NUMBER — the order number is ours per document
+        // (the provider's duplicate guard), so it cannot link the two.
+        $roleLines = match ($role) {
+            InvoiceRole::Advance => "    <elolegszamla>true</elolegszamla>\n",
+            InvoiceRole::Final => "    <vegszamla>true</vegszamla>\n"
+                .($advanceNumber === null || trim($advanceNumber) === ''
+                    ? ''
+                    : '    <elolegSzamlaszam>'.$this->escape($advanceNumber)."</elolegSzamlaszam>\n"),
+            InvoiceRole::Standard => '',
+        };
+
+        $paidLine = $paid ? "    <fizetve>true</fizetve>\n" : '';
+
+        // The buyer's address for the provider's own sending (the merchant's
+        // choice; ventPay sends nothing itself) — only with both an address and
+        // the wish, so a document never claims to send to nobody.
+        $emailLines = $sendEmail && $buyer->email !== null && trim($buyer->email) !== ''
+            ? '    <email>'.$this->escape($buyer->email)."</email>\n    <sendEmail>true</sendEmail>\n"
+            : '';
+
         $taxNumberLine = $buyer->taxNumber === null || trim($buyer->taxNumber) === ''
             ? ''
             : '    <adoszam>'.$this->escape($buyer->taxNumber)."</adoszam>\n";
@@ -769,7 +803,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <penznem>{$currency}</penznem>
                 <szamlaNyelve>{$this->escape($language)}</szamlaNyelve>
             {$noteLine}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
-            {$correctionLines}{$this->testPrefixLine()}{$eusAfaLine}  </fejlec>
+            {$roleLines}{$correctionLines}{$this->prefixLine($numberPrefix)}{$paidLine}{$eusAfaLine}  </fejlec>
               <elado></elado>
               <vevo>
                 <nev>{$this->escape($buyer->name)}</nev>
@@ -777,7 +811,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <irsz>{$this->escape($buyer->postalCode)}</irsz>
                 <telepules>{$this->escape($buyer->city)}</telepules>
                 <cim>{$this->escape($buyer->street)}</cim>
-            {$taxNumberLine}  </vevo>
+            {$emailLines}{$taxNumberLine}  </vevo>
               <tetelek>
                 <tetel>
                   <megnevezes>{$this->escape($description)}</megnevezes>
@@ -1251,16 +1285,20 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     }
 
     /**
-     * The test account's own number series (ADR 0004, open question 3): a
-     * test document never takes a number that reads like a real one.
+     * The number series the document takes.
+     *
+     * The test account's own (ADR 0004, open question 3): a test document never
+     * takes a number that reads like a real one. Outside the test world, a
+     * merchant's own prefix when it has one (Connect V7b) — a platform document
+     * has none, and its body is unchanged.
      */
-    private function testPrefixLine(): string
+    private function prefixLine(?string $merchantPrefix = null): string
     {
-        if (! $this->inTestWorld()) {
-            return '';
+        if ($this->inTestWorld()) {
+            $prefix = trim((string) Config::get('ventpay.invoicing.szamlazz.test_invoice_prefix', 'TEST'));
+        } else {
+            $prefix = trim((string) $merchantPrefix);
         }
-
-        $prefix = trim((string) Config::get('ventpay.invoicing.szamlazz.test_invoice_prefix', 'TEST'));
 
         return $prefix === '' ? '' : '    <szamlaszamElotag>'.$this->escape($prefix)."</szamlaszamElotag>\n";
     }

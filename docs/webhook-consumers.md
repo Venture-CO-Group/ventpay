@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.5 (2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.6 (2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -502,6 +502,29 @@ Mezők: `merchant_dispute_id`, `merchant_payment_id`, `merchant_id`, `outcome`, 
 
 A köztes állapotváltozásokról (`needs_response` → `under_review`) nincs külön esemény. Mindkettő az előtag-szűrő alá
 esik, mint a 3.0.9.
+
+### 3.0.12 `merchant_invoice.issued` és `merchant_invoice.failed` (Connect V7b, ADR 0012 8., 2026-12-12)
+
+A merchant nevében, a merchant saját számlázó-fiókjából kiállított számla (előleg-, vég-, sima számla, sztornó,
+helyesbítő) eseménye. A bizonylat a fizetés életciklusától független: a `merchant_payment.succeeded` nem vár rá.
+Főkönyvi tétel nincs. A sorszámot a számlázó adta, a ventPay nem oszt.
+
+**`merchant_invoice.issued`:** a számla kiállt — bizonylatonként egyszer. Mezők: `merchant_fiscal_document_id`,
+`merchant_payment_id`, `merchant_id`, `kind` (`advance_invoice` · `final_invoice` · `invoice` · `storno` · `correction`),
+`number`, `external_ref`, `merchant_ref`, `customer_ref`. A PDF a `GET /v1/merchant-fiscal-documents/{id}/pdf`-en jön; ha
+az archiválás még nem ért véget, az 409 `invoice-pdf-not-ready` — később újra kell kérni.
+
+**`merchant_invoice.failed`:** a bizonylat nem állt ki. Az `error_code` zárt lista (`invoicer_not_configured` ·
+`invoicer_key_invalid` · `invoicer_agent_api_not_in_plan` · `invoicer_rejected` · `invoicer_unavailable` ·
+`invoicer_key_not_test_account` · `buyer_data_missing` · `tax_profile_incomplete` · `advance_invoice_ambiguous`), a
+`retryable` pedig megmondja, hogy a hiba elmúlhat-e: `true` esetén a teendő a merchanté vagy a fogyasztó appé (új kulcs,
+vevőadat a `PUT /v1/merchants/{id}/customers/{id}/billing`-en), és a javítás után a bizonylat magától újrasorba áll és
+kiállítódik — erről új `merchant_invoice.issued` jön. `false` (`invoicer_rejected`: a számlázó elutasította; `advance_invoice_ambiguous`: a foglaláshoz nincs egyetlen levonható előleg — vagy az előleg részben vissza van térítve): a
+bizonylatot csak ember kezeli, az `advance_invoice_ambiguous` újranyitása el is utasított (zsákutca, a foglalás előlegeit kell rendezni). Egy bizonylatról több `failed` is jöhet (minden új hiba újra), `issued` legfeljebb egy.
+Mezők: `merchant_fiscal_document_id`, `merchant_payment_id`, `merchant_id`, `kind`, `error_code`, `retryable`,
+`external_ref`, `merchant_ref`, `customer_ref`. A vevő neve, címe és adószáma egyik eseményen sincs.
+
+Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

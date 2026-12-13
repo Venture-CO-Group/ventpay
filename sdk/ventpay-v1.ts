@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: a1d87ddf3afb3821f4cc9dfcae925306d705cf1e7b2d1bd389a22b9674118c9c
+// Source: 66f20fad511154355184ddc255c89b8d4c2de5d12ad8ad185f81917d7bca7943
 
-export const VENTPAY_OPENAPI_SHA256 = 'a1d87ddf3afb3821f4cc9dfcae925306d705cf1e7b2d1bd389a22b9674118c9c'
+export const VENTPAY_OPENAPI_SHA256 = '66f20fad511154355184ddc255c89b8d4c2de5d12ad8ad185f81917d7bca7943'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -245,6 +245,40 @@ export interface MerchantInvoicing {
   /** A kulcs utolsó négy karaktere, `••••` előtaggal (V7a). Beállítás nélkül null. */
   key_hint: string | null
   last_tested_at: string | null
+}
+
+/** Miért nem lett kiállítva a merchant-számla (V7b). `invoicer_not_configured`, `invoicer_key_invalid`, `invoicer_agent_api_not_in_plan` (a merchant csomagjából hiányzik az Agent API), `invoicer_key_not_test_account` (a teszt világban csak a deklarált teszt-fiók kulcsa állít ki), `tax_profile_incomplete` (hiányzó áfa-sor vagy kötelező szöveg), `buyer_data_missing`: a merchant vagy a fogyasztó app teendője; a javítás után a bizonylat újrasorba áll. `invoicer_rejected`: a számlázó elutasította — végleges, emberi újranyitásig. `invoicer_unavailable`: a számlázó nem érhető el, a próbálkozások elfogytak. `advance_invoice_ambiguous`: több nyitott előlegszámla tartozik a foglaláshoz. */
+export type MerchantInvoiceErrorCode = 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | 'invoicer_key_not_test_account' | 'buyer_data_missing' | 'tax_profile_incomplete' | 'advance_invoice_ambiguous'
+
+/** A merchant nevében kiállított bizonylat (V7b). A `number` a számlázó sorszáma. Vevőadat és szolgáltatói azonosító nincs benne. */
+export interface MerchantFiscalDocument {
+  id: string
+  merchant_payment_id: string
+  kind: 'advance_invoice' | 'final_invoice' | 'invoice' | 'storno' | 'correction'
+  /** `pending`: kiállítás alatt vagy újrapróbálásra vár; `failed`: az `error_code` a teendő. */
+  status: 'pending' | 'issued' | 'failed'
+  number: string | null
+  issued_at: string | null
+  total: Money
+  error_code: 'invoicer_not_configured' | 'invoicer_key_invalid' | 'invoicer_agent_api_not_in_plan' | 'invoicer_rejected' | 'invoicer_unavailable' | 'invoicer_key_not_test_account' | 'buyer_data_missing' | 'tax_profile_incomplete' | 'advance_invoice_ambiguous' | null
+  /** Elmúlhat-e a hiba magától vagy a merchant javításával (újrasorba áll). Hiba nélkül null. */
+  retryable: boolean | null
+  pdf_available: boolean
+}
+
+export interface MerchantBillingDetailsInput {
+  name: string
+  address: {
+    /** ISO 3166-1 alpha-2. */
+    country: string
+    postal_code: string
+    city: string
+    line1: string
+  }
+  tax_number?: string | null
+  /** Közösségi adószám, országkóddal. */
+  eu_vat_number?: string | null
+  email?: string | null
 }
 
 export interface MerchantTaxProfile {
@@ -1196,6 +1230,21 @@ export type ListMerchantRefundsResponse = {
   data: MerchantRefund[]
 }
 
+/** Path and query parameters of `listMerchantFiscalDocuments`. */
+export interface ListMerchantFiscalDocumentsParams {
+  payment: string
+}
+
+/** Successful response body of `listMerchantFiscalDocuments`. */
+export type ListMerchantFiscalDocumentsResponse = {
+  data: MerchantFiscalDocument[]
+}
+
+/** Path and query parameters of `getMerchantFiscalDocumentPdf`. */
+export interface GetMerchantFiscalDocumentPdfParams {
+  document: string
+}
+
 /** Request body of `createMerchantPaymentLink`. */
 export type CreateMerchantPaymentLinkRequest = MerchantPaymentLinkCreate
 
@@ -1230,6 +1279,25 @@ export type ListMerchantCustomerPaymentMethodsResponse = {
   meta: {
     next_cursor: string | null
     limit: number
+  }
+}
+
+/** Path and query parameters of `putMerchantCustomerBilling`. */
+export interface PutMerchantCustomerBillingParams {
+  merchant: string
+  /** A ventPay `customer_id`-ja (uuid). */
+  customer: string
+}
+
+/** Request body of `putMerchantCustomerBilling`. */
+export type PutMerchantCustomerBillingRequest = MerchantBillingDetailsInput
+
+/** Successful response body of `putMerchantCustomerBilling`. */
+export type PutMerchantCustomerBillingResponse = {
+  data: {
+    merchant_id: string
+    customer_id: string
+    stored: boolean
   }
 }
 
@@ -1288,9 +1356,12 @@ export const operations = {
   getMerchantPayment: { method: 'GET', path: '/merchant-payments/{payment}' },
   createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
   listMerchantRefunds: { method: 'GET', path: '/merchant-payments/{payment}/refunds' },
+  listMerchantFiscalDocuments: { method: 'GET', path: '/merchant-payments/{payment}/fiscal-documents' },
+  getMerchantFiscalDocumentPdf: { method: 'GET', path: '/merchant-fiscal-documents/{document}/pdf' },
   createMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links' },
   revokeMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links/{link}/revoke' },
   listMerchantCustomerPaymentMethods: { method: 'GET', path: '/merchants/{merchant}/customers/{customer}/payment-methods' },
+  putMerchantCustomerBilling: { method: 'PUT', path: '/merchants/{merchant}/customers/{customer}/billing' },
   deleteMerchantCustomerPaymentMethod: { method: 'DELETE', path: '/merchants/{merchant}/customers/{customer}/payment-methods/{payment_method}' },
 } as const
 

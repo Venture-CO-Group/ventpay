@@ -195,6 +195,14 @@ Schedule::command('ventpay:sweep-merchant-payments')
     // outlast the run, or a second sweeper replays alongside it.
     ->withoutOverlapping(60);
 
+// Connect V7b (ADR 0012 8.): the merchants' invoices that are due — retries,
+// claims that lapsed, PDFs not yet archived. The events start each document;
+// this is what finishes the ones a provider outage interrupted.
+Schedule::command('ventpay:sweep-merchant-invoices')
+    ->everyFiveMinutes()
+    ->name('ventpay:sweep-merchant-invoices')
+    ->withoutOverlapping(30);
+
 Schedule::command('ventpay:reconcile-merchant-payments')
     ->dailyAt('05:55')
     ->name('ventpay:reconcile-merchant-payments')

@@ -69,5 +69,18 @@ final readonly class IssueInvoiceRequest
          * that it is a single-purpose voucher (HUMAN-QUEUE #84).
          */
         public ?string $remark = null,
+        /**
+         * Connect V7b: an advance invoice or a final one. Standard is what
+         * every platform invoice is, and what its body has always said.
+         */
+        public InvoiceRole $role = InvoiceRole::Standard,
+        /** The advance invoice's number a final invoice deducts. */
+        public ?string $advanceNumber = null,
+        /** The merchant's own number-series prefix (not sent in the test world, which has its own). */
+        public ?string $numberPrefix = null,
+        /** The provider sends the document to the buyer's address (needs `FiscalParty::$email`). */
+        public bool $sendEmail = false,
+        /** Collected already — a card payment the invoice follows. */
+        public bool $paid = false,
     ) {}
 }

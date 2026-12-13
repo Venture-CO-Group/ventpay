@@ -2592,6 +2592,78 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchant-payments/{payment}/fiscal-documents:
+    get:
+      summary: A fizetéshez a merchant nevében kiállított számlák (V7b)
+      description: >
+        Connect V7b (ADR 0012 8.). A merchant saját számlázó-fiókjából kiállított bizonylatok:
+        előlegszámla, végszámla, számla, sztornó, helyesbítő — a fizetés életciklusától
+        függetlenül (a fizetés sikere nem vár a számlára). A sorszámot a számlázó adta: a
+        ventPay nem oszt (6. tiltás). A vevő adata a válaszban nincs. `failed` esetén az
+        `error_code` megmondja, mit kell tenni, a `retryable` pedig azt, hogy a hiba elmúlhat-e
+        magától vagy a merchant javítása után (újrasorba áll). Szolgáltatói azonosító vagy név
+        a válaszban sehol nincs (7. tiltás).
+      operationId: listMerchantFiscalDocuments
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MerchantFiscalDocument'
+        '404':
+          description: '`not-found` — idegen előtagú, másik bérlőé vagy nem létező fizetés.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchant-fiscal-documents/{document}/pdf:
+    get:
+      summary: Egy merchant-számla PDF-je (V7b)
+      description: >
+        A számlázó saját PDF-je, ahogy a ventPay kiállításkor archiválta (`DocumentArchive`) —
+        a ventPay nem renderel bizonylatot. Letöltésként, `Cache-Control: private, no-store`
+        mellett: vevői adatot tartalmaz.
+      operationId: getMerchantFiscalDocumentPdf
+      security:
+        - serviceToken: [merchant_payments.read]
+      parameters:
+        - name: document
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: A PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: '`not-found` — nincs ilyen, a hívó számára látható bizonylat.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A bizonylat még nincs kiállítva vagy a PDF-je még nincs archiválva (`invoice-pdf-not-ready`) — később újra kell próbálni.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /merchant-payment-links:
     post:
       summary: Fizetési link (telefonos vagy kézi foglalás előlege), legfeljebb 14 napig
@@ -2751,6 +2823,61 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '404':
           description: '`not-found` — idegen vagy nem létező merchant vagy ügyfél.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /merchants/{merchant}/customers/{customer}/billing:
+    put:
+      summary: A vendég számlázási adatai a merchantnál (V7b)
+      description: >
+        Connect V7b (ADR 0012 8., HUMAN-QUEUE #152 (e)). A magánszemély vevő neve és teljes címe
+        a fogyasztó appé: ő adja át, a számlázó ezt kéri a számlán. Teljes csere (PUT). Személyes
+        adat: a számlához tárolódik, a válasz nem tükrözi, az auditban, a kérésnaplóban és
+        eseményben nincs. Ha a vendég korábbi számlája `buyer_data_missing` miatt állt, ez
+        újrasorba állítja és kiállítja.
+      operationId: putMerchantCustomerBilling
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - name: customer
+          in: path
+          required: true
+          description: A ventPay `customer_id`-ja (uuid).
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantBillingDetailsInput'
+      responses:
+        '200':
+          description: Eltárolva.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [merchant_id, customer_id, stored]
+                    properties:
+                      merchant_id: { type: string, format: uuid }
+                      customer_id: { type: string, format: uuid }
+                      stored: { type: boolean }
+        '404':
+          description: '`not-found` — idegen vagy nem létező merchant vagy ügyfél.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: A név vagy a cím hiányos.
           content:
             application/problem+json:
               schema:
@@ -3284,6 +3411,68 @@ components:
           type: [string, 'null']
           description: A kulcs utolsó négy karaktere, `••••` előtaggal (V7a). Beállítás nélkül null.
         last_tested_at: { type: [string, 'null'], format: date-time }
+    MerchantInvoiceErrorCode:
+      type: string
+      description: >
+        Miért nem lett kiállítva a merchant-számla (V7b). `invoicer_not_configured`,
+        `invoicer_key_invalid`, `invoicer_agent_api_not_in_plan` (a merchant csomagjából hiányzik
+        az Agent API), `invoicer_key_not_test_account` (a teszt világban csak a deklarált
+        teszt-fiók kulcsa állít ki), `tax_profile_incomplete` (hiányzó áfa-sor vagy kötelező
+        szöveg), `buyer_data_missing`: a merchant vagy a fogyasztó app teendője; a javítás után a
+        bizonylat újrasorba áll. `invoicer_rejected`: a számlázó elutasította — végleges, emberi
+        újranyitásig. `invoicer_unavailable`: a számlázó nem érhető el, a próbálkozások elfogytak.
+        `advance_invoice_ambiguous`: több nyitott előlegszámla tartozik a foglaláshoz.
+      enum:
+        - invoicer_not_configured
+        - invoicer_key_invalid
+        - invoicer_agent_api_not_in_plan
+        - invoicer_rejected
+        - invoicer_unavailable
+        - invoicer_key_not_test_account
+        - buyer_data_missing
+        - tax_profile_incomplete
+        - advance_invoice_ambiguous
+    MerchantFiscalDocument:
+      type: object
+      description: >
+        A merchant nevében kiállított bizonylat (V7b). A `number` a számlázó sorszáma. Vevőadat és
+        szolgáltatói azonosító nincs benne.
+      required: [id, merchant_payment_id, kind, status, number, issued_at, total, error_code, retryable, pdf_available]
+      properties:
+        id: { type: string, format: uuid }
+        merchant_payment_id: { type: string, format: uuid }
+        kind: { type: string, enum: [advance_invoice, final_invoice, invoice, storno, correction] }
+        status:
+          type: string
+          enum: [pending, issued, failed]
+          description: '`pending`: kiállítás alatt vagy újrapróbálásra vár; `failed`: az `error_code` a teendő.'
+        number: { type: [string, 'null'] }
+        issued_at: { type: [string, 'null'], format: date-time }
+        total:
+          $ref: '#/components/schemas/Money'
+        error_code:
+          type: [string, 'null']
+          enum: [invoicer_not_configured, invoicer_key_invalid, invoicer_agent_api_not_in_plan, invoicer_rejected, invoicer_unavailable, invoicer_key_not_test_account, buyer_data_missing, tax_profile_incomplete, advance_invoice_ambiguous, null]
+        retryable:
+          type: [boolean, 'null']
+          description: Elmúlhat-e a hiba magától vagy a merchant javításával (újrasorba áll). Hiba nélkül null.
+        pdf_available: { type: boolean }
+    MerchantBillingDetailsInput:
+      type: object
+      required: [name, address]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        address:
+          type: object
+          required: [country, postal_code, city, line1]
+          properties:
+            country: { type: string, minLength: 2, maxLength: 2, description: ISO 3166-1 alpha-2. }
+            postal_code: { type: string, minLength: 1, maxLength: 20 }
+            city: { type: string, minLength: 1, maxLength: 100 }
+            line1: { type: string, minLength: 1, maxLength: 200 }
+        tax_number: { type: [string, 'null'], pattern: '^[0-9A-Za-z][0-9A-Za-z\-/. ]{3,31}$' }
+        eu_vat_number: { type: [string, 'null'], pattern: '^[A-Z]{2}[0-9A-Za-z]{2,12}$', description: 'Közösségi adószám, országkóddal.' }
+        email: { type: [string, 'null'], format: email, maxLength: 254 }
     MerchantTaxProfile:
       type: object
       required: [vat_status]

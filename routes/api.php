@@ -14,6 +14,8 @@ use App\Modules\Catalog\Http\Controllers\SellableTokenPackageController;
 use App\Modules\Catalog\Http\Controllers\TokenPackageController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Invoicing\Http\Controllers\InvoiceController;
+use App\Modules\Invoicing\Http\Controllers\MerchantBillingDetailsController;
+use App\Modules\Invoicing\Http\Controllers\MerchantFiscalDocumentController;
 use App\Modules\Invoicing\Http\Controllers\MerchantInvoicerController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
@@ -115,6 +117,9 @@ Route::prefix('v1')
 
             // V4b (ADR 0012 12.3): a guest's cards saved at a merchant, and
             // the way to take one back (the mandate is revoked with it).
+            // V7b (ADR 0012 8., #152 (e)): the guest's invoice details, from the consumer app.
+            Route::middleware(['scope:merchant_payments.write', 'idempotency'])
+                ->put('{merchant}/customers/{customer}/billing', [MerchantBillingDetailsController::class, 'update']);
             Route::middleware('scope:merchant_payments.read')
                 ->get('{merchant}/customers/{customer}/payment-methods', [MerchantPaymentMethodController::class, 'index']);
             Route::middleware(['scope:merchant_payments.write', 'idempotency'])
@@ -141,6 +146,12 @@ Route::prefix('v1')
             // memoised, so a retry after a timeout cannot refund twice.
             Route::middleware(['scope:merchant_refunds.write', 'idempotency'])
                 ->post('{payment}/refunds', [MerchantPaymentController::class, 'refund']);
+        });
+
+        // Connect V7b (ADR 0012 8.): the invoices issued in a merchant's name — read-only.
+        Route::middleware('scope:merchant_payments.read')->group(function (): void {
+            Route::get('merchant-payments/{payment}/fiscal-documents', [MerchantFiscalDocumentController::class, 'index']);
+            Route::get('merchant-fiscal-documents/{document}/pdf', [MerchantFiscalDocumentController::class, 'pdf']);
         });
 
         // Connect V4c (ADR 0012 7.): a payment link — ventPay's own
