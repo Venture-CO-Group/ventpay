@@ -11,13 +11,14 @@ type Notification = {
   audience: 'customer'
   // The ventMail template key ventPay sends — the template itself is ventMail's.
   template: string
-  subject: string
+  // Null when the stored template owns the subject (ventMail v1.6.3).
+  subject: string | null
   enabled: boolean
   // Null when no ventMail editor base is configured: the link is disabled.
   templateUrl: string | null
   variables: Variable[]
   // What ventPay WOULD send: never a rendered email.
-  preview: { template: string; subject: string; variables: Record<string, string | number | boolean | null> }
+  preview: { template: string; subject: string | null; variables: Record<string, string | number | boolean | null> }
 }
 
 defineProps<{
@@ -101,7 +102,7 @@ const variableColumns = computed<VtDataColumn<Variable>[]>(() => [
         </VtBanner>
 
         <VtKeyValue :label="t('customerNotifications.templateKey')"><code class="not__code">{{ n.template }}</code></VtKeyValue>
-        <VtKeyValue :label="t('customerNotifications.subject')" :value="n.subject" />
+        <VtKeyValue :label="t('customerNotifications.subject')" :value="n.subject ?? t('customerNotifications.subjectInTemplate')" />
         <VtKeyValue :label="t('customerNotifications.template')">
           <a v-if="n.templateUrl" class="not__link" :href="n.templateUrl" target="_blank" rel="noopener noreferrer">
             {{ t('customerNotifications.editInVentmail') }}

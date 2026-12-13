@@ -48,7 +48,9 @@ it('a mátrix listázza az eseményt, a sablonkulcsot és hogy be van-e kapcsolv
             ->has('notifications', 1)
             ->where('notifications.0.event', 'dunning.customer_action_required')
             ->where('notifications.0.audience', 'customer')
-            ->where('notifications.0.template', 'dunning.customer_action_required')
+            ->where('notifications.0.template', 'ventpay.dunning.customer_action_required')
+            // The subject lives in ventMail's template (v1.6.3), not in ventPay.
+            ->where('notifications.0.subject', null)
             ->where('notifications.0.enabled', true)
             ->where('notifications.0.variables.0.name', 'billing_document_id')
             ->where('notifications.0.variables.1.nullable', true)
@@ -58,7 +60,7 @@ it('a mátrix listázza az eseményt, a sablonkulcsot és hogy be van-e kapcsolv
 it('az előnézet a küldendő payload — nem renderelt levél', function () {
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
-            ->where('notifications.0.preview.template', 'dunning.customer_action_required')
+            ->where('notifications.0.preview.template', 'ventpay.dunning.customer_action_required')
             ->where('notifications.0.preview.variables.failure_code', 'card_declined')
             ->missing('notifications.0.preview.body')
             ->missing('notifications.0.preview.html')
@@ -76,14 +78,14 @@ it('a ventMail deep link a ventMail tárolt-sablon képernyőjére mutat, a sabl
     config()->set('ventpay.mail.ventmail.workspace', '');
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
-            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required')
+            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=ventpay.dunning.customer_action_required')
             ->etc());
 
     // The workspace, when configured, is named — ventMail switches to it.
     config()->set('ventpay.mail.ventmail.workspace', '0193a1d2-0000-7000-8000-00000000abcd');
     $this->withSession(($this->sessionAs)('admin'))->get('/admin/customer-notifications')
         ->assertInertia(fn (Assert $page) => $page
-            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=dunning.customer_action_required&workspace=0193a1d2-0000-7000-8000-00000000abcd')
+            ->where('notifications.0.templateUrl', 'https://mail.example/stored-templates?template=ventpay.dunning.customer_action_required&workspace=0193a1d2-0000-7000-8000-00000000abcd')
             ->etc());
 });
 

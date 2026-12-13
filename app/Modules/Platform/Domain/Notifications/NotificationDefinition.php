@@ -15,13 +15,14 @@ namespace App\Modules\Platform\Domain\Notifications;
 final readonly class NotificationDefinition
 {
     /**
+     * @param  string|null  $subject  Null when the stored template owns it
      * @param  list<NotificationVariable>  $variables
      * @param  array<string, scalar|null>  $sample
      */
     public function __construct(
         public string $event,
         public string $template,
-        public string $subject,
+        public ?string $subject,
         public array $variables,
         public array $sample,
     ) {}

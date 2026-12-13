@@ -107,9 +107,14 @@ final class SendVentMailMessage implements ShouldQueue
             $fields = [
                 'from' => (string) Config::get('ventpay.mail.ventmail.from'),
                 'to' => $row->to,
-                'subject' => $row->subject,
                 'template' => $row->template,
             ];
+
+            // ventMail renders the stored template's own subject when the
+            // request names none; one given here would win over it.
+            if ($row->subject !== '') {
+                $fields['subject'] = $row->subject;
+            }
 
             foreach ($data as $key => $value) {
                 if ($value === null || ! is_scalar($value)) {

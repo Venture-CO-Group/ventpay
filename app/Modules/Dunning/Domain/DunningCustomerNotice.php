@@ -23,10 +23,12 @@ final class DunningCustomerNotice implements NotificationSource
 {
     public const EVENT = 'dunning.customer_action_required';
 
-    public const TEMPLATE = 'dunning.customer_action_required';
-
-    // TODO ventMail: the subject belongs to the template once M7 publishes the keys.
-    public const SUBJECT = 'Action needed on your payment';
+    /**
+     * The key of ventMail's stored template (v1.6.3, bilingual HU then EN, the
+     * subject included). Not the same string as EVENT: the event is ventPay's
+     * own webhook name, the template is ventMail's, namespaced by app.
+     */
+    public const TEMPLATE = 'ventpay.dunning.customer_action_required';
 
     /**
      * The code, not a sentence about it. What the customer is told is
@@ -51,7 +53,7 @@ final class DunningCustomerNotice implements NotificationSource
     ): MailMessage {
         return new MailMessage(
             to: $to,
-            subject: self::SUBJECT,
+            subject: null,
             template: self::TEMPLATE,
             data: self::payload($billingDocumentId, $failureCode),
             idempotencyKey: $idempotencyKey,
@@ -64,7 +66,7 @@ final class DunningCustomerNotice implements NotificationSource
         return [new NotificationDefinition(
             event: self::EVENT,
             template: self::TEMPLATE,
-            subject: self::SUBJECT,
+            subject: null,
             variables: [
                 new NotificationVariable('billing_document_id', 'string', false, '0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11'),
                 new NotificationVariable('failure_code', 'string', true, 'card_declined'),

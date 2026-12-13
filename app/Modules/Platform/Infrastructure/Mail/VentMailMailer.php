@@ -45,7 +45,6 @@ final readonly class VentMailMailer implements Mailer
         if (! $this->tenants->mode()->isLive()) {
             Log::info('ventMail: the test world does not send mail; suppressed.', [
                 'template' => $message->template,
-                'subject' => $message->subject,
             ]);
 
             return;
@@ -66,7 +65,9 @@ final readonly class VentMailMailer implements Mailer
                     'id' => $id,
                     'tenant_id' => $tenantId,
                     'to' => $message->to,
-                    'subject' => $message->subject,
+                    // The column is NOT NULL; '' means "the template's own
+                    // subject", and the sending job then sends none.
+                    'subject' => $message->subject ?? '',
                     'template' => $message->template,
                     // Substitute rather than fail: a stray latin-1 byte in a
                     // caller's data must not roll back the state change this

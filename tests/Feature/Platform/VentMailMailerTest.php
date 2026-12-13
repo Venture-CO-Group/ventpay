@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Dunning\Domain\DunningCustomerNotice;
 use App\Modules\Platform\Application\Mail\SendVentMailMessage;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -45,8 +46,8 @@ beforeEach(function () {
 
     $this->message = new MailMessage(
         to: 'anna@example.test',
-        subject: 'Action needed on your payment',
-        template: 'dunning.customer_action_required',
+        subject: null,
+        template: 'ventpay.dunning.customer_action_required',
         data: ['billing_document_id' => 'doc-secret-0001', 'failure_code' => 'insufficient_funds'],
     );
 });
@@ -90,8 +91,9 @@ it('pontosan a ventMail szerződésének megfelelő kérést küld — hitelesí
             ->and($request->isJson())->toBeTrue()
             ->and($request['from'])->toBe('ventPay <noreply@ventureco.group>')
             ->and($request['to'])->toBe('anna@example.test')
-            ->and($request['subject'])->toBe('Action needed on your payment')
-            ->and($request['template'])->toBe('dunning.customer_action_required')
+            // The template owns the subject (ventMail v1.6.3): no override is sent.
+            ->and($request->data())->not->toHaveKey('subject')
+            ->and($request['template'])->toBe('ventpay.dunning.customer_action_required')
             ->and($request['v:billing_document_id'])->toBe('doc-secret-0001')
             ->and($request['v:failure_code'])->toBe('insufficient_funds');
 
@@ -443,4 +445,35 @@ it('a teszt világ sorba állt levelét a küldő job sem küldi el — elfojtja
     $status = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('mail_dispatches')->where('id', $id)->value('status'), Mode::Test);
     expect($status)->toBe('suppressed');
     Http::assertNothingSent();
+});
+
+it('a sablon tárgyát a sor üresen tárolja, és a küldő job nem tesz `subject` mezőt a kérésre', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send($this->message);
+
+    expect(DB::table('mail_dispatches')->value('subject'))->toBe('');
+
+    Http::assertSent(fn (Request $request): bool => ! array_key_exists('subject', $request->data()));
+});
+
+it('egy kimondott tárgyat (régi sor, más hívó) továbbra is elküld — a kérés tárgya nyer', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send(new MailMessage(
+        to: 'anna@example.test',
+        subject: 'Explicit subject',
+        template: 'ventpay.dunning.customer_action_required',
+        data: ['billing_document_id' => 'doc-1'],
+    ));
+
+    Http::assertSent(fn (Request $request): bool => $request['subject'] === 'Explicit subject');
+});
+
+it('a dunning értesítés pontosan a ventMail sablon két változóját küldi, tárgy nélkül', function () {
+    $message = DunningCustomerNotice::message('anna@example.test', 'doc-1', 'card_declined', 'k', 'customer:1');
+
+    expect($message->template)->toBe('ventpay.dunning.customer_action_required')
+        ->and($message->subject)->toBeNull()
+        ->and($message->data)->toBe(['billing_document_id' => 'doc-1', 'failure_code' => 'card_declined']);
 });

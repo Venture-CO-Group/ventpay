@@ -1114,6 +1114,7 @@ export default {
         refused: 'The change was refused — this is not a notification ventPay sends.',
         templateKey: 'ventMail template key',
         subject: 'Subject',
+        subjectInTemplate: 'Set in the ventMail template',
         template: 'Template',
         editInVentmail: 'Edit in ventMail',
         noLinkHint: 'The ventMail editor address is not configured.',

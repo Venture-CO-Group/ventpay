@@ -14,6 +14,11 @@ namespace App\Modules\Platform\Domain\Mail;
 final readonly class MailMessage
 {
     /**
+     * @param  string|null  $subject  Null when the stored template owns the
+     *                                subject (ventMail v1.6.3 renders the
+     *                                template's own with the same variables).
+     *                                A subject given here wins over the
+     *                                template's — an override, not a default.
      * @param  array<string, scalar|null>  $data
      * @param  string|null  $idempotencyKey  What makes two calls the same
      *                                       notification, in the caller's own
@@ -36,7 +41,7 @@ final readonly class MailMessage
      */
     public function __construct(
         public string $to,
-        public string $subject,
+        public ?string $subject,
         public string $template,
         public array $data = [],
         public ?string $idempotencyKey = null,

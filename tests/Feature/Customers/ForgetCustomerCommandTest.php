@@ -160,13 +160,13 @@ it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megvál
     DB::table('mail_dispatches')->insert([
         [
             'id' => $matching, 'tenant_id' => $this->tenant->id, 'to' => 'anna@example.test',
-            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'subject' => '', 'template' => 'ventpay.dunning.customer_action_required',
             'data' => '{}', 'subject_ref' => 'customer:'.$this->customer,
             'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
         ],
         [
             'id' => $other, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
-            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'subject' => '', 'template' => 'ventpay.dunning.customer_action_required',
             'data' => '{}', 'subject_ref' => 'customer:'.$this->colleague,
             'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
         ],
