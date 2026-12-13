@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: fb565fab600ee6ff02738443a0b80dbe42ca52921bf342c4b752b561edd61d0b
+// Source: 4a11b0663a916f035926676493d71ca4e1396c63e5b95ae456d29825b1cef490
 
-export const VENTPAY_OPENAPI_SHA256 = 'fb565fab600ee6ff02738443a0b80dbe42ca52921bf342c4b752b561edd61d0b'
+export const VENTPAY_OPENAPI_SHA256 = '4a11b0663a916f035926676493d71ca4e1396c63e5b95ae456d29825b1cef490'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -302,7 +302,7 @@ export interface OnboardingSession {
 export interface CheckoutSession {
   id: string
   status: 'open' | 'complete' | 'expired'
-  /** 1.33.0 óta a ventPay saját `/r/<token>` címe (a gateway oldalára irányít át, a gateway-oldal lejáratáig él), nem a gatewayé. */
+  /** A gateway oldalának címe. Elavult (1.33.0) — lásd `hosted_url`; az értéke változatlan. */
   url: string | null
   expires_at: string | null
   customer_id: string
@@ -311,6 +311,8 @@ export interface CheckoutSession {
   billing_missing: Array<'billing_address' | 'tax_number'>
   /** A férőhelyszám (1.33.0, additív). */
   quantity: number
+  /** A ventPay saját `/r/<token>` címe (1.33.0, additív), ami átirányít az `url`-re; a gateway-oldal lejáratáig él. `null` az ugyanazzal a kulccsal megismételt kérésnél, ahol az `url` is hiányzik. */
+  hosted_url: string | null
 }
 
 export interface TokenOrder {
@@ -917,7 +919,10 @@ export type CreateBillingPortalSessionRequest = {
 /** Successful response body of `createBillingPortalSession`. */
 export type CreateBillingPortalSessionResponse = {
   data: {
+    /** A gateway oldalának címe. Elavult — lásd `hosted_url`. */
     url: string
+    /** A ventPay saját, rövid életű `/r/<token>` címe (1.33.0, additív). */
+    hosted_url: string
   }
 }
 

@@ -1636,17 +1636,17 @@ final class DatabaseSubscriptions implements Subscriptions
         $this->database->connection()->transaction(function () use (
             $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity
         ): void {
-            if ($seatOnly) {
-                // Two seat changes racing leave the plan, the state and the
-                // version as they were, so the conditional update below cannot
-                // tell them apart: both would close the same phase and open a
-                // second. The subscription row is held, and the seats re-read
-                // under it.
-                $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
+            // The subscription row is held, and the seats re-read under it —
+            // for every immediate change, not only a seat-only one. Two writers
+            // racing leave the plan, the state and the version as they were, so
+            // the conditional update below cannot tell them apart: a seat change
+            // and a plan change that inherits "the seats it has" would both
+            // close the same phase, and the plan change would open its new one
+            // on the OLD seat count — undoing the seat change it never saw.
+            $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
 
-                if ($this->currentQuantity($subscriptionId) !== $previousQuantity) {
-                    throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
-                }
+            if ($this->currentQuantity($subscriptionId) !== $previousQuantity) {
+                throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
             }
 
             // Conditional on the version we decided from: two changes racing
@@ -1687,10 +1687,23 @@ final class DatabaseSubscriptions implements Subscriptions
 
             // The phase boundary is what proration is computed from, on both
             // the preview path and the billing run's.
-            $this->table('subscription_phases')
+            $hadOpenPhase = $this->table('subscription_phases')
                 ->where('subscription_id', $subscriptionId)
                 ->whereNull('ended_at')
+                ->exists();
+
+            // Closed only if it still carries the seats this change decided
+            // from — the lock above already says so, and this says it again
+            // where the phase is written.
+            $closed = $this->table('subscription_phases')
+                ->where('subscription_id', $subscriptionId)
+                ->whereNull('ended_at')
+                ->where('quantity', $previousQuantity)
                 ->update(['ended_at' => $now, 'updated_at' => $now]);
+
+            if ($hadOpenPhase && $closed === 0) {
+                throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
+            }
 
             $this->table('subscription_phases')->insert([
                 'id' => (string) Str::uuid(),

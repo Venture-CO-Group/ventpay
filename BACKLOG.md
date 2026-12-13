@@ -1038,17 +1038,19 @@ TILOS:
 
 ## v1.33.0-ból (2026-12-13)
 
-- **Fogyasztók: a gateway-hosztok kivehetők az engedélylistából.** A checkout- és portál-oldal címe ventPay-cím
-  (`/r/{token}`), így a ventCookie `VENTPAY_HOSTED_ORIGINS` és a ventTask átirányítás-engedélylistáján elég a ventPay
-  origin; a `checkout.stripe.com` és a `billing.stripe.com` kivehető. Előbb a ventPay origin kell (HUMAN-QUEUE #171).
+- **Fogyasztók: álljanak át a `hosted_url`-re.** A checkout- és portál-válasz új `hosted_url` mezője a ventPay `/r/{token}`
+  címe; ha a ventCookie (`VENTPAY_HOSTED_ORIGINS`) és a ventTask ezt használja, az átirányítás-engedélylistájukon elég a
+  ventPay origin, és a `checkout.stripe.com` / `billing.stripe.com` kivehető. Az `url` elavult, de változatlan; az
+  elhagyása tulajdonosi döntés (HUMAN-QUEUE #171).
+- **Idempotencia-tár és a link:** mindkét útvonal `idempotency:no-store` — a sikeres válasz nincs tárolva, így a link
+  (és a szolgáltatói cím) nincs az `idempotency_keys.response_body`-ban; teszt őrzi. Ha egy későbbi útvonal a linket
+  tárolt válaszban adná, redaktált tárolás + újrajátszáskor új link kiadása kell.
+- **A flat ár × darabszám a `/change` úton** pénzügyi hiba, nem backlog-tétel: lásd HUMAN-QUEUE #172.
 - **A kártyacsere-link 5 perce** (`PAYMENTS_PORTAL_LINK_MINUTES`) a Stripe portal-munkamenet rövid élettartamára épít;
   a #150 sandbox ellenében újra kell mérni (a tényleges lejárat, és hogy az 5 perc nem túl rövid egy lassú vevőnek).
 - **A férőhelyváltás határra ütemezése a `/v1`-en** nincs (a `scheduleChange()` a Domainben él, arányosítás nélküli
   teljes periódussal); ha a fogyasztó app „a következő periódustól" váltást kér, új, additív végpont.
 - **A sávos / `package` ár férőhelyváltása** ma 422 `not-proratable-by-day` (a jóváírás alapja nem periódusdíj); a
   checkoutnál a kezdő mennyiség viszont megadható. Metering-packet kérdése.
-- **A `Flat` ár a váltási úton (`/change`) továbbra is elfogad több darabot** (régi viselkedés, a `/v1` nem szigorodhat),
-  miközben a számlázási futás a flat díjat darabszámtól függetlenül egyszer számlázza — a csomagváltás arányosítása és
-  a számla ilyen előfizetésnél eltérhet. A új utak (checkout `quantity`, `PATCH`) ezt az árszabállyal elutasítják.
 - **A mail_dispatches.subject `''`-t tárol** „a sablon tárgya" jelzésére (a oszlop NOT NULL). Egy későbbi migrációval
   nullable lehet; addig a küldő job az üres tárgyat nem küldi.

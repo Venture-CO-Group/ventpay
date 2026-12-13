@@ -372,11 +372,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 // two different tax points, and after a rate change they stop
                 // cancelling.
                 //
-                // The quantity half is unreachable at present — a mid-period
-                // seat change is refused before a phase is written, and a
-                // boundary one is dropped by the check above — so dropping it
-                // changes no test. It becomes live with the seat-change
-                // packet, which is why it is written now rather than then.
+                // The quantity half is live since the seat-only change
+                // (v1.33.0): a phase on the same plan with other seats is a
+                // change and prorates; only an identical pair is skipped.
                 continue;
             }
 

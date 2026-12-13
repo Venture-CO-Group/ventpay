@@ -159,9 +159,11 @@ final class CheckoutSessionController
             );
         }
 
-        $url = $this->cards->portal($customer->id, $validated['return_url'], (string) $request->header('Idempotency-Key'));
+        $portal = $this->cards->portal($customer->id, $validated['return_url'], (string) $request->header('Idempotency-Key'));
 
-        return response()->json(['data' => ['url' => $url]], 201);
+        // `url` is the provider's page, as it always was; `hosted_url` is ventPay's
+        // own link to it (v1.33.0, additive).
+        return response()->json(['data' => ['url' => $portal->url, 'hosted_url' => $portal->hostedUrl]], 201);
     }
 
     /**
@@ -180,6 +182,8 @@ final class CheckoutSessionController
             'billing_missing' => $started->billingMissing,
             // Additive (v1.33.0).
             'quantity' => $started->quantity,
+            // ventPay's own `/r/{token}` link to `url` (v1.33.0, additive).
+            'hosted_url' => $started->checkout->hostedUrl,
         ];
     }
 }

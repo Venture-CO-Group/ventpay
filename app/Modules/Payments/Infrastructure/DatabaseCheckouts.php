@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Checkout\CheckoutRef;
+use App\Modules\Payments\Domain\Checkout\PortalSession;
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
@@ -171,12 +172,13 @@ final readonly class DatabaseCheckouts implements Checkouts
             customerId: $customerId,
             clientReference: $clientReference,
             status: CheckoutStatus::Open,
-            // ventPay's own link, for as long as the provider's page lives: the
-            // provider's address is a capability and never leaves this class.
-            url: $this->links->issue($id, $session->url, false, $this->minutesUntil($session->expiresAt)),
+            url: $session->url,
             expiresAt: $session->expiresAt,
             completedAt: null,
             paymentMethodId: null,
+            // ventPay's own link to it, for as long as the provider's page
+            // lives (v1.33.0, additive beside `url`).
+            hostedUrl: $this->links->issue($id, $session->url, false, $this->minutesUntil($session->expiresAt)),
         );
     }
 
@@ -198,7 +200,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         return $row === null ? null : $this->refFrom($row);
     }
 
-    public function portal(string $customerId, string $returnUrl, string $idempotencyKey): string
+    public function portal(string $customerId, string $returnUrl, string $idempotencyKey): PortalSession
     {
         $this->customers->assertWritable($customerId);
         // The card page of the tenant's ACTIVE gateway: a customer replacing
@@ -213,9 +215,10 @@ final readonly class DatabaseCheckouts implements Checkouts
         );
 
         // The provider's portal session is short-lived; the link answers for
-        // as long (`ventpay.payments.portal_link_minutes`).
-        $url = $this->links->issue(
-            (string) Str::uuid(),
+        // as long (`ventpay.payments.portal_link_minutes`). Tied to the
+        // customer it was opened for.
+        $hostedUrl = $this->links->issue(
+            $customerId,
             $providerUrl,
             false,
             (int) Config::get('ventpay.payments.portal_link_minutes', 5),
@@ -228,7 +231,7 @@ final readonly class DatabaseCheckouts implements Checkouts
             actor: $this->actors->actor(),
         );
 
-        return $url;
+        return new PortalSession($providerUrl, $hostedUrl);
     }
 
     public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind, ?string $provider = null): void

@@ -51,6 +51,7 @@ beforeEach(function () {
     $catalogue->addPrice($perSeat->id, $huf, 'month', PricingModel::PerUnit, Money::of(20_000, $huf));
     $catalogue->publish($perSeat->id);
     $this->perSeat = $perSeat->id;
+    $this->teamPlanId = $plan->id;
 
     $flatPlan = $catalogue->createPlan('venttask', 'solo', 'Solo');
     $flat = $catalogue->draftVersion($flatPlan->id);
@@ -251,4 +252,81 @@ it('ugyanaz a verzió darabszám nélkül, vagy ugyanannyi darabbal továbbra is
             ->postJson("/v1/subscriptions/{$this->subscription->id}/change", ['plan_version_id' => $this->perSeat, 'reason' => 'quantity_change'] + $extra)
             ->assertStatus(400);
     }
+});
+
+/**
+ * Lets another writer "commit" a seat change in the gap between what a request
+ * read and the moment it takes the subscription's row lock: the mutation runs
+ * just before the first `for update` statement of the request.
+ */
+function race_before_lock(string $subscriptionId, int $seats): void
+{
+    $done = false;
+
+    DB::beforeExecuting(function (string $query) use (&$done, $subscriptionId, $seats): void {
+        if ($done || ! str_contains($query, 'for update') || ! str_contains($query, 'from "subscriptions"')) {
+            return;
+        }
+
+        $done = true;
+        DB::table('subscription_phases')->where('subscription_id', $subscriptionId)->whereNull('ended_at')->update(['quantity' => $seats]);
+        DB::table('subscription_items')->where('subscription_id', $subscriptionId)->update(['quantity' => $seats]);
+    });
+}
+
+it('két versengő férőhelyváltásból a második 409-et kap, és nem ír felül semmit', function () {
+    race_before_lock($this->subscription->id, 7);
+
+    seat_patch($this->alpha->id, $this->subscription->id, ['quantity' => 5])->assertStatus(409);
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+
+    expect(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())->toBe(1)
+        ->and(DB::table('outbox_events')->whereRaw("payload->>'change' = ?", ['quantity'])->count())->toBe(0);
+});
+
+it('egy versengő férőhelyváltás után a darabszámot örökítő csomagváltás 409 — nem írja vissza a régi darabszámot', function () {
+    $catalogue = app(Catalogue::class);
+    $other = $catalogue->draftVersion($this->teamPlanId);
+    $catalogue->addPrice($other->id, new Currency('HUF', 0), 'month', PricingModel::PerUnit, Money::of(30_000, new Currency('HUF', 0)));
+    $catalogue->publish($other->id);
+
+    race_before_lock($this->subscription->id, 7);
+
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'venttask', 'tenant_id' => $this->alpha->id, 'scope' => 'subscriptions.read subscriptions.write',
+    ]));
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$token, 'Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", ['plan_version_id' => $other->id, 'reason' => 'upgrade'])
+        ->assertStatus(409);
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+
+    // Refused whole: the plan did not move and no phase was opened on the old seats.
+    expect(DB::table('subscriptions')->where('id', $this->subscription->id)->value('plan_version_id'))->toBe($this->perSeat)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())->toBe(1);
+});
+
+it('a plafon a /change-en és a /preview-n sem kerülhető meg azonos verziónál — a más verziós kérés nem szigorodik', function () {
+    config(['ventpay.billing.max_seat_quantity' => 4]);
+
+    $catalogue = app(Catalogue::class);
+    $other = $catalogue->draftVersion($this->teamPlanId);
+    $catalogue->addPrice($other->id, new Currency('HUF', 0), 'month', PricingModel::PerUnit, Money::of(30_000, new Currency('HUF', 0)));
+    $catalogue->publish($other->id);
+
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'venttask', 'tenant_id' => $this->alpha->id, 'scope' => 'subscriptions.read subscriptions.write',
+    ]));
+    $call = fn (string $path, array $body) => test()->withHeaders(['Authorization' => 'Bearer '.$token, 'Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/{$path}", $body);
+
+    // Same version: the ceiling applies.
+    $call('change', ['plan_version_id' => $this->perSeat, 'reason' => 'quantity_change', 'quantity' => 5])->assertStatus(422);
+    $call('preview', ['plan_version_id' => $this->perSeat, 'quantity' => 5])->assertStatus(422);
+
+    // Another version: the old, wider ceiling (100 000) — not tightened.
+    $call('preview', ['plan_version_id' => $other->id, 'quantity' => 5])->assertOk();
+    $call('change', ['plan_version_id' => $other->id, 'reason' => 'upgrade', 'quantity' => 5])->assertOk();
 });

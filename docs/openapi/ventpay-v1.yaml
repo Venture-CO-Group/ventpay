@@ -1217,12 +1217,15 @@ paths:
         első kérés a szolgáltatóig sem jutott el, akkor az oldal most készül el.
         Új checkout ugyanarra a vevőre a korábbi, be nem fejezett előfizetést
         `incomplete_expired`-re állítja: a régi oldal befejezése nem aktivál.
-        **1.33.0: az `url` a ventPay saját címe** (`https://<ventpay>/r/<token>`),
-        nem a gatewayé — a mező neve és alakja (uri string) változatlan, az
-        értéke mostantól ventPay-cím, ami átirányít a gateway oldalára. A link
-        a gateway-oldal lejáratáig él (utána 410), nincs benne gateway-név. A
-        fogyasztó app engedélylistája (ventCookie `VENTPAY_HOSTED_ORIGINS`,
-        ventTask) így a ventPay origint kéri, a gateway hosztjait már nem.
+        **1.33.0 (additív): `hosted_url`** — a ventPay saját
+        `https://<ventpay>/r/<token>` címe, ami átirányít (302) a gateway
+        oldalára, a gateway-oldal lejáratáig él (utána 410), és nincs benne
+        gateway-név. Az `url` **elavult (deprecated)**: értéke és viselkedése
+        változatlan (a gateway oldalának címe), de a fogyasztó app a
+        `hosted_url`-re álljon át; az `url` elhagyása a `/v1`-ből tulajdonosi
+        döntés (v2 vagy kivezetési ablak), nem ennek a kiadásnak a része. A
+        fogyasztó átirányítás-engedélylistáján a `hosted_url` a ventPay origint
+        kéri.
         Az opcionális `quantity` (1.33.0, alapból 1, felső határa
         telepítés-beállítás) a férőhelyszám; az ár szabálya szerint: `flat` és
         `metered` csak egyet, a sávos a sávjai által árazhatót fogad (422
@@ -1307,10 +1310,11 @@ paths:
         HUMAN-QUEUE #119. Egy oldal, ahol a vevő a mentett kártyáját cseréli —
         mást nem tud rajta tenni. Az új kártya a gateway megerősítése után kerül
         a ventPay-be, mandátummal; a következő terhelés már azt használja.
-        **1.33.0: az `url` a ventPay saját, rövid életű címe**
-        (`https://<ventpay>/r/<token>`, alapból 5 percig él, utána 410;
-        `ventpay.payments.portal_link_minutes`) — a mező neve és alakja
-        változatlan, az értéke ventPay-cím, ami a gateway oldalára irányít át.
+        **1.33.0 (additív): `hosted_url`** — a ventPay saját, rövid életű
+        `https://<ventpay>/r/<token>` címe (alapból 5 percig él, utána 410;
+        `ventpay.payments.portal_link_minutes`), ami a gateway oldalára
+        irányít át. Az `url` **elavult (deprecated)**: értéke változatlan (a
+        gateway oldalának címe); a fogyasztó app a `hosted_url`-re álljon át.
       operationId: createBillingPortalSession
       security:
         - serviceToken: [checkout.write]
@@ -1337,9 +1341,17 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [url]
+                    required: [url, hosted_url]
                     properties:
-                      url: { type: string, format: uri }
+                      url:
+                        type: string
+                        format: uri
+                        deprecated: true
+                        description: A gateway oldalának címe. Elavult — lásd `hosted_url`.
+                      hosted_url:
+                        type: string
+                        format: uri
+                        description: A ventPay saját, rövid életű `/r/<token>` címe (1.33.0, additív).
         '404':
           description: Ismeretlen vevő EBBEN a bérlőben.
           content:
@@ -3613,16 +3625,15 @@ components:
         expires_at: { type: string, format: date-time }
     CheckoutSession:
       type: object
-      required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing, quantity]
+      required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing, quantity, hosted_url]
       properties:
         id: { type: string, format: uuid }
         status: { type: string, enum: [open, complete, expired] }
         url:
           type: [string, 'null']
           format: uri
-          description: >
-            1.33.0 óta a ventPay saját `/r/<token>` címe (a gateway oldalára
-            irányít át, a gateway-oldal lejáratáig él), nem a gatewayé.
+          deprecated: true
+          description: A gateway oldalának címe. Elavult (1.33.0) — lásd `hosted_url`; az értéke változatlan.
         expires_at:
           type: [string, 'null']
           format: date-time
@@ -3635,6 +3646,13 @@ components:
         quantity:
           type: integer
           description: A férőhelyszám (1.33.0, additív).
+        hosted_url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            A ventPay saját `/r/<token>` címe (1.33.0, additív), ami átirányít
+            az `url`-re; a gateway-oldal lejáratáig él. `null` az ugyanazzal a
+            kulccsal megismételt kérésnél, ahol az `url` is hiányzik.
     TokenOrder:
       type: object
       required: [id, status, customer_id, package_id, product_key, token_count, expires_after_days, subtotal, tax, total, billing_document_id]

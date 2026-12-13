@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * What a plan change would cost, and applying one.
@@ -41,12 +42,14 @@ final class SubscriptionPreviewController
         // the same question twice.
         $allowList = $this->access->allowListFor($request);
 
-        $this->access->visible($allowList, $subscription);
+        $current = $this->access->visible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        $this->assertSeatCeiling($current->planVersionId, $validated);
 
         $this->access->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
@@ -66,7 +69,7 @@ final class SubscriptionPreviewController
     {
         $allowList = $this->access->allowListFor($request);
 
-        $this->access->visible($allowList, $subscription);
+        $current = $this->access->visible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
@@ -83,6 +86,8 @@ final class SubscriptionPreviewController
             // message.
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        $this->assertSeatCeiling($current->planVersionId, $validated);
 
         $this->access->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
@@ -156,6 +161,25 @@ final class SubscriptionPreviewController
     }
 
     /**
+     * The seat ceiling (`ventpay.billing.max_seat_quantity`) for a SEAT-ONLY
+     * request — the same plan version, other seats — so it cannot be got round
+     * through `/change` or `/preview`. A request onto another version keeps
+     * the older, wider limit in the validators above: tightening it would
+     * change `/v1`.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function assertSeatCeiling(string $currentPlanVersionId, array $validated): void
+    {
+        $ceiling = max(1, (int) Config::get('ventpay.billing.max_seat_quantity', 10000));
+
+        if (($validated['plan_version_id'] ?? null) === $currentPlanVersionId
+            && isset($validated['quantity'])
+            && (int) $validated['quantity'] > $ceiling) {
+            throw ValidationException::withMessages(['quantity' => 'The quantity is above the seat ceiling.']);
+        }
+    }
+
     /**
      * Read back from the phase that was just written, not computed before it.
      * The two would differ by a day if the change crossed midnight, and by a
