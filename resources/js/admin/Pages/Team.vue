@@ -77,21 +77,24 @@ const send = (): void => {
   if (action.value === 'invite') body.email = email.value.trim()
   if (action.value === 'invite' || action.value === 'role') body.role = role.value
   busy.value = true
+  // ONE request, ONE key. An ANSWERED request (success or errors) is finished — ventSSO may have stored its answer
+  // under the key (even a refusal), so the next intention gets a new key. A request that got no answer (a lost
+  // connection) keeps the key: the retry is a replay, and ventSSO returns the first result instead of writing twice.
+  let answered = false
   router.post(path, body, {
     headers: { 'Idempotency-Key': key },
     errorBag: 'team',
     preserveScroll: true,
     onSuccess: () => {
+      answered = true
       if (Object.keys(bag.value).length === 0) open.value = false
+    },
+    onError: () => {
+      answered = true
     },
     onFinish: () => {
       busy.value = false
-      // A refused request (ventPay's or ventSSO's) must not be retried under its key: a new intention, a new key.
-      // Only an unanswered request (a lost connection) keeps it, and that one is a replay by design.
-      key = crypto.randomUUID()
-    },
-    onError: () => {
-      key = crypto.randomUUID()
+      if (answered) key = crypto.randomUUID()
     },
   })
 }

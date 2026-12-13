@@ -22,7 +22,7 @@ final class FakeVentSsoMemberApi
 
     public const API = self::ISSUER.'/api/admin/v1/service/organizations/'.self::ORGANIZATION.'/members';
 
-    /** @var list<array{status: int, body: array<string, mixed>, headers: array<string, string>}> */
+    /** @var list<array{status: int, body: array<string, mixed>, headers: array<string, string>, lost?: bool}> */
     private array $queue = [];
 
     /** @var list<int> the status the token endpoint answers, one per call (200 once the list runs out) */
@@ -65,6 +65,28 @@ final class FakeVentSsoMemberApi
 
         return $this;
     }
+
+    /**
+     * ventSSO applies the request and stores its answer, but the response never reaches ventPay (a timeout, a dropped
+     * connection): the caller sees a ConnectionException.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    public function answerThenLose(int $status, array $body = []): self
+    {
+        $this->queue[] = ['status' => $status, 'body' => $body, 'headers' => [], 'lost' => true];
+
+        return $this;
+    }
+
+    /** @var array<string, array{fingerprint: string, status: int, body: string}> ventSSO's IdempotentRequest store */
+    private array $stored = [];
+
+    /** @var list<string> the Idempotency-Key of every member-API request ventPay SENT (a lost response is not in Http::recorded) */
+    public array $sentKeys = [];
+
+    /** How many requests actually RAN at ventSSO (a replay does not). */
+    public int $executed = 0;
 
     /** @return list<Request> the calls that reached the member API (not discovery, not the token endpoint) */
     public function apiCalls(): array
@@ -123,7 +145,33 @@ final class FakeVentSsoMemberApi
                 throw new ConnectionException('unreachable');
             }
 
+            // ventSSO's `IdempotentRequest` (app/Http/Middleware), mirrored: POSTs with a key, per key and path; the same
+            // key with another body is a 422; an answer below 500 and not 429 is stored and replayed (a 404, 409 or
+            // 422 too); a 5xx and a 429 are not stored. The role change is a PATCH and has no such middleware.
+            $key = $request->header('Idempotency-Key')[0] ?? '';
+            $this->sentKeys[] = $key;
+            $keyed = $key !== '' && $request->method() === 'POST';
+            $cacheKey = (string) parse_url($url, PHP_URL_PATH).'|'.$key;
+            $fingerprint = hash('sha256', $request->body());
+
+            if ($keyed && isset($this->stored[$cacheKey])) {
+                $stored = $this->stored[$cacheKey];
+
+                return $stored['fingerprint'] !== $fingerprint
+                    ? Http::response(['error' => 'idempotency_key_reused'], 422)
+                    : Http::response($stored['body'], $stored['status'], ['Idempotent-Replayed' => 'true']);
+            }
+
+            $this->executed++;
             $next = array_shift($this->queue) ?? ['status' => 200, 'body' => ['data' => []], 'headers' => []];
+
+            if ($keyed && $next['status'] < 500 && $next['status'] !== 429) {
+                $this->stored[$cacheKey] = ['fingerprint' => $fingerprint, 'status' => $next['status'], 'body' => (string) json_encode($next['body'])];
+            }
+
+            if ($next['lost'] ?? false) {
+                throw new ConnectionException('the response was lost');
+            }
 
             return Http::response($next['body'], $next['status'], $next['headers']);
         };

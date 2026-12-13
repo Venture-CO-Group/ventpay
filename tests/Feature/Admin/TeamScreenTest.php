@@ -241,16 +241,30 @@ it('nem hoz létre helyi felhasználót: a workspace_members tábla érintetlen'
 
 // --- v1.34.0 review fixes -------------------------------------------------
 
-it('egy elutasítás, majd javított újraküldés (más törzs, új kulcs) átmegy', function () {
+it('egy elutasítás, majd javított újraküldés (más törzs, UGYANAZ a ventPay-kulcs) átmegy', function () {
     $this->api->answer(409, ['error' => 'already_member'])
         ->answer(201, ['data' => ['id' => '6', 'role' => 'member', 'status' => 'pending', 'email_masked' => null, 'expires_at' => null]]);
 
-    ($this->post)('/admin/team/invitations', ['email' => 'wrong@example.test', 'role' => 'member', 'reason' => 'new_colleague'])
+    ($this->post)('/admin/team/invitations', ['email' => 'wrong@example.test', 'role' => 'member', 'reason' => 'new_colleague'], key: 'form-key')
         ->assertSessionHasErrorsIn('team', ['team' => 'already_member']);
-    ($this->post)('/admin/team/invitations', ['email' => 'right@example.test', 'role' => 'member', 'reason' => 'new_colleague'])
+    // The same key with another body: ventSSO would say 422 idempotency_key_reused if the key were forwarded as is.
+    ($this->post)('/admin/team/invitations', ['email' => 'right@example.test', 'role' => 'member', 'reason' => 'new_colleague'], key: 'form-key')
         ->assertSessionHas('teamWritten', 'invited');
 
     expect(($this->audit)())->toHaveCount(1);
+});
+
+it('elveszett válasz után ugyanazzal a form-kulccsal újraküldve siker, és pontosan egy audit-sor', function () {
+    $this->api->answerThenLose(200, ['data' => Api::member('12', 'admin', 'suspended')]);
+
+    ($this->post)('/admin/team/members/12/deactivate', ['reason' => 'left_the_team'], key: 'lost-key')
+        ->assertSessionHasErrorsIn('team', ['team' => 'unavailable']);
+    expect(($this->audit)())->toHaveCount(0);
+
+    ($this->post)('/admin/team/members/12/deactivate', ['reason' => 'left_the_team'], key: 'lost-key')
+        ->assertSessionHas('teamWritten', 'deactivated');
+
+    expect(($this->audit)())->toHaveCount(1)->and($this->api->executed)->toBe(1);
 });
 
 it('busy után ugyanazzal a ventPay-kulccsal újraküldve a kérés átmegy (a ventSSO-kulcs nem ragad be)', function () {

@@ -339,14 +339,14 @@ it('sem a token-, sem az API-hívás nem követ átirányítást', function () {
     expect($this->api->redirectOptions)->not->toBeEmpty()->each->toBeFalse();
 });
 
-it('a client_secret_basic a kliensazonosítót és a titkot form-urlencode-olja (RFC 6749 2.3.1)', function () {
-    config()->set('ventpay.identity.membership.client_id', 'cli ent:1%');
-    config()->set('ventpay.identity.membership.client_secret', 's&e=cr+et/ü');
+it('a client_secret_basic nyersen megy, nem urlencode-olva: a ventSSO league/oauth2-server-e nem urldecode-ol', function () {
+    config()->set('ventpay.identity.membership.client_id', 'cli.ent_1-~');
+    config()->set('ventpay.identity.membership.client_secret', 'S.e~c-r_et9');
     $this->api->answer(200, ['data' => [], 'meta' => ['last_page' => 1]]);
 
     ($this->admin)()->members();
 
-    expect($this->api->tokenCalls()[0]->hasHeader('Authorization', 'Basic '.base64_encode(urlencode('cli ent:1%').':'.urlencode('s&e=cr+et/ü'))))->toBeTrue();
+    expect($this->api->tokenCalls()[0]->hasHeader('Authorization', 'Basic '.base64_encode('cli.ent_1-~:S.e~c-r_et9')))->toBeTrue();
 });
 
 it('az e-mail-cím #[SensitiveParameter]: nem kerül stack trace-be', function (string $class) {
@@ -355,3 +355,24 @@ it('az e-mail-cím #[SensitiveParameter]: nem kerül stack trace-be', function (
     expect($parameter->getName())->toBe('email')
         ->and(array_map(fn ($a) => $a->getName(), $parameter->getAttributes()))->toContain(SensitiveParameter::class);
 })->with([VentSsoMembershipAdmin::class, NullMembershipAdmin::class, AuditedMembershipAdmin::class]);
+
+it('elveszett válasz (timeout, a ventSSO már alkalmazta): az újrapróbálás UGYANAZT a kulcsot küldi, a ventSSO az eredeti sikert játssza vissza, és egyszer fut', function () {
+    $this->api->answerThenLose(200, ['data' => Api::member('11', 'admin', 'suspended')]);
+
+    expect(fn () => ($this->admin)()->deactivate('11', ($this->change)('42', 'form-key')))->toThrow(MembershipAdminUnavailable::class);
+    $member = ($this->admin)()->deactivate('11', ($this->change)('42', 'form-key'));
+
+    expect($member->status)->toBe('suspended')
+        ->and($this->api->sentKeys)->toHaveCount(2)->and($this->api->sentKeys[1])->toBe($this->api->sentKeys[0])
+        ->and($this->api->executed)->toBe(1);
+});
+
+it('az 5xx-et a ventSSO nem tárolja: ugyanazzal a kulccsal az újrapróbálás lefut', function () {
+    $this->api->answer(503)->answer(200, ['data' => Api::member('11', 'admin', 'suspended')]);
+
+    expect(fn () => ($this->admin)()->deactivate('11', ($this->change)('42', 'form-key')))->toThrow(MembershipAdminUnavailable::class);
+
+    expect(($this->admin)()->deactivate('11', ($this->change)('42', 'form-key'))->status)->toBe('suspended')
+        ->and(sent_key($this->api, 1))->toBe(sent_key($this->api, 0))
+        ->and($this->api->executed)->toBe(2);
+});

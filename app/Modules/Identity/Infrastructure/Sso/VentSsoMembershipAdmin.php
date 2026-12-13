@@ -199,9 +199,11 @@ final class VentSsoMembershipAdmin implements MembershipAdmin
 
                 return $this->answer($response);
             }
-        } catch (MembershipRefused|MembershipAdminUnavailable $e) {
+        } catch (MembershipRefused $e) {
             // ventSSO keeps its answer to a key for 24 hours — a 404, 409 or 422 too — so the same key would
             // replay this refusal to every retry, a `busy` included. The next try of the same request is a new key.
+            // NOT on MembershipAdminUnavailable (timeout, 5xx, connection): ventSSO stores no 5xx, and after a lost
+            // response the same key makes it replay the original success — ventPay then audits it exactly once.
             if ($key !== null && $key !== '') {
                 $this->burn($key);
             }

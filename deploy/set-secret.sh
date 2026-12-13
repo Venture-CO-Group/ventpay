@@ -116,6 +116,10 @@ case "$key" in
     # base64: + exactly 32 bytes (44 base64 characters, one '=').
     VENTPAY_MERCHANT_SECRETS_KEY)
         [[ "$value" =~ ^base64:[A-Za-z0-9+/]{43}=$ ]] || { echo "not base64: followed by 32 bytes; nothing changed" >&2; exit 1; } ;;
+    # The members M2M client goes to ventSSO as client_secret_basic, RAW (its oauth2-server does not urldecode): only
+    # characters that are the same raw and url-encoded, and no ':' (the id ends at the first one).
+    VENTSSO_MEMBERS_CLIENT_ID | VENTSSO_MEMBERS_CLIENT_SECRET)
+        [[ "$value" =~ ^[A-Za-z0-9._~-]+$ ]] || { echo "the value has characters a $key cannot have (allowed: A-Z a-z 0-9 . _ ~ -); nothing changed" >&2; exit 1; } ;;
     # ventSSO's numeric organization id: it is built into a URL path, so digits only.
     VENTSSO_MEMBERS_ORGANIZATION_ID)
         [[ "$value" =~ ^[1-9][0-9]{0,17}$ ]] || { echo "not a ventSSO organization id (digits only); nothing changed" >&2; exit 1; } ;;

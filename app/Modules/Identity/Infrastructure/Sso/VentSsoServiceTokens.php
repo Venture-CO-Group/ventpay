@@ -78,8 +78,10 @@ final class VentSsoServiceTokens
                 ->timeout($this->timeout())
                 // A token request that is redirected would carry the client secret to wherever it points.
                 ->withoutRedirecting()
-                // RFC 6749 2.3.1: client_secret_basic form-urlencodes the id and the secret before the base64.
-                ->withBasicAuth(urlencode($this->setting('client_id')), urlencode($this->setting('client_secret')))
+                // Sent RAW: RFC 6749 2.3.1 says to form-urlencode, but ventSSO's league/oauth2-server does not
+                // urldecode what it reads, so encoding would break an id or secret that needs it. set-secret.sh only
+                // accepts [A-Za-z0-9._~-] for these two, where raw and encoded are the same.
+                ->withBasicAuth($this->setting('client_id'), $this->setting('client_secret'))
                 ->post($endpoint, [
                     'grant_type' => 'client_credentials',
                     'scope' => $scope,
