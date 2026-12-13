@@ -18,14 +18,16 @@ use App\Modules\Identity\Domain\StepUpPolicy;
 use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
 use App\Modules\Identity\Infrastructure\DatabaseServiceClients;
 use App\Modules\Identity\Infrastructure\DatabaseWorkspaceMembers;
+use App\Modules\Identity\Infrastructure\Sso\AuditedMembershipAdmin;
 use App\Modules\Identity\Infrastructure\Sso\DatabaseStepUpVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
-use App\Modules\Identity\Infrastructure\Sso\UnavailableMembershipAdmin;
+use App\Modules\Identity\Infrastructure\Sso\MembershipAdminFactory;
 use App\Modules\Identity\Infrastructure\Sso\UnavailableStepUpVerifier;
 use App\Modules\Identity\Infrastructure\Sso\VentSsoOidc;
 use App\Modules\Identity\Infrastructure\Sso\VentSsoServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Contracts\Auth\Guard;
@@ -45,8 +47,6 @@ final class IdentityServiceProvider extends ModuleServiceProvider
         return [
             ServiceClients::class => DatabaseServiceClients::class,
             StepUpCompletion::class => DatabaseStepUpVerifier::class,
-            // TODO ventSSO (HUMAN-QUEUE #126): the membership write API.
-            MembershipAdmin::class => UnavailableMembershipAdmin::class,
             WorkspaceMembers::class => DatabaseWorkspaceMembers::class,
             WorkspaceMemberDirectory::class => DatabaseWorkspaceMembers::class,
         ];
@@ -63,6 +63,14 @@ final class IdentityServiceProvider extends ModuleServiceProvider
         ));
 
         $this->app->bind(OidcSignIn::class, VentSsoOidc::class);
+
+        // The operator team (ventSSO service member API, HUMAN-QUEUE #126): the
+        // ventSSO driver when wired, the null one otherwise — and either way
+        // every write is audited, by the decorator, once ventSSO accepted it.
+        $this->app->scoped(MembershipAdmin::class, fn (): MembershipAdmin => new AuditedMembershipAdmin(
+            $this->app->make(MembershipAdminFactory::class)->make(),
+            $this->app->make(AuditLog::class),
+        ));
 
         // The step-up (ADR 0005, HUMAN-QUEUE #125; ventSSO v1.6.1, owner
         // decision D8 of 2026-10-28). Switched off, the verifier refuses

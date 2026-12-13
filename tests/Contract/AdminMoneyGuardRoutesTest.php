@@ -88,6 +88,13 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/documents/{document}/credit' => 'guarded',
         'POST admin/subscriptions/{subscription}/restore-after-dispute' => 'guarded',
         'POST admin/settings/role-limits/{role}' => 'unguarded',
+        // The operator team's writes (HUMAN-QUEUE #126) move no money and write
+        // ventSSO, not a tenant's data: unguarded — an offboarded tenant selected
+        // for the audit trail must not lock an operator out of deactivating a leaver.
+        'POST admin/team/invitations' => 'unguarded',
+        'POST admin/team/members/{user}/role' => 'unguarded',
+        'POST admin/team/members/{user}/deactivate' => 'unguarded',
+        'POST admin/team/members/{user}/reactivate' => 'unguarded',
 
         // A wizard (ADR 0003, HUMAN-QUEUE #80 review 1a): minden lépés ÚJ
         // service clientet, webhook-végpontot vagy aláírókulcsot hoz létre

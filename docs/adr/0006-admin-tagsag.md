@@ -100,3 +100,34 @@ read-only, a kódban `TODO: ventSSO`. Kerülőút — helyi szerepkör-írás �
 - **Csak a tükröt író „írási" UI:** hazudna — a ventSSO és a token mást mondana. Elvetve.
 - **Periodikus szinkron a ventSSO-ból:** ugyanazt a szolgáltatás-hitelesítést igényli, mint az
   írási út; az írási úttal együtt jön.
+
+## Megvalósítás: az üzemeltetői csapat (`v1.34.0`, 2026-12-13)
+
+A ventSSO `v1.15.0` szolgáltatás-tagkezelő API-ja (`/api/admin/v1/service/organizations/{org}/members…`, M2M kulcs,
+`members:read`/`members:write`, szervezetenkénti grant) az 1. nyitott kérdésre az **organization-tagságot** nevezi meg.
+A ventPay a **saját üzemeltetői szervezetének** csapatát kezeli vele (`VentSsoMembershipAdmin`, `/admin/team`), a bérlői
+`workspace_members` tükör változatlanul read-only és bérlőnként más dolog. Elvek, amiket a kód tart:
+
+- a lista a ventSSO-ból jön minden megtekintéskor, helyi másolat és helyi felhasználó nincs (8. tiltás);
+- minden írás a belépett admin ventSSO-azonosítóját küldi `on_behalf_of`-ként, `reason`-nel, `Idempotency-Key`-jel;
+- az indoklás zárt lista, mert a ventPay auditja nem őrizhet gépelt szöveget; az audit-sor a kiválasztott bérlő naplójába
+  kerül (a ventPay naplója bérlőhöz kötött), a hash-láncolt igazság a ventSSO-é;
+- az utolsó owner és minden owner védelme a ventSSO-é (`owner_protected`): a kulcs sem csinál, sem nem érint ownert;
+- bekötés nélkül null driver: az oldal „nincs bekötve"-t mond, az írások tagadnak (HUMAN-QUEUE #173).
+
+### Hova kerül az üzemeltetői csapat-írások audit-sora — TULAJDONOSI DÖNTÉS (2026-12-13)
+
+A ventPay auditja bérlőkötött (`audit_logs.tenant_id NOT NULL`, RLS), az idempotencia-tár is bérlőnkénti; az `/admin/team`
+írásai ezért `admin.tenant` mögött futnak, és az `operator_member.*` sor a **kiválasztott bérlő** naplójába kerül.
+**A tulajdonos döntése: az audit bérlőnkénti marad**, nincs külön üzemeltetői/platform bérlő. A mérlegelt ár: egy
+platform-esemény egy ügyfélbérlő naplójában látszik, és a bérlő kivezetésekor a sor vele törlődik; a nyereség: nincs új,
+ügyfél nélküli bérlő (seed, kivezetés-védelem, riport-kizárás, RLS-vizsgálat). A hash-láncolt igazság mindkét esetben a
+ventSSO auditja (a kulcs mint szereplő, `reason`, `on_behalf_of`).
+
+Ugyanezen a napon: az `/admin/team` írásaihoz **nincs szükség step-upra**.
+
+### Munkamenet deaktiválás/lefokozás után
+
+A ventPay admin munkamenete a session-tárban él, session-azonosító szerint, nem ventSSO-alany szerint, ezért egy személy
+munkamenetei olcsón nem találhatók meg és nem szakíthatók meg. Deaktiválás vagy `member`-re fokozás után a képernyő jelzi,
+hogy a személy jelenlegi munkamenete legfeljebb `max_session_hours` (10) óráig él; a visszavonás BACKLOG-tétel.

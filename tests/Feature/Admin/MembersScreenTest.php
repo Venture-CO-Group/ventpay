@@ -7,6 +7,9 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\Contracts\MembershipAdmin;
 use App\Modules\Identity\Domain\LastOwnerGuard;
 use App\Modules\Identity\Domain\LastOwnerProtected;
+use App\Modules\Identity\Domain\MemberChange;
+use App\Modules\Identity\Domain\MemberReason;
+use App\Modules\Identity\Domain\MemberRole;
 use App\Modules\Identity\Domain\MembershipAdminUnavailable;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -20,9 +23,9 @@ use Tests\Concerns\RefreshesSchema;
 uses(RefreshesSchema::class);
 
 /**
- * U9 (ADR 0006): a taglista read-only tükör — az igazság a ventSSO. Meghívó,
- * szerepkör-írás nincs (M7, HUMAN-QUEUE #126); az utolsó owner védelme
- * ma a `MembershipAdmin` szerződés őrén és a `LastOwnerGuard`-on áll.
+ * U9 (ADR 0006): a taglista read-only tükör — az igazság a ventSSO. A tükör
+ * nem ír; az üzemeltetői csapat írása a `/admin/team` (TeamScreenTest, v1.34.0).
+ * Az utolsó owner védelme a ventSSO-nál (`owner_protected`) és a `LastOwnerGuard`-on áll.
  */
 beforeEach(function () {
     $this->withoutVite();
@@ -115,10 +118,17 @@ it('UTOLSÓ OWNER: a guard az ÉLŐ owner-listából számol, és megtagadja a l
     expect(true)->toBeTrue();
 });
 
-it('a MembershipAdmin ma null-implementáció: minden írás MembershipAdminUnavailable, az utolsó owner védelme előtt is', function () {
-    $admin = app(MembershipAdmin::class);
+it('bekötés nélkül a MembershipAdmin null-implementáció: minden írás MembershipAdminUnavailable, az utolsó owner védelme előtt is', function () {
+    foreach (['organization_id', 'client_id', 'client_secret'] as $key) {
+        config()->set("ventpay.identity.membership.{$key}", null);
+    }
+    app()->forgetInstance(MembershipAdmin::class);
 
-    expect(fn () => $admin->invite('x@example.test', ['admin']))->toThrow(MembershipAdminUnavailable::class)
-        ->and(fn () => $admin->changeRole('sso-1', ['admin']))->toThrow(MembershipAdminUnavailable::class)
-        ->and(fn () => $admin->deactivate('sso-1'))->toThrow(MembershipAdminUnavailable::class);
+    $admin = app(MembershipAdmin::class);
+    $change = new MemberChange('42', MemberReason::AccessReview, 'k');
+
+    expect(fn () => $admin->invite('x@example.test', MemberRole::Admin, $change))->toThrow(MembershipAdminUnavailable::class)
+        ->and(fn () => $admin->changeRole('11', MemberRole::Admin, $change))->toThrow(MembershipAdminUnavailable::class)
+        ->and(fn () => $admin->deactivate('11', $change))->toThrow(MembershipAdminUnavailable::class)
+        ->and(fn () => $admin->reactivate('11', $change))->toThrow(MembershipAdminUnavailable::class);
 });

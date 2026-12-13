@@ -278,7 +278,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ⬜ |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m7-public-invoice` | ⬜ |
 | M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | ⬜ a `@venture-co-group/kms` elkészítése jóváhagyva (2026-12-12) |
-| M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🔒 ventSSO API (D10) |
+| M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
 | M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | 🔒 payout-motor (v2) |
@@ -1054,3 +1054,12 @@ TILOS:
   checkoutnál a kezdő mennyiség viszont megadható. Metering-packet kérdése.
 - **A mail_dispatches.subject `''`-t tárol** „a sablon tárgya" jelzésére (a oszlop NOT NULL). Egy későbbi migrációval
   nullable lehet; addig a küldő job az üres tárgyat nem küldi.
+
+### Admin munkamenetek visszavonása ventSSO-alany szerint
+
+A ventPay admin munkamenete a session-tárban (Redis) él, session-azonosító szerint; a ventSSO-alany (`SsoIdentity::$subject`)
+szerint nem kereshető. Az `/admin/team` deaktiválás/lefokozás után ezért csak jelzi, hogy a személy jelenlegi munkamenete
+legfeljebb `ventpay.identity.oidc.max_session_hours` (10) óráig él. Megoldás-irányok: (1) visszavont-alanyok lista a cache-ben
+(`sub` → visszavonás ideje, TTL = `max_session_hours`), amit a `RequireAdminSession` a `SIGNED_IN_AT`-hoz mér; (2) alany →
+session-id index a bejelentkezéskor; (3) ventSSO-oldali back-channel logout / tokenvisszavonás. Az (1) a legolcsóbb, de a
+`RequireAdminSession`-t érinti (biztonsági reviewer kell), és a cache elvesztése nyitva hagyná az ablakot.

@@ -220,6 +220,20 @@ rc=0; printf 'whsec_abc\n' | "$SET" PAYMENTS_LIVE >/dev/null 2>&1 || rc=$?
 expect "cannot set a live switch" '[ "$rc" -ne 0 ] && grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env"'
 rc=0; printf 'a b;c\n' | "$SET" VENTSSO_CLIENT_SECRET >/dev/null 2>&1 || rc=$?
 expect "refuses a value with characters a secret cannot have" '[ "$rc" -ne 0 ]'
+MEMBERS_ORG="$((RANDOM + 1))"
+printf '%s\n' "$MEMBERS_ORG" | "$SET" VENTSSO_MEMBERS_ORGANIZATION_ID >/dev/null 2>&1
+expect "stores the operator team's ventSSO organization id" 'grep -qx "VENTSSO_MEMBERS_ORGANIZATION_ID=$MEMBERS_ORG" "$APP_DIR/.env"'
+rc=0; printf '7/../1\n' | "$SET" VENTSSO_MEMBERS_ORGANIZATION_ID >/dev/null 2>&1 || rc=$?
+expect "refuses an organization id that is not digits (it goes into a URL path)" '[ "$rc" -ne 0 ] && grep -qx "VENTSSO_MEMBERS_ORGANIZATION_ID=$MEMBERS_ORG" "$APP_DIR/.env"'
+rc=0; printf 'a:b\n' | "$SET" VENTSSO_MEMBERS_CLIENT_ID >/dev/null 2>&1 || rc=$?
+expect "refuses a members client id with a colon (client_secret_basic is sent raw; ventSSO does not urldecode)" '[ "$rc" -ne 0 ] && ! grep -q "^VENTSSO_MEMBERS_CLIENT_ID=a:b" "$APP_DIR/.env"'
+rc=0; printf 'a+b%%c\n' | "$SET" VENTSSO_MEMBERS_CLIENT_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a members client secret with characters that need url-encoding" '[ "$rc" -ne 0 ]'
+printf 'cli.ent_1-~\n' | "$SET" VENTSSO_MEMBERS_CLIENT_ID >/dev/null 2>&1
+expect "accepts the unreserved characters in a members client id" 'grep -qx "VENTSSO_MEMBERS_CLIENT_ID=cli.ent_1-~" "$APP_DIR/.env"'
+MEMBERS_SECRET="probe$(openssl rand -hex 8)"
+out="$(printf '%s\n' "$MEMBERS_SECRET" | "$SET" VENTSSO_MEMBERS_CLIENT_SECRET 2>&1)" || true
+expect "stores the operator team's M2M client secret, never echoing it" 'grep -qx "VENTSSO_MEMBERS_CLIENT_SECRET=$MEMBERS_SECRET" "$APP_DIR/.env" && ! grep -qF "$MEMBERS_SECRET" <<<"$out"'
 WHSEC="whsec_$(openssl rand -hex 8)"
 printf '%s\n' "$WHSEC" | "$SET" STRIPE_WEBHOOK_SECRET >/dev/null 2>&1
 expect "adds a key that was not there yet" 'grep -qx "STRIPE_WEBHOOK_SECRET=$WHSEC" "$APP_DIR/.env"'
