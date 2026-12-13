@@ -106,7 +106,8 @@ it('meghívás: a belépett admin ventSSO-alanya megy on_behalf_of-ként, a reas
     $call = $this->api->apiCalls()[0];
     expect($call->data())->toMatchArray(['email' => 'new@example.test', 'role' => 'admin', 'on_behalf_of' => 42])
         ->and(strlen($call->data()['reason']))->toBeGreaterThanOrEqual(3)
-        ->and($call->hasHeader('Idempotency-Key', 'form-key-1'))->toBeTrue();
+        // Derived from the form key, tenant, actor, operation and body — never the raw key (ventSSO caches refusals per key).
+        ->and($call->header('Idempotency-Key')[0])->toMatch('/^[a-f0-9]{64}$/')->not->toBe('form-key-1');
 
     $rows = ($this->audit)();
     $changes = json_decode((string) $rows[0]->changes, true);
@@ -236,4 +237,61 @@ it('nem hoz létre helyi felhasználót: a workspace_members tábla érintetlen'
     ($this->post)('/admin/team/members/12/role', ['role' => 'admin', 'reason' => 'role_review']);
 
     expect(DB::table('workspace_members')->count())->toBe($before);
+});
+
+// --- v1.34.0 review fixes -------------------------------------------------
+
+it('egy elutasítás, majd javított újraküldés (más törzs, új kulcs) átmegy', function () {
+    $this->api->answer(409, ['error' => 'already_member'])
+        ->answer(201, ['data' => ['id' => '6', 'role' => 'member', 'status' => 'pending', 'email_masked' => null, 'expires_at' => null]]);
+
+    ($this->post)('/admin/team/invitations', ['email' => 'wrong@example.test', 'role' => 'member', 'reason' => 'new_colleague'])
+        ->assertSessionHasErrorsIn('team', ['team' => 'already_member']);
+    ($this->post)('/admin/team/invitations', ['email' => 'right@example.test', 'role' => 'member', 'reason' => 'new_colleague'])
+        ->assertSessionHas('teamWritten', 'invited');
+
+    expect(($this->audit)())->toHaveCount(1);
+});
+
+it('busy után ugyanazzal a ventPay-kulccsal újraküldve a kérés átmegy (a ventSSO-kulcs nem ragad be)', function () {
+    $this->api->answer(409, ['error' => 'busy'])->answer(200, ['data' => Api::member('12', 'admin', 'suspended')]);
+
+    ($this->post)('/admin/team/members/12/deactivate', ['reason' => 'left_the_team'], key: 'retry-key')
+        ->assertSessionHasErrorsIn('team', ['team' => 'busy']);
+    ($this->post)('/admin/team/members/12/deactivate', ['reason' => 'left_the_team'], key: 'retry-key')
+        ->assertSessionHas('teamWritten', 'deactivated');
+
+    [$first, $second] = $this->api->apiCalls();
+    expect($second->header('Idempotency-Key')[0])->not->toBe($first->header('Idempotency-Key')[0])
+        ->and(($this->audit)())->toHaveCount(1);
+});
+
+it('deaktiválás és lefokozás után a képernyő jelzi, hogy a személy ventPay-munkamenete lejáratig él; más írás után nem', function (string $path, array $body, string $status, bool $notice) {
+    $this->api->answer(200, ['data' => Api::member('12', $body['role'] ?? 'admin', $status)]);
+
+    $response = ($this->post)($path, $body + ['reason' => 'left_the_team']);
+
+    $notice ? $response->assertSessionHas('teamNotice', 'session_lingers') : $response->assertSessionMissing('teamNotice');
+})->with([
+    'deaktiválás' => ['/admin/team/members/12/deactivate', [], 'suspended', true],
+    'lefokozás memberre' => ['/admin/team/members/12/role', ['role' => 'member'], 'active', true],
+    'előléptetés adminra' => ['/admin/team/members/12/role', ['role' => 'admin'], 'active', false],
+    'újraaktiválás' => ['/admin/team/members/12/reactivate', [], 'active', false],
+]);
+
+it('a jelzés és a munkamenet-óraszám a lap propjaiban', function () {
+    $this->api->answer(200, ['data' => [], 'meta' => ['last_page' => 1]]);
+
+    $this->withSession(['teamNotice' => 'session_lingers'] + ($this->sessionAs)())->get('/admin/team')
+        ->assertInertia(fn (Assert $p) => $p->where('notice', 'session_lingers')->where('sessionHours', 10)->etc());
+});
+
+it('admin.tenant kontextus nélkül az írás elutasított, a ventSSO-hoz nem ér el', function () {
+    $session = ($this->sessionAs)();
+    unset($session[AdminScope::SESSION_KEY]);
+
+    $this->withSession($session)->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+        ->post('/admin/team/members/12/deactivate', ['reason' => 'left_the_team'])->assertStatus(404);
+
+    expect($this->api->apiCalls())->toBe([]);
 });

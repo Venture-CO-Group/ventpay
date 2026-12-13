@@ -9,9 +9,14 @@ use App\Modules\Identity\Domain\MemberRole;
 use App\Modules\Identity\Domain\MembershipAdminUnavailable;
 use App\Modules\Identity\Domain\MembershipRefusal;
 use App\Modules\Identity\Domain\MembershipRefused;
+use App\Modules\Identity\Infrastructure\Sso\AuditedMembershipAdmin;
+use App\Modules\Identity\Infrastructure\Sso\NullMembershipAdmin;
 use App\Modules\Identity\Infrastructure\Sso\VentSsoMembershipAdmin;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Tests\Support\FakeVentSsoMemberApi as Api;
 
 /**
@@ -98,7 +103,7 @@ it('a meghívás reason-nel, on_behalf_of-fal (egész szám) és Idempotency-Key
     $call = $this->api->apiCalls()[0];
     expect($call->method())->toBe('POST')
         ->and($call->url())->toBe(Api::API)
-        ->and($call->hasHeader('Idempotency-Key', 'key-abc'))->toBeTrue()
+        ->and($call->header('Idempotency-Key')[0])->toMatch('/^[a-f0-9]{64}$/')->not->toBe('key-abc')
         ->and($call->hasHeader('Authorization', 'Bearer svc-token-1'))->toBeTrue()
         ->and($call->data())->toMatchArray(['email' => 'new@example.test', 'role' => 'admin', 'on_behalf_of' => 42])
         ->and($call->data()['reason'])->toBeString()->and(strlen($call->data()['reason']))->toBeGreaterThanOrEqual(3)->toBeLessThanOrEqual(500)
@@ -231,3 +236,122 @@ it('a szervezet azonosítója csak számjegy lehet: ami nem az, azzal nem indul 
 
     expect(app(MembershipAdmin::class)->isConfigured())->toBeFalse();
 })->with(['7/../1', 'abc', ' ', '7 ']);
+
+// --- v1.34.0 review fixes -------------------------------------------------
+
+/** The Idempotency-Key header of the Nth member-API call. */
+function sent_key(Api $api, int $index = 0): string
+{
+    return $api->apiCalls()[$index]->header('Idempotency-Key')[0];
+}
+
+it('a ventSSO-nak származtatott kulcs megy: 64 hex, nem a nyers ventPay-kulcs, és a törzstől, az actortól, a művelettől függ', function () {
+    $this->api->answer(200, ['data' => Api::member('11', 'admin', 'suspended')])->answer(200, ['data' => Api::member('11', 'admin', 'suspended')])
+        ->answer(200, ['data' => Api::member('11', 'admin', 'suspended')])->answer(200, ['data' => Api::member('11', 'admin', 'active')]);
+
+    ($this->admin)()->deactivate('11', ($this->change)('42', 'form-key'));
+    ($this->admin)()->deactivate('11', ($this->change)('42', 'form-key'));
+    ($this->admin)()->deactivate('11', ($this->change)('43', 'form-key'));
+    ($this->admin)()->reactivate('11', ($this->change)('42', 'form-key'));
+
+    $keys = array_map(fn ($i) => sent_key($this->api, $i), [0, 1, 2, 3]);
+
+    expect($keys[0])->toMatch('/^[a-f0-9]{64}$/')->not->toBe('form-key')
+        ->and($keys[1])->toBe($keys[0])        // a success replay is the same key
+        ->and($keys[2])->not->toBe($keys[0])   // another actor
+        ->and($keys[3])->not->toBe($keys[0]);  // another operation
+});
+
+it('más törzs (javított újraküldés) más kulcsot ad, ugyanazzal a ventPay-kulccsal is', function () {
+    $this->api->answer(409, ['error' => 'already_member'])
+        ->answer(201, ['data' => ['id' => '5', 'role' => 'member', 'status' => 'pending', 'email_masked' => null, 'expires_at' => null]]);
+
+    try {
+        ($this->admin)()->invite('wrong@example.test', MemberRole::Member, ($this->change)());
+    } catch (MembershipRefused) {
+    }
+    $invitation = ($this->admin)()->invite('right@example.test', MemberRole::Member, ($this->change)());
+
+    expect($invitation->id)->toBe('5')->and(sent_key($this->api, 1))->not->toBe(sent_key($this->api, 0));
+});
+
+it('egy elutasítás után ugyanaz a kérés új kulcsot kap: a ventSSO 24 órára cache-eli a 404/409/422-t, a busy újrapróbálás nem ragad be', function () {
+    $this->api->answer(409, ['error' => 'busy'])->answer(200, ['data' => Api::member('11', 'admin', 'suspended')]);
+
+    expect(fn () => ($this->admin)()->deactivate('11', ($this->change)('42', 'same-form-key')))->toThrow(MembershipRefused::class);
+    $member = ($this->admin)()->deactivate('11', ($this->change)('42', 'same-form-key'));
+
+    expect($member->status)->toBe('suspended')->and(sent_key($this->api, 1))->not->toBe(sent_key($this->api, 0));
+});
+
+it('a bérlő is a kulcs része', function () {
+    $this->api->answer(200, ['data' => Api::member('11')])->answer(200, ['data' => Api::member('11')]);
+
+    app(TenantContext::class)->bind('11111111-1111-4111-8111-111111111111', Mode::Test);
+    ($this->admin)()->deactivate('11', ($this->change)());
+    app(TenantContext::class)->bind('22222222-2222-4222-8222-222222222222', Mode::Test);
+    ($this->admin)()->deactivate('11', ($this->change)());
+
+    expect(sent_key($this->api, 1))->not->toBe(sent_key($this->api, 0));
+});
+
+it('az idempotency_key_reused külön kódot kap, nem általános érvénytelenséget', function (string $error) {
+    $this->api->answer(422, ['error' => $error]);
+
+    expect(fn () => ($this->admin)()->deactivate('11', ($this->change)()))
+        ->toThrow(fn (MembershipRefused $e) => expect($e->refusal)->toBe(MembershipRefusal::IdempotencyKeyReused));
+})->with(['idempotency_key_reused', 'invalid_idempotency_key']);
+
+it('az API-cím felülírása csak a kibocsátóéval azonos eredetű lehet, különben nincs hívás', function (string $override) {
+    config()->set('ventpay.identity.membership.api_url', $override);
+
+    expect(fn () => ($this->admin)()->members())->toThrow(MembershipAdminUnavailable::class);
+    expect($this->api->apiCalls())->toBe([])->and($this->api->tokenCalls())->toBe([]);
+})->with([
+    'más gazda' => 'https://evil.example/api/admin/v1',
+    'más port' => 'https://sso.example:8443/api/admin/v1',
+    'más séma' => 'http://sso.example/api/admin/v1',
+    'altartomány' => 'https://sso.example.evil.test/api/admin/v1',
+    'userinfo trükk' => 'https://sso.example@evil.example/api/admin/v1',
+    'nem URL' => 'not a url',
+]);
+
+it('az azonos eredetű felülírás (gazdanév kisbetűvel/nagybetűvel, alapértelmezett port) működik', function (string $override) {
+    config()->set('ventpay.identity.membership.api_url', $override);
+    $this->api->answer(200, ['data' => [], 'meta' => ['last_page' => 1]]);
+
+    expect(($this->admin)()->members())->toBe([]);
+})->with(['https://sso.example/api/admin/v1', 'https://SSO.example:443/api/admin/v1/']);
+
+it('a gyár az eltérő eredetű felülírásnál null drivert ad, és figyelmeztetést naplóz', function () {
+    config()->set('ventpay.identity.membership.api_url', 'https://evil.example/api/admin/v1');
+    app()->forgetInstance(MembershipAdmin::class);
+    Log::spy();
+
+    expect(app(MembershipAdmin::class)->isConfigured())->toBeFalse();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $m) => str_contains($m, 'VENTSSO_ADMIN_API_URL'))->once();
+});
+
+it('sem a token-, sem az API-hívás nem követ átirányítást', function () {
+    $this->api->answer(200, ['data' => [], 'meta' => ['last_page' => 1]]);
+    ($this->admin)()->members();
+
+    expect($this->api->redirectOptions)->not->toBeEmpty()->each->toBeFalse();
+});
+
+it('a client_secret_basic a kliensazonosítót és a titkot form-urlencode-olja (RFC 6749 2.3.1)', function () {
+    config()->set('ventpay.identity.membership.client_id', 'cli ent:1%');
+    config()->set('ventpay.identity.membership.client_secret', 's&e=cr+et/ü');
+    $this->api->answer(200, ['data' => [], 'meta' => ['last_page' => 1]]);
+
+    ($this->admin)()->members();
+
+    expect($this->api->tokenCalls()[0]->hasHeader('Authorization', 'Basic '.base64_encode(urlencode('cli ent:1%').':'.urlencode('s&e=cr+et/ü'))))->toBeTrue();
+});
+
+it('az e-mail-cím #[SensitiveParameter]: nem kerül stack trace-be', function (string $class) {
+    $parameter = (new ReflectionMethod($class, 'invite'))->getParameters()[0];
+
+    expect($parameter->getName())->toBe('email')
+        ->and(array_map(fn ($a) => $a->getName(), $parameter->getAttributes()))->toContain(SensitiveParameter::class);
+})->with([VentSsoMembershipAdmin::class, NullMembershipAdmin::class, AuditedMembershipAdmin::class]);

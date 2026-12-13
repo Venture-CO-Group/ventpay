@@ -38,7 +38,7 @@ final class AuditedMembershipAdmin implements MembershipAdmin
         return $this->inner->members();
     }
 
-    public function invite(string $email, MemberRole $role, MemberChange $change): MemberInvitation
+    public function invite(#[\SensitiveParameter] string $email, MemberRole $role, MemberChange $change): MemberInvitation
     {
         $invitation = $this->inner->invite($email, $role, $change);
 

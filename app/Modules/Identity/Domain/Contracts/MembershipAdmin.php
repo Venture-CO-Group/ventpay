@@ -34,7 +34,7 @@ interface MembershipAdmin
     public function members(): array;
 
     /** @throws MembershipRefused */
-    public function invite(string $email, MemberRole $role, MemberChange $change): MemberInvitation;
+    public function invite(#[\SensitiveParameter] string $email, MemberRole $role, MemberChange $change): MemberInvitation;
 
     /** @throws MembershipRefused */
     public function changeRole(string $userId, MemberRole $role, MemberChange $change): OrganizationMember;

@@ -1527,6 +1527,7 @@ export default {
         },
         dialog: { invite: 'Invite to the team', role: 'Change role', deactivate: 'Deactivate member', reactivate: 'Reactivate member' },
         submit: { invite: 'Send invitation', role: 'Change role', deactivate: 'Deactivate', reactivate: 'Reactivate' },
+        notices: { session_lingers: 'Access in ventSSO is changed, but this person\'s current ventPay admin session is not ended from here: it lasts for up to {hours} hours.' },
         done: {
             invited: 'The invitation was sent by ventSSO.',
             role_changed: 'The role was changed.',
@@ -1546,6 +1547,7 @@ export default {
             conflict: 'ventSSO refused the change because of the member’s current state.',
             actor_not_authorised: 'Your ventSSO account is not an active admin or owner of this organization, so ventSSO does not accept changes in your name.',
             actor_unknown: 'Your ventSSO user id is not known in this session. Nothing was sent.',
+            idempotency_key_reused: 'ventSSO saw this request before with other details. Reload the page and try again.',
             last_owner: 'The last owner of an organization cannot be removed.',
             invalid: 'ventSSO did not accept the change.',
             rate_limited: 'ventSSO is limiting changes right now. Try again later.',

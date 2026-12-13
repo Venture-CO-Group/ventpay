@@ -402,7 +402,9 @@ return [
             'client_id' => env('VENTSSO_MEMBERS_CLIENT_ID') ?: null,
             'client_secret' => env('VENTSSO_MEMBERS_CLIENT_SECRET') ?: null,
             // The Admin API's base address and the token's `resource`; empty:
-            // `{VENTSSO_ISSUER}/api/admin/v1`.
+            // `{VENTSSO_ISSUER}/api/admin/v1`. Optional, and it MUST be on the
+            // issuer's origin (scheme, host, port): the bearer token and the client
+            // secret are sent there. Any other origin → null driver, with a warning.
             'api_url' => env('VENTSSO_ADMIN_API_URL') ?: null,
             'http_timeout_seconds' => 5,
         ],

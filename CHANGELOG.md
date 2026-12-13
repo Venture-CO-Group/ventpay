@@ -39,6 +39,10 @@ With none of the new env keys set the whole system boots on a null driver and th
   of the same call (`admin_api.members.*`, `api_client_id`, `reason`, `on_behalf_of`).
 - **`deploy/set-secret.sh`** accepts `VENTSSO_MEMBERS_CLIENT_ID`, `VENTSSO_MEMBERS_CLIENT_SECRET` and
   `VENTSSO_MEMBERS_ORGANIZATION_ID` (digits only); `init-env.sh` and `.env.example` carry the keys.
+### Review fixes
+- **The Idempotency-Key ventSSO sees is derived**, never the form's own: `sha256(tenant|actor|operation|canonical body|form key|refused tries)`, 64 hex. ventSSO caches 404/409/422 against a key for 24 hours; a corrected resubmission has another body, and a retry after any refusal (a `busy` included) bumps a per-key counter, so neither is pinned to the old answer. `idempotency_key_reused` is its own refusal. `Team.vue` takes a new key after every answered request.
+- **`VENTSSO_ADMIN_API_URL` must be on the issuer's origin** (scheme, host, port; no userinfo): otherwise the adapter is Unavailable and the factory falls back to the null driver with a logged warning. The token call and the API calls do not follow redirects. `client_secret_basic` form-urlencodes the id and the secret (RFC 6749 2.3.1).
+- After a deactivation or a demotion `/admin/team` says the person's current ventPay admin session lasts up to `max_session_hours` (sessions cannot be found by ventSSO subject; BACKLOG). `#[\SensitiveParameter]` on the invited address; a distinct nav icon; ADR 0006 records the owner decisions of 2026-12-13: the audit stays per tenant (the selected tenant's log) and `/admin/team` writes need no step-up.
 ### Changed
 - `MembershipAdmin`'s signature (it had no implementation, only a refusing one): `invite|changeRole|deactivate|reactivate`
   with value objects (`MemberRole`, `MemberChange`) and `members()`/`isConfigured()`. `MembersScreenTest`'s last test

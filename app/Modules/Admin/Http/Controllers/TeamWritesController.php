@@ -10,6 +10,7 @@ use App\Modules\Admin\Http\Requests\InviteTeamMemberRequest;
 use App\Modules\Admin\Http\Requests\TeamMemberReasonRequest;
 use App\Modules\Admin\Http\Requests\TeamWriteRequest;
 use App\Modules\Identity\Domain\Contracts\MembershipAdmin;
+use App\Modules\Identity\Domain\MemberRole;
 use App\Modules\Identity\Domain\MembershipAdminUnavailable;
 use App\Modules\Identity\Domain\MembershipRefused;
 use Illuminate\Http\JsonResponse;
@@ -34,12 +35,13 @@ final class TeamWritesController
 
     public function changeRole(string $user, ChangeTeamMemberRoleRequest $request, MembershipAdmin $team): RedirectResponse|JsonResponse
     {
-        return $this->attempt($request, 'role_changed', fn () => $team->changeRole($user, $request->role(), $request->change()));
+        // A demotion leaves the person's current admin session standing (see `attempt`).
+        return $this->attempt($request, 'role_changed', fn () => $team->changeRole($user, $request->role(), $request->change()), $request->role() === MemberRole::Member);
     }
 
     public function deactivate(string $user, TeamMemberReasonRequest $request, MembershipAdmin $team): RedirectResponse|JsonResponse
     {
-        return $this->attempt($request, 'deactivated', fn () => $team->deactivate($user, $request->change()));
+        return $this->attempt($request, 'deactivated', fn () => $team->deactivate($user, $request->change()), true);
     }
 
     public function reactivate(string $user, TeamMemberReasonRequest $request, MembershipAdmin $team): RedirectResponse|JsonResponse
@@ -47,7 +49,13 @@ final class TeamWritesController
         return $this->attempt($request, 'reactivated', fn () => $team->reactivate($user, $request->change()));
     }
 
-    private function attempt(TeamWriteRequest $request, string $done, callable $write): RedirectResponse|JsonResponse
+    /**
+     * @param  bool  $sessionLingers  the change takes access away — and ventPay's admin sessions live in the session
+     *                                store by session id, not by ventSSO subject, so none can be found and ended:
+     *                                the person's CURRENT session lasts up to `max_session_hours`. The screen says so
+     *                                (BACKLOG: revoking it).
+     */
+    private function attempt(TeamWriteRequest $request, string $done, callable $write, bool $sessionLingers = false): RedirectResponse|JsonResponse
     {
         try {
             $write();
@@ -57,9 +65,13 @@ final class TeamWritesController
             return $this->unavailable($request);
         }
 
-        return $request->expectsJson()
-            ? new JsonResponse(['status' => $done])
-            : redirect('/admin/team')->with('teamWritten', $done);
+        if ($request->expectsJson()) {
+            return new JsonResponse(['status' => $done, 'session_lingers' => $sessionLingers]);
+        }
+
+        $back = redirect('/admin/team')->with('teamWritten', $done);
+
+        return $sessionLingers ? $back->with('teamNotice', 'session_lingers') : $back;
     }
 
     private function refused(TeamWriteRequest $request, MembershipRefused $e): RedirectResponse|JsonResponse

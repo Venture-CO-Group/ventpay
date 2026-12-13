@@ -32,6 +32,9 @@ final class FakeVentSsoMemberApi
 
     private bool $connectionFails = false;
 
+    /** @var list<mixed> the `allow_redirects` option of every token and member-API call */
+    public array $redirectOptions = [];
+
     /** The member API (not discovery, not the token endpoint) cannot be reached. */
     public function connectionFails(): void
     {
@@ -91,8 +94,12 @@ final class FakeVentSsoMemberApi
 
     private function router(): callable
     {
-        return function (Request $request) {
+        return function (Request $request, array $options = []) {
             $url = $request->url();
+
+            if (str_ends_with($url, '/oauth/token') || str_contains($url, '/api/admin/v1/')) {
+                $this->redirectOptions[] = $options['allow_redirects'] ?? null;
+            }
 
             if (str_ends_with($url, '/.well-known/openid-configuration')) {
                 return Http::response([

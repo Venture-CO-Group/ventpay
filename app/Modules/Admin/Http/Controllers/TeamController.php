@@ -40,6 +40,9 @@ final class TeamController
             'configured' => $team->isConfigured(),
             // What the last write did, for one view: the screen has the words.
             'written' => session('teamWritten'),
+            // After a deactivation or a demotion: the person's current ventPay admin session lasts up to this long.
+            'notice' => session('teamNotice'),
+            'sessionHours' => (int) config('ventpay.identity.oidc.max_session_hours'),
             'unavailable' => $unavailable,
             'roles' => array_map(fn (MemberRole $r): string => $r->value, MemberRole::cases()),
             'reasons' => array_map(fn (MemberReason $r): array => ['code' => $r->value], MemberReason::cases()),

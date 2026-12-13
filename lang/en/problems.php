@@ -74,6 +74,10 @@ return [
             'title' => 'Your ventSSO identity cannot be named',
             'detail' => 'The change needs your ventSSO user id, and this session has none. Nothing was sent.',
         ],
+        'idempotency_key_reused' => [
+            'title' => 'Request replayed',
+            'detail' => 'ventSSO saw this request before with other details. Reload and try again.',
+        ],
         'last_owner' => [
             'title' => 'Last owner',
             'detail' => 'The last owner of an organization cannot be removed.',

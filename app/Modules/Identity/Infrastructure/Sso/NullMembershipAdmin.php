@@ -37,7 +37,7 @@ final class NullMembershipAdmin implements MembershipAdmin
         return [];
     }
 
-    public function invite(string $email, MemberRole $role, MemberChange $change): MemberInvitation
+    public function invite(#[\SensitiveParameter] string $email, MemberRole $role, MemberChange $change): MemberInvitation
     {
         throw $this->refuse('invite', $change, $role);
     }

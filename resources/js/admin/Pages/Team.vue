@@ -20,6 +20,9 @@ const props = defineProps<{
   reasons: { code: string }[]
   members: Member[]
   written?: 'invited' | 'role_changed' | 'deactivated' | 'reactivated' | null
+  // After a deactivation or a demotion: ventPay cannot end the person's current admin session.
+  notice?: 'session_lingers' | null
+  sessionHours: number
 }>()
 
 const { t } = useI18n()
@@ -79,13 +82,16 @@ const send = (): void => {
     errorBag: 'team',
     preserveScroll: true,
     onSuccess: () => {
-      if (Object.keys(bag.value).length === 0) {
-        key = crypto.randomUUID()
-        open.value = false
-      }
+      if (Object.keys(bag.value).length === 0) open.value = false
     },
     onFinish: () => {
       busy.value = false
+      // A refused request (ventPay's or ventSSO's) must not be retried under its key: a new intention, a new key.
+      // Only an unanswered request (a lost connection) keeps it, and that one is a replay by design.
+      key = crypto.randomUUID()
+    },
+    onError: () => {
+      key = crypto.randomUUID()
     },
   })
 }
@@ -102,6 +108,7 @@ const send = (): void => {
     </VtPageHeader>
 
     <VtBanner v-if="written" tone="success" role="status">{{ t(`team.done.${written}`) }}</VtBanner>
+    <VtBanner v-if="notice" tone="warning" role="status">{{ t(`team.notices.${notice}`, { hours: sessionHours }) }}</VtBanner>
     <VtBanner v-if="!configured" tone="warning" role="status">{{ t('team.notConnected') }}</VtBanner>
     <VtBanner v-else-if="unavailable" tone="warning" role="status">{{ t('team.unavailable') }}</VtBanner>
     <VtBanner v-if="refusal && !open" tone="danger" role="alert">{{ refusal }}</VtBanner>

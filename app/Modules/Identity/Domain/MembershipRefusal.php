@@ -29,6 +29,8 @@ enum MembershipRefusal: string
     /** The signed-in administrator has no ventSSO user id to name; nothing was sent. */
     case ActorUnknown = 'actor_unknown';
     case LastOwner = 'last_owner';
+    /** ventSSO saw this Idempotency-Key with another body (or refused its shape). ventPay derives the key, so this is a bug or a race, not the person's mistake. */
+    case IdempotencyKeyReused = 'idempotency_key_reused';
     case Invalid = 'invalid';
     case RateLimited = 'rate_limited';
 
@@ -36,7 +38,7 @@ enum MembershipRefusal: string
     {
         return match ($this) {
             self::NotFound => 404,
-            self::ActorNotAuthorised, self::ActorUnknown, self::LastOwner, self::Invalid => 422,
+            self::ActorNotAuthorised, self::ActorUnknown, self::LastOwner, self::IdempotencyKeyReused, self::Invalid => 422,
             self::RateLimited => 429,
             default => 409,
         };

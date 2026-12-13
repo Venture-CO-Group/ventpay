@@ -70,6 +70,10 @@ return [
             'title' => 'A ventSSO-azonosítód nem nevezhető meg',
             'detail' => 'A módosításhoz a ventSSO felhasználói azonosítód kell, és ennek a munkamenetnek nincs. Semmi nem ment el.',
         ],
+        'idempotency_key_reused' => [
+            'title' => 'Újrajátszott kérés',
+            'detail' => 'A ventSSO ezt a kérést korábban más adatokkal már látta. Töltsd újra, és próbáld újra.',
+        ],
         'last_owner' => [
             'title' => 'Utolsó owner',
             'detail' => 'Egy szervezet utolsó ownere nem távolítható el.',

@@ -29,8 +29,8 @@
   lefut a teljes tesztkészlet; a szándék naplózódik, e-mail nélkül.
 - **UI:** `/admin/team` (admin, owner), en + hu; nincs helyi felhasználó, a lista a ventSSO-ból jön; az írás auditált
   (`operator_member.*`, zárt okkóddal, szabad szöveg és e-mail nélkül).
-- **Nyitott:** a bekötés szerveroldali lépései (HUMAN-QUEUE #173); a szerepkör-írás step-up-ja és a bérlői
-  `workspace_members` tükör (BACKLOG M7.9).
+- **Nyitott:** a bekötés szerveroldali lépései (HUMAN-QUEUE #173); a bérlői `workspace_members` tükör (BACKLOG M7.9). Tulajdonosi döntés
+  (2026-12-13): nincs step-up az `/admin/team` írásain, az audit bérlőnkénti marad.
 - Aranyminta-fixture nem változott; migráció nincs; kapcsoló nem érintett.
 
 ## v1.33.0 — ventMail sablonkulcs, ventPay-saját linkek, férőhelyszám (2026-12-13)

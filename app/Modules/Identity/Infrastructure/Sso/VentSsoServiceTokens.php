@@ -76,7 +76,10 @@ final class VentSsoServiceTokens
             $response = $this->http->asForm()
                 ->acceptJson()
                 ->timeout($this->timeout())
-                ->withBasicAuth($this->setting('client_id'), $this->setting('client_secret'))
+                // A token request that is redirected would carry the client secret to wherever it points.
+                ->withoutRedirecting()
+                // RFC 6749 2.3.1: client_secret_basic form-urlencodes the id and the secret before the base64.
+                ->withBasicAuth(urlencode($this->setting('client_id')), urlencode($this->setting('client_secret')))
                 ->post($endpoint, [
                     'grant_type' => 'client_credentials',
                     'scope' => $scope,
@@ -110,17 +113,43 @@ final class VentSsoServiceTokens
     {
         $url = $this->config->get('ventpay.identity.membership.api_url');
 
-        if (is_string($url) && trim($url) !== '') {
-            return rtrim(trim($url), '/');
-        }
-
         $issuer = $this->config->get('ventpay.family.ventsso_issuer');
 
         if (! is_string($issuer) || trim($issuer) === '') {
             throw MembershipAdminUnavailable::because('VENTSSO_ISSUER is not set');
         }
 
+        if (is_string($url) && trim($url) !== '') {
+            // The bearer token and the client secret's token go to this address: only ventSSO's own origin.
+            if (! self::sameOrigin(trim($url), trim($issuer))) {
+                throw MembershipAdminUnavailable::because('VENTSSO_ADMIN_API_URL is not on the issuer\'s origin');
+            }
+
+            return rtrim(trim($url), '/');
+        }
+
         return rtrim(trim($issuer), '/').'/api/admin/v1';
+    }
+
+    /** Same scheme, host (case-insensitive) and port (default ports equal), and no userinfo — a URL, not a trick. */
+    public static function sameOrigin(string $a, string $b): bool
+    {
+        $origin = function (string $url): ?string {
+            $parts = parse_url($url);
+
+            if (! is_array($parts) || ! isset($parts['scheme'], $parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+                return null;
+            }
+
+            $scheme = strtolower($parts['scheme']);
+            $port = $parts['port'] ?? ($scheme === 'https' ? 443 : ($scheme === 'http' ? 80 : 0));
+
+            return $scheme.'://'.strtolower($parts['host']).':'.$port;
+        };
+
+        $first = $origin($a);
+
+        return $first !== null && $first === $origin($b);
     }
 
     private function cacheKey(string $scope): string

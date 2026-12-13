@@ -1492,6 +1492,7 @@ export default {
         },
         dialog: { invite: 'Meghívás a csapatba', role: 'Szerepkör módosítása', deactivate: 'Tag deaktiválása', reactivate: 'Tag újraaktiválása' },
         submit: { invite: 'Meghívó küldése', role: 'Szerepkör módosítása', deactivate: 'Deaktiválás', reactivate: 'Újraaktiválás' },
+        notices: { session_lingers: 'A ventSSO-beli hozzáférés módosult, de a személy jelenlegi ventPay admin munkamenetét innen nem lehet megszakítani: legfeljebb {hours} óráig él.' },
         done: {
             invited: 'A meghívót a ventSSO elküldte.',
             role_changed: 'A szerepkör módosítva.',
@@ -1511,6 +1512,7 @@ export default {
             conflict: 'A ventSSO a tag jelenlegi állapota miatt elutasította a módosítást.',
             actor_not_authorised: 'A ventSSO-fiókod nem aktív admin vagy owner ebben a szervezetben, ezért a ventSSO nem fogad el módosítást a nevedben.',
             actor_unknown: 'A ventSSO felhasználói azonosítód ebben a munkamenetben nem ismert. Semmi nem ment el.',
+            idempotency_key_reused: 'A ventSSO ezt a kérést korábban más adatokkal már látta. Töltsd újra az oldalt, és próbáld újra.',
             last_owner: 'Egy szervezet utolsó ownere nem távolítható el.',
             invalid: 'A ventSSO nem fogadta el a módosítást.',
             rate_limited: 'A ventSSO most korlátozza a módosításokat. Próbáld később.',
