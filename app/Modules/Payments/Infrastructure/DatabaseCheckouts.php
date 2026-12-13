@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Checkout\CheckoutRef;
+use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
@@ -58,6 +59,7 @@ final readonly class DatabaseCheckouts implements Checkouts
         private AuditLog $audit,
         private CurrentActor $actors,
         private TenantTermsStore $tenantTerms,
+        private ActionLinks $links,
     ) {}
 
     public function start(
@@ -169,7 +171,9 @@ final readonly class DatabaseCheckouts implements Checkouts
             customerId: $customerId,
             clientReference: $clientReference,
             status: CheckoutStatus::Open,
-            url: $session->url,
+            // ventPay's own link, for as long as the provider's page lives: the
+            // provider's address is a capability and never leaves this class.
+            url: $this->links->issue($id, $session->url, false, $this->minutesUntil($session->expiresAt)),
             expiresAt: $session->expiresAt,
             completedAt: null,
             paymentMethodId: null,
@@ -202,10 +206,19 @@ final readonly class DatabaseCheckouts implements Checkouts
         // the next renewal charges it there (owner decision, 2026-11-01).
         $gateway = $this->hosted($this->providers->active());
 
-        $url = $gateway->createPortalSession(
+        $providerUrl = $gateway->createPortalSession(
             $this->gatewayCustomers->for($customerId, $gateway),
             $returnUrl,
             'portal:'.$customerId.':'.$idempotencyKey,
+        );
+
+        // The provider's portal session is short-lived; the link answers for
+        // as long (`ventpay.payments.portal_link_minutes`).
+        $url = $this->links->issue(
+            (string) Str::uuid(),
+            $providerUrl,
+            false,
+            (int) Config::get('ventpay.payments.portal_link_minutes', 5),
         );
 
         $this->audit->record(
@@ -513,6 +526,19 @@ final readonly class DatabaseCheckouts implements Checkouts
         }
 
         return $gateway;
+    }
+
+    /**
+     * Whole minutes until the provider's page expires, at least one. A page
+     * with no stated expiry gets the configured action-link lifetime.
+     */
+    private function minutesUntil(?Carbon $expiresAt): ?int
+    {
+        if ($expiresAt === null) {
+            return null;
+        }
+
+        return max(1, (int) ceil(Date::now()->diffInSeconds($expiresAt, false) / 60));
     }
 
     private function refFrom(object $row): CheckoutRef
