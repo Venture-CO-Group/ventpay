@@ -1091,6 +1091,7 @@ export default {
         refused: 'A módosítást elutasítottuk — ilyen értesítést a ventPay nem küld.',
         templateKey: 'ventMail sablonkulcs',
         subject: 'Tárgy',
+        subjectInTemplate: 'A ventMail sablonban van',
         template: 'Sablon',
         editInVentmail: 'Szerkesztés a ventMailben',
         noLinkHint: 'A ventMail szerkesztőjének címe nincs beállítva.',

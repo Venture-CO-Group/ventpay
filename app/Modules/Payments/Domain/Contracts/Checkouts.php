@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\Contracts;
 
 use App\Modules\Payments\Domain\Checkout\CheckoutRef;
+use App\Modules\Payments\Domain\Checkout\PortalSession;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 
 /**
@@ -41,7 +42,7 @@ interface Checkouts
      * Where the customer replaces their card. A new card saved there arrives
      * like any other: as a notification we answer by asking the provider.
      */
-    public function portal(string $customerId, string $returnUrl, string $idempotencyKey): string;
+    public function portal(string $customerId, string $returnUrl, string $idempotencyKey): PortalSession;
 
     /**
      * The webhook's query-back for the checkout's own objects.

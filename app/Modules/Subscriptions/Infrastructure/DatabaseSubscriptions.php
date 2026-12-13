@@ -7,6 +7,7 @@ namespace App\Modules\Subscriptions\Infrastructure;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
+use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -205,6 +206,13 @@ final class DatabaseSubscriptions implements Subscriptions
             ->all();
 
         return $refs;
+    }
+
+    public function quantityOf(string $subscriptionId): int
+    {
+        $this->row($subscriptionId);
+
+        return $this->currentQuantity($subscriptionId);
     }
 
     public function lockAndFind(string $subscriptionId): SubscriptionRef
@@ -1552,7 +1560,12 @@ final class DatabaseSubscriptions implements Subscriptions
             throw SubscriptionPaused::cannotChangePlan($subscriptionId);
         }
 
-        if ((string) $row->plan_version_id === $planVersionId) {
+        // The same plan version is a seat-only change when the seats differ
+        // (v1.33.0); with nothing different to say there is nothing to change.
+        $seatOnly = (string) $row->plan_version_id === $planVersionId;
+        $previousQuantity = $this->currentQuantity($subscriptionId);
+
+        if ($seatOnly && ($quantity === null || $quantity === $previousQuantity)) {
             throw new InvalidArgumentException('That subscription is already on this plan version.');
         }
 
@@ -1585,8 +1598,15 @@ final class DatabaseSubscriptions implements Subscriptions
             (int) $row->interval_count,
         );
 
-        $quantity ??= $this->currentQuantity($subscriptionId);
+        $quantity ??= $previousQuantity;
         $this->assertQuantity($quantity);
+
+        if ($seatOnly) {
+            // Only here: a plan change that carries a quantity has always been
+            // accepted as given, and tightening it would change /v1. The seats
+            // of a seat-only change are asked of the price.
+            SeatQuantity::assertAllowed($price->definition, $quantity);
+        }
 
         // Both sides of the change, because proration needs a periodic fee at
         // each end: the credit comes from the plan being left. Checking only
@@ -1614,8 +1634,21 @@ final class DatabaseSubscriptions implements Subscriptions
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity
         ): void {
+            // The subscription row is held, and the seats re-read under it —
+            // for every immediate change, not only a seat-only one. Two writers
+            // racing leave the plan, the state and the version as they were, so
+            // the conditional update below cannot tell them apart: a seat change
+            // and a plan change that inherits "the seats it has" would both
+            // close the same phase, and the plan change would open its new one
+            // on the OLD seat count — undoing the seat change it never saw.
+            $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
+
+            if ($this->currentQuantity($subscriptionId) !== $previousQuantity) {
+                throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
+            }
+
             // Conditional on the version we decided from: two changes racing
             // would otherwise both close the same phase and leave two open.
             // And on the state, because the terminal check above ran on a row
@@ -1654,10 +1687,23 @@ final class DatabaseSubscriptions implements Subscriptions
 
             // The phase boundary is what proration is computed from, on both
             // the preview path and the billing run's.
-            $this->table('subscription_phases')
+            $hadOpenPhase = $this->table('subscription_phases')
                 ->where('subscription_id', $subscriptionId)
                 ->whereNull('ended_at')
+                ->exists();
+
+            // Closed only if it still carries the seats this change decided
+            // from — the lock above already says so, and this says it again
+            // where the phase is written.
+            $closed = $this->table('subscription_phases')
+                ->where('subscription_id', $subscriptionId)
+                ->whereNull('ended_at')
+                ->where('quantity', $previousQuantity)
                 ->update(['ended_at' => $now, 'updated_at' => $now]);
+
+            if ($hadOpenPhase && $closed === 0) {
+                throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
+            }
 
             $this->table('subscription_phases')->insert([
                 'id' => (string) Str::uuid(),
@@ -1677,7 +1723,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 $subscriptionId,
                 SubscriptionState::from((string) $row->state),
                 SubscriptionState::from((string) $row->state),
-                'plan changed: '.$reason->value,
+                ($seatOnly ? 'seats changed: ' : 'plan changed: ').$reason->value,
                 null,
                 $reason,
                 $note,
@@ -1688,14 +1734,16 @@ final class DatabaseSubscriptions implements Subscriptions
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
                 'customer_id' => $customerId,
-                'change' => 'plan_version',
+                'change' => $seatOnly ? 'quantity' : 'plan_version',
                 'plan_version_id' => $planVersionId,
                 'effective' => 'immediately',
                 'customer_ref' => $this->customerRefFor($customerId),
+                // Additive (v1.33.0): the seats the subscription now has.
+                'quantity' => $quantity,
             ]));
 
             $this->audit->record(
-                action: 'subscription.changed_now',
+                action: $seatOnly ? 'subscription.quantity_changed' : 'subscription.changed_now',
                 resourceType: 'subscription',
                 resourceId: $subscriptionId,
                 actor: $this->actors->actor(),
@@ -1706,6 +1754,7 @@ final class DatabaseSubscriptions implements Subscriptions
                     // path, and the note does.
                     'reason' => $reason->value,
                     'quantity' => $quantity,
+                    ...($seatOnly ? ['from_quantity' => $previousQuantity] : []),
                 ],
             );
         });

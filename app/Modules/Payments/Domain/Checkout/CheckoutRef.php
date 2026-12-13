@@ -20,5 +20,7 @@ final readonly class CheckoutRef
         public ?Carbon $expiresAt,
         public ?Carbon $completedAt,
         public ?string $paymentMethodId,
+        /** ventPay's own `/r/{token}` link to `url` (v1.33.0); only on the answer to start(). */
+        public ?string $hostedUrl = null,
     ) {}
 }

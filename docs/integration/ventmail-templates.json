@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "notes": [
+    "The ventMail stored templates ventPay sends, by stored name (HUMAN-QUEUE #99, #127). A test (tests/Contract/VentMailTemplateManifestTest.php) holds this list equal to the template keys and variables in the code.",
+    "Variables are sent as `v:<name>` fields; a null variable is not sent at all.",
+    "ventMail's own copy of the ventPay set lives in the ventMail repo (docs/integration/manifests/ventpay.json); this file is the sender's side of the same agreement."
+  ],
+  "templates": [
+    {
+      "key": "ventpay.dunning.customer_action_required",
+      "audience": "customer",
+      "event": "dunning.customer_action_required",
+      "locales": "bilingual: Hungarian first, English below (ventMail v1.6.3)",
+      "subject": "template",
+      "variables": {
+        "billing_document_id": "string — the billing document the failed payment belongs to",
+        "failure_code": "string|null — the closed failure code; not sent when there is none"
+      }
+    },
+    {
+      "key": "ventpay.operator_alert",
+      "audience": "operator",
+      "subject": "request",
+      "subject_note": "ventPay sends its own `[ventPay] alarm: <name> (<mode>)` subject; the request's subject wins over the template's fallback.",
+      "variables": {
+        "alert_kind": "string — outbox_alarm | scheduled_task_failed | outbox_dead_letter | token_order",
+        "alert_name": "string — the alarm's / event's name or the failed task",
+        "reference": "string — the outbox row or exception class; empty when there is none",
+        "tenant_id": "string — empty for a deployment-wide alert",
+        "mode": "string — live | test; empty for a deployment-wide alert",
+        "occurred_at": "string — ISO 8601 UTC",
+        "admin_url": "string — the ventPay admin's base URL"
+      }
+    }
+  ]
+}

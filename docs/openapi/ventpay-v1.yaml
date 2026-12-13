@@ -381,7 +381,11 @@ paths:
         A választ a MÁR RÖGZÍTETT állapotból olvassa vissza, nem a végrehajtás
         előtti számításból — a kettő eltérése volna az a hiba, amit senki nem
         venne észre. Az arányosítás a `data.proration` alatt van, az előfizetés
-        új állapota mellett.
+        új állapota mellett. 1.33.0 (additív): a `plan_version_id` lehet az a
+        verzió is, amin az előfizetés már van, ha a `quantity` más — ez a
+        férőhelyváltás, ugyanazzal az arányosítással (lásd `PATCH
+        /subscriptions/{subscription}`); azonos verzió és azonos (vagy hiányzó)
+        darabszám továbbra is 400.
       operationId: changeSubscriptionPlan
       security:
         - serviceToken: [subscriptions.write]
@@ -480,7 +484,8 @@ paths:
       summary: Egy előfizetés
       description: >
         Vemoa M3.4 (2026-10-23). Az előfizetés jelen állapota, a fogyasztó app
-        saját ügyfél-hivatkozásával (`customer_ref`). Idegen bérlő, idegen
+        saját ügyfél-hivatkozásával (`customer_ref`), és a férőhelyszámmal
+        (`quantity`, additív, 1.33.0). Idegen bérlő, idegen
         előtagú ügyfél vagy a hívó plan-engedélylistáján kívüli plan esetén
         ugyanaz a 404, mint egy nem létező azonosítóra.
       operationId: getSubscription
@@ -501,6 +506,68 @@ paths:
                     $ref: '#/components/schemas/Subscription'
         '404':
           description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      summary: Férőhelyszám váltása (azonos plan-verzión)
+      description: >
+        1.33.0 (additív). Egy futó előfizetés darabszáma, a plan-verzió marad.
+        Ugyanaz a `changeNow()` és ugyanaz az arányosítás, mint a plan-váltásnál
+        (`/change`): jóváírás a régi, terhelés az új darabszámra, a hátralévő
+        napokra, egész minor egységben. A válasz a már rögzített állapotból olvas
+        vissza, a `/change` alakjával, a `quantity`-vel kiegészítve. Csak olyan
+        ár hordoz férőhelyet, amelyik tud: `per_unit` és `package` bármely
+        pozitív darabszámot, a sávos a sávjai által árazhatót; `flat` és `metered`
+        csak egyet — más 422 `quantity-not-applicable` /
+        `quantity-above-price-tiers`. A mostani darabszámmal azonos kérés 422
+        `quantity-unchanged`. Az Idempotency-Key kötelező; az esemény a meglévő
+        `subscription.changed` (`change: quantity`, `quantity` mezővel) — a
+        `subscription.updated` néven keresőknek lásd a webhook-consumers 3.0.6-ot.
+        A darabszám felső határa telepítés-beállítás
+        (`ventpay.billing.max_seat_quantity`).
+      operationId: changeSubscriptionQuantity
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: A váltás rögzítve; az arányosítás a `data.proration` alatt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/SubscriptionQuantityChangeResult' }
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Lezárt vagy szüneteltetett előfizetés, vagy a periódus még nem lépett tovább.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            `quantity-unchanged`, `quantity-not-applicable`,
+            `quantity-above-price-tiers`, `not-proratable-by-day`, vagy érvénytelen kérés.
           content:
             application/problem+json:
               schema:
@@ -1150,6 +1217,19 @@ paths:
         első kérés a szolgáltatóig sem jutott el, akkor az oldal most készül el.
         Új checkout ugyanarra a vevőre a korábbi, be nem fejezett előfizetést
         `incomplete_expired`-re állítja: a régi oldal befejezése nem aktivál.
+        **1.33.0 (additív): `hosted_url`** — a ventPay saját
+        `https://<ventpay>/r/<token>` címe, ami átirányít (302) a gateway
+        oldalára, a gateway-oldal lejáratáig él (utána 410), és nincs benne
+        gateway-név. Az `url` **elavult (deprecated)**: értéke és viselkedése
+        változatlan (a gateway oldalának címe), de a fogyasztó app a
+        `hosted_url`-re álljon át; az `url` elhagyása a `/v1`-ből tulajdonosi
+        döntés (v2 vagy kivezetési ablak), nem ennek a kiadásnak a része. A
+        fogyasztó átirányítás-engedélylistáján a `hosted_url` a ventPay origint
+        kéri.
+        Az opcionális `quantity` (1.33.0, alapból 1, felső határa
+        telepítés-beállítás) a férőhelyszám; az ár szabálya szerint: `flat` és
+        `metered` csak egyet, a sávos a sávjai által árazhatót fogad (422
+        `quantity-not-applicable` / `quantity-above-price-tiers`).
       operationId: createCheckoutSession
       security:
         - serviceToken: [checkout.write]
@@ -1168,6 +1248,11 @@ paths:
                 currency: { type: string, minLength: 3, maxLength: 3 }
                 interval: { type: string, enum: [day, week, month, year] }
                 interval_count: { type: integer, minimum: 1, maximum: 12 }
+                quantity:
+                  type: integer
+                  minimum: 1
+                  default: 1
+                  description: A férőhelyszám (1.33.0). A felső határ telepítés-beállítás.
                 success_url: { type: string, format: uri, maxLength: 2048 }
                 cancel_url: { type: string, format: uri, maxLength: 2048 }
                 customer:
@@ -1210,7 +1295,9 @@ paths:
         '422':
           description: >
             `plan-price-not-found` (nincs ár a plan-verzióhoz ebben a devizában
-            és intervallumban), `customer-name-required`, vagy érvénytelen kérés.
+            és intervallumban), `customer-name-required`,
+            `quantity-not-applicable`, `quantity-above-price-tiers`, vagy
+            érvénytelen kérés.
           content:
             application/problem+json:
               schema:
@@ -1223,6 +1310,11 @@ paths:
         HUMAN-QUEUE #119. Egy oldal, ahol a vevő a mentett kártyáját cseréli —
         mást nem tud rajta tenni. Az új kártya a gateway megerősítése után kerül
         a ventPay-be, mandátummal; a következő terhelés már azt használja.
+        **1.33.0 (additív): `hosted_url`** — a ventPay saját, rövid életű
+        `https://<ventpay>/r/<token>` címe (alapból 5 percig él, utána 410;
+        `ventpay.payments.portal_link_minutes`), ami a gateway oldalára
+        irányít át. Az `url` **elavult (deprecated)**: értéke változatlan (a
+        gateway oldalának címe); a fogyasztó app a `hosted_url`-re álljon át.
       operationId: createBillingPortalSession
       security:
         - serviceToken: [checkout.write]
@@ -1249,9 +1341,17 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [url]
+                    required: [url, hosted_url]
                     properties:
-                      url: { type: string, format: uri }
+                      url:
+                        type: string
+                        format: uri
+                        deprecated: true
+                        description: A gateway oldalának címe. Elavult — lásd `hosted_url`.
+                      hosted_url:
+                        type: string
+                        format: uri
+                        description: A ventPay saját, rövid életű `/r/<token>` címe (1.33.0, additív).
         '404':
           description: Ismeretlen vevő EBBEN a bérlőben.
           content:
@@ -3525,13 +3625,15 @@ components:
         expires_at: { type: string, format: date-time }
     CheckoutSession:
       type: object
-      required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing]
+      required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing, quantity, hosted_url]
       properties:
         id: { type: string, format: uuid }
         status: { type: string, enum: [open, complete, expired] }
         url:
           type: [string, 'null']
           format: uri
+          deprecated: true
+          description: A gateway oldalának címe. Elavult (1.33.0) — lásd `hosted_url`; az értéke változatlan.
         expires_at:
           type: [string, 'null']
           format: date-time
@@ -3541,6 +3643,16 @@ components:
         billing_missing:
           type: array
           items: { type: string, enum: [billing_address, tax_number] }
+        quantity:
+          type: integer
+          description: A férőhelyszám (1.33.0, additív).
+        hosted_url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            A ventPay saját `/r/<token>` címe (1.33.0, additív), ami átirányít
+            az `url`-re; a gateway-oldal lejáratáig él. `null` az ugyanazzal a
+            kulccsal megismételt kérésnél, ahol az `url` is hiányzik.
     TokenOrder:
       type: object
       required: [id, status, customer_id, package_id, product_key, token_count, expires_after_days, subtotal, tax, total, billing_document_id]
@@ -3622,13 +3734,16 @@ components:
     Subscription:
       type: object
       description: Vemoa M3.4 (2026-10-23).
-      required: [id, customer_ref, plan_version_id, state, currency, interval, interval_count, current_period_start, current_period_end, trial_end, cancel_at_period_end, canceled_at, ended_at]
+      required: [id, customer_ref, plan_version_id, quantity, state, currency, interval, interval_count, current_period_start, current_period_end, trial_end, cancel_at_period_end, canceled_at, ended_at]
       properties:
         id: { type: string, format: uuid }
         customer_ref:
           type: [string, 'null']
           description: A fogyasztó app saját hivatkozása az ügyfélre.
         plan_version_id: { type: string, format: uuid }
+        quantity:
+          type: integer
+          description: A férőhelyszám (1.33.0, additív).
         state:
           type: string
           enum: [incomplete, incomplete_expired, trialing, active, past_due, unpaid, paused, canceled]
@@ -3685,6 +3800,18 @@ components:
         current_period_end:
           type: string
           format: date-time
+        proration:
+          $ref: '#/components/schemas/ProrationResult'
+    SubscriptionQuantityChangeResult:
+      type: object
+      description: A férőhelyváltás eredménye (1.33.0) — a `SubscriptionChangeResult` alakja, a `quantity`-vel.
+      required: [id, plan_version_id, state, quantity, current_period_end, proration]
+      properties:
+        id: { type: string, format: uuid }
+        plan_version_id: { type: string, format: uuid }
+        state: { type: string }
+        quantity: { type: integer }
+        current_period_end: { type: string, format: date-time }
         proration:
           $ref: '#/components/schemas/ProrationResult'
     ProrationResult:

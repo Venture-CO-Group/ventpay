@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 7d4c5c5647c3367b654c757cfc551afd496273d962c517cba92fb6b46f9cf386
+// Source: 4a11b0663a916f035926676493d71ca4e1396c63e5b95ae456d29825b1cef490
 
-export const VENTPAY_OPENAPI_SHA256 = '7d4c5c5647c3367b654c757cfc551afd496273d962c517cba92fb6b46f9cf386'
+export const VENTPAY_OPENAPI_SHA256 = '4a11b0663a916f035926676493d71ca4e1396c63e5b95ae456d29825b1cef490'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -302,12 +302,17 @@ export interface OnboardingSession {
 export interface CheckoutSession {
   id: string
   status: 'open' | 'complete' | 'expired'
+  /** A gateway oldalának címe. Elavult (1.33.0) — lásd `hosted_url`; az értéke változatlan. */
   url: string | null
   expires_at: string | null
   customer_id: string
   subscription_id: string
   subscription_state: string
   billing_missing: Array<'billing_address' | 'tax_number'>
+  /** A férőhelyszám (1.33.0, additív). */
+  quantity: number
+  /** A ventPay saját `/r/<token>` címe (1.33.0, additív), ami átirányít az `url`-re; a gateway-oldal lejáratáig él. `null` az ugyanazzal a kulccsal megismételt kérésnél, ahol az `url` is hiányzik. */
+  hosted_url: string | null
 }
 
 export interface TokenOrder {
@@ -370,6 +375,8 @@ export interface Subscription {
   /** A fogyasztó app saját hivatkozása az ügyfélre. */
   customer_ref: string | null
   plan_version_id: string
+  /** A férőhelyszám (1.33.0, additív). */
+  quantity: number
   state: 'incomplete' | 'incomplete_expired' | 'trialing' | 'active' | 'past_due' | 'unpaid' | 'paused' | 'canceled'
   currency: string
   interval: 'day' | 'week' | 'month' | 'year'
@@ -405,6 +412,16 @@ export interface SubscriptionChangeResult {
   id: string
   plan_version_id: string
   state: string
+  current_period_end: string
+  proration: ProrationResult
+}
+
+/** A férőhelyváltás eredménye (1.33.0) — a `SubscriptionChangeResult` alakja, a `quantity`-vel. */
+export interface SubscriptionQuantityChangeResult {
+  id: string
+  plan_version_id: string
+  state: string
+  quantity: number
   current_period_end: string
   proration: ProrationResult
 }
@@ -635,6 +652,21 @@ export type GetSubscriptionResponse = {
   data: Subscription
 }
 
+/** Path and query parameters of `changeSubscriptionQuantity`. */
+export interface ChangeSubscriptionQuantityParams {
+  subscription: string
+}
+
+/** Request body of `changeSubscriptionQuantity`. */
+export type ChangeSubscriptionQuantityRequest = {
+  quantity: number
+}
+
+/** Successful response body of `changeSubscriptionQuantity`. */
+export type ChangeSubscriptionQuantityResponse = {
+  data: SubscriptionQuantityChangeResult
+}
+
 /** Path and query parameters of `cancelSubscription`. */
 export interface CancelSubscriptionParams {
   subscription: string
@@ -852,6 +884,8 @@ export type CreateCheckoutSessionRequest = {
   currency: string
   interval?: 'day' | 'week' | 'month' | 'year'
   interval_count?: number
+  /** A férőhelyszám (1.33.0). A felső határ telepítés-beállítás. */
+  quantity?: number
   success_url: string
   cancel_url: string
   customer?: {
@@ -885,7 +919,10 @@ export type CreateBillingPortalSessionRequest = {
 /** Successful response body of `createBillingPortalSession`. */
 export type CreateBillingPortalSessionResponse = {
   data: {
+    /** A gateway oldalának címe. Elavult — lásd `hosted_url`. */
     url: string
+    /** A ventPay saját, rövid életű `/r/<token>` címe (1.33.0, additív). */
+    hosted_url: string
   }
 }
 
@@ -1319,6 +1356,7 @@ export const operations = {
   previewSubscriptionChange: { method: 'POST', path: '/subscriptions/{subscription}/preview' },
   changeSubscriptionPlan: { method: 'POST', path: '/subscriptions/{subscription}/change' },
   getSubscription: { method: 'GET', path: '/subscriptions/{subscription}' },
+  changeSubscriptionQuantity: { method: 'PATCH', path: '/subscriptions/{subscription}' },
   cancelSubscription: { method: 'POST', path: '/subscriptions/{subscription}/cancel' },
   resumeSubscription: { method: 'POST', path: '/subscriptions/{subscription}/resume' },
   listInvoices: { method: 'GET', path: '/invoices' },

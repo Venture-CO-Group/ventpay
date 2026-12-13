@@ -12,6 +12,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
+use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
@@ -102,21 +103,27 @@ final class PhaseProrationPlanner implements ProrationPlanner
             );
         }
 
-        if ($subscription->planVersionId === $planVersionId) {
-            // The same refusal changeNow() gives, in the same words, and in
-            // the same order — asked after publication and before pricing,
-            // because a subscription already on a usage-priced plan asked
-            // about its own version otherwise got "this price cannot be
-            // split" here and "you are already on it" there. Both refuse, but
-            // the first tells a consumer to schedule the change at the
-            // boundary, which is not the advice it needs.
-            //
-            // Priced instead, a seat-only change came back with a real amount
-            // and then failed with a 400 when the customer accepted it —
-            // a number nobody can act on, which is the exact divergence this
-            // packet exists to close. Seat changes are their own packet
-            // (BACKLOG); until then neither endpoint pretends to do them.
+        // The same plan version is a seat-only change (v1.33.0) — priced by the
+        // same proration, and refused in the same words and order as
+        // changeNow() when there is nothing to change: no quantity, or the
+        // seats the subscription already has. Asked after publication and
+        // before pricing, as ever, so the two endpoints cannot answer one
+        // request two ways.
+        $seatOnly = $subscription->planVersionId === $planVersionId;
+
+        if ($seatOnly && ($quantity === null || $quantity === $this->subscriptions->quantityOf($subscriptionId))) {
             throw new InvalidArgumentException('That subscription is already on this plan version.');
+        }
+
+        if ($seatOnly) {
+            // The seats of a seat-only change are asked of the price, as
+            // changeNow() asks them — a quantity /change refuses is not priced.
+            SeatQuantity::assertAllowed($this->catalogue->priceFor(
+                $planVersionId,
+                $subscription->currency,
+                $subscription->billingInterval,
+                $subscription->intervalCount,
+            )->definition, (int) $quantity);
         }
 
         // Both sides, the same as changeNow() asks before it writes.
@@ -139,6 +146,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
         }
 
         $this->assertQuantity($quantity);
+
         $phases = $this->phases($subscription);
         $last = $phases === [] ? null : $phases[count($phases) - 1];
 
@@ -364,11 +372,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 // two different tax points, and after a rate change they stop
                 // cancelling.
                 //
-                // The quantity half is unreachable at present — a mid-period
-                // seat change is refused before a phase is written, and a
-                // boundary one is dropped by the check above — so dropping it
-                // changes no test. It becomes live with the seat-change
-                // packet, which is why it is written now rather than then.
+                // The quantity half is live since the seat-only change
+                // (v1.33.0): a phase on the same plan with other seats is a
+                // change and prorates; only an identical pair is skipped.
                 continue;
             }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Http\Controllers;
 
+use App\Http\Problem\Problem;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
@@ -13,7 +14,9 @@ use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * What a plan change would cost, and applying one.
@@ -39,12 +42,14 @@ final class SubscriptionPreviewController
         // the same question twice.
         $allowList = $this->access->allowListFor($request);
 
-        $this->access->visible($allowList, $subscription);
+        $current = $this->access->visible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        $this->assertSeatCeiling($current->planVersionId, $validated);
 
         $this->access->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
@@ -64,7 +69,7 @@ final class SubscriptionPreviewController
     {
         $allowList = $this->access->allowListFor($request);
 
-        $this->access->visible($allowList, $subscription);
+        $current = $this->access->visible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
@@ -82,6 +87,8 @@ final class SubscriptionPreviewController
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
 
+        $this->assertSeatCeiling($current->planVersionId, $validated);
+
         $this->access->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
         $updated = $this->subscriptions->changeNow(
@@ -96,18 +103,98 @@ final class SubscriptionPreviewController
             $validated['note'] ?? null,
         );
 
-        // Read back from the phase that was just written, not computed before
-        // it. The two would differ by a day if the change crossed midnight,
-        // and by a whole plan if two changes raced — and what goes on the
-        // invoice is what was recorded, so that is what the response has to
-        // report.
-        //
-        // With the period the change was actually recorded in. Read back
-        // without one, an advancePeriod() landing between the two calls would
-        // make this answer about the next period — an empty line list, on a
-        // response reporting a change that just cost money.
+        $proration = $this->readBack($subscription);
+
+        return response()->json(['data' => [
+            'id' => $updated->id,
+            'plan_version_id' => $updated->planVersionId,
+            'state' => $updated->state->value,
+            'current_period_end' => $updated->currentPeriodEnd->toIso8601String(),
+            'proration' => $this->toArray($proration, $subscription),
+        ]]);
+    }
+
+    /**
+     * `PATCH /v1/subscriptions/{id}` — the seats of a running subscription
+     * (v1.33.0), the plan unchanged.
+     *
+     * The same changeNow() as `/change`, with the plan version the
+     * subscription is already on and a fixed reason: what was proration for a
+     * plan change is proration for seats, and the answer has the same shape —
+     * plus the seats now held. Idempotency-Key is required by the route.
+     */
+    public function quantity(Request $request, string $subscription): JsonResponse
+    {
+        $allowList = $this->access->allowListFor($request);
+        $current = $this->access->visible($allowList, $subscription);
+
+        $validated = $request->validate([
+            'quantity' => ['required', 'integer', 'min:1', 'max:'.max(1, (int) Config::get('ventpay.billing.max_seat_quantity', 10000))],
+        ]);
+
+        $quantity = (int) $validated['quantity'];
+
+        if ($quantity === $this->subscriptions->quantityOf($subscription)) {
+            return Problem::response(
+                status: 422,
+                type: 'quantity-unchanged',
+                title: 'The subscription already has that many seats.',
+                detail: 'The quantity equals the seats the subscription holds now; there is nothing to change.',
+            );
+        }
+
+        $updated = $this->subscriptions->changeNow(
+            $subscription,
+            $current->planVersionId,
+            ChangeReason::QuantityChange,
+            $quantity,
+        );
+
+        return response()->json(['data' => [
+            'id' => $updated->id,
+            'plan_version_id' => $updated->planVersionId,
+            'state' => $updated->state->value,
+            'quantity' => $this->subscriptions->quantityOf($subscription),
+            'current_period_end' => $updated->currentPeriodEnd->toIso8601String(),
+            'proration' => $this->toArray($this->readBack($subscription), $subscription),
+        ]]);
+    }
+
+    /**
+     * The seat ceiling (`ventpay.billing.max_seat_quantity`) for a SEAT-ONLY
+     * request — the same plan version, other seats — so it cannot be got round
+     * through `/change` or `/preview`. A request onto another version keeps
+     * the older, wider limit in the validators above: tightening it would
+     * change `/v1`.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function assertSeatCeiling(string $currentPlanVersionId, array $validated): void
+    {
+        $ceiling = max(1, (int) Config::get('ventpay.billing.max_seat_quantity', 10000));
+
+        if (($validated['plan_version_id'] ?? null) === $currentPlanVersionId
+            && isset($validated['quantity'])
+            && (int) $validated['quantity'] > $ceiling) {
+            throw ValidationException::withMessages(['quantity' => 'The quantity is above the seat ceiling.']);
+        }
+    }
+
+    /**
+     * Read back from the phase that was just written, not computed before it.
+     * The two would differ by a day if the change crossed midnight, and by a
+     * whole plan if two changes raced — and what goes on the invoice is what
+     * was recorded, so that is what the response has to report.
+     *
+     * With the period the change was actually recorded in. Read back without
+     * one, an advancePeriod() landing between the two calls would make this
+     * answer about the next period — an empty line list, on a response
+     * reporting a change that just cost money.
+     */
+    private function readBack(string $subscription): ProrationResult
+    {
         try {
-            $proration = $this->planner->forLastRecordedChange($subscription);
+            return $this->planner->forLastRecordedChange($subscription);
         } catch (PeriodNotOnBoundary) {
             // The change is committed. A failure reading it back must not come
             // out as a 4xx, because that says "your request was refused" about
@@ -120,16 +207,8 @@ final class SubscriptionPreviewController
             // meaning of a status code on a path that has already written,
             // and the next caller of forLastRecordedChange() will not know
             // that.
-            $proration = $this->planner->forRecordedChange($subscription);
+            return $this->planner->forRecordedChange($subscription);
         }
-
-        return response()->json(['data' => [
-            'id' => $updated->id,
-            'plan_version_id' => $updated->planVersionId,
-            'state' => $updated->state->value,
-            'current_period_end' => $updated->currentPeriodEnd->toIso8601String(),
-            'proration' => $this->toArray($proration, $subscription),
-        ]]);
     }
 
     /**

@@ -71,7 +71,7 @@ it('az ügyfélre váró dunning-folyamat a commit UTÁN sorba állítja a ventM
     $process = DB::table('dunning_processes')->first();
 
     expect($row)->not->toBeNull()
-        ->and($row->template)->toBe('dunning.customer_action_required')
+        ->and($row->template)->toBe('ventpay.dunning.customer_action_required')
         ->and($row->to)->toBe('anna@example.test')
         // S1: opaque, so an erasure request can find the row after the
         // address on file has moved on.

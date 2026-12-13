@@ -490,6 +490,11 @@ return [
         // provider's challenge (HUMAN-QUEUE #25/#90 a). A day: an off-session
         // renewal's customer reads the email the next morning.
         'action_link_hours' => (int) env('PAYMENTS_ACTION_LINK_HOURS', 24),
+        // How long the /r/{token} link a billing-portal session answers with
+        // leads to the provider's portal page (v1.33.0). Short, because the
+        // provider's portal session is short-lived: the consumer redirects the
+        // customer at once. To be re-checked against the sandbox (#150).
+        'portal_link_minutes' => (int) env('PAYMENTS_PORTAL_LINK_MINUTES', 5),
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
         // The consent a card saved on the hosted checkout carries
@@ -779,7 +784,7 @@ return [
             // carries OUR `customer_id`, and a family app that queries
             // `/v1/entitlements?customer_ref=…` cannot tell which of its own
             // tenants changed without it. Null when the customer carries none.
-            'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective', 'customer_ref'],
+            'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective', 'customer_ref', 'quantity'],
             'subscription.canceled' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'customer_ref'],
             'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag', 'customer_ref', 'cancel_at_period_end'],
             // `source` (M6.4b): `subscription` or `token_package`. A token
@@ -1430,6 +1435,12 @@ return [
     ],
 
     'billing' => [
+        // The most seats a subscription may carry through /v1 — a checkout's
+        // `quantity` and a seat change. A ceiling, not a plan limit: the
+        // quantity multiplies money, and an unbounded one reaches the money
+        // arithmetic's own limit rather than a validation message (v1.33.0).
+        'max_seat_quantity' => (int) env('VENTPAY_MAX_SEAT_QUANTITY', 10000),
+
         // How far back the billing cycle looks for a finalised document that
         // was never charged (HUMAN-QUEUE #73). A cycle that died between
         // finalising and charging picks the document up on the next pass;

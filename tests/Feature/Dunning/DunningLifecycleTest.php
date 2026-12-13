@@ -166,7 +166,7 @@ it('az ügyfélre váró folyamatról ÉRTESÍTÉS megy — a ventMail gazdájá
     Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
 
     expect($sent)->toHaveCount(1)
-        ->and($sent[0]->template)->toBe('dunning.customer_action_required')
+        ->and($sent[0]->template)->toBe('ventpay.dunning.customer_action_required')
         ->and($sent[0]->to)->toBe('anna@example.test');
 });
 
@@ -470,7 +470,7 @@ it('a saját tranzakciója után a skipped ág TÉNYLEG elküldi a levelet', fun
 
     app(DunningProcesses::class)->recordAttempt($processId, 'skipped');
 
-    expect($sent)->toBe(['dunning.customer_action_required']);
+    expect($sent)->toBe(['ventpay.dunning.customer_action_required']);
 });
 
 it('NIT: a "skipped" és a "failed" ág idempotencia-kulcsa MÁS névtérben van, még ha a számuk egyezik is', function () {

@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.7 (2026-12-13: `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.8 (2026-12-13: `subscription.changed` `change: quantity` és `quantity`, 3.0.14; a `checkout-sessions` / `billing-portal-sessions` új `hosted_url` mezője, az `url` elavult, 3.0.14; előtte 1.7, `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -545,6 +545,30 @@ frissíti, de új eseményt nem küld). A teendő a fogyasztó appé: a vendég 
 vendég a mandátumon kívüli terhelést nem fogadja el, a kártya-törlés (`DELETE …/payment-methods/{id}`) a klónt a
 merchantnál leválasztja. A ventPay csak a saját klónozott kártyáit figyeli; a merchant más kártyáin tett terhelés a
 merchant ügye. Előtag-szűrő alá esik, mint a 3.0.9.
+
+### 3.0.14 Férőhelyváltás, `quantity`; `hosted_url` a hosztolt oldalakhoz (`v1.33.0`, 2026-12-13)
+
+**Az esemény a meglévő `subscription.changed`** (a `subscription.updated` néven keresőknek: lásd a 3.0.6 táblát — új
+eseménynév nem jött, mert egy duplikált esemény minden fogyasztónál kettős feldolgozás volna).
+
+- **Új mező a `subscription.changed` végén: `quantity`** (egész, additív): az előfizetés férőhelyszáma a váltás után. A
+  csomagváltás (`change: plan_version`) eseménye is viszi.
+- **Új `change` érték: `quantity`.** A `POST`-os csomagváltásnál `plan_version`, a férőhelyváltásnál (`PATCH
+  /v1/subscriptions/{id}` `{quantity}`, vagy a `/change` azonos plan-verzióval és más darabszámmal) `quantity`. A
+  `plan_version_id` ilyenkor a változatlan verzió, az `effective` `immediately`. Aki eddig a `change` értékéből ágazott el,
+  az ismeretlen értéket hagyja figyelmen kívül, ne dobja el az eseményt.
+- A váltás arányosít: az összegeket a `PATCH` válasza (`data.proration`) adja, minor egységben; az esemény összeget nem
+  visz. A teendő változatlan: aláírás → deduplikálás → visszakérdezés (`GET /v1/subscriptions/{id}` most már `quantity`-t
+  is ad).
+
+**Nem webhook, de a fogyasztóra tartozik: új `hosted_url` a hosztolt oldalaknál (additív).** A `POST
+/v1/checkout-sessions` és a `POST /v1/billing-portal-sessions` válasza új `data.hosted_url` mezőt kap: a ventPay
+`https://<ventpay>/r/<token>` címe, ami átirányít (302) a gateway oldalára. A `data.url` **változatlan**: továbbra is a
+gateway oldalának címe, ugyanazzal az értékkel, mint eddig — de **elavult (deprecated)**, a fogyasztó app álljon át a
+`hosted_url`-re. A `hosted_url` a gateway-oldal lejáratáig él (checkout), illetve alapból 5 percig (kártyacsere-portál),
+utána 410. **Teendő:** a fogyasztó app átirányítás-engedélylistáján a ventPay origin kell (a `/r/` hosztja); ha már csak a
+`hosted_url`-t használja, a gateway hosztjai (`checkout.stripe.com`, `billing.stripe.com`) kivehetők. Az `url` elhagyása a
+`/v1`-ből tulajdonosi döntés (v2 vagy kivezetési ablak), nem ennek a kiadásnak a része.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

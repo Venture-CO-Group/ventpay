@@ -53,12 +53,13 @@ final readonly class SubscriptionCheckouts
         string $idempotencyKey,
         ?BillingProfile $billing = null,
         ?string $invoiceEmail = null,
+        int $quantity = 1,
     ): SubscriptionCheckout {
         // Under the customer's lock: two checkouts started at once — a double
         // click, two tabs — must not both see "nothing running" and leave two
         // subscriptions waiting for a card.
         $subscription = $this->database->connection()->transaction(function () use (
-            $customerId, $planVersionId, $currency, $interval, $intervalCount, $idempotencyKey, $billing, $invoiceEmail
+            $customerId, $planVersionId, $currency, $interval, $intervalCount, $idempotencyKey, $billing, $invoiceEmail, $quantity
         ): SubscriptionRef {
             $this->customers->lock($customerId);
 
@@ -83,7 +84,7 @@ final readonly class SubscriptionCheckouts
 
             $this->prefillBilling($customerId, $currency, $billing, $invoiceEmail);
 
-            return $this->subscriptions->create($customerId, $planVersionId, $currency, $interval, $intervalCount);
+            return $this->subscriptions->create($customerId, $planVersionId, $currency, $interval, $intervalCount, quantity: $quantity);
         });
 
         // Outside the lock: a provider round trip does not hold a customer row.
@@ -99,6 +100,8 @@ final readonly class SubscriptionCheckouts
             $checkout,
             $subscription,
             $this->missingBilling($customerId, $billing),
+            // What the subscription holds — on a replayed key, the first call's.
+            $this->subscriptions->quantityOf($subscription->id),
         );
     }
 

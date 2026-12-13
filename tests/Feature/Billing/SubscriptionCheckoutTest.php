@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Application\BillTenantNow;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\Tier;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -167,6 +169,19 @@ function checkout_provider(string $sessionStatus = 'open', array $setup = []): v
     ]);
 }
 
+/**
+ * The address a ventPay link in a /v1 answer leads to — followed once, the way
+ * a customer's browser would.
+ */
+function checkout_link_leads_to(string $link, string $providerUrl): void
+{
+    $prefix = rtrim((string) config('app.url'), '/').'/r/';
+
+    expect($link)->toStartWith($prefix);
+
+    test()->get('/r/'.substr($link, strlen($prefix)))->assertRedirect($providerUrl);
+}
+
 function checkout_webhook(string $type, array $object): void
 {
     $externalId = 'evt_'.substr(hash('sha256', $type.json_encode($object)), 0, 16);
@@ -196,6 +211,10 @@ it('a checkout incomplete előfizetést és egy oldalt ad — a szolgáltató ü
         ->assertJsonPath('data.url', 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01')
         ->assertJsonPath('data.subscription_state', 'incomplete')
         ->assertJsonPath('data.billing_missing', []);
+
+    // v1.33.0, additive: ventPay's own link beside the provider's `url`, which
+    // keeps its value exactly as before.
+    checkout_link_leads_to($response->json('data.hosted_url'), 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01');
 
     $this->context->bind($this->tenant->id, Mode::Test);
 
@@ -599,7 +618,8 @@ it('a kártyacsere-oldal csak a saját bérlő vevőjének nyílik', function ()
     checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
     checkout_request('/v1/billing-portal-sessions', ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'], $this->tenant->id)
         ->assertCreated()
-        ->assertJsonPath('data.url', 'https://billing.stripe.com/p/session/test_1');
+        ->assertJsonPath('data.url', 'https://billing.stripe.com/p/session/test_1')
+        ->assertJsonPath('data.hosted_url', fn (string $url): bool => str_starts_with($url, rtrim((string) config('app.url'), '/').'/r/'));
 
     checkout_request('/v1/billing-portal-sessions', ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'], $this->beta->id)
         ->assertNotFound();
@@ -667,6 +687,7 @@ it('ha a szolgáltató nem válaszolt, ugyanazzal a kulccsal az ELSŐ oldal kés
     $retried = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id, $key);
 
     $retried->assertCreated()->assertJsonPath('data.url', 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01');
+    checkout_link_leads_to($retried->json('data.hosted_url'), 'https://checkout.stripe.com/c/pay/cs_test_Pr0be01');
 
     $this->context->bind($this->tenant->id, Mode::Test);
 
@@ -692,4 +713,164 @@ it('prefixelt szolgáltatás-kliens más app vevőjére nem indít checkoutot, �
     $this->context->bind($this->tenant->id, Mode::Test);
     expect(DB::table('subscriptions')->count())->toBe(0)
         ->and(DB::table('customers')->where('external_ref', 'ventsign:cust-1')->count())->toBe(1);
+});
+
+it('a checkout-link élettartama a szolgáltatói oldal lejárata — utána 410', function () {
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_792_000_000 - 3600));
+    checkout_provider();
+
+    $link = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated()->json('data.hosted_url');
+    $path = '/r/'.substr($link, strlen(rtrim((string) config('app.url'), '/').'/r/'));
+
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_792_000_000 - 60));
+    $this->get($path)->assertRedirect('https://checkout.stripe.com/c/pay/cs_test_Pr0be01');
+
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_792_000_000 + 60));
+    $this->get($path)->assertStatus(410);
+
+    Carbon::setTestNow();
+});
+
+it('a kártyacsere-link élettartama beállítható, alapból öt perc — utána 410', function () {
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_791_000_000));
+    checkout_provider();
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+
+    expect(config('ventpay.payments.portal_link_minutes'))->toBe(5);
+
+    $body = ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'];
+    $link = checkout_request('/v1/billing-portal-sessions', $body, $this->tenant->id)->assertCreated()->json('data.hosted_url');
+    $path = '/r/'.substr($link, strlen(rtrim((string) config('app.url'), '/').'/r/'));
+
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_791_000_000 + 4 * 60));
+    $this->get($path)->assertRedirect('https://billing.stripe.com/p/session/test_1');
+
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_791_000_000 + 6 * 60));
+    $this->get($path)->assertStatus(410);
+
+    config(['ventpay.payments.portal_link_minutes' => 30]);
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_791_000_000));
+    $longer = checkout_request('/v1/billing-portal-sessions', $body, $this->tenant->id)->assertCreated()->json('data.hosted_url');
+
+    Carbon::setTestNow(Carbon::createFromTimestamp(1_791_000_000 + 20 * 60));
+    $this->get('/r/'.substr($longer, strlen(rtrim((string) config('app.url'), '/').'/r/')))->assertRedirect('https://billing.stripe.com/p/session/test_1');
+
+    Carbon::setTestNow();
+});
+
+it('a /v1 válasz alakja csak bővült — a régi kulcsok ugyanabban a sorrendben és értékkel, az új kulcsok a végén', function () {
+    checkout_provider();
+
+    $data = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated()->json('data');
+
+    expect(array_keys($data))->toBe(['id', 'status', 'url', 'expires_at', 'customer_id', 'subscription_id', 'subscription_state', 'billing_missing', 'quantity', 'hosted_url']);
+});
+
+/**
+ * A published plan version priced per seat, 2 000 HUF a month.
+ */
+function checkout_per_seat_version(?PricingModel $model = null, ?PriceDefinition $definition = null): string
+{
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventmail', 'team-'.Str::random(6), 'Team');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, $huf, 'month', $model ?? PricingModel::PerUnit,
+        $definition === null ? Money::of(2_000, $huf) : null, $definition,
+    );
+
+    return $catalogue->publish($version->id)->id;
+}
+
+it('a checkout `quantity`-je a férőhelyszám — hiányában egy', function () {
+    checkout_provider();
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $team = checkout_per_seat_version();
+    $this->context->forget();
+
+    $seats = checkout_request('/v1/checkout-sessions', checkout_body(['plan_version_id' => $team, 'quantity' => 7]), $this->tenant->id);
+
+    $seats->assertCreated()->assertJsonPath('data.quantity', 7);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $subscriptionId = $seats->json('data.subscription_id');
+
+    expect(DB::table('subscription_items')->where('subscription_id', $subscriptionId)->value('quantity'))->toBe(7)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $subscriptionId)->value('quantity'))->toBe(7);
+    $this->context->forget();
+});
+
+it('a checkout `quantity` nélkül egy férőhely — a régi viselkedés', function () {
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)
+        ->assertCreated()
+        ->assertJsonPath('data.quantity', 1);
+});
+
+it('a checkout `quantity`-jét validálja: egész, legalább egy, a konfigurált plafonig', function (mixed $quantity) {
+    checkout_provider();
+    config(['ventpay.billing.max_seat_quantity' => 100]);
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['quantity' => $quantity]), $this->tenant->id)->assertStatus(422);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(DB::table('customers')->count())->toBe(0)->and(DB::table('subscriptions')->count())->toBe(0);
+})->with([0, -1, 1.5, 'x', 101]);
+
+it('flat áron a több férőhely 422 quantity-not-applicable — és semmi nem íródik', function () {
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['quantity' => 2]), $this->tenant->id)
+        ->assertStatus(422)
+        ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'quantity-not-applicable'));
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(DB::table('customers')->count())->toBe(0)
+        ->and(DB::table('subscriptions')->count())->toBe(0)
+        ->and(DB::table('checkout_sessions')->count())->toBe(0);
+});
+
+it('a sávos ár fölötti mennyiség 422 quantity-above-price-tiers', function () {
+    checkout_provider();
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $capped = checkout_per_seat_version(PricingModel::TieredGraduated, PriceDefinition::tiered(PricingModel::TieredGraduated, new Currency('HUF', 0), [
+        new Tier(upTo: 10, unitAmountMinor: 100),
+    ]));
+    $this->context->forget();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['plan_version_id' => $capped, 'quantity' => 11]), $this->tenant->id)
+        ->assertStatus(422)
+        ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'quantity-above-price-tiers'));
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['plan_version_id' => $capped, 'quantity' => 10]), $this->tenant->id)->assertCreated();
+});
+
+it('a hosztolt link nem kerül az idempotencia-tárba — se checkoutnál, se portálnál; a szolgáltatói cím sem', function () {
+    checkout_provider();
+
+    $checkout = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+    $portal = checkout_request('/v1/billing-portal-sessions', ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'], $this->tenant->id)->assertCreated();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $stored = json_encode(DB::table('idempotency_keys')->get());
+
+    foreach ([$checkout->json('data.hosted_url'), $portal->json('data.hosted_url')] as $link) {
+        expect($stored)->not->toContain(substr($link, strrpos($link, '/') + 1));
+    }
+
+    expect($stored)->not->toContain('/r/')->and($stored)->not->toContain('stripe.com');
+});
+
+it('a kártyacsere-link a vevőhöz kötött, nem egy kitalált azonosítóhoz', function () {
+    checkout_provider();
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $customerId = (string) DB::table('customers')->value('id');
+    $this->context->forget();
+
+    checkout_request('/v1/billing-portal-sessions', ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'], $this->tenant->id)->assertCreated();
+
+    expect(DB::table('payment_action_links')->where('payment_id', $customerId)->count())->toBe(1);
 });
