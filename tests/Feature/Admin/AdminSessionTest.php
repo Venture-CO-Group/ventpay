@@ -383,7 +383,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the step-up round trip (ADR 0005, #125): start and complete.
     // + the gateway choice per tenant (2026-11-01): activate.
     // + Connect V6a: four merchant GETs, two exports and the merchant refund.
-    expect($routes)->toHaveCount(91);
+    // + the operator team (HUMAN-QUEUE #126): one GET and four writes.
+    expect($routes)->toHaveCount(96);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

@@ -52,6 +52,8 @@ use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\StepUpController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
+use App\Modules\Admin\Http\Controllers\TeamController;
+use App\Modules\Admin\Http\Controllers\TeamWritesController;
 use App\Modules\Admin\Http\Controllers\TokenPackageWizardController;
 use App\Modules\Admin\Http\Controllers\TokensController;
 use App\Modules\Admin\Http\Controllers\TokenWalletController;
@@ -271,6 +273,21 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // addresses of colleagues, so `admin` — stricter than `support`,
             // which may read customers. No write route exists (HUMAN-QUEUE #126).
             Route::get('/members', MembersController::class)->name('members');
+            // The ventPay operator team, read from ventSSO (service member API,
+            // HUMAN-QUEUE #126): the people who run ventPay, not a tenant's.
+            Route::get('/team', TeamController::class)->name('team');
+        });
+
+        // The operator team's writes go to ventSSO — never to a local table —
+        // as `admin` or `owner`, each with an Idempotency-Key and a closed
+        // reason code. `admin.tenant` is here for the key store and the audit
+        // trail, both of which are per tenant: the line lands in the selected
+        // tenant's trail. `{user}` is ventSSO's numeric user id, or no route.
+        Route::middleware(['admin.session:admin', 'admin.tenant', 'idempotency'])->prefix('/team')->group(function (): void {
+            Route::post('/invitations', [TeamWritesController::class, 'invite'])->name('team.invite');
+            Route::post('/members/{user}/role', [TeamWritesController::class, 'changeRole'])->where('user', '[1-9][0-9]{0,17}')->name('team.role');
+            Route::post('/members/{user}/deactivate', [TeamWritesController::class, 'deactivate'])->where('user', '[1-9][0-9]{0,17}')->name('team.deactivate');
+            Route::post('/members/{user}/reactivate', [TeamWritesController::class, 'reactivate'])->where('user', '[1-9][0-9]{0,17}')->name('team.reactivate');
         });
 
         // The connectors' "connection test" (UI v2 U8): a harmless authenticated

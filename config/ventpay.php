@@ -383,6 +383,31 @@ return [
         ],
 
         /*
+         * The operator team in ventSSO (service member API, ventSSO v1.15.0,
+         * HUMAN-QUEUE #126): the members of the ventPay operator organization
+         * are listed, invited, re-roled and deactivated through ventSSO's
+         * `/api/admin/v1/service/organizations/{org}/members`, with a
+         * `client_credentials` token of an M2M client that holds
+         * `members:read` and `members:write` and was granted that one
+         * organization (`clients:grant-organization`).
+         *
+         * Not the sign-in client above: a second, machine client. All three of
+         * organization, client and secret must be set, or ventPay runs on the
+         * null driver (the team page reads "not connected", writes refuse).
+         * The secret comes from the environment only (`set-secret.sh`).
+         * `organization_id` is ventSSO's numeric organization id.
+         */
+        'membership' => [
+            'organization_id' => env('VENTSSO_MEMBERS_ORGANIZATION_ID') ?: null,
+            'client_id' => env('VENTSSO_MEMBERS_CLIENT_ID') ?: null,
+            'client_secret' => env('VENTSSO_MEMBERS_CLIENT_SECRET') ?: null,
+            // The Admin API's base address and the token's `resource`; empty:
+            // `{VENTSSO_ISSUER}/api/admin/v1`.
+            'api_url' => env('VENTSSO_ADMIN_API_URL') ?: null,
+            'http_timeout_seconds' => 5,
+        ],
+
+        /*
          * Family applications calling /v1 (Vemoa M3.4, 2026-10-23): ventSSO
          * `client_credentials` access tokens for the ventPay RESOURCE (RFC
          * 8707). ventSSO makes the requested `resource` the token's `aud`, and

@@ -237,6 +237,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
         // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
         'GET admin/subscriptions',
+        // Az üzemeltetői csapat (ventSSO tagkezelő API, HUMAN-QUEUE #126):
+        // admin.session:admin, throttle:ventpay-admin, web. Az írások lent.
+        'GET admin/team',
         // A token-pénztárcák: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A fogyasztó alkalmazás szövegei (reference, consumption key)
         // nem mennek ki.
@@ -366,6 +369,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/settings/role-limits/{role}',
         'POST admin/subscriptions/export',
         'POST admin/subscriptions/{subscription}/restore-after-dispute',
+        // Az üzemeltetői csapat írásai: admin.session:admin, admin.tenant,
+        // idempotency (Idempotency-Key kötelező), web (CSRF). A ventSSO-ba
+        // mennek, helyi felhasználót nem írnak.
+        'POST admin/team/invitations',
+        'POST admin/team/members/{user}/deactivate',
+        'POST admin/team/members/{user}/reactivate',
+        'POST admin/team/members/{user}/role',
         'POST admin/tenant',
         // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
         // CSRF mögött (`web`), `throttle:ventpay-admin`.

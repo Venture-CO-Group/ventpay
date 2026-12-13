@@ -428,6 +428,17 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         }
     }
 
+    /**
+     * The token endpoint from the discovery document, for the one other client
+     * of it in this module: the `client_credentials` token of the member API.
+     *
+     * @throws SsoUnavailable
+     */
+    public function tokenEndpoint(): string
+    {
+        return $this->endpoint('token_endpoint');
+    }
+
     private function endpoint(string $name): string
     {
         $issuer = $this->issuer();

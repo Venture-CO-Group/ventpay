@@ -81,6 +81,8 @@ const groups: Group[] = [
       { key: 'customerNotifications', href: '/admin/customer-notifications', icon: 'mail', visible: () => identity.value?.isAdmin === true },
       // UI v2 U9: the member mirror (admin) and the per-role money limits (owner).
       { key: 'members', href: '/admin/members', icon: 'user-check', visible: () => identity.value?.isAdmin === true },
+      // The ventPay operator team, in ventSSO (HUMAN-QUEUE #126): admin and owner.
+      { key: 'team', href: '/admin/team', icon: 'user-check', visible: () => identity.value?.isAdmin === true },
       { key: 'roleLimits', href: '/admin/settings/role-limits', icon: 'sliders', visible: () => identity.value?.isOwner === true },
       { key: 'developer', href: '/admin/developer', icon: 'code' },
     ],

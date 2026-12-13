@@ -4,32 +4,44 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Domain\Contracts;
 
+use App\Modules\Identity\Domain\MemberChange;
+use App\Modules\Identity\Domain\MemberInvitation;
+use App\Modules\Identity\Domain\MemberRole;
 use App\Modules\Identity\Domain\MembershipAdminUnavailable;
+use App\Modules\Identity\Domain\MembershipRefused;
+use App\Modules\Identity\Domain\OrganizationMember;
 
 /**
- * Writing membership — in ventSSO, not here (ADR 0006): ventPay initiates,
- * ventSSO materialises, and the mirror is refreshed from ventSSO's answer.
+ * The members of the ventPay operator organization — written in ventSSO, not
+ * here (ADR 0006): ventPay initiates, ventSSO materialises. ventPay creates no
+ * local user and keeps no copy: the list is read from ventSSO.
  *
- * Today the only implementation refuses (HUMAN-QUEUE #126, M7), so the admin
- * UI is read-only. Whatever implements it later must run `LastOwnerGuard`
- * against the live ventSSO owner list BEFORE any demotion or removal.
+ * Every write names the person behind it (`MemberChange::actorSubject`) and a
+ * closed reason. The last-owner rule lives in ventSSO and is stronger than any
+ * check here: a service key can neither make nor touch an owner
+ * (`MembershipRefusal::OwnerProtected`).
+ *
+ * @throws MembershipAdminUnavailable on every method when the member API is not wired or not reachable
  */
 interface MembershipAdmin
 {
-    /**
-     * @param  list<string>  $roles
-     *
-     * @throws MembershipAdminUnavailable
-     */
-    public function invite(string $email, array $roles): void;
+    /** False for the null driver: the screen says "not connected" instead of failing. */
+    public function isConfigured(): bool;
 
     /**
-     * @param  list<string>  $roles
-     *
-     * @throws MembershipAdminUnavailable
+     * @return list<OrganizationMember>
      */
-    public function changeRole(string $subject, array $roles): void;
+    public function members(): array;
 
-    /** @throws MembershipAdminUnavailable */
-    public function deactivate(string $subject): void;
+    /** @throws MembershipRefused */
+    public function invite(string $email, MemberRole $role, MemberChange $change): MemberInvitation;
+
+    /** @throws MembershipRefused */
+    public function changeRole(string $userId, MemberRole $role, MemberChange $change): OrganizationMember;
+
+    /** @throws MembershipRefused */
+    public function deactivate(string $userId, MemberChange $change): OrganizationMember;
+
+    /** @throws MembershipRefused */
+    public function reactivate(string $userId, MemberChange $change): OrganizationMember;
 }

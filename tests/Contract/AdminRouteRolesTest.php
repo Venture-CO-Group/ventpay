@@ -95,6 +95,14 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // `finance` at the door and the person's limit inside; limits and the
         // restore after a lost dispute are the owner's.
         'GET admin/members' => 'admin',
+        // Az üzemeltetői csapat (ventSSO tagkezelő API, HUMAN-QUEUE #126): személyes
+        // adat (név, e-mail) és hozzáférés-kezelés — admin és owner. Az írás
+        // ventSSO-ba megy, a ventPay nem ír helyi felhasználót.
+        'GET admin/team' => 'admin',
+        'POST admin/team/invitations' => 'admin',
+        'POST admin/team/members/{user}/role' => 'admin',
+        'POST admin/team/members/{user}/deactivate' => 'admin',
+        'POST admin/team/members/{user}/reactivate' => 'admin',
         // Connect V6a: the merchants and their payments, read-only, money.
         'GET admin/merchants' => 'finance',
         'GET admin/merchants/{merchant}' => 'finance',
