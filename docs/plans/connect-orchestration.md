@@ -605,7 +605,7 @@ technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés és
    legfelső szintű navigáció, a `form-action` nem érvényes rá, a bank további átirányításai szabadok); a `/r/` link a függő
    klón határidejéig (`pending_clone_minutes`) él, és egy élő linkje mellett a söprögető ismétlése nem ad ki másikat. Az
    `/m/pay/done` és `/canceled` a Stripe `payment_intent_client_secret`-et hordó lekérdezésével 303-mal a lekérdezés nélküli
-   címre vált (`no-referrer`, `no-store`), a Caddy web-tier naplója a teljes lekérdezést kitakarja (HUMAN-QUEUE #170 az edge-re).
+   címre vált (`no-referrer`, `no-store`), a Caddy web-tier naplója e két oldal teljes lekérdezését kitakarja (HUMAN-QUEUE #170 az edge-re).
    **A 3DS-út élő böngészős igazolásra vár a #150 sandboxban — addig nem „megoldott”.** A szándékot **nem** mondjuk le és **nincs** mentés nélküli helyreállító Checkout (V4b ezen az úton nem fut): a
    mentés a szándékon él (`setup_future_usage`), a siker eseménye (visszakérdezve) a megszokott `afterGuestPresent` úton
    aktivál és csatol; a kudarc leválaszt, a félbehagyott kihívást a söprögető a határidő után (a nyitott szándék
