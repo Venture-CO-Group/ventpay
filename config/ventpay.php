@@ -182,6 +182,8 @@ return [
             'merchant_disputes',
             // Connect V4c (ADR 0012 7.): the payment link.
             'merchant_payment_links',
+            // Connect V6b (HUMAN-QUEUE #169 (b)): charges outside ventPay on a cloned card, observed.
+            'merchant_off_platform_charges',
             // Connect V5a (ADR 0012 4., 7.): the tenant's allowed return origins.
             'tenant_return_urls',
             // Connect V7a (ADR 0012 8.): the merchants' own invoicer accounts.
@@ -240,6 +242,7 @@ return [
             'merchant_refunds',
             'merchant_disputes',
             'merchant_payment_links',
+            'merchant_off_platform_charges',
             'tenant_return_urls',
             'merchant_invoicer_accounts',
             'merchant_fiscal_documents',
@@ -440,6 +443,13 @@ return [
         // Review SHOULD 2: how many hosted pages one link may open, and the
         // page's per-token rate (per address: twice that).
         'payment_link_max_openings' => 20,
+        // V6b: a cloned platform card whose first guest-present charge has not succeeded this
+        // long after the guest agreed loses its mandate and is detached.
+        'pending_clone_minutes' => 120,
+        // V6b: the hosts a bank's 3-D Secure challenge page may be on, as named by the provider's
+        // intent (the Stripe adapter keeps this list; anything else is no next step). Stripe's
+        // documented redirect host is hooks.stripe.com. The live check is the #150 sandbox's.
+        'challenge_hosts' => ['hooks.stripe.com'],
         'payment_link_rate_limit_per_minute' => 30,
         // The hosted page `/m/pay` sends the guest on to (through ventPay's
         // own `/r/` link): the one origin its form may lead to. CSP
@@ -827,6 +837,8 @@ return [
             // `GET /v1/merchants/{id}`. `merchant_ref` last, and the endpoint
             // prefix filter applies to it as it does to `customer_ref`.
             'merchant.updated' => ['merchant_id', 'status', 'charges_enabled', 'payouts_enabled', 'merchant_ref'],
+            // Connect V6b (HUMAN-QUEUE #169 (b)): a charge on a card ventPay cloned, made outside ventPay. ventPay ids and an amount only.
+            'merchant.off_platform_charge_detected' => ['merchant_off_platform_charge_id', 'merchant_id', 'merchant_payment_method_id', 'amount_minor', 'currency', 'state', 'customer_ref', 'merchant_ref'],
             // Connect V4a (ADR 0012 13.): a guest's payment to a merchant
             // succeeded or failed, read back from the merchant's account.
             // Scalars only; both references fall under the endpoint's prefix
@@ -927,6 +939,8 @@ return [
             // Connect V7b (ADR 0012 8.).
             'merchant_invoice.issued',
             'merchant_invoice.failed',
+            // Connect V6b (ADR 0012 14. (a), HUMAN-QUEUE #169 (b)).
+            'merchant.off_platform_charge_detected',
             // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
             // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
             // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a

@@ -29,6 +29,19 @@ return [
         'done' => ['title' => 'Fizetés fogadva', 'body' => 'Köszönjük. Az oldalt bezárhatja.'],
         'canceled' => ['title' => 'A fizetés nem fejeződött be', 'body' => 'Terhelés nem történt. A fizetéshez nyissa meg újra a kapott linket.'],
         'unavailable' => ['title' => 'A fizetés most nem indítható', 'body' => 'Terhelés nem történt. Kérjük, próbálja újra néhány perc múlva.'],
+        'challenge' => ['title' => 'Megerősítés a bankjánál', 'body' => 'A bankja meg szeretné erősíteni ezt a fizetést. Még semmi sem került terhelésre. A folytatással elvégezheti az ellenőrzést.', 'button' => 'Tovább a bank ellenőrzéséhez'],
         'not_found' => ['title' => 'A fizetési link nem található', 'body' => 'Ellenőrizze a linket, vagy kérjen újat a szolgáltatótól.'],
+    ],
+    // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
+    'cards_heading' => 'Fizetés mentett kártyával',
+    'cards_intro' => 'Használja a nálunk mentett kártyáját. :merchant csak akkor kapja meg, ha alább hozzájárul.',
+    'card_label' => ':brand, :last4-re végződő, lejár: :expiry',
+    'card_label_no_expiry' => ':brand, :last4-re végződő',
+    'card_button' => 'Fizetés: :amount ezzel a kártyával',
+    'card_accept' => 'Hozzájárulok, hogy :merchant a fent leírt kártyamentési feltételek szerint később megterhelje ezt a kártyát.',
+    'card_errors' => [
+        'mandate_not_accepted' => 'Fizetés előtt jelölje be a jelölőnégyzetet a feltételek elfogadásához.',
+        'card_not_available' => 'Ez a kártya nem használható ehhez a fizetéshez. Válasszon másikat.',
+        'card_declined' => 'A kártyát elutasították. Semmi nem lett terhelve. Próbáljon másik kártyát.',
     ],
 ];

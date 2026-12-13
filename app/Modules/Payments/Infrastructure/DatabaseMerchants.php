@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
@@ -77,6 +78,7 @@ final class DatabaseMerchants implements Merchants
         private readonly Outbox $outbox,
         private readonly PublicLinkRoutes $routes,
         private readonly MerchantInvoicers $invoicers,
+        private readonly MerchantPaymentMethods $methods,
     ) {}
 
     public function create(MerchantDraft $draft): Merchant
@@ -478,6 +480,10 @@ final class DatabaseMerchants implements Merchants
             // again has no use for its invoicer key — gone in the same step.
             if ($next->isFinal()) {
                 $this->invoicers->forget($merchantId, $next->value);
+
+                // V6b (#169 (b)): nor does it keep a guest's card ventPay cloned
+                // onto its account. A disconnected account cannot be called.
+                $this->methods->revokePlatformCards($merchantId, providerReachable: $next !== MerchantStatus::Disconnected);
             }
 
             $this->audit->record(

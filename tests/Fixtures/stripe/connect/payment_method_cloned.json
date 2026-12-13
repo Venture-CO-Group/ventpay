@@ -1,0 +1,8 @@
+{
+  "id": "pm_1ClonedAlpha0001",
+  "object": "payment_method",
+  "type": "card",
+  "customer": null,
+  "livemode": false,
+  "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2030, "country": "HU", "funding": "credit"}
+}

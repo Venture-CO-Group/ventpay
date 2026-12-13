@@ -23,7 +23,7 @@ final readonly class DatabaseActionLinks implements ActionLinks
         private StringEncrypter $encrypter,
     ) {}
 
-    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false): string
+    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false, ?int $lifetimeMinutes = null): string
     {
         $now = Date::now();
         // 32 random bytes, URL-safe base64 without padding: 43 characters.
@@ -39,7 +39,9 @@ final readonly class DatabaseActionLinks implements ActionLinks
             'payment_id' => $paymentId,
             'url_encrypted' => $this->encrypter->encryptString($providerUrl),
             'single_use' => $singleUse,
-            'expires_at' => $now->copy()->addHours(max(1, (int) Config::get('ventpay.payments.action_link_hours', 24))),
+            'expires_at' => $lifetimeMinutes !== null
+                ? $now->copy()->addMinutes(max(1, $lifetimeMinutes))
+                : $now->copy()->addHours(max(1, (int) Config::get('ventpay.payments.action_link_hours', 24))),
             'created_at' => $now,
         ]);
 

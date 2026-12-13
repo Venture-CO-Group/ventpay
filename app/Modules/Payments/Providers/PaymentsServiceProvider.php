@@ -19,9 +19,11 @@ use App\Modules\Payments\Domain\Contracts\HostedOnboardings;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantDisputes;
+use App\Modules\Payments\Domain\Contracts\MerchantOffPlatformCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\MerchantPlatformCards;
 use App\Modules\Payments\Domain\Contracts\MerchantRefunds;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Contracts\NotificationFeeds;
@@ -59,8 +61,10 @@ use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCharges;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCheckouts;
 use App\Modules\Payments\Infrastructure\GatewayMerchantDisputes;
+use App\Modules\Payments\Infrastructure\GatewayMerchantOffPlatformCharges;
 use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentLinks;
 use App\Modules\Payments\Infrastructure\GatewayMerchantPaymentMethods;
+use App\Modules\Payments\Infrastructure\GatewayMerchantPlatformCards;
 use App\Modules\Payments\Infrastructure\GatewayMerchantRefunds;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Payments\Infrastructure\NullPayouts;
@@ -126,6 +130,10 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(MerchantPaymentLinks::class, GatewayMerchantPaymentLinks::class);
         $this->app->scoped(HostedOnboardings::class, DatabaseHostedOnboardings::class);
         $this->app->scoped(MerchantPaymentMethods::class, GatewayMerchantPaymentMethods::class);
+        // Connect V6b (#169 (b)): a guest's platform card on a merchant's account, and the
+        // charges made on it outside ventPay.
+        $this->app->scoped(MerchantPlatformCards::class, GatewayMerchantPlatformCards::class);
+        $this->app->scoped(MerchantOffPlatformCharges::class, GatewayMerchantOffPlatformCharges::class);
         // The Null driver remembers the merchant checkouts it opened (V4a):
         // one instance per request or job, like a provider session.
         $this->app->scoped(NullGateway::class);

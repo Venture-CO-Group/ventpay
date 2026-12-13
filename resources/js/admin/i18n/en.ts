@@ -1524,6 +1524,11 @@ export default {
         currency: 'Currency',
         created: 'Created',
         colDate: 'Date',
+        offPlatform: 'Charges outside ventPay',
+        offPlatformLede: 'Charges the merchant made on a card ventPay cloned for a guest, outside ventPay (their own dashboard). Observations only: no money moved here and nothing was booked.',
+        offPlatformFlag: '{count} charge outside ventPay | {count} charges outside ventPay',
+        offPlatformDetected: 'Detected',
+        offPlatformCard: 'Card',
     },
     merchantPayments: {
         lede: 'Guests\' payments to merchants, on the merchants\' own accounts. Read-only; refunds from the payment\'s page.',

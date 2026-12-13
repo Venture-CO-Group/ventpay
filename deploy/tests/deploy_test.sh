@@ -529,6 +529,8 @@ expect "web tier: /m/pay/{token} redacted in every spelling (encoded, repeated s
     'redacts "$CADDY_WEB" "/m/pay/[redacted]" /m/pay/TOK //m/pay/TOK /m//pay/TOK /./m/pay/TOK /../m/pay/TOK /x/../m/pay/TOK /%2e/m/pay/TOK /%2E%2E/m/pay/TOK /index.php/m/pay/TOK /M/PAY/TOK /m%2fpay%2fTOK /%6d/%70ay/TOK /%6D%2F%70%61%79%2FTOK'
 expect "web tier: the query string stays, the token goes" \
     'redacts "$CADDY_WEB" "/m/pay/[redacted]?x=1" "/m/pay/TOK?x=1" "/../m/pay/TOK?x=1"'
+expect "web tier: the return pages lose the provider's client-secret query (V6b)" \
+    'redacts "$CADDY_WEB" "/m/pay/[redacted]" "/m/pay/done?payment_intent=pi_1&payment_intent_client_secret=pi_1_secret_x&redirect_status=succeeded" "/m/pay/canceled?payment_intent_client_secret=s" "/M/PAY/DONE?payment_intent_client_secret=s" "/index.php/m/pay/done?payment_intent_client_secret=s" "/m%2fpay%2fdone?payment_intent_client_secret=s" "/%6d/%70ay/done?payment_intent_client_secret=s"'
 expect "web tier: /r/{token} redacted in every spelling" \
     'redacts "$CADDY_WEB" "/r/[redacted]" /r/TOK //r//TOK /./r/TOK /x/../r/TOK /%2e%2e/r/TOK /R%2FTOK /%72/TOK'
 expect "web tier: /m/onboarding/{token} redacted in every spelling" \

@@ -29,6 +29,19 @@ return [
         'done' => ['title' => 'Zahlung erhalten', 'body' => 'Vielen Dank. Sie können diese Seite schließen.'],
         'canceled' => ['title' => 'Zahlung nicht abgeschlossen', 'body' => 'Es wurde nichts belastet. Öffnen Sie den erhaltenen Link erneut, um zu bezahlen.'],
         'unavailable' => ['title' => 'Zahlung kann gerade nicht starten', 'body' => 'Es wurde nichts belastet. Bitte versuchen Sie es in einigen Minuten erneut.'],
+        'challenge' => ['title' => 'Bestätigung bei Ihrer Bank', 'body' => 'Ihre Bank möchte die Zahlung bestätigen. Es wurde noch nichts belastet. Fahren Sie mit der Bestätigung fort.', 'button' => 'Weiter zur Bestätigung der Bank'],
         'not_found' => ['title' => 'Zahlungslink nicht gefunden', 'body' => 'Bitte prüfen Sie den Link oder fordern Sie beim Händler einen neuen an.'],
+    ],
+    // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
+    'cards_heading' => 'Mit gespeicherter Karte zahlen',
+    'cards_intro' => 'Nutzen Sie eine bei uns gespeicherte Karte. :merchant erhält sie nur, wenn Sie unten zustimmen.',
+    'card_label' => ':brand, endet auf :last4, gültig bis :expiry',
+    'card_label_no_expiry' => ':brand, endet auf :last4',
+    'card_button' => ':amount mit dieser Karte zahlen',
+    'card_accept' => 'Ich stimme zu, dass :merchant diese Karte später gemäß den oben beschriebenen Bedingungen zur Kartenspeicherung belasten darf.',
+    'card_errors' => [
+        'mandate_not_accepted' => 'Bitte setzen Sie vor der Zahlung das Häkchen, um den Bedingungen zuzustimmen.',
+        'card_not_available' => 'Diese Karte kann für diese Zahlung nicht verwendet werden. Bitte wählen Sie eine andere.',
+        'card_declined' => 'Die Karte wurde abgelehnt. Es wurde nichts belastet. Bitte versuchen Sie eine andere Karte.',
     ],
 ];

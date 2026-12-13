@@ -31,5 +31,11 @@ final readonly class MerchantPaymentLinkDraft
          * with another body is a reused key, not a retry.
          */
         public ?string $requestHash = null,
+        /**
+         * V6b (HUMAN-QUEUE #169 (b)): the page offers the guest's own platform
+         * saved cards beside the hosted page. Needs the mandate offer: a card
+         * is never cloned onto a merchant without the guest's consent to it.
+         */
+        public bool $offerSavedCards = false,
     ) {}
 }
