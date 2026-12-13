@@ -112,6 +112,11 @@ VENTSSO_CLIENT_NAME=ventpay
 # Set by set-secret.sh once the ventpay client exists in ventSSO.
 VENTSSO_CLIENT_ID=
 VENTSSO_CLIENT_SECRET=
+# The operator team in ventSSO (service member API, HUMAN-QUEUE #173): a second, machine client and
+# its organization. Set by set-secret.sh; all three set, or the team page reads "not connected".
+VENTSSO_MEMBERS_ORGANIZATION_ID=
+VENTSSO_MEMBERS_CLIENT_ID=
+VENTSSO_MEMBERS_CLIENT_SECRET=
 VENTPAY_DEV_TOKENS=false
 
 # A period's fee is billed when the period starts (owner decision, 2026-10-13,

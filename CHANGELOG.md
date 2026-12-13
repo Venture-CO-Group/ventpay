@@ -3,6 +3,49 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.34.0] — unreleased — the operator team through the ventSSO service member API
+
+Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
+With none of the new env keys set the whole system boots on a null driver and the suite needs no credentials.
+
+### Added
+- **`VentSsoMembershipAdmin` (Identity module)** behind the `MembershipAdmin` Domain contract: ventSSO v1.15.0's service
+  member API (`/api/admin/v1/service/organizations/{org}/members…`) — list (paged), invite, change role
+  (`admin`/`member`, never `owner`), deactivate, reactivate. A `client_credentials` token (`members:read` /
+  `members:write`, `resource` = `{issuer}/api/admin/v1`, client_secret_basic) from `VentSsoServiceTokens`: token endpoint
+  from the same discovery the sign-in uses, cached encrypted for just under its 15 minutes, one retry with a fresh token
+  on a 401. Every write sends `reason` (built from a closed code) and `on_behalf_of` (the signed-in administrator's
+  ventSSO user id; a write whose actor has none does not go out), the POSTs an `Idempotency-Key`; a change is answered
+  with the member read back from ventSSO. The user id is digits-only before it reaches a URL path.
+- **Domain exceptions.** `MembershipRefused` (+ `MembershipRefusal`: `not_found`, `owner_protected`, `member_suspended`,
+  `already_member`, `invitation_pending`, `organization_suspended`, `not_active`, `not_suspended`, `busy`, `conflict`,
+  `actor_not_authorised`, `actor_unknown`, `last_owner`, `invalid`, `rate_limited`) for a refused change;
+  `MembershipAdminUnavailable` when ventPay is not wired, ventSSO is unreachable or refuses ventPay's own credentials
+  (401 after a fresh token, 403, 5xx). Messages never carry a body, an address, a token or a secret.
+- **Null driver.** `NullMembershipAdmin` (replaces `UnavailableMembershipAdmin`): reads as an empty team, refuses every
+  write after logging the intent (action, role, reason code — never an address). Chosen by `MembershipAdminFactory` unless
+  the issuer, `VENTSSO_MEMBERS_ORGANIZATION_ID` (digits), `VENTSSO_MEMBERS_CLIENT_ID` and `VENTSSO_MEMBERS_CLIENT_SECRET` are
+  all set. `VENTSSO_ADMIN_API_URL` optionally overrides `{issuer}/api/admin/v1`. Config: `ventpay.identity.membership`.
+- **`/admin/team`** (admin and owner): the ventPay operator organization's members, read from ventSSO on every view (no
+  local copy, no local user — the identity is still written by `SignInController` alone); invite, change role,
+  deactivate, reactivate; owners are shown without actions (ventSSO refuses them: `owner_protected`). The reason is a
+  CLOSED list (`MemberReason`), never free text: ventPay's audit is append-only, ventSSO gets a sentence built from the
+  code. Refusals are codes in the `team` error bag for the page and RFC 7807 problems (`membership-*`, 503
+  `membership-unavailable`) for JSON callers; en and hu. Writes need an `Idempotency-Key` (forwarded to ventSSO) and a
+  selected tenant (`admin.tenant`: the key store and the audit trail are per tenant).
+- **Audit.** Every accepted write is audited by `AuditedMembershipAdmin` (`operator_member.invited|role_changed|
+  deactivated|reactivated`: actor = the ventSSO subject, target = ventSSO's user or invitation id, role, `reason_code`;
+  never an address) — after ventSSO accepted it; a refused change leaves nothing. ventSSO keeps its own hash-chained audit
+  of the same call (`admin_api.members.*`, `api_client_id`, `reason`, `on_behalf_of`).
+- **`deploy/set-secret.sh`** accepts `VENTSSO_MEMBERS_CLIENT_ID`, `VENTSSO_MEMBERS_CLIENT_SECRET` and
+  `VENTSSO_MEMBERS_ORGANIZATION_ID` (digits only); `init-env.sh` and `.env.example` carry the keys.
+### Changed
+- `MembershipAdmin`'s signature (it had no implementation, only a refusing one): `invite|changeRole|deactivate|reactivate`
+  with value objects (`MemberRole`, `MemberChange`) and `members()`/`isConfigured()`. `MembersScreenTest`'s last test
+  follows it (same assertion: the null driver refuses every write); `AdminRouteRolesTest`, `ApiRouteGuardTest` and
+  `AdminMoneyGuardRoutesTest` list the five new routes.
+- HUMAN-QUEUE #173 lists the server steps (M2M client, `clients:grant-organization`, `set-secret.sh`, env keys).
+
 ## [1.33.0] — unreleased — ventMail template key, ventPay-owned hosted links, seat quantity
 
 Every live switch stays `false` (`VENTMAIL_ENABLED` included); `/v1` extended only; no migration; the ledger and the

@@ -278,7 +278,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ⬜ |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m7-public-invoice` | ⬜ |
 | M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | ⬜ a `@venture-co-group/kms` elkészítése jóváhagyva (2026-12-12) |
-| M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🔒 ventSSO API (D10) |
+| M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Nyitott: a szerepkör-írás step-up-ja és a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
 | M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | 🔒 payout-motor (v2) |
