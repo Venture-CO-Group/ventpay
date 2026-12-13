@@ -199,7 +199,7 @@ it('a web-tier naplója a /m/pay/done és /canceled lekérdezését kitakarja �
     };
 
     foreach (['/m/pay/done', '/m/pay/canceled', '/M/Pay/done', '/m%2Fpay/done', '/index.php/m/pay/done'] as $path) {
-        $line = $logged($path.'?payment_intent=pi_3Abc&payment_intent_client_secret=pi_3Abc_secret_XYZ&redirect_status=succeeded');
+        $line = $logged($path.'?payment_intent=pi_3Abc&payment_intent_client_secret=FAKE-VALUE&redirect_status=succeeded');
 
         expect($line)->not->toContain('secret')->and($line)->not->toContain('payment_intent')->and($line)->not->toContain('?');
     }

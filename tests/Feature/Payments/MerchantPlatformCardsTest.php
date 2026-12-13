@@ -527,7 +527,7 @@ it('N1: ha a fizetés már requires_action és élő kihívás-linkje van, a sö
 });
 
 it('az /m/pay/done és /m/pay/canceled a Stripe lekérdezésével (payment_intent_client_secret) 303-mal a lekérdezés nélküli címre vált, no-referrer és no-store mellett', function (string $page) {
-    $response = $this->get("/m/pay/{$page}?payment_intent=pi_3Abc&payment_intent_client_secret=pi_3Abc_secret_XYZ&redirect_status=succeeded");
+    $response = $this->get("/m/pay/{$page}?payment_intent=pi_3Abc&payment_intent_client_secret=FAKE-VALUE&redirect_status=succeeded");
 
     expect($response->getStatusCode())->toBe(303)
         ->and($response->headers->get('Location'))->toEndWith("/m/pay/{$page}")->and((string) $response->headers->get('Location'))->not->toContain('?')
