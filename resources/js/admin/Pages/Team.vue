@@ -80,17 +80,21 @@ const send = (): void => {
   // ONE request, ONE key. An ANSWERED request (success or errors) is finished — ventSSO may have stored its answer
   // under the key (even a refusal), so the next intention gets a new key. A request that got no answer (a lost
   // connection) keeps the key: the retry is a replay, and ventSSO returns the first result instead of writing twice.
+  // The server's own `unavailable` (ventSSO unreachable or timed out, ventPay answers 302 with errors.team) is NOT an
+  // answer either: ventSSO may have applied the write, so the retry must reuse the key — the audit row depends on it
+  // (proved server-side by TeamScreenTest "elveszett válasz után ugyanazzal a form-kulccsal…").
   let answered = false
+  const settled = (code: string | undefined): boolean => code !== 'unavailable'
   router.post(path, body, {
     headers: { 'Idempotency-Key': key },
     errorBag: 'team',
     preserveScroll: true,
     onSuccess: () => {
-      answered = true
+      answered = settled(bag.value.team)
       if (Object.keys(bag.value).length === 0) open.value = false
     },
-    onError: () => {
-      answered = true
+    onError: (errors) => {
+      answered = settled((errors as Bag).team)
     },
     onFinish: () => {
       busy.value = false
