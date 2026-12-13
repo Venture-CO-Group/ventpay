@@ -8,11 +8,13 @@ use App\Http\Problem\Problem;
 use App\Modules\Billing\Application\SubscriptionCheckouts;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -42,6 +44,9 @@ final class CheckoutSessionController
             'currency' => ['required', 'string', 'size:3'],
             'interval' => ['sometimes', 'string', 'in:day,week,month,year'],
             'interval_count' => ['sometimes', 'integer', 'min:1', 'max:12'],
+            // The seats (v1.33.0): a ceiling from configuration, and the price's
+            // own rule below (`SeatQuantity`).
+            'quantity' => ['sometimes', 'integer', 'min:1', 'max:'.max(1, (int) Config::get('ventpay.billing.max_seat_quantity', 10000))],
             'success_url' => ['required', 'string', 'url:https', 'max:2048'],
             'cancel_url' => ['required', 'string', 'url:https', 'max:2048'],
             // Asked for only when the reference is new: the customer is made here.
@@ -84,7 +89,7 @@ final class CheckoutSessionController
             // Asked first, and on its own: the catalogue's "no such price" is
             // the only refusal that becomes this answer, and nothing is
             // written before it — no customer, no address.
-            $this->catalogue->priceFor($validated['plan_version_id'], $currency, $interval, $intervalCount);
+            $price = $this->catalogue->priceFor($validated['plan_version_id'], $currency, $interval, $intervalCount);
         } catch (InvalidArgumentException) {
             return Problem::response(
                 status: 422,
@@ -93,6 +98,12 @@ final class CheckoutSessionController
                 detail: 'The plan_version_id has no published price in that currency and interval.',
             );
         }
+
+        $quantity = (int) ($validated['quantity'] ?? 1);
+
+        // Still before anything is written: a price that carries no seats, or
+        // too few, refuses the quantity as a 422 (`Unprocessable`).
+        SeatQuantity::assertAllowed($price->definition, $quantity);
 
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
 
@@ -124,6 +135,7 @@ final class CheckoutSessionController
             idempotencyKey: (string) $request->header('Idempotency-Key'),
             billing: BillingProfile::fromClaims((array) ($validated['billing'] ?? [])),
             invoiceEmail: $validated['customer']['email'] ?? null,
+            quantity: $quantity,
         );
 
         return response()->json(['data' => self::shape($started)], 201);
@@ -166,6 +178,8 @@ final class CheckoutSessionController
             'subscription_id' => $started->subscription->id,
             'subscription_state' => $started->subscription->state->value,
             'billing_missing' => $started->billingMissing,
+            // Additive (v1.33.0).
+            'quantity' => $started->quantity,
         ];
     }
 }

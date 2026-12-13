@@ -16,5 +16,6 @@ final readonly class SubscriptionCheckout
         public CheckoutRef $checkout,
         public SubscriptionRef $subscription,
         public array $billingMissing,
+        public int $quantity = 1,
     ) {}
 }

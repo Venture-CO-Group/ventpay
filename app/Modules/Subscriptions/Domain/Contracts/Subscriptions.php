@@ -41,6 +41,12 @@ interface Subscriptions
     public function find(string $subscriptionId): SubscriptionRef;
 
     /**
+     * The seats the subscription has now — the open phase's quantity, the same
+     * number proration measures across. One, when nothing says otherwise.
+     */
+    public function quantityOf(string $subscriptionId): int;
+
+    /**
      * Every subscription this customer holds, in any state.
      *
      * Every state on purpose: entitlements resolve from the one that grants
@@ -231,6 +237,12 @@ interface Subscriptions
      *
      * Refuses a paused subscription (`SubscriptionPaused`): the clock is
      * stopped, so there is no running period for the change to belong to.
+     *
+     * The plan version may be the one the subscription is already on, when
+     * the quantity is given and differs: a seat-only change (v1.33.0). It is
+     * priced by the same proration, recorded as a `quantity` change, and only
+     * for a price that carries seats (`SeatQuantity`). The same version and
+     * the same seats is still refused — there is nothing to change.
      */
     public function changeNow(
         string $subscriptionId,

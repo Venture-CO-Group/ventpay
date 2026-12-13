@@ -3,6 +3,40 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.33.0] — unreleased — ventMail template key, ventPay-owned hosted links, seat quantity
+
+Every live switch stays `false` (`VENTMAIL_ENABLED` included); `/v1` extended only; no migration; the ledger and the
+golden fixtures are not touched.
+
+### Changed
+- **ventMail template alignment.** `DunningCustomerNotice::TEMPLATE` is `ventpay.dunning.customer_action_required` (the
+  key ventMail v1.6.3 serves, bilingual HU then EN). ventPay no longer sends a subject for it: the template owns it (the
+  `subject` field is left out of the ventMail request; `MailMessage::$subject` and `NotificationDefinition::$subject` are
+  nullable, `mail_dispatches.subject` stores `''` for "the template's own", a subject given by a caller still wins). The
+  variables are exactly `billing_document_id` and `failure_code`, as before — no personal data added. The webhook event
+  name `dunning.customer_action_required` is unchanged. The notifications screen shows "set in the ventMail template".
+- **`POST /v1/checkout-sessions` and `POST /v1/billing-portal-sessions` answer with ventPay's own `/r/{token}` link in
+  `data.url`** (the same `ActionLinks` mechanism as the merchant payments) instead of the provider's address. Same field,
+  same shape (uri string): the value is now a ventPay URL that redirects (302, `no-store`, `no-referrer`) to the provider
+  page. A checkout link lives until the provider page expires (at least a minute); the portal link for
+  `PAYMENTS_PORTAL_LINK_MINUTES` (default 5), then 410. `/r/` is already redacted in the Caddy logs. Consumers can drop
+  `checkout.stripe.com` and `billing.stripe.com` from their redirect allow-lists (BACKLOG) — and must add the ventPay
+  origin before they deploy against this release (HUMAN-QUEUE #171).
+
+### Added
+- `docs/integration/ventmail-templates.json`: the ventMail templates ventPay sends and their variables; a contract test
+  (`VentMailTemplateManifestTest`) holds it equal to the template keys and variables in the code.
+- **Seat quantity.** `POST /v1/checkout-sessions` accepts `quantity` (integer, >= 1, default 1, ceiling
+  `VENTPAY_MAX_SEAT_QUANTITY`, default 10000) and answers with it. `PATCH /v1/subscriptions/{id}` `{quantity}` changes the
+  seats of a running subscription on the same plan version, through the existing `changeNow()` and proration (credit for
+  the old seats, charge for the new, remaining days, integer minor units); `Idempotency-Key` required. `/change` accepts
+  the same plan version when the quantity differs (the preview agrees). `GET /v1/subscriptions/{id}` and the checkout
+  answer carry `quantity`. The price's rule (`SeatQuantity`): `per_unit` and `package` take any positive count, tiered
+  prices the counts their tiers can price, `flat` and `metered` only one — else 422 `quantity-not-applicable` /
+  `quantity-above-price-tiers`; the same seats again is 422 `quantity-unchanged`. Event: the existing
+  `subscription.changed` with `change: quantity` and a new additive `quantity` field (webhook-consumers 1.8, 3.0.14).
+- Property-based tests for the seat-change proration (`SeatChangeProrationPropertyTest`).
+
 ## [1.32.0] — unreleased — Connect V6b: a guest's platform card on the merchant, after the mandate
 
 **Owner decision, 2026-12-13 (HUMAN-QUEUE #169 (b), Tamás).** The guest's platform-level saved card is cloned onto the

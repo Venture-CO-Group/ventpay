@@ -601,9 +601,9 @@ TILOS:
 - **`proration_behavior`** (`immediate` vs `next_invoice`, spec 9.2): a kapcsoló azt dönti el,
   hogy az arányosításból **azonnal** bizonylat lesz-e, vagy a következő számlára kerül. Bizonylat
   az M1.4-ben van; a kapcsoló ott kap értelmet, addig minden arányosítás a következő számlára megy.
-- **Mennyiség-váltás arányosítása** (ugyanaz a plan verzió, más darabszám): a `changeNow()` ma
-  elutasítja („már ezen a verzión van"). A fázis már hordoz mennyiséget, a kalkulátor is — a
-  hiányzó rész a váltási művelet.
+- ~~**Mennyiség-váltás arányosítása** (ugyanaz a plan verzió, más darabszám)~~ **KÉSZ (`v1.33.0`):**
+  `PATCH /v1/subscriptions/{id}` `{quantity}`, a `/change` és a `/preview` is elfogadja az azonos verziót más
+  darabszámmal; ugyanaz az arányosítás.
 - **`past_due` arányosítása**: a számla létezik, csak nincs kifizetve, tehát a fel nem használt
   rész elvileg jóváírandó. Az állapotgép szerint viszont nem `billable`. Döntés kell hozzá, addig
   a jóváírás elmarad (a biztonságos irány).
@@ -662,7 +662,7 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   ki, az a pénz semmilyen hívóval nem hozható elő. Az M1.4-nek ki kell mondania, mely
   periódusokra állít ki bizonylatot, és a szünet előttieket le kell zárnia, MIELŐTT a
   visszatérés újrahorgonyoz.
-- **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
+- ~~**Férőhely-váltás (quantity-only change) külön packet.**~~ **KÉSZ (`v1.33.0`)** — az alábbi leírás a régi állapotról szól. Ma sem a `/preview`, sem a
   `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
   verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
   arányosítással — ez az M1.7-be tartozik, és a `/v1`-en additív bővítés. A **határra
@@ -1036,3 +1036,19 @@ TILOS:
 - a webhook payload igazságként kezelése
 ```
 
+## v1.33.0-ból (2026-12-13)
+
+- **Fogyasztók: a gateway-hosztok kivehetők az engedélylistából.** A checkout- és portál-oldal címe ventPay-cím
+  (`/r/{token}`), így a ventCookie `VENTPAY_HOSTED_ORIGINS` és a ventTask átirányítás-engedélylistáján elég a ventPay
+  origin; a `checkout.stripe.com` és a `billing.stripe.com` kivehető. Előbb a ventPay origin kell (HUMAN-QUEUE #171).
+- **A kártyacsere-link 5 perce** (`PAYMENTS_PORTAL_LINK_MINUTES`) a Stripe portal-munkamenet rövid élettartamára épít;
+  a #150 sandbox ellenében újra kell mérni (a tényleges lejárat, és hogy az 5 perc nem túl rövid egy lassú vevőnek).
+- **A férőhelyváltás határra ütemezése a `/v1`-en** nincs (a `scheduleChange()` a Domainben él, arányosítás nélküli
+  teljes periódussal); ha a fogyasztó app „a következő periódustól" váltást kér, új, additív végpont.
+- **A sávos / `package` ár férőhelyváltása** ma 422 `not-proratable-by-day` (a jóváírás alapja nem periódusdíj); a
+  checkoutnál a kezdő mennyiség viszont megadható. Metering-packet kérdése.
+- **A `Flat` ár a váltási úton (`/change`) továbbra is elfogad több darabot** (régi viselkedés, a `/v1` nem szigorodhat),
+  miközben a számlázási futás a flat díjat darabszámtól függetlenül egyszer számlázza — a csomagváltás arányosítása és
+  a számla ilyen előfizetésnél eltérhet. A új utak (checkout `quantity`, `PATCH`) ezt az árszabállyal elutasítják.
+- **A mail_dispatches.subject `''`-t tárol** „a sablon tárgya" jelzésére (a oszlop NOT NULL). Egy későbbi migrációval
+  nullable lehet; addig a küldő job az üres tárgyat nem küldi.

@@ -92,6 +92,8 @@ final class SubscriptionController
             // customer — never ventPay's customer id alone.
             'customer_ref' => $this->customers->externalRefOf($ref->customerId),
             'plan_version_id' => $ref->planVersionId,
+            // Additive (v1.33.0): the seats the subscription holds.
+            'quantity' => $this->subscriptions->quantityOf($ref->id),
             'state' => $ref->state->value,
             'currency' => $ref->currency,
             'interval' => $ref->billingInterval,

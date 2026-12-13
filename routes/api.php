@@ -53,6 +53,10 @@ Route::prefix('v1')
             Route::middleware(['scope:subscriptions.write', 'idempotency'])
                 ->post('{subscription}/change', [SubscriptionPreviewController::class, 'change']);
 
+            // v1.33.0: the seats of a running subscription, the plan unchanged.
+            Route::middleware(['scope:subscriptions.write', 'idempotency'])
+                ->patch('{subscription}', [SubscriptionPreviewController::class, 'quantity']);
+
             // Vemoa M3.4 (2026-10-23): read one, end it at the boundary (or
             // now, when asked), and take a boundary cancellation back.
             Route::middleware('scope:subscriptions.read')
