@@ -446,6 +446,10 @@ return [
         // V6b: a cloned platform card whose first guest-present charge has not succeeded this
         // long after the guest agreed loses its mandate and is detached.
         'pending_clone_minutes' => 120,
+        // V6b: the hosts a bank's 3-D Secure challenge page may be on, as named by the provider's
+        // intent (the Stripe adapter keeps this list; anything else is no next step). Stripe's
+        // documented redirect host is hooks.stripe.com. The live check is the #150 sandbox's.
+        'challenge_hosts' => ['hooks.stripe.com'],
         'payment_link_rate_limit_per_minute' => 30,
         // The hosted page `/m/pay` sends the guest on to (through ventPay's
         // own `/r/` link): the one origin its form may lead to. CSP

@@ -144,10 +144,6 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
 
         $this->assertConnectAllowed();
 
-        // The guest's challenge, if one is open, ends with the card (best effort — the
-        // intent would otherwise save a card ventPay has just stopped answering for).
-        $this->cancelOpenChallenges($methodId);
-
         $reused = $this->database->connection()->transaction(function () use ($methodId, $why): ?bool {
             $card = $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('detached_at')
                 ->whereNotNull('pending_mandate_id')->lockForUpdate()->first();
@@ -174,6 +170,9 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
         });
 
         if ($reused === true) {
+            // The state is decided; only now is the guest's open challenge ended (best effort).
+            $this->cancelOpenChallenges($methodId);
+
             return true;
         }
 
@@ -186,6 +185,8 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             return false;
         }
 
+        // The intent would otherwise save a card ventPay has just stopped answering for.
+        $this->cancelOpenChallenges($methodId);
         $this->detachAtProvider($card);
 
         return true;
@@ -226,11 +227,13 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             // Money may still be on its way: not the sweeper's to cut off.
             ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('merchant_payments as p')
                 ->whereColumn('p.payment_method_id', 'm.id')->where('p.status', 'processing'))
+            // Only the attempt of THIS pending consent counts: on a reused, active card an older,
+            // failed or finished payment says nothing about the new first charge.
             ->where(fn (Builder $q) => $q->where('d.pending_since', '<', $cutoff)
                 ->orWhereExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
-                    ->whereColumn('p.payment_method_id', 'm.id')->whereIn('p.status', $ended))
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereColumn('p.created_at', '>=', 'd.pending_since')->whereIn('p.status', $ended))
                 ->orWhereNotExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
-                    ->whereColumn('p.payment_method_id', 'm.id')->whereIn('p.status', $open)))
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereColumn('p.created_at', '>=', 'd.pending_since')->whereIn('p.status', $open)))
             ->orderBy('m.created_at')->orderBy('m.id')
             ->pluck('m.id')->all();
 

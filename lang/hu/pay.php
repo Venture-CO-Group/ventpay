@@ -29,6 +29,7 @@ return [
         'done' => ['title' => 'Fizetés fogadva', 'body' => 'Köszönjük. Az oldalt bezárhatja.'],
         'canceled' => ['title' => 'A fizetés nem fejeződött be', 'body' => 'Terhelés nem történt. A fizetéshez nyissa meg újra a kapott linket.'],
         'unavailable' => ['title' => 'A fizetés most nem indítható', 'body' => 'Terhelés nem történt. Kérjük, próbálja újra néhány perc múlva.'],
+        'challenge' => ['title' => 'Megerősítés a bankjánál', 'body' => 'A bankja meg szeretné erősíteni ezt a fizetést. Még semmi sem került terhelésre. A folytatással elvégezheti az ellenőrzést.', 'button' => 'Tovább a bank ellenőrzéséhez'],
         'not_found' => ['title' => 'A fizetési link nem található', 'body' => 'Ellenőrizze a linket, vagy kérjen újat a szolgáltatótól.'],
     ],
     // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.

@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use DateTimeImmutable;
+use Illuminate\Support\Facades\Config;
 use Throwable;
 
 /**
@@ -398,7 +399,7 @@ final class StripeMerchantMoney
             failure: in_array($state, [MerchantIntentState::Failed, MerchantIntentState::RequiresAction], true) ? $failure : null,
             paymentMethodReference: self::methodOf($intent['payment_method'] ?? null),
             paymentLabel: self::labelOf($intent['metadata'] ?? null),
-            nextActionUrl: self::challengeOf($intent['next_action'] ?? null),
+            nextActionUrl: $this->challengeOf($intent['next_action'] ?? null),
         );
     }
 
@@ -406,11 +407,26 @@ final class StripeMerchantMoney
      * The card a charge used — the provider's plain id, or the expanded object's.
      * Anything that is not a card reference is no answer, not a guess.
      */
-    private static function challengeOf(mixed $action): ?string
+    /**
+     * The bank's challenge page, named by the intent. Only an https address on a host of the
+     * configured list (`ventpay.connect.challenge_hosts`) is one: ventPay hands the guest to it,
+     * so a provider answer naming anything else is no next step — the sweeper ends the attempt.
+     */
+    private function challengeOf(mixed $action): ?string
     {
         $url = is_array($action) && is_array($action['redirect_to_url'] ?? null) ? ($action['redirect_to_url']['url'] ?? null) : null;
 
-        return is_string($url) && str_starts_with($url, 'https://') && strlen($url) <= 2048 ? $url : null;
+        if (! is_string($url) || strlen($url) > 2048 || ! str_starts_with($url, 'https://')) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+        $host = is_array($parts) && ($parts['host'] ?? null) !== null && ! isset($parts['user']) && ! isset($parts['pass']) ? strtolower($parts['host']) : null;
+
+        /** @var list<string> $allowed */
+        $allowed = array_map('strtolower', (array) Config::get('ventpay.connect.challenge_hosts', []));
+
+        return $host !== null && in_array($host, $allowed, true) ? $url : null;
     }
 
     private static function labelOf(mixed $metadata): ?string

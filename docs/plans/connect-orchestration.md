@@ -598,8 +598,15 @@ technikailag nem). **Kötelező enyhítés:** a ventPayen kívüli terhelés és
 6. **Az első terhelés vendég-jelenlétes és 3DS-t kér** (`setup_future_usage=off_session`,
    `payment_method_options[card][request_three_d_secure]=any`, nem `off_session=true`): a vendég az oldalon van; ha a kibocsátó
    a vendéget kéri (3DS — a `any` mellett a jellemző út), a ventPay saját `/r/` linkje **ugyanannak a PaymentIntentnek a saját
-   kihívás-oldalára** (`next_action.redirect_to_url`, https-re korlátozva) visz, `return_url`-lel a ventPay `/m/pay/done`
-   oldalára. A szándékot **nem** mondjuk le és **nincs** mentés nélküli helyreállító Checkout (V4b ezen az úton nem fut): a
+   kihívás-oldalára** (`next_action.redirect_to_url`, https-re és a Stripe-adapter `ventpay.connect.challenge_hosts`
+   listájára — alapértelmezés `hooks.stripe.com` — korlátozva; más host nem következő lépés) visz, `return_url`-lel a ventPay
+   `/m/pay/done` oldalára. **A `POST /m/pay/{token}/card` nem irányít át** (a CSP `form-action` a POST átirányítási láncát is
+   köti, és a lánc a bank oldalán végződne): 200-as ventPay-közbenső oldalt ad, egyetlen sima linkkel a `/r/`-re (új
+   legfelső szintű navigáció, a `form-action` nem érvényes rá, a bank további átirányításai szabadok); a `/r/` link a függő
+   klón határidejéig (`pending_clone_minutes`) él, és egy élő linkje mellett a söprögető ismétlése nem ad ki másikat. Az
+   `/m/pay/done` és `/canceled` a Stripe `payment_intent_client_secret`-et hordó lekérdezésével 303-mal a lekérdezés nélküli
+   címre vált (`no-referrer`, `no-store`), a Caddy web-tier naplója a teljes lekérdezést kitakarja (HUMAN-QUEUE #170 az edge-re).
+   **A 3DS-út élő böngészős igazolásra vár a #150 sandboxban — addig nem „megoldott”.** A szándékot **nem** mondjuk le és **nincs** mentés nélküli helyreállító Checkout (V4b ezen az úton nem fut): a
    mentés a szándékon él (`setup_future_usage`), a siker eseménye (visszakérdezve) a megszokott `afterGuestPresent` úton
    aktivál és csatol; a kudarc leválaszt, a félbehagyott kihívást a söprögető a határidő után (a nyitott szándék
    lemondásával együtt) zárja. Az ismételt esemény nem ad ki új linket. A későbbi off-session terhelések

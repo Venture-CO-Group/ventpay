@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Application\ForgetCustomer;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\Merchants;
@@ -394,7 +393,7 @@ it('válasz nélküli első terhelés: a mandátum függő marad (a kártya se l
 it('a félbehagyott kihívás (requires_action) után a határidőn túl a klón leválasztott és a mandátum visszavont; előtte függő', function () {
     [, $token] = pc_link();
     $this->gateway->onMerchantCharge = pc_challenge();
-    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
 
     expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(0)
         ->and(pc_rows('merchant_payment_methods')[0]->detached_at)->toBeNull()
@@ -466,27 +465,81 @@ function pc_challenge(): Closure
     );
 }
 
-it('ha az kibocsátó a vendéget kéri: ugyanaz a szándék viszi tovább a ventPay /r/ linkjén — nincs megszakítás, nincs mentés nélküli Checkout, a klón függő marad', function () {
+/** The /r/ address an interstitial page links to. */
+function pc_challenge_link($response): string
+{
+    expect((string) $response->getContent())->toMatch('#href="[^"]*/r/[^"]+"#');
+    preg_match('#href="([^"]*/r/[^"]+)"#', (string) $response->getContent(), $m);
+
+    return html_entity_decode($m[1]);
+}
+
+it('ha az kibocsátó a vendéget kéri: a POST NEM irányít át (se /r/-re, se idegen origre) — egy ventPay-oldal vezet tovább a /r/ linken; a szándék nem szakad meg, nincs mentés nélküli Checkout, a klón függő marad', function () {
     [, $token] = pc_link();
     $this->gateway->onMerchantCharge = pc_challenge();
 
-    $response = pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
-    $location = (string) $response->headers->get('Location');
+    $response = pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
+    $link = pc_challenge_link($response);
     $rows = pc_rows('merchant_payments');
+    $csp = (string) $response->headers->get('Content-Security-Policy');
 
-    expect($location)->toContain('/r/')
+    // form-action follows redirects: a POST answered by a redirect chain to the provider is blocked
+    // by the page's own CSP. A plain page and a link (a new top-level navigation) is not.
+    expect($response->isRedirect())->toBeFalse()->and($response->headers->get('Location'))->toBeNull()
+        ->and($link)->toStartWith('https://pay.ventureco.app/r/')
+        ->and((string) $response->getContent())->not->toContain('hooks.stripe.com')->and((string) $response->getContent())->not->toContain('<form')
+        ->and($csp)->toContain("form-action 'self'")->not->toContain('hooks.stripe.com')
+        ->and($response->headers->get('Referrer-Policy'))->toBe('no-referrer')->and($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($rows[0]->status)->toBe('requires_action')->and($rows[0]->checkout_reference)->toBeNull()
-        // Neither the intent is canceled nor a recovery Checkout opened: the save lives on the intent.
         ->and($this->gateway->sequence)->toBe([])
         ->and(pc_rows('merchant_mandates')[0]->pending_since)->not->toBeNull()
-        ->and(pc_rows('merchant_payment_methods')[0]->provider_attached_at)->toBeNull()
-        ->and(app(ActionLinks::class)->resolve(Str::afterLast($location, '/r/')))->toBe('https://hooks.stripe.com/3d_secure_2/hosted?merchant=acct');
+        ->and(pc_rows('merchant_payment_methods')[0]->provider_attached_at)->toBeNull();
+
+    // The link leads to the provider's own challenge page — only the /r/ resolve redirects off-origin.
+    $follow = $this->get(Str::after($link, 'https://pay.ventureco.app'));
+    expect($follow->getStatusCode())->toBe(302)->and((string) $follow->headers->get('Location'))->toBe('https://hooks.stripe.com/3d_secure_2/hosted?merchant=acct');
 });
+
+it('S2: a vendég-jelenlétes kihívás /r/ linkje a függő klón határidejéig él (pending_clone_minutes), nem az action_link_hours-ig', function () {
+    config()->set('ventpay.connect.pending_clone_minutes', 45);
+    config()->set('ventpay.payments.action_link_hours', 24);
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = pc_challenge();
+
+    pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
+
+    $expires = Carbon::parse(pc_as_tenant(fn () => DB::table('payment_action_links')->value('expires_at')));
+    expect((int) round(now()->diffInMinutes($expires, false)))->toBeBetween(44, 46);
+});
+
+it('N1: ha a fizetés már requires_action és élő kihívás-linkje van, a söprögető ismétlése nem ad ki másikat', function () {
+    [, $token] = pc_link();
+    $this->gateway->onMerchantCharge = pc_challenge();
+    pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
+    $links = fn (): int => pc_as_tenant(fn () => DB::table('payment_action_links')->count());
+    expect($links())->toBe(1);
+
+    // The race: the replay finds the payment recorded as processing while its challenge link already lives.
+    pc_as_tenant(fn () => DB::table('merchant_payments')->update(['status' => 'processing', 'intent_reference' => null, 'created_at' => now()->subMinutes(30)]));
+    $this->artisan('ventpay:sweep-merchant-payments')->run();
+
+    expect($links())->toBe(1);
+});
+
+it('az /m/pay/done és /m/pay/canceled a Stripe lekérdezésével (payment_intent_client_secret) 303-mal a lekérdezés nélküli címre vált, no-referrer és no-store mellett', function (string $page) {
+    $response = $this->get("/m/pay/{$page}?payment_intent=pi_3Abc&payment_intent_client_secret=pi_3Abc_secret_XYZ&redirect_status=succeeded");
+
+    expect($response->getStatusCode())->toBe(303)
+        ->and($response->headers->get('Location'))->toEndWith("/m/pay/{$page}")->and((string) $response->headers->get('Location'))->not->toContain('?')
+        ->and($response->headers->get('Referrer-Policy'))->toBe('no-referrer')->and($response->headers->get('Cache-Control'))->toContain('no-store');
+
+    $this->get("/m/pay/{$page}")->assertOk()->assertHeader('Referrer-Policy', 'no-referrer');
+})->with(['done', 'canceled']);
 
 it('a kihívás sikere (a szolgáltató eseménye, visszakérdezve) aktiválja a mandátumot és csatol; egy ismételt esemény nem ad ki új linket', function () {
     [, $token] = pc_link();
     $this->gateway->onMerchantCharge = pc_challenge();
-    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
     $row = pc_rows('merchant_payments')[0];
     $settle = fn () => pc_as_tenant(fn () => app(MerchantCharges::class)->settleIntent((string) $row->provider, (string) $row->account_reference, 'null_pi_sca', false));
 
@@ -513,7 +566,7 @@ it('a kihívás sikere (a szolgáltató eseménye, visszakérdezve) aktiválja a
 it('a kihívás kudarca: a mandátum visszavont, a klón leválasztva, az esemény nem hagy függő állapotot', function () {
     [, $token] = pc_link();
     $this->gateway->onMerchantCharge = pc_challenge();
-    pc_pay($token, pc_form($token, $this->guestCard))->assertStatus(303);
+    pc_pay($token, pc_form($token, $this->guestCard))->assertOk();
     $row = pc_rows('merchant_payments')[0];
     $this->gateway->onMerchantIntentRead = fn (string $account, string $reference) => new MerchantIntentReadback(
         $reference, $account, false, MerchantIntentState::Failed, Money::of((int) $row->amount_minor, app(Currencies::class)->get((string) $row->currency)), null, GatewayFailure::AuthenticationRequired,
@@ -634,7 +687,7 @@ it('újrafelhasznált klón, elbukó új első terhelés: a régi mandátum és 
 it('újrafelhasznált klón, a kihívás (3DS) elhagyva: a határidő után csak az új mandátum vonódik vissza, a kártya és a régi mandátum marad, a nyitott szándék megszakad', function () {
     [$older, $second] = pc_reused($this);
     $this->gateway->onMerchantCharge = pc_challenge();
-    pc_pay($second, pc_form($second, $this->guestCard))->assertStatus(303);
+    pc_pay($second, pc_form($second, $this->guestCard))->assertOk();
     pc_as_tenant(fn () => DB::table('merchant_mandates')->where('id', '!=', $older)->update(['pending_since' => now()->subHours(3)]));
 
     expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(1);
@@ -643,6 +696,37 @@ it('újrafelhasznált klón, a kihívás (3DS) elhagyva: a határidő után csak
     expect($method->detached_at)->toBeNull()->and($method->mandate_id)->toBe($older)->and($method->pending_mandate_id)->toBeNull()
         ->and(collect(pc_rows('merchant_mandates'))->firstWhere('id', $older)->revoked_at)->toBeNull()
         ->and($this->gateway->detached)->toBe([])->and($this->gateway->sequence)->toBe(['cancel-intent']);
+});
+
+it('N2: az abandonPending nem mond le kihívást, ha nincs mit elhagyni (a függő mandátumot az aktiválás már elvitte)', function () {
+    [$older, $second] = pc_reused($this);
+    $this->gateway->onMerchantCharge = pc_challenge();
+    pc_pay($second, pc_form($second, $this->guestCard))->assertOk();
+    // The activation won the race: nothing is pending on the card any more.
+    pc_as_tenant(fn () => DB::table('merchant_payment_methods')->update(['pending_mandate_id' => null]));
+    $method = pc_rows('merchant_payment_methods')[0];
+
+    expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->abandonPending($method->id, 'first_charge_not_succeeded')))->toBeFalse()
+        ->and($this->gateway->sequence)->toBe([])->and($this->gateway->detached)->toBe([]);
+});
+
+it('sweepPending: egy RÉGEBBI bukott fizetés a újrahasznált, aktív klónon nem tesz végét az új, élő kihívásnak', function () {
+    [$older, $second] = pc_reused($this);
+    // An old, failed attempt on the same card — before the newer consent.
+    pc_as_tenant(fn () => DB::table('merchant_payments')->update(['status' => 'failed', 'created_at' => now()->subDays(2)]));
+    $this->gateway->onMerchantCharge = pc_challenge();
+    pc_pay($second, pc_form($second, $this->guestCard))->assertOk();
+
+    expect(pc_as_tenant(fn () => app(MerchantPaymentMethods::class)->sweepPending()))->toBe(0)
+        ->and(pc_rows('merchant_payment_methods')[0]->pending_mandate_id)->not->toBeNull()
+        ->and($this->gateway->sequence)->toBe([]);
+});
+
+it('a pending_mandate_id a kártya saját merchantjának és vendégének mandátumára mutathat, azonos világban (idegen kulcs)', function () {
+    $constraint = pc_as_tenant(fn () => DB::selectOne("select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'merchant_payment_methods_pending_mandate_owner'"));
+
+    expect($constraint)->not->toBeNull()
+        ->and($constraint->def)->toContain('tenant_id, livemode, merchant_id, customer_id, pending_mandate_id')->toContain('merchant_mandates');
 });
 
 it('a klónra a mandátum plafonja és napi korlátja ugyanúgy érvényes — és a vendég jelenlétében történt fizetés nem számít bele', function () {

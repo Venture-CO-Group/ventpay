@@ -29,6 +29,7 @@ return [
         'done' => ['title' => 'Pagamento ricevuto', 'body' => 'Grazie. Puoi chiudere questa pagina.'],
         'canceled' => ['title' => 'Pagamento non completato', 'body' => 'Non è stato addebitato nulla. Riapri il link ricevuto per pagare.'],
         'unavailable' => ['title' => 'Il pagamento non può iniziare ora', 'body' => 'Non è stato addebitato nulla. Riprova tra qualche minuto.'],
+        'challenge' => ['title' => 'Verifica con la tua banca', 'body' => 'La tua banca vuole verificare questo pagamento. Non è ancora stato addebitato nulla. Continua per completare la verifica.', 'button' => 'Continua con la verifica della banca'],
         'not_found' => ['title' => 'Link di pagamento non trovato', 'body' => 'Controlla il link o chiedine uno nuovo all’esercente.'],
     ],
     // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.

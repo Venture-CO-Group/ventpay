@@ -132,6 +132,14 @@ final class PaymentLinkPageController
             return $this->notFound($request);
         }
 
+        if ($outcome->redirectUrl !== null && $this->isChallengeLink($outcome->redirectUrl)) {
+            // The CSP's `form-action` also governs what a POST's redirect chain leads to; /r/ ends
+            // at the bank's page, which the CSP does not name. A page with a link is a new
+            // top-level navigation, and the bank's own hops are then free (V6b review).
+            return response()->view('pay.challenge', ['locale' => $this->locale($request), 'link' => $outcome->redirectUrl])
+                ->withHeaders($this->headers($this->locale($request)));
+        }
+
         if ($outcome->redirectUrl !== null) {
             return redirect()->away($outcome->redirectUrl, 303)->withHeaders($this->headers($this->locale($request)));
         }
@@ -142,12 +150,33 @@ final class PaymentLinkPageController
     /** Where the provider's page sends the guest back: no token in it. */
     public function done(Request $request): BaseResponse
     {
-        return $this->message($request, 'done', 200);
+        return $this->returned($request, 'done');
     }
 
     public function canceled(Request $request): BaseResponse
     {
-        return $this->message($request, 'canceled', 200);
+        return $this->returned($request, 'canceled');
+    }
+
+    /**
+     * The provider appends `payment_intent_client_secret` to the return address of a 3-D Secure
+     * challenge: a credential. The page answers the query-bearing address with a redirect to the
+     * bare one, so it does not stay in the history or reach a Referer (V6b review B1); the access
+     * logs drop it at the edge.
+     */
+    private function returned(Request $request, string $state): BaseResponse
+    {
+        if ($request->getQueryString() !== null && $request->getQueryString() !== '') {
+            return redirect('/m/pay/'.$state, 303)->withHeaders($this->headers($this->locale($request)));
+        }
+
+        return $this->message($request, $state, 200);
+    }
+
+    /** ventPay's own `/r/` address — what the interstitial links to. */
+    private function isChallengeLink(string $url): bool
+    {
+        return str_starts_with((string) parse_url($url, PHP_URL_PATH), '/r/');
     }
 
     private function again(Request $request, string $token, string $problem): BaseResponse

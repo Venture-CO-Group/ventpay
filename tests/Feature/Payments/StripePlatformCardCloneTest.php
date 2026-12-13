@@ -284,3 +284,31 @@ it('a kihívás címe csak https lehet; más nem címe a kihívásnak, és retur
 
     Http::assertSent(fn (Request $r) => ! array_key_exists('return_url', spc_body($r)));
 });
+
+it('S1: a kihívás címének hostja a Stripe-adapter engedélylistáján kell legyen — minden más nem kihívás (nincs következő lépés)', function (string $url, bool $allowed) {
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', [
+        'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => $url]],
+    ]));
+
+    $read = spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'));
+
+    expect($read->nextActionUrl)->toBe($allowed ? $url : null);
+})->with([
+    'the documented host' => ['https://hooks.stripe.com/3d_secure_2/hosted?x=1', true],
+    'another host' => ['https://evil.example.com/3d_secure_2/hosted', false],
+    'a lookalike suffix' => ['https://hooks.stripe.com.evil.example.com/x', false],
+    'userinfo trick' => ['https://hooks.stripe.com@evil.example.com/x', false],
+    'a sibling subdomain' => ['https://evil.stripe.com/x', false],
+    'plain http' => ['http://hooks.stripe.com/x', false],
+]);
+
+it('S1: az engedélylista a konfigurációból jön (ventpay.connect.challenge_hosts), és van alapértéke', function () {
+    expect(config('ventpay.connect.challenge_hosts'))->toContain('hooks.stripe.com');
+
+    config()->set('ventpay.connect.challenge_hosts', ['acs.example.test']);
+    $this->answer = fn () => Http::response(spc_fixture('payment_intent_succeeded', [
+        'next_action' => ['type' => 'redirect_to_url', 'redirect_to_url' => ['url' => 'https://acs.example.test/challenge']],
+    ]));
+
+    expect(spc_as_tenant(fn () => spc_gateway()->retrieveMerchantIntent(SPC_ACCOUNT, 'pi_3OffSessionAlpha0001'))->nextActionUrl)->toBe('https://acs.example.test/challenge');
+});

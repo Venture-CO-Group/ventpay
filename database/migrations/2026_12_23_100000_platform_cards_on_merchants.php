@@ -64,6 +64,10 @@ return new class extends Migration
             $table->uuid('pending_mandate_id')->nullable();
         });
 
+        // The waiting mandate is, like the card's own, this merchant's and this guest's, in this world.
+        DB::statement('alter table merchant_payment_methods add constraint merchant_payment_methods_pending_mandate_owner
+            foreign key (tenant_id, livemode, merchant_id, customer_id, pending_mandate_id)
+            references merchant_mandates (tenant_id, livemode, merchant_id, customer_id, id) on delete restrict');
         DB::statement('alter table merchant_payment_methods add constraint merchant_payment_methods_cloned_from_foreign
             foreign key (tenant_id, cloned_from_payment_method_id) references payment_methods (tenant_id, id) on delete restrict');
         // A `platform` card says where it came from; a `merchant` one has no source here.
@@ -126,6 +130,7 @@ return new class extends Migration
         Schema::dropIfExists('merchant_off_platform_charges');
         DB::statement('drop index if exists merchant_payment_methods_one_live_clone');
         DB::statement('alter table merchant_payment_methods drop constraint if exists merchant_payment_methods_clone_source_check');
+        DB::statement('alter table merchant_payment_methods drop constraint if exists merchant_payment_methods_pending_mandate_owner');
         DB::statement('alter table merchant_payment_methods drop constraint if exists merchant_payment_methods_cloned_from_foreign');
         Schema::table('merchant_payment_methods', function (Blueprint $table): void {
             $table->dropColumn(['cloned_from_payment_method_id', 'provider_attached_at', 'pending_mandate_id']);

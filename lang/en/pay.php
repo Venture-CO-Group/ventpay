@@ -29,6 +29,7 @@ return [
         'done' => ['title' => 'Payment received', 'body' => 'Thank you. You can close this page.'],
         'canceled' => ['title' => 'Payment not completed', 'body' => 'Nothing was charged. Open the link you received again to pay.'],
         'unavailable' => ['title' => 'Payment cannot start now', 'body' => 'Nothing was charged. Please try again in a few minutes.'],
+        'challenge' => ['title' => 'Verification with your bank', 'body' => 'Your bank wants to verify this payment. Nothing has been charged yet. Continue to complete the verification.', 'button' => 'Continue to your bank\'s verification'],
         'not_found' => ['title' => 'Payment link not found', 'body' => 'Please check the link, or ask the merchant for a new one.'],
     ],
     // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.

@@ -29,6 +29,7 @@ return [
         'done' => ['title' => 'Paiement reçu', 'body' => 'Merci. Vous pouvez fermer cette page.'],
         'canceled' => ['title' => 'Paiement non finalisé', 'body' => 'Aucun montant n’a été débité. Rouvrez le lien reçu pour payer.'],
         'unavailable' => ['title' => 'Le paiement ne peut pas démarrer', 'body' => 'Aucun montant n’a été débité. Réessayez dans quelques minutes.'],
+        'challenge' => ['title' => 'Vérification auprès de votre banque', 'body' => 'Votre banque souhaite vérifier ce paiement. Rien n’a encore été débité. Continuez pour terminer la vérification.', 'button' => 'Continuer vers la vérification de la banque'],
         'not_found' => ['title' => 'Lien de paiement introuvable', 'body' => 'Vérifiez le lien ou demandez-en un nouveau au commerçant.'],
     ],
     // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.

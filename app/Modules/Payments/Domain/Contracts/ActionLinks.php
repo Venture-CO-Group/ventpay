@@ -13,9 +13,10 @@ interface ActionLinks
 {
     /**
      * The public address that leads to `$providerUrl` until it expires — or,
-     * `$singleUse`, until its first visit.
+     * `$singleUse`, until its first visit. `$lifetimeMinutes` replaces the configured
+     * lifetime (a guest-present challenge lives as long as the pending card, V6b).
      */
-    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false): string;
+    public function issue(string $paymentId, string $providerUrl, bool $singleUse = false, ?int $lifetimeMinutes = null): string;
 
     /**
      * The provider's address for a token: a string while the link lives,

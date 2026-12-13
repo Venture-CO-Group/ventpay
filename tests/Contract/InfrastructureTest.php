@@ -183,3 +183,24 @@ it('a konfiguráció env() hívást csak a config könyvtárban használ', funct
 
     expect($offenders)->toBe([]);
 });
+
+it('a web-tier naplója a /m/pay lekérdezését is kitakarja — a Stripe a return_url-re payment_intent_client_secret-et fűz', function () {
+    $caddyfile = (string) file_get_contents(base_path('docker/prod/caddy/Caddyfile.web'));
+    preg_match_all('/^\s*regexp "([^"]+)" "([^"]+)"$/m', $caddyfile, $rules, PREG_SET_ORDER);
+    expect($rules)->not->toBeEmpty();
+
+    // Caddy's multi_regexp applies the rules in order; the patterns are plain enough for PCRE.
+    $logged = function (string $uri) use ($rules): string {
+        foreach ($rules as [, $pattern, $replacement]) {
+            $uri = preg_replace('~'.str_replace('~', '\~', $pattern).'~', $replacement, $uri) ?? $uri;
+        }
+
+        return $uri;
+    };
+
+    foreach (['/m/pay/done', '/m/pay/canceled', '/m/pay/abcDEF123', '/M/Pay/done', '/m%2Fpay/done', '/index.php/m/pay/done'] as $path) {
+        $line = $logged($path.'?payment_intent=pi_3Abc&payment_intent_client_secret=pi_3Abc_secret_XYZ&redirect_status=succeeded');
+
+        expect($line)->not->toContain('secret')->and($line)->not->toContain('payment_intent')->and($line)->not->toContain('?');
+    }
+});

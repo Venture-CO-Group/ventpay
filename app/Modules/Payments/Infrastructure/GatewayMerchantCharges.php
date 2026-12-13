@@ -611,14 +611,22 @@ final readonly class GatewayMerchantCharges implements MerchantCharges
                     return null;
                 }
 
-                $url = $this->database->connection()->transaction(function () use ($id, $nextActionUrl): string {
-                    $url = $this->links->issue($id, $nextActionUrl);
+                // One live link per challenge: a replay or a repeated event does not mint another.
+                if ($this->database->connection()->table('payment_action_links')->where('payment_id', $id)->where('expires_at', '>', Carbon::now())->exists()) {
+                    return null;
+                }
+
+                // The link lives as long as the pending card does — no longer.
+                $minutes = max(1, (int) $this->config->get('ventpay.connect.pending_clone_minutes', 120));
+
+                $url = $this->database->connection()->transaction(function () use ($id, $nextActionUrl, $minutes): string {
+                    $url = $this->links->issue($id, $nextActionUrl, false, $minutes);
                     $this->payments->requireAction($id, $url);
 
                     return $url;
                 });
 
-                return [$url, Carbon::now()->addMinutes(max(1, (int) $this->config->get('ventpay.connect.pending_clone_minutes', 120)))];
+                return [$url, Carbon::now()->addMinutes($minutes)];
             }
 
             $gateway = $this->gatewayFor((string) $row->provider);

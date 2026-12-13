@@ -29,6 +29,7 @@ return [
         'done' => ['title' => 'Zahlung erhalten', 'body' => 'Vielen Dank. Sie können diese Seite schließen.'],
         'canceled' => ['title' => 'Zahlung nicht abgeschlossen', 'body' => 'Es wurde nichts belastet. Öffnen Sie den erhaltenen Link erneut, um zu bezahlen.'],
         'unavailable' => ['title' => 'Zahlung kann gerade nicht starten', 'body' => 'Es wurde nichts belastet. Bitte versuchen Sie es in einigen Minuten erneut.'],
+        'challenge' => ['title' => 'Bestätigung bei Ihrer Bank', 'body' => 'Ihre Bank möchte die Zahlung bestätigen. Es wurde noch nichts belastet. Fahren Sie mit der Bestätigung fort.', 'button' => 'Weiter zur Bestätigung der Bank'],
         'not_found' => ['title' => 'Zahlungslink nicht gefunden', 'body' => 'Bitte prüfen Sie den Link oder fordern Sie beim Händler einen neuen an.'],
     ],
     // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
