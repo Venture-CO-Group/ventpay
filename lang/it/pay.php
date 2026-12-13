@@ -29,6 +29,19 @@ return [
         'done' => ['title' => 'Pagamento ricevuto', 'body' => 'Grazie. Puoi chiudere questa pagina.'],
         'canceled' => ['title' => 'Pagamento non completato', 'body' => 'Non è stato addebitato nulla. Riapri il link ricevuto per pagare.'],
         'unavailable' => ['title' => 'Il pagamento non può iniziare ora', 'body' => 'Non è stato addebitato nulla. Riprova tra qualche minuto.'],
+        'challenge' => ['title' => 'Verifica con la tua banca', 'body' => 'La tua banca vuole verificare questo pagamento. Non è ancora stato addebitato nulla. Continua per completare la verifica.', 'button' => 'Continua con la verifica della banca'],
         'not_found' => ['title' => 'Link di pagamento non trovato', 'body' => 'Controlla il link o chiedine uno nuovo all’esercente.'],
+    ],
+    // Connect V6b (HUMAN-QUEUE #169 (b)): paying with a saved platform card.
+    'cards_heading' => 'Paga con una carta salvata',
+    'cards_intro' => 'Usa una carta salvata da noi. Viene condivisa con :merchant solo se acconsenti qui sotto.',
+    'card_label' => ':brand che termina con :last4, scade :expiry',
+    'card_label_no_expiry' => ':brand che termina con :last4',
+    'card_button' => 'Paga :amount con questa carta',
+    'card_accept' => 'Acconsento che :merchant possa addebitare questa carta in seguito, come descritto nelle condizioni di salvataggio della carta qui sopra.',
+    'card_errors' => [
+        'mandate_not_accepted' => 'Seleziona la casella per accettare le condizioni prima di pagare.',
+        'card_not_available' => 'Questa carta non può essere usata per questo pagamento. Scegline un\'altra.',
+        'card_declined' => 'La carta è stata rifiutata. Non è stato addebitato nulla. Prova con un\'altra carta.',
     ],
 ];

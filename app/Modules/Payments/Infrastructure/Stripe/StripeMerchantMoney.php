@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundReason;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use DateTimeImmutable;
+use Illuminate\Support\Facades\Config;
 use Throwable;
 
 /**
@@ -95,12 +96,29 @@ final class StripeMerchantMoney
             // One call, not create-then-confirm: two calls are two keys and a
             // window where the first worked and the second did not.
             'confirm' => 'true',
-            // Merchant-initiated under the guest's mandate (12.3): the guest
-            // is not here to answer a challenge.
-            'off_session' => 'true',
             // A label for the merchant's dashboard; never a lookup key (B1).
             'metadata' => ['ventpay_merchant_payment' => $request->paymentId],
         ];
+
+        if ($request->guestPresent) {
+            // V6b: the guest is on ventPay's page with a card just cloned and
+            // attached. A customer-present charge — it may be challenged — that
+            // also sets the card up for the mandate's later off-session ones.
+            // `card` only: a redirect-based method has nowhere to return to.
+            $payload['setup_future_usage'] = 'off_session';
+            $payload['payment_method_types'] = ['card'];
+            // 3-D Secure asked for on this first charge (review): the guest is here to
+            // answer it, and a card saved for later charges is better saved with it.
+            $payload['payment_method_options'] = ['card' => ['request_three_d_secure' => 'any']];
+            // The challenge happens on the provider's page and comes back to ventPay's.
+            if ($request->returnUrl !== null) {
+                $payload['return_url'] = $request->returnUrl;
+            }
+        } else {
+            // Merchant-initiated under the guest's mandate (12.3): the guest
+            // is not here to answer a challenge.
+            $payload['off_session'] = 'true';
+        }
 
         if (! $request->platformFee->isZero()) {
             // Zero is not sent at all (ADR 0012 2.).
@@ -379,7 +397,50 @@ final class StripeMerchantMoney
             amount: $this->amounts->fromStripe($intent['amount'], strtoupper($intent['currency'])),
             chargeReference: is_string($intent['latest_charge'] ?? null) && preg_match(self::CHARGE, $intent['latest_charge']) === 1 ? $intent['latest_charge'] : null,
             failure: in_array($state, [MerchantIntentState::Failed, MerchantIntentState::RequiresAction], true) ? $failure : null,
+            paymentMethodReference: self::methodOf($intent['payment_method'] ?? null),
+            paymentLabel: self::labelOf($intent['metadata'] ?? null),
+            nextActionUrl: $this->challengeOf($intent['next_action'] ?? null),
         );
+    }
+
+    /**
+     * The card a charge used — the provider's plain id, or the expanded object's.
+     * Anything that is not a card reference is no answer, not a guess.
+     */
+    /**
+     * The bank's challenge page, named by the intent. Only an https address on a host of the
+     * configured list (`ventpay.connect.challenge_hosts`) is one: ventPay hands the guest to it,
+     * so a provider answer naming anything else is no next step — the sweeper ends the attempt.
+     */
+    private function challengeOf(mixed $action): ?string
+    {
+        $url = is_array($action) && is_array($action['redirect_to_url'] ?? null) ? ($action['redirect_to_url']['url'] ?? null) : null;
+
+        if (! is_string($url) || strlen($url) > 2048 || ! str_starts_with($url, 'https://')) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+        $host = is_array($parts) && ($parts['host'] ?? null) !== null && ! isset($parts['user']) && ! isset($parts['pass']) ? strtolower($parts['host']) : null;
+
+        /** @var list<string> $allowed */
+        $allowed = array_map('strtolower', (array) Config::get('ventpay.connect.challenge_hosts', []));
+
+        return $host !== null && in_array($host, $allowed, true) ? $url : null;
+    }
+
+    private static function labelOf(mixed $metadata): ?string
+    {
+        $label = is_array($metadata) ? ($metadata['ventpay_merchant_payment'] ?? null) : null;
+
+        return is_string($label) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/', $label) === 1 ? $label : null;
+    }
+
+    private static function methodOf(mixed $method): ?string
+    {
+        $id = is_array($method) ? ($method['id'] ?? null) : $method;
+
+        return is_string($id) && preg_match(self::METHOD, $id) === 1 ? $id : null;
     }
 
     /**

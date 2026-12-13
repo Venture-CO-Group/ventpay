@@ -68,6 +68,11 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
             ->where('m.customer_id', $customerId)
             ->whereNull('m.detached_at')
             ->whereNull('d.revoked_at')
+            // A platform card ventPay cloned here counts once the provider
+            // confirmed it attached (V6b); before that it is nothing to list.
+            ->where(fn (Builder $q) => $q->where('m.scope', 'merchant')->orWhereNotNull('m.provider_attached_at'))
+            // A mandate still pending its first successful charge is no mandate yet.
+            ->whereNull('d.pending_since')
             ->when($after !== null, fn (Builder $q) => $q->whereRaw('(m.created_at, m.id) > (?, ?)', $after?->boundary() ?? []))
             ->orderBy('m.created_at')
             ->orderBy('m.id')
@@ -131,6 +136,190 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
         }
     }
 
+    public function abandonPending(string $methodId, string $why): bool
+    {
+        if (! Str::isUuid($methodId)) {
+            return false;
+        }
+
+        $this->assertConnectAllowed();
+
+        $reused = $this->database->connection()->transaction(function () use ($methodId, $why): ?bool {
+            $card = $this->table('merchant_payment_methods')->where('id', $methodId)->whereNull('detached_at')
+                ->whereNotNull('pending_mandate_id')->lockForUpdate()->first();
+
+            if ($card === null) {
+                return null;
+            }
+
+            // A reused, already active card: only the NEW, pending consent goes. The card
+            // and the older mandate in force are the guest's, whoever failed this attempt.
+            $now = Carbon::now();
+            $this->table('merchant_mandates')->where('id', $card->pending_mandate_id)->whereNull('revoked_at')
+                ->update(['revoked_at' => $now, 'updated_at' => $now]);
+            $this->table('merchant_payment_methods')->where('id', $methodId)->update(['pending_mandate_id' => null, 'updated_at' => $now]);
+            $this->audit->record(
+                action: 'merchant_mandate.revoked',
+                resourceType: 'merchant_mandate',
+                resourceId: (string) $card->pending_mandate_id,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => (string) $card->merchant_id, 'by' => $why, 'card_kept' => true],
+            );
+
+            return true;
+        });
+
+        if ($reused === true) {
+            // The state is decided; only now is the guest's open challenge ended (best effort).
+            $this->cancelOpenChallenges($methodId);
+
+            return true;
+        }
+
+        $card = $this->revoke(
+            fn (Builder $q) => $q->where('id', $methodId)->whereIn('mandate_id', $this->table('merchant_mandates')->whereNotNull('pending_since')->select('id')),
+            $why,
+        );
+
+        if ($card === null) {
+            return false;
+        }
+
+        // The intent would otherwise save a card ventPay has just stopped answering for.
+        $this->cancelOpenChallenges($methodId);
+        $this->detachAtProvider($card);
+
+        return true;
+    }
+
+    /** A guest-present charge waiting for the guest's challenge on this card: canceled at the provider. */
+    private function cancelOpenChallenges(string $methodId): void
+    {
+        $open = $this->table('merchant_payments')->where('payment_method_id', $methodId)->where('guest_present', true)
+            ->where('status', 'requires_action')->whereNotNull('intent_reference')->whereNotNull('account_reference')
+            ->get(['id', 'provider', 'account_reference', 'intent_reference']);
+
+        foreach ($open as $payment) {
+            try {
+                $this->gatewayFor((string) $payment->provider)->cancelMerchantIntent(
+                    (string) $payment->account_reference,
+                    (string) $payment->intent_reference,
+                    "merchant-payment:{$payment->id}:cancel-intent",
+                );
+            } catch (Throwable $e) {
+                Log::warning('The open challenge of an abandoned cloned card could not be canceled at the provider.', ['merchant_payment_id' => (string) $payment->id, 'exception' => $e::class]);
+            }
+        }
+    }
+
+    public function sweepPending(): int
+    {
+        $cutoff = Carbon::now()->subMinutes(max(1, (int) $this->config->get('ventpay.connect.pending_clone_minutes', 120)));
+        $open = ['processing', 'requires_payment_method', 'requires_action'];
+        $ended = ['failed', 'canceled', 'expired'];
+
+        $ids = $this->table('merchant_payment_methods as m')
+            // The mandate that is pending: the card's own, or — on a reused, active card — the newer one waiting.
+            ->join('merchant_mandates as d', fn ($j) => $j->on('d.id', '=', $this->database->connection()->raw('coalesce(m.pending_mandate_id, m.mandate_id)')))
+            ->where('m.scope', 'platform')
+            ->whereNull('m.detached_at')
+            ->whereNotNull('d.pending_since')
+            // Money may still be on its way: not the sweeper's to cut off.
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('merchant_payments as p')
+                ->whereColumn('p.payment_method_id', 'm.id')->where('p.status', 'processing'))
+            // Only the attempt of THIS pending consent counts: on a reused, active card an older,
+            // failed or finished payment says nothing about the new first charge.
+            ->where(fn (Builder $q) => $q->where('d.pending_since', '<', $cutoff)
+                ->orWhereExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereColumn('p.created_at', '>=', 'd.pending_since')->whereIn('p.status', $ended))
+                ->orWhereNotExists(fn (Builder $e) => $e->selectRaw('1')->from('merchant_payments as p')
+                    ->whereColumn('p.payment_method_id', 'm.id')->whereColumn('p.created_at', '>=', 'd.pending_since')->whereIn('p.status', $open)))
+            ->orderBy('m.created_at')->orderBy('m.id')
+            ->pluck('m.id')->all();
+
+        $abandoned = 0;
+
+        foreach ($ids as $id) {
+            $abandoned += $this->abandonPending((string) $id, 'first_charge_not_succeeded') ? 1 : 0;
+        }
+
+        return $abandoned;
+    }
+
+    public function revokeClonesOf(string $platformPaymentMethodId, string $by): int
+    {
+        if (! Str::isUuid($platformPaymentMethodId)) {
+            return 0;
+        }
+
+        $ids = $this->table('merchant_payment_methods')
+            ->where('cloned_from_payment_method_id', $platformPaymentMethodId)
+            ->whereNull('detached_at')
+            ->pluck('id')->all();
+
+        $revoked = 0;
+
+        foreach ($ids as $id) {
+            $card = $this->revoke(fn (Builder $q) => $q->where('id', (string) $id), $by);
+
+            if ($card !== null) {
+                $this->detachAtProvider($card);
+                $revoked++;
+            }
+        }
+
+        return $revoked;
+    }
+
+    public function revokePlatformCards(string $merchantId, bool $providerReachable): int
+    {
+        if (! Str::isUuid($merchantId)) {
+            return 0;
+        }
+
+        // In the caller's transaction (the merchant's own state change): the
+        // cards go with the merchant or not at all. Only the cards ventPay
+        // cloned — the guest's own saved ones at the merchant are the merchant's.
+        $cards = $this->table('merchant_payment_methods')
+            ->where('merchant_id', $merchantId)
+            ->where('scope', 'platform')
+            ->whereNull('detached_at')
+            ->lockForUpdate()
+            ->get();
+
+        $now = Carbon::now();
+
+        foreach ($cards as $card) {
+            $this->table('merchant_payment_methods')->where('id', $card->id)->update([
+                'detached_at' => $now,
+                // Nothing to call at an account that is gone; otherwise the sweeper detaches.
+                'provider_detached_at' => $providerReachable ? null : $now,
+                'updated_at' => $now,
+            ]);
+            $this->table('merchant_mandates')->whereIn('id', array_filter([$card->mandate_id, $card->pending_mandate_id]))->whereNull('revoked_at')
+                ->update(['revoked_at' => $now, 'updated_at' => $now]);
+
+            $this->audit->record(
+                action: 'merchant_payment_method.detached',
+                resourceType: 'merchant_payment_method',
+                resourceId: (string) $card->id,
+                actor: $this->actors->actor(),
+                changes: ['merchant_id' => $merchantId, 'mandate_revoked' => true, 'by' => 'merchant_offboarded'],
+            );
+        }
+
+        if (! $providerReachable) {
+            // A card an earlier step (the merchant's rejection) left for the
+            // sweeper has nothing to be detached from either, now.
+            $this->table('merchant_payment_methods')
+                ->where('merchant_id', $merchantId)->where('scope', 'platform')
+                ->whereNotNull('detached_at')->whereNull('provider_detached_at')
+                ->update(['provider_detached_at' => $now, 'updated_at' => $now]);
+        }
+
+        return $cards->count();
+    }
+
     public function sweep(): array
     {
         $counts = ['detached' => 0, 'attention' => 0, 'failed' => 0];
@@ -170,7 +359,7 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
 
             $now = Carbon::now();
             $this->table('merchant_payment_methods')->where('id', $card->id)->update(['detached_at' => $now, 'updated_at' => $now]);
-            $this->table('merchant_mandates')->where('id', $card->mandate_id)->whereNull('revoked_at')
+            $this->table('merchant_mandates')->whereIn('id', array_filter([$card->mandate_id, $card->pending_mandate_id]))->whereNull('revoked_at')
                 ->update(['revoked_at' => $now, 'updated_at' => $now]);
 
             $this->audit->record(
@@ -188,8 +377,7 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
     /**
      * The provider side, with the card's own key. A failure is logged for
      * the sweeper, never undone here: the card is revoked either way.
-     */
-    /**
+     *
      * @return 'detached'|'attention'|'failed'
      */
     private function detachAtProvider(object $card): string
@@ -216,7 +404,10 @@ final readonly class GatewayMerchantPaymentMethods implements MerchantPaymentMet
                 // attached any more. Asking again with the same key cannot
                 // change it; the card is revoked here either way. One alert,
                 // then done.
-                Log::critical('The provider refused the detach of a saved card revoked here; not retried, a person may check the merchant\'s account.', [
+                // A clone that was never attached (a failed or abandoned first charge) has
+                // nothing to detach: the refusal is expected, not an alert (V6b).
+                $level = $card->provider_attached_at === null && $card->scope === 'platform' ? 'warning' : 'critical';
+                Log::{$level}('The provider refused the detach of a saved card revoked here; not retried, a person may check the merchant\'s account.', [
                     'merchant_payment_method_id' => $id,
                     'failure' => $e->failure->value,
                 ]);

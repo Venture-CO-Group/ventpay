@@ -17,6 +17,8 @@ use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\CheckoutSessionRequest;
 use App\Modules\Payments\Domain\Gateway\CheckoutSessionResult;
 use App\Modules\Payments\Domain\Gateway\CheckoutStatus;
+use App\Modules\Payments\Domain\Gateway\ClonedPaymentMethod;
+use App\Modules\Payments\Domain\Gateway\ClonePaymentMethodRequest;
 use App\Modules\Payments\Domain\Gateway\ConfirmedSetup;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
@@ -102,6 +104,7 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
         private readonly StripeConnect $connect,
         private readonly StripeMerchantCheckout $merchantCheckouts,
         private readonly StripeMerchantMoney $merchantMoney,
+        private readonly StripeMerchantCards $merchantCards,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -1848,6 +1851,21 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
     public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback
     {
         return $this->merchantMoney->retrieveDispute($accountReference, $reference);
+    }
+
+    public function createMerchantCustomer(string $accountReference, string $customerId, string $idempotencyKey): string
+    {
+        return $this->merchantCards->createCustomer($accountReference, $customerId, $idempotencyKey);
+    }
+
+    public function cloneMerchantPaymentMethod(ClonePaymentMethodRequest $request): ClonedPaymentMethod
+    {
+        return $this->merchantCards->clone($request);
+    }
+
+    public function attachMerchantPaymentMethod(string $accountReference, string $reference, string $customerReference, string $idempotencyKey): void
+    {
+        $this->merchantCards->attach($accountReference, $reference, $customerReference, $idempotencyKey);
     }
 
     /**

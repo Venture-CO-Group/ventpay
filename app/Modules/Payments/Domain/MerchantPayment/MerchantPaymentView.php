@@ -30,5 +30,14 @@ final readonly class MerchantPaymentView
         public DateTimeImmutable $createdAt,
         public ?DateTimeImmutable $succeededAt,
         public ?MerchantPaymentMethodView $paymentMethod = null,
+        /**
+         * V6b: charged through the provider's intent path (an off-session charge
+         * or a guest-present one on a cloned card), as opposed to a hosted
+         * checkout. `offSession` says what `/v1` shows; this says how the money
+         * is settled.
+         */
+        public bool $viaIntent = false,
+        /** The guest was on ventPay's page (V6b). */
+        public bool $guestPresent = false,
     ) {}
 }

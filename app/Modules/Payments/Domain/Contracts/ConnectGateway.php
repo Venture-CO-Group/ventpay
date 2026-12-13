@@ -6,6 +6,8 @@ namespace App\Modules\Payments\Domain\Contracts;
 
 use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
+use App\Modules\Payments\Domain\Gateway\ClonedPaymentMethod;
+use App\Modules\Payments\Domain\Gateway\ClonePaymentMethodRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountRequest;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
@@ -113,4 +115,28 @@ interface ConnectGateway
      * cannot be read, so the event is retried.
      */
     public function retrieveMerchantDispute(string $accountReference, string $reference): MerchantDisputeReadback;
+
+    /**
+     * The guest as the merchant's account knows them (V6b): created before
+     * their platform card is cloned there. Only ventPay's own customer id goes
+     * along, as a label — no name, no e-mail. Throws like the other writes:
+     * unanswered (it may exist) or refused (it does not).
+     */
+    public function createMerchantCustomer(string $accountReference, string $customerId, string $idempotencyKey): string;
+
+    /**
+     * Clones a PLATFORM saved card onto the merchant's account (V6b, ADR 0012
+     * 14. (a), HUMAN-QUEUE #169 (b)). Until attached the clone is good for one
+     * use at most. Throws `GatewayCallFailed`: `because()` when the provider
+     * refused, `unanswered()` when it may or may not have cloned.
+     */
+    public function cloneMerchantPaymentMethod(ClonePaymentMethodRequest $request): ClonedPaymentMethod;
+
+    /**
+     * Attaches a clone to the guest's customer on the merchant's account — the
+     * step that makes it chargeable again, and the one that lets the merchant
+     * charge it from their own Dashboard: ventPay calls it only after the guest
+     * accepted the merchant-addressed mandate (#169 (b)).
+     */
+    public function attachMerchantPaymentMethod(string $accountReference, string $reference, string $customerReference, string $idempotencyKey): void;
 }

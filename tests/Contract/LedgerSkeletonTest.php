@@ -20,7 +20,9 @@ it('a leképzés EGY helyen él — modulokba szórva nem', function () {
         // használja — egyik sem dönt számlakódról.
         if (str_contains($relative, 'Ledger/Domain/LedgerMapper.php')
             || str_contains($relative, 'Invoicing/Providers/InvoicingServiceProvider.php')
-            || str_contains($relative, 'Billing/Infrastructure/DatabaseBillingDocuments.php')) {
+            || str_contains($relative, 'Billing/Infrastructure/DatabaseBillingDocuments.php')
+            // The Null driver's test card: its last four digits, not an account code (V6b).
+            || str_contains($relative, 'Payments/Infrastructure/NullGateway.php')) {
             continue;
         }
 

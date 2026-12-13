@@ -5,18 +5,30 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
+use App\Modules\Payments\Domain\Contracts\MerchantCharges;
 use App\Modules\Payments\Domain\Contracts\MerchantCheckouts;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
+use App\Modules\Payments\Domain\Contracts\MerchantPayments;
+use App\Modules\Payments\Domain\Contracts\MerchantPlatformCards;
 use App\Modules\Payments\Domain\Contracts\Merchants;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\Gateway\MerchantCheckoutState;
 use App\Modules\Payments\Domain\MerchantPayment\MandateOffer;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantCheckoutStart;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardClone;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardNotOffered;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardPending;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformCardRequest;
+use App\Modules\Payments\Domain\MerchantPayment\PlatformFeeSchedule;
 use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\PaymentLink\IssuedMerchantPaymentLink;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkCardChoice;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkCardOutcome;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkDraft;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkExhausted;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotFound;
@@ -64,6 +76,9 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
         private readonly CurrentActor $actors,
         private readonly Repository $config,
         private readonly PublicLinkRoutes $routes,
+        private readonly MerchantPlatformCards $cards,
+        private readonly MerchantCharges $charges,
+        private readonly MerchantPayments $payments,
     ) {}
 
     public function create(MerchantPaymentLinkDraft $draft): IssuedMerchantPaymentLink
@@ -99,6 +114,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                     'mandate_purposes' => $offer === null ? null : json_encode($offer->purposeValues(), JSON_THROW_ON_ERROR),
                     'mandate_max_amount_minor' => $offer?->maxAmount->amountMinor,
                     'mandate_max_charges_per_day' => $offer === null ? MandateOffer::DEFAULT_CHARGES_PER_DAY : $offer->maxChargesPerDay,
+                    'offer_saved_cards' => $draft->offerSavedCards,
                     'status' => MerchantPaymentLinkStatus::Open->value,
                     'openings' => 0,
                     'expires_at' => $draft->expiresAt,
@@ -123,6 +139,7 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
                         'currency' => $draft->amount->currency->code,
                         'expires_at' => Carbon::instance($draft->expiresAt)->toIso8601ZuluString(),
                         'mandate_offered' => $offer !== null,
+                        'saved_cards_offered' => $draft->offerSavedCards,
                     ],
                 );
             });
@@ -276,6 +293,195 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
             return $opening;
         });
+    }
+
+    public function payWithSavedCard(string $token, MerchantPaymentLinkCardChoice $choice, string $locale = 'en'): ?MerchantPaymentLinkCardOutcome
+    {
+        return $this->onLink($token, function (string $linkId) use ($choice): ?MerchantPaymentLinkCardOutcome {
+            $link = $this->table('merchant_payment_links')->where('id', $linkId)->first();
+
+            if ($link === null) {
+                return null;
+            }
+
+            // The same attempt again — a double submit — is what it already made,
+            // even on a link it has since paid.
+            $requestKey = hash('sha256', "merchant-payment-link:{$linkId}:saved-card:{$choice->attempt}");
+            $existing = Str::isUuid($choice->attempt) ? $this->payments->findByRequestKey($requestKey) : null;
+
+            if ($existing !== null) {
+                return $this->repeated($link, $existing->id, $existing->status, $choice->cardId);
+            }
+
+            $status = $this->status($link);
+
+            if ($status !== MerchantPaymentLinkStatus::Open) {
+                return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, $status->value));
+            }
+
+            $page = $this->pageOf($link, 'open');
+            $offer = $this->offerOf($link);
+
+            // Only where the consumer asked for it and a mandate is offered.
+            if (! (bool) $link->offer_saved_cards || $offer === null || ! Str::isUuid($choice->attempt)) {
+                return new MerchantPaymentLinkCardOutcome(null, $page, 'card_not_available');
+            }
+
+            // The guest agreed to THIS text: the digest of what the page showed
+            // is the echo, as the hosted page's own echo is (V4a).
+            if (! $choice->acceptMandate || ! hash_equals($this->digestOf($offer), $choice->mandateDigest)) {
+                return new MerchantPaymentLinkCardOutcome(null, $page, 'mandate_not_accepted');
+            }
+
+            if ((int) $link->openings >= (int) $this->config->get('ventpay.connect.payment_link_max_openings', 20)) {
+                throw MerchantPaymentLinkExhausted::make();
+            }
+
+            $this->checkouts->assertCanStart((string) $link->merchant_id);
+
+            try {
+                $clone = $this->cards->clone(new PlatformCardRequest(
+                    merchantId: (string) $link->merchant_id,
+                    customerId: (string) $link->customer_id,
+                    platformPaymentMethodId: $choice->cardId,
+                    requestKey: $requestKey,
+                ));
+            } catch (PlatformCardNotOffered) {
+                return new MerchantPaymentLinkCardOutcome(null, $page, 'card_not_available');
+            } catch (PlatformCardPending) {
+                return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, 'processing'));
+            }
+
+            $started = $this->recordAttempt($linkId, $link, $clone, $offer, $requestKey);
+
+            if ($started instanceof MerchantPaymentLinkCardOutcome) {
+                return $started;
+            }
+
+            [$paymentId] = $started;
+
+            // The first charge is guest-present, with the customer and
+            // `setup_future_usage`: the PROVIDER attaches the card when it succeeds, and the
+            // mandate comes into force then (`afterGuestPresent`). A failure, a cancellation
+            // or an abandoned challenge detaches the clone and revokes the mandate. ventPay
+            // never attaches a card on its own (review BLOCKING).
+            try {
+                $charged = $this->charges->chargeRecorded($paymentId);
+            } catch (GatewayRequestNotSent) {
+                throw GatewayCallFailed::unanswered('charge a saved card');
+            }
+
+            return $this->outcomeOf($link, $charged->payment->status, $charged->actionUrl);
+        });
+    }
+
+    /**
+     * The mandate, the clone and the payment — written together, under the
+     * link's lock, once the provider has cloned the card: a refusal before this
+     * leaves nothing of ours. The live hosted page, if there is one, ends first;
+     * a guest who got to it first (paid, or paying) keeps their payment and no
+     * card is kept.
+     *
+     * @return array{0: string, 1: string}|MerchantPaymentLinkCardOutcome the payment and card ids
+     */
+    private function recordAttempt(string $linkId, object $link, PlatformCardClone $clone, MandateOffer $offer, string $requestKey): array|MerchantPaymentLinkCardOutcome
+    {
+        try {
+            return $this->database->connection()->transaction(function () use ($linkId, $link, $clone, $offer, $requestKey): array|MerchantPaymentLinkCardOutcome {
+                $locked = $this->locked($linkId);
+                $status = $this->status($locked);
+
+                if ($status !== MerchantPaymentLinkStatus::Open) {
+                    return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($locked, $status->value));
+                }
+
+                if ($this->endCurrent($locked) !== null) {
+                    return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($locked, 'processing'));
+                }
+
+                $now = new DateTimeImmutable;
+                $methodId = $this->cards->keep($clone, $this->offerOf($locked) ?? $offer, $now);
+
+                $paymentId = $this->payments->record(new MerchantPaymentDraft(
+                    merchantId: (string) $link->merchant_id,
+                    customerId: (string) $link->customer_id,
+                    purpose: MerchantPaymentPurpose::from((string) $link->purpose),
+                    amount: $this->amountOf($link),
+                    // HUMAN-QUEUE #153: zero until the fee has an approved ledger line.
+                    feeSchedule: PlatformFeeSchedule::none($this->amountOf($link)->currency),
+                    provider: (string) $this->table('merchant_gateway_accounts')->where('merchant_id', $link->merchant_id)->value('provider'),
+                    // The intent path (the sweeper and the events settle it), said
+                    // truthfully to `/v1` through `guestPresent`.
+                    offSession: true,
+                    paymentMethodId: $methodId,
+                    externalRef: $link->external_ref === null ? null : (string) $link->external_ref,
+                    description: (string) ($link->description ?? $this->merchantName((string) $link->merchant_id)),
+                    successUrl: $this->pageUrl('done'),
+                    cancelUrl: $this->pageUrl('canceled'),
+                    initialStatus: MerchantPaymentStatus::Processing,
+                    accountReference: (string) $this->table('merchant_gateway_accounts')->where('merchant_id', $link->merchant_id)->value('account_reference'),
+                    requestKey: $requestKey,
+                    paymentLinkId: $linkId,
+                    guestPresent: true,
+                ));
+
+                $this->table('merchant_payment_links')->where('id', $linkId)->update([
+                    'current_payment_id' => $paymentId,
+                    'openings' => (int) $locked->openings + 1,
+                    'updated_at' => Carbon::now(),
+                ]);
+
+                return [$paymentId, $methodId];
+            });
+        } catch (PlatformCardPending) {
+            return new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, 'processing'));
+        } catch (UniqueConstraintViolationException $race) {
+            // The same attempt, sent twice at once: the first one's payment.
+            $existing = $this->payments->findByRequestKey($requestKey);
+
+            if ($existing === null) {
+                throw $race;
+            }
+
+            return $this->repeated($link, $existing->id, $existing->status, $clone->platformPaymentMethodId);
+        }
+    }
+
+    /**
+     * The same attempt again (a double submit, a reload of the POST): what the
+     * first one made, never a second charge — unless it was for another card,
+     * which is a reused key.
+     */
+    private function repeated(object $link, string $paymentId, MerchantPaymentStatus $status, string $cardId): MerchantPaymentLinkCardOutcome
+    {
+        $from = $this->table('merchant_payments as p')
+            ->join('merchant_payment_methods as m', 'm.id', '=', 'p.payment_method_id')
+            ->where('p.id', $paymentId)->value('m.cloned_from_payment_method_id');
+
+        if ($from !== $cardId) {
+            throw RequestKeyReused::make();
+        }
+
+        return $this->outcomeOf($link, $status, null);
+    }
+
+    private function outcomeOf(object $link, MerchantPaymentStatus $status, ?string $actionUrl): MerchantPaymentLinkCardOutcome
+    {
+        if ($actionUrl !== null) {
+            // The issuer wants the guest: ventPay's own link to a new hosted page.
+            return new MerchantPaymentLinkCardOutcome($actionUrl, $this->pageOf($link, 'open'));
+        }
+
+        return match ($status) {
+            MerchantPaymentStatus::Failed, MerchantPaymentStatus::Canceled, MerchantPaymentStatus::Expired => new MerchantPaymentLinkCardOutcome(null, $this->pageOf($link, 'open'), 'card_declined'),
+            // Relative: the browser keeps to the origin it is on.
+            default => new MerchantPaymentLinkCardOutcome('/m/pay/done', $this->pageOf($link, 'processing')),
+        };
+    }
+
+    private function digestOf(MandateOffer $offer): string
+    {
+        return hash('sha256', $offer->textVersion."\n".$offer->text);
     }
 
     /**
@@ -443,6 +649,8 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
 
     private function pageOf(object $link, string $state): MerchantPaymentLinkPage
     {
+        $offer = $state === 'open' && (bool) $link->offer_saved_cards ? $this->offerOf($link) : null;
+
         return new MerchantPaymentLinkPage(
             state: $state,
             merchantName: $this->merchantName((string) $link->merchant_id),
@@ -452,6 +660,9 @@ final class GatewayMerchantPaymentLinks implements MerchantPaymentLinks
             mandateText: $link->mandate_text === null ? null : (string) $link->mandate_text,
             livemode: (bool) $link->livemode,
             mandateChargesPerDay: $link->mandate_text === null ? null : (int) $link->mandate_max_charges_per_day,
+            // The guest's own platform cards, beside the text they would agree to.
+            savedCards: $offer === null ? [] : $this->cards->choicesFor((string) $link->merchant_id, (string) $link->customer_id),
+            mandateDigest: $offer === null ? null : $this->digestOf($offer),
         );
     }
 

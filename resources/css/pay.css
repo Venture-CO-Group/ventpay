@@ -83,6 +83,13 @@ body {
   cursor: pointer;
 }
 
+/* The same button as a plain link (the bank's challenge, V6b). */
+a.pay__button {
+  box-sizing: border-box;
+  text-align: center;
+  text-decoration: none;
+}
+
 .pay__banner {
   margin-bottom: var(--vt-space-4);
   padding: var(--vt-space-2) var(--vt-space-3);

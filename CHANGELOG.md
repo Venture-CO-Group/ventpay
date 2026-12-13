@@ -3,6 +3,36 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.32.0] — unreleased — Connect V6b: a guest's platform card on the merchant, after the mandate
+
+**Owner decision, 2026-12-13 (HUMAN-QUEUE #169 (b), Tamás).** The guest's platform-level saved card is cloned onto the
+merchant's account and attached to the guest's customer there — only after the guest accepted the merchant-addressed
+mandate on ventPay's own page. The price the owner accepted: the merchant can charge the attached card from their own
+Dashboard, outside the mandate. The required mitigation is built. Every live switch stays `false` (`CONNECT_LIVE`
+untouched); `/v1` extended only; the ledger is not touched.
+
+### Added
+- `/m/pay/{token}` offers the guest's OWN platform cards (brand, last four, expiry — never a provider token or a name)
+  when the link asked for it: `offer_saved_cards` (additive `/v1` field, default `false`, only with
+  `save_payment_method_for: off_session` and a mandate). `POST /m/pay/{token}/card`: the mandate text's digest is the
+  echo, the page's `attempt` the request key; customer on the merchant account, clone, attach, then a customer-present
+  charge (`setup_future_usage=off_session`); a challenge opens ventPay's own `/r/` link. A refused or unanswered clone
+  leaves no mandate, card or payment. ventPay never attaches the card itself: the mandate is PENDING and the first,
+  customer-present charge (`setup_future_usage=off_session`, 3-D Secure requested) is what attaches it on success; a failed,
+  canceled or abandoned first charge detaches the clone and revokes the mandate (sweeper deadline for abandoned challenges).
+- Detection of charges made outside ventPay on a cloned card: the Connect `payment_intent.*` event is a trigger, the
+  intent is read back, a charge on a ventPay clone with no ventPay payment is a `merchant_off_platform_charges`
+  observation (no money mirror, no ledger entry), shown read-only on the merchant's admin page, and announced once as
+  `merchant.off_platform_charge_detected` (webhook-consumers 1.7, 3.0.13). A merchant with no clone is never asked about.
+- Clones are revoked with the platform card's detach, the customer's forget, and the merchant's offboarding (`rejected` / `disconnected`); a reused clone keeps its older mandate in force (the newer one waits as `pending_mandate_id`) until the new first charge succeeds, and `activate()` swaps them in one transaction (`merchant_mandate.revoked` audit); a failed or abandoned new attempt revokes only the new mandate and never detaches the attached card.
+- Review round 4: `POST /m/pay/{token}/card` answers a challenge with a ventPay interstitial page (one plain link to `/r/`) instead of a redirect chain the CSP `form-action` would block; `/m/pay/done` and `/canceled` drop the provider's `payment_intent_client_secret` query with a 303 and the web-tier access log redacts the whole query of those two pages (a token page's query is kept, as before); the challenge host must be on `ventpay.connect.challenge_hosts` (`hooks.stripe.com`); the challenge link lives `pending_clone_minutes`; a live link is never minted twice; `abandonPending` cancels the open challenge only after the state decision; `sweepPending` counts only payments since the pending mandate; `pending_mandate_id` has a same-mode owner foreign key. The live 3-D Secure check waits for the #150 sandbox.
+- 3-D Secure is the main path: the guest-present charge's challenge runs on the intent's own page (`next_action`, https only, `return_url` back to `/m/pay/done`) behind ventPay's `/r/` link — no intent cancel, no save-less recovery Checkout; the provider event (read back) activates and attaches. A guest-present first charge stuck in `processing` past 23 hours flags attention, and its text says the pending clone's fate is a person's decision too; a provider refusal to detach a never-attached clone is a `warning`, an attached one stays `critical`.
+- Migration (expand-only): `merchant_payment_links.offer_saved_cards`, `merchant_payments.guest_present` (a guest-present
+  payment is `off_session: false` in `/v1` and counts toward neither the daily limit nor the declined-attempt cap),
+  `merchant_payment_methods.cloned_from_payment_method_id` / `provider_attached_at` / `pending_mandate_id`, `merchant_off_platform_charges`.
+- The Stripe adapter: `StripeMerchantCards` (customer, clone, attach); the Stripe request/response shapes are
+  documentation-derived until the sandbox (#150).
+
 ## [1.31.0] — unreleased — Connect V7b: invoices issued in the merchant's name
 
 **Owner decisions, 2026-12-12 (HUMAN-QUEUE #152 (a)-(f), the tax advisor approved all).** Every live switch stays

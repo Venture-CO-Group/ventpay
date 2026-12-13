@@ -111,6 +111,7 @@ final class DatabaseMerchantPayments implements MerchantPayments
                 'amount_minor' => $draft->amount->amountMinor,
                 'platform_fee_minor' => $fee->amountMinor,
                 'off_session' => $draft->offSession,
+                'guest_present' => $draft->guestPresent,
                 'external_ref' => $draft->externalRef,
                 'provider' => $draft->provider,
                 'checkout_reference' => $draft->checkoutReference,
@@ -1516,7 +1517,9 @@ final class DatabaseMerchantPayments implements MerchantPayments
             amountRefunded: $this->money((int) $row->amount_refunded_minor, $currency),
             platformFee: $this->money((int) $row->platform_fee_minor, $currency),
             platformFeeRefunded: $this->money((int) $row->platform_fee_refunded_minor, $currency),
-            offSession: (bool) $row->off_session,
+            // What `/v1` says: a guest-present charge is not off-session, however
+            // it is settled (V6b).
+            offSession: (bool) $row->off_session && ! (bool) $row->guest_present,
             disputed: (bool) $row->disputed,
             failureCode: $row->failure_code === null ? null : MerchantPaymentFailureCode::from((string) $row->failure_code),
             externalRef: $row->external_ref === null ? null : (string) $row->external_ref,
@@ -1524,6 +1527,8 @@ final class DatabaseMerchantPayments implements MerchantPayments
             succeededAt: $row->succeeded_at === null ? null : new DateTimeImmutable((string) $row->succeeded_at),
             paymentMethod: $row->payment_method_id === null ? null
                 : ($methods === null ? $this->methodViews([(string) $row->payment_method_id]) : $methods)[(string) $row->payment_method_id] ?? null,
+            viaIntent: (bool) $row->off_session,
+            guestPresent: (bool) $row->guest_present,
         );
     }
 

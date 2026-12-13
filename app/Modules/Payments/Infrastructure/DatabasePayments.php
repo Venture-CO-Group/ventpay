@@ -11,6 +11,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
+use App\Modules\Payments\Domain\Contracts\MerchantPaymentMethods;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
@@ -106,6 +107,7 @@ final class DatabasePayments implements Payments
         private readonly Tenants $tenantStanding,
         private readonly GatewayCustomerReferences $gatewayCustomers,
         private readonly ActionLinks $actionLinks,
+        private readonly MerchantPaymentMethods $merchantMethods,
     ) {}
 
     public function storePaymentMethod(
@@ -1417,6 +1419,11 @@ final class DatabasePayments implements Payments
             actor: $this->actors->actor(),
             changes: ['reason' => $reason],
         );
+
+        // V6b: the platform card is the source of every clone of it on a merchant's
+        // account (#169 (b)); without the card there is no consent for those either —
+        // revoked and detached, ForgetCustomer included (it detaches through here).
+        $this->merchantMethods->revokeClonesOf($paymentMethodId, 'platform_card_detached');
 
         // Then the provider, whose failure is worth reporting and worth
         // retrying — but not worth un-detaching for.

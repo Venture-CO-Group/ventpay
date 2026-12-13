@@ -52,6 +52,8 @@ final class VentpaySweepMerchantPaymentsCommand extends Command
                     $charges = $context->runFor($tenant->id, fn (): array => app(MerchantCharges::class)->sweep(), $mode);
                     $refunds = $context->runFor($tenant->id, fn (): array => app(MerchantRefunds::class)->sweep(), $mode);
                     $cards = $context->runFor($tenant->id, fn (): array => app(MerchantPaymentMethods::class)->sweep(), $mode);
+                    // V6b: cloned cards whose first charge never succeeded.
+                    $cards['detached'] += $context->runFor($tenant->id, fn (): int => app(MerchantPaymentMethods::class)->sweepPending(), $mode);
                 } catch (Throwable $e) {
                     $totals['failed']++;
                     Log::error('The merchant payment sweeper failed for a tenant.', ['tenant_id' => $tenant->id, 'mode' => $mode->value, 'exception' => $e::class]);

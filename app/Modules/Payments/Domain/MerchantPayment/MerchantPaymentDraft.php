@@ -59,5 +59,13 @@ final readonly class MerchantPaymentDraft
         public ?DateTimeImmutable $mandateAcceptedAt = null,
         /** What the hosted page shows and must echo; null: the offer's text. */
         public ?string $mandateCheckoutText = null,
+        /**
+         * V6b: the guest is on ventPay's page, paying with a card ventPay just
+         * cloned for them — a customer-present charge. It is charged through the
+         * same intent path as an off-session one (`offSession` stays true), and
+         * says what it is: not an off-session payment to `/v1`, not counted
+         * against the mandate's off-session daily limit.
+         */
+        public bool $guestPresent = false,
     ) {}
 }

@@ -3112,6 +3112,17 @@ components:
           format: date-time
           description: A jövőben, legfeljebb 14 nap múlva; hiányában 7 nap.
         save_payment_method_for: { type: string, enum: [off_session, none], default: none }
+        offer_saved_cards:
+          type: boolean
+          default: false
+          description: >
+            A `/m/pay` oldal a vendég SAJÁT, a ventPay-nél (platformszinten) mentett kártyáit is felkínálja,
+            a hosztolt oldal mellett. Csak `save_payment_method_for: off_session` és mandátum mellett
+            (különben 422): a kártya csak azután kerül a merchant fiókjára, hogy a vendég a merchantnak szóló
+            mandátumot a ventPay oldalán elfogadta. A vendég jelenlétében, azonnal terhelődik (a
+            `merchant_payment.off_session` ekkor `false`, 3-D Secure kérve). A kártyát a szolgáltató csak az első, SIKERES
+            terhelés után csatolja, és a mandátum is csak ekkor lép életbe a későbbi off-session terhelésekre; sikertelen vagy
+            félbehagyott első terhelésnél a kártya a merchantnál leválik. A kártyaadat (márka, utolsó négy számjegy, lejárat) csak a vendég oldalán látszik.
         mandate:
           $ref: '#/components/schemas/MandatePageInput'
         metadata:

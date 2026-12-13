@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\GatewayRequestNotSent;
 use App\Modules\Payments\Domain\MerchantPayment\ChargedMerchantPayment;
 use App\Modules\Payments\Domain\MerchantPayment\CheckoutSettlement;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantChargeStart;
@@ -30,6 +31,19 @@ interface MerchantCharges
      * answer is `processing`: the sweeper replays the same key.
      */
     public function charge(MerchantChargeStart $start): ChargedMerchantPayment;
+
+    /**
+     * V6b: charges the payment a guest-present flow already recorded
+     * (`processing`, committed, bound to its card) — the one provider call, keyed
+     * by the record (`merchant-payment:<id>:charge`), customer-present. The
+     * outcomes are `charge()`'s: an answer, a refusal, `requires_action` with
+     * ventPay's own link, or no answer (`processing`, for the sweeper). Mandate
+     * caps are not counted for it — the guest is here — and a card that is not
+     * attached and in force is not charged.
+     *
+     * @throws GatewayRequestNotSent nothing left; the payment is canceled
+     */
+    public function chargeRecorded(string $paymentId): ChargedMerchantPayment;
 
     /**
      * A Connect event named this charge on this account: the charge is read

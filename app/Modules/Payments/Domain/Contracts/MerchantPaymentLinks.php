@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\MerchantPayment\RequestKeyReused;
 use App\Modules\Payments\Domain\PaymentLink\IssuedMerchantPaymentLink;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkCardChoice;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkCardOutcome;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkDraft;
+use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkExhausted;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotFound;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkNotOpen;
 use App\Modules\Payments\Domain\PaymentLink\MerchantPaymentLinkOpening;
@@ -45,6 +50,24 @@ interface MerchantPaymentLinks
      * `locale` is the page's language, for what the hosted page says of it.
      */
     public function open(string $token, bool $acceptMandate, string $locale = 'en'): ?MerchantPaymentLinkOpening;
+
+    /**
+     * The guest pays with one of their OWN platform saved cards (Connect V6b,
+     * HUMAN-QUEUE #169 (b)): after accepting the link's merchant-addressed
+     * mandate on this page, the card is cloned onto the merchant's account,
+     * attached there, and charged with the guest present. `null` for a token
+     * that names nothing.
+     *
+     * Nothing is written until the provider has cloned the card; a refusal or
+     * no answer leaves no mandate, no card and no payment. Every attempt is
+     * keyed by the link and the page's attempt (`MerchantPaymentLinkCardChoice`):
+     * a double submit is one payment.
+     *
+     * @throws GatewayCallFailed the provider refused or did not answer
+     * @throws MerchantPaymentLinkExhausted
+     * @throws RequestKeyReused the attempt was used for another card
+     */
+    public function payWithSavedCard(string $token, MerchantPaymentLinkCardChoice $choice, string $locale = 'en'): ?MerchantPaymentLinkCardOutcome;
 
     /**
      * GDPR (V4c review SHOULD 11): the free text of this customer's links
