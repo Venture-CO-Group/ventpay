@@ -12,6 +12,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
+use App\Modules\Catalog\Domain\Pricing\PriceCalculator;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -115,16 +116,19 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new InvalidArgumentException('That subscription is already on this plan version.');
         }
 
-        if ($seatOnly) {
-            // The seats of a seat-only change are asked of the price, as
-            // changeNow() asks them — a quantity /change refuses is not priced.
-            SeatQuantity::assertAllowed($this->catalogue->priceFor(
-                $planVersionId,
-                $subscription->currency,
-                $subscription->billingInterval,
-                $subscription->intervalCount,
-            )->definition, (int) $quantity);
-        }
+        $this->assertQuantity($quantity);
+
+        // The seats the change would leave the subscription on are asked of
+        // the target price, as changeNow() asks them, at the same point — a
+        // quantity /change refuses is not priced. Every change, not only a
+        // seat-only one (HUMAN-QUEUE #172, v1.34.1): a flat or metered price
+        // carries one, and an omitted quantity inherits the seats it has.
+        SeatQuantity::assertAllowed($this->catalogue->priceFor(
+            $planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        )->definition, $quantity ?? $this->subscriptions->quantityOf($subscriptionId));
 
         // Both sides, the same as changeNow() asks before it writes.
         //
@@ -144,8 +148,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 $subscription->intervalCount,
             ));
         }
-
-        $this->assertQuantity($quantity);
 
         $phases = $this->phases($subscription);
         $last = $phases === [] ? null : $phases[count($phases) - 1];
@@ -398,7 +400,16 @@ final class PhaseProrationPlanner implements ProrationPlanner
     }
 
     /**
-     * What a phase costs for a whole period: the unit price times the seats.
+     * What a phase costs for a whole period — asked of the billing run's own
+     * `PriceCalculator`, so the proration credits and charges exactly what the
+     * document bills: a per-unit price times the seats, a flat price once.
+     *
+     * HUMAN-QUEUE #172 (v1.34.1): this was `unit price × quantity` for every
+     * proratable price, flat included, while the billing run bills a flat fee
+     * once whatever the phase says. A flat phase carrying five seats came back
+     * as five times the credit the invoice ever charged. `/change` now refuses
+     * the quantity (`SeatQuantity`), and this is the guard for a phase written
+     * before that, or by a path that never asked.
      *
      * Multiplied before the split, not after: ten seats prorated as one and
      * then multiplied would round once instead of once per whole, and the
@@ -428,6 +439,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 
-        return $price->amount->times($phase->quantity);
+        return (new PriceCalculator)->total($price->definition, $phase->quantity);
     }
 }

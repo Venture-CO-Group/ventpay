@@ -63,6 +63,30 @@ beforeEach(function () {
 
 afterEach(fn () => Carbon::setTestNow());
 
+/**
+ * Per-unit versions of the Pro and Business amounts (31 000 / 62 000 HUF a
+ * seat), on the same plan: a flat price carries no seats since v1.34.1
+ * (HUMAN-QUEUE #172), so the tests about seats multiplying proration run here.
+ *
+ * @return array{string, string}
+ */
+function seat_priced_versions(string $proVersionId): array
+{
+    $catalogue = app(Catalogue::class);
+    $huf = new Currency('HUF', 0);
+    $planId = (string) DB::table('plan_versions')->where('id', $proVersionId)->value('plan_id');
+    $ids = [];
+
+    foreach ([31_000, 62_000] as $amount) {
+        $version = $catalogue->draftVersion($planId);
+        $catalogue->addPrice($version->id, $huf, 'month', PricingModel::PerUnit, Money::of($amount, $huf));
+        $catalogue->publish($version->id);
+        $ids[] = $version->id;
+    }
+
+    return $ids;
+}
+
 it('a preview két sort ad, jóváírást és terhelést', function () {
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
@@ -251,17 +275,21 @@ it('egy periódusban két váltás mindkét párt megadja', function () {
 });
 
 it('a mennyiség szorozza az arányosítást', function () {
+    // Férőhelyes árakon (v1.34.1, HUMAN-QUEUE #172): flat ár nem hordoz
+    // darabszámot, és a darabszám nem szorozza. Ugyanazok az összegek.
+    [$seatPro, $seatBusiness] = seat_priced_versions($this->pro);
+
     // Tíz fő váltása tízszer annyi jóváírás és tízszer annyi terhelés. Egy
     // licencre arányosítva a különbözet tizede jönne ki.
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $customerId = app(Customers::class)->create('Tízfős Kft.')->id;
-    $team = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 10);
+    $team = $this->subscriptions->create($customerId, $seatPro, 'HUF', quantity: 10);
     $this->subscriptions->transition($team->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
-    $preview = $this->planner->preview($team->id, $this->business);
+    $preview = $this->planner->preview($team->id, $seatBusiness);
 
     expect($preview->lines[0]->amount->amountMinor)->toBe(-160_000)
         ->and($preview->lines[1]->amount->amountMinor)->toBe(320_000)
@@ -1189,6 +1217,10 @@ it('a próbaidő alatt ütemezett váltás a próbaidő vége után is a határo
 });
 
 it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', function () {
+    // Férőhelyes árakon (v1.34.1, HUMAN-QUEUE #172): flat ár nem hordoz
+    // darabszámot, és a darabszám nem szorozza. Ugyanazok az összegek.
+    [$seatPro, $seatBusiness] = seat_priced_versions($this->pro);
+
     // Az explicit `quantity` ág eddig NULLA lefedettségű volt: sem a
     // `changeNow()`, sem a `scheduleChange()` nem lett hívva darabszámmal.
     // A darabszám szorozza a pénzt, tehát a repó saját szabálya szerint
@@ -1196,7 +1228,7 @@ it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', fu
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $customerId = app(Customers::class)->create('Csapat Kft.')->id;
-    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $subscription = $this->subscriptions->create($customerId, $seatPro, 'HUF', quantity: 3);
     $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
@@ -1204,10 +1236,10 @@ it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', fu
     // Háromról ötre, Pro-ról Business-re, a hónap felénél.
     $previewed = array_map(
         fn ($line) => $line->amount->amountMinor,
-        $this->planner->preview($subscription->id, $this->business, 5)->lines
+        $this->planner->preview($subscription->id, $seatBusiness, 5)->lines
     );
 
-    $this->subscriptions->changeNow($subscription->id, $this->business, ChangeReason::Upgrade, 5);
+    $this->subscriptions->changeNow($subscription->id, $seatBusiness, ChangeReason::Upgrade, 5);
 
     $recorded = array_map(
         fn ($line) => $line->amount->amountMinor,
@@ -1224,13 +1256,17 @@ it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', fu
 });
 
 it('az ütemezett váltás is viszi a megadott darabszámot', function () {
+    // Férőhelyes árakon (v1.34.1, HUMAN-QUEUE #172): flat ár nem hordoz
+    // darabszámot, és a darabszám nem szorozza. Ugyanazok az összegek.
+    [$seatPro, $seatBusiness] = seat_priced_versions($this->pro);
+
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $customerId = app(Customers::class)->create('Ütemező csapat Kft.')->id;
-    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $subscription = $this->subscriptions->create($customerId, $seatPro, 'HUF', quantity: 3);
     $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
-    $this->subscriptions->scheduleChange($subscription->id, $this->business, 5);
+    $this->subscriptions->scheduleChange($subscription->id, $seatBusiness, 5);
 
     Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
     $this->subscriptions->advancePeriod($subscription->id);
@@ -1337,17 +1373,21 @@ it('a periódushatár pillanatában a preview és a váltás ugyanúgy dönt', f
 });
 
 it('a jóváírás a RÉGI darabszámot hordozza, a terhelés az újat', function () {
+    // Férőhelyes árakon (v1.34.1, HUMAN-QUEUE #172): flat ár nem hordoz
+    // darabszámot, és a darabszám nem szorozza. Ugyanazok az összegek.
+    [$seatPro, $seatBusiness] = seat_priced_versions($this->pro);
+
     // A sorok `quantity` mezőjét semmi nem mérte: a jóváírás „5 férőhely"
     // néven hordozhatott egy 3 férőhelyre számolt összeget, amiből az M1.4-ben
     // önmagában ellentmondó bizonylatsor lesz.
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $customerId = app(Customers::class)->create('Bővülő Kft.')->id;
-    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $subscription = $this->subscriptions->create($customerId, $seatPro, 'HUF', quantity: 3);
     $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($subscription->id, $this->business, ChangeReason::Upgrade, 5);
+    $this->subscriptions->changeNow($subscription->id, $seatBusiness, ChangeReason::Upgrade, 5);
 
     $lines = $this->planner->forRecordedChange($subscription->id)->lines;
 

@@ -369,6 +369,14 @@ paths:
             tehát naponta nem osztható fel (`not-proratable-by-day`) — ez
             utóbbi a használatalapú és a sávos árakra áll, mindkét irányban.
             Ilyen váltás a periódushatárra **ütemezhető**.
+            1.34.1 (hibajavítás, HUMAN-QUEUE #172): `quantity-not-applicable`
+            (`pricing_model`, `quantity`), ha a cél-plan ára `flat` vagy
+            `metered`, és a váltás utáni darabszám — a megadott, vagy elhagyva
+            az örökölt — egynél több. Ugyanaz a szabály és ugyanaz a 422, mint
+            a `PATCH /subscriptions/{subscription}` és a checkout `quantity`
+            mezőjén (1.33.0); `quantity: 1`-gyel a váltás átmegy. Korábban az
+            ilyen kérést a rendszer elfogadta, és a flat díj arányosítását a
+            darabszámmal szorozta, miközben a számla egyszer számlázza.
           content:
             application/problem+json:
               schema:
@@ -474,6 +482,13 @@ paths:
             új plan ára nem periodikus díj (`not-proratable-by-day`). A válasz
             garantáltan azt jelenti, hogy a váltás NEM történt meg: minden
             elutasítás az írás előtt keletkezik.
+            1.34.1 (hibajavítás, HUMAN-QUEUE #172): `quantity-not-applicable`
+            (`pricing_model`, `quantity`), ha a cél-plan ára `flat` vagy
+            `metered`, és a váltás utáni darabszám — a megadott, vagy elhagyva
+            az örökölt — egynél több; a `/preview` ugyanerre ugyanezt
+            válaszolja. Ugyanaz a szabály és ugyanaz a 422, mint a `PATCH
+            /subscriptions/{subscription}` és a checkout `quantity` mezőjén
+            (1.33.0); `quantity: 1`-gyel a váltás átmegy.
           content:
             application/problem+json:
               schema:

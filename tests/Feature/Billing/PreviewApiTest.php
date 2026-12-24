@@ -286,8 +286,26 @@ it('mennyiség nélkül a preview és a /change ugyanazt a négy számot adja �
     // `/change`-en „egy"-et. Egy tízfős előfizetés Business-re váltásakor a
     // preview +160 000 nettót mutatott, a `/change` −128 000-et rögzített —
     // 288 000 HUF elmozdulás —, és a vevő kilenc licencet némán elvesztett.
-    DB::table('subscription_items')->where('subscription_id', $this->subscription->id)->update(['quantity' => 10]);
-    DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->update(['quantity' => 10]);
+    //
+    // Férőhelyes árakon (v1.34.1, HUMAN-QUEUE #172): flat ár nem hordoz tíz
+    // licencet, a váltás oda darabszám nélkül 422. Ugyanazok az összegek.
+    $catalogue = app(Catalogue::class);
+    $huf = new Currency('HUF', 0);
+    $seatPlan = $catalogue->createPlan('ventstudio', 'team', 'Team');
+    $seatPro = $catalogue->draftVersion($seatPlan->id);
+    $catalogue->addPrice($seatPro->id, $huf, 'month', PricingModel::PerUnit, Money::of(31_000, $huf));
+    $catalogue->publish($seatPro->id);
+    $seatBusiness = $catalogue->draftVersion($seatPlan->id);
+    $catalogue->addPrice($seatBusiness->id, $huf, 'month', PricingModel::PerUnit, Money::of(62_000, $huf));
+    $catalogue->publish($seatBusiness->id);
+    $this->business = $seatBusiness->id;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+    $this->subscription = $this->subscriptions->create(
+        app(Customers::class)->create('Tízfős Bt.', null, 'ventstudio:tizfos')->id, $seatPro->id, 'HUF', quantity: 10,
+    );
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
     $headers = fn (): array => [
         'Authorization' => 'Bearer '.subscription_token($this->alpha->id),

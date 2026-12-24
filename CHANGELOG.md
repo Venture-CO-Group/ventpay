@@ -3,6 +3,37 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.34.1] — unreleased — a flat or metered price carries no seats on a plan change either (HUMAN-QUEUE #172)
+
+Every live switch stays `false`; no migration; the ledger and the golden fixtures are not touched. `/v1` is tightened
+by a bug fix the owner approved (2026-12-24, "reject"): no field, path or response shape changes.
+
+### Fixed
+- **`POST /v1/subscriptions/{id}/change` and `/preview` refuse a quantity above one onto a flat or metered price** —
+  422 `quantity-not-applicable` (`pricing_model`, `quantity`), the same `SeatQuantity` rule (Catalog Domain) and the same
+  problem the v1.33.0 paths (checkout `quantity`, `PATCH /v1/subscriptions/{id}`) already give. Asked for every change,
+  not only a seat-only one, and of the resolved quantity: an omitted quantity inherits the seats the subscription has,
+  so a three-seat per-unit subscription moving onto a flat plan sends `quantity: 1`. Before, the change was accepted and
+  `PhaseProrationPlanner` prorated `unit price × quantity` while the billing run (`PriceCalculator`) bills a flat fee
+  once — an N-fold credit or charge against the document. `changeNow()` and `scheduleChange()` (the boundary phase it
+  opens is the next change's "previous" phase) ask the same rule before any write.
+- **`PhaseProrationPlanner` prices a phase with the billing run's `PriceCalculator`**: per-unit × seats, a flat fee once,
+  whatever quantity a phase written before this fix carries. Property-based tests (`FlatQuantityProrationPropertyTest`):
+  a flat proration is independent of the stored seats and never exceeds one period's fee; a per-unit proration is one
+  rounding of the whole.
+- OpenAPI: the 422 descriptions of `/change` and `/preview` name the refusal (additive text only).
+
+### Added
+- **`php artisan ventpay:list-seat-quantity-mismatches [--tenant=] [--mode=]`** — read-only data check for #172: every
+  subscription whose live phase or pending schedule carries a quantity above one on a flat or metered price (read against
+  the price it is billed in). Ids, pricing model and quantity only — no customer, no name, no amount. Run on prod in the
+  `ops` container (HUMAN-QUEUE #172 has the command line).
+
+### Changed
+- Tests that encoded the N-fold flat proration (`ProrationPreviewTest`: "a mennyiség szorozza…", the explicit quantity
+  through the contract, the credit carrying the old quantity, the scheduled quantity) now run on per-unit prices of the
+  same amounts, so their figures are unchanged; a flat price with seats is no longer something a change can write.
+
 ## [1.34.0] — unreleased — the operator team through the ventSSO service member API
 
 Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.

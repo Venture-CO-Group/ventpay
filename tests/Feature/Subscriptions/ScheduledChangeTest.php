@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\QuantityRefused;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -436,7 +437,18 @@ it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', func
     // elutasítja, mert félidőben arányosítani kellene, és a férőhely-váltás
     // arányosítása külön packet. A határon viszont nincs mit arányosítani:
     // a következő periódus teljes áron, az új darabszámon számlázódik.
-    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5);
+    //
+    // Férőhelyes áron (v1.34.1, HUMAN-QUEUE #172): a flat ár nem hordoz
+    // darabszámot, azt az ütemezés is elutasítja.
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5))
+        ->toThrow(QuantityRefused::class);
+
+    $huf = new Currency('HUF', 0);
+    $seat = $this->catalogue->draftVersion((string) DB::table('plan_versions')->where('id', $this->oldVersion)->value('plan_id'));
+    $this->catalogue->addPrice($seat->id, $huf, 'month', PricingModel::PerUnit, Money::of(11_900, $huf));
+    $this->catalogue->publish($seat->id);
+
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $seat->id, 5);
 
     Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
     $this->subscriptions->advancePeriod($this->subscription->id);
@@ -452,7 +464,7 @@ it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', func
             ->value('quantity'))->toBe(5)
         ->and(DB::table('subscription_schedules')->where('id', $scheduleId)->value('applied_at'))->not->toBeNull();
 
-    // Félidőben viszont ugyanez elutasítva.
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, ChangeReason::Upgrade, 9))
-        ->toThrow(InvalidArgumentException::class);
+    // A flat áron félidőben sem visz darabszámot a váltás.
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, ChangeReason::Upgrade, 9))
+        ->toThrow(QuantityRefused::class);
 });
