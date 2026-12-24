@@ -3,6 +3,44 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.37.0] — unreleased — M7.5: the cancellation flow with a save offer
+
+Every live switch stays `false`; `/v1` extended only (three new paths, two optional fields on `/cancel`; SDK types
+regenerated); one expand-only migration; the ledger and the golden fixtures are not touched.
+
+### Added
+- **The hosted cancellation page** (ADR 0009, ADR 0007, spec 9.4): `POST /v1/subscriptions/{id}/cancellation-sessions`
+  (`subscriptions.write`, `Idempotency-Key`) answers ventPay's own `/p/cancel/{token}` once — a 43-character token kept
+  only as its hash in `public_link_routes` (`kind = cancellation`), valid 60 minutes, spent on the first decision; a new
+  session revokes the open one. The page is Blade and token CSS with no JavaScript: one screen, one form, an optional
+  reason (seven codes + free text), at most one offer, and the cancel button next to the offer's — the same size and
+  weight. It cancels at period end and the confirmation states the date and that the cancellation can be undone.
+  Headers: `no-store`, `noindex`, `no-referrer`, a CSP without scripts; throttled per token and per address
+  (HMAC-keyed). Unknown or revoked → 404, used or expired → 410.
+- **The save offer** (`save_offers`, tenant-scoped, one active per plan or for every plan): `GET
+  /v1/subscriptions/{id}/save-offer` (`subscriptions.read`) gives the one offer the subscription may be shown — never
+  the coupon code, with a localized `description` and money in the `Money` shape with `display` — and `POST
+  …/save-offer/accept` (`Idempotency-Key`) redeems the coupon through the existing coupon engine, at most once per
+  subscription (a partial unique index); 409 `save-offer-unavailable` otherwise.
+- **`reason_code` / `reason_text` on `POST /v1/subscriptions/{id}/cancel`** (optional, additive). Every cancellation is
+  a `cancellation_requests` row (tenant + world RLS, channel `api` / `hosted` / `admin`, outcome). The free text goes to
+  `reasons` (730 days, the existing prune) — never into the audit trail, the API request log (body not logged) or a
+  webhook.
+- **Admin `/admin/retention`** (finance): set or turn off the save offer (`Idempotency-Key`, audited
+  `save_offer.created` / `save_offer.deactivated`), cancellations by reason, and by month and plan with offers shown,
+  accepted, the acceptance rate (integer basis points, formatted on the backend) and abandoned sessions — per tenant and
+  per world.
+- **Texts** (HUMAN-QUEUE #129, written by Claude): `lang/{hu,en,de,fr,it,es,ru}/cancel.php`; Hungarian first, English
+  the i18n base.
+- Caddy log redaction for `/p/cancel/{token}` (plain and percent-encoded; `deploy/tests/deploy_test.sh`).
+- Playwright `tests/e2e/cancellation.spec.ts`: one click skips the offer and the cancellation goes through.
+
+### Decisions (HUMAN-QUEUE #175)
+- Discount offers only (a pause offer needs an automatic resume that does not exist yet); the hosted page cancels at
+  period end only; `reason_code` stays out of the outbound webhook; `save_offers` holds one plan per row instead of
+  ADR 0009's `plan_ids jsonb`, so the database enforces one active offer per plan; the confirmation e-mail is
+  `log + TODO: ventMail`.
+
 ## [1.36.0] — unreleased — Hungary's two reduced VAT rates, the merchant fiscal retention purge, a savepoint per reconciled payment
 
 Every live switch stays `false`; `/v1` unchanged (one schema description widened); two expand-only migrations; the

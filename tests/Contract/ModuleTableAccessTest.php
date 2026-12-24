@@ -19,7 +19,9 @@ $ownership = [
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],
-    'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
+    'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events',
+        // M7.5 (ADR 0009): the save offers and the cancellation requests.
+        'save_offers', 'cancellation_requests'],
     'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items', 'customer_credits', 'billing_document_recoveries'],
     'Ledger' => [
         'ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot',

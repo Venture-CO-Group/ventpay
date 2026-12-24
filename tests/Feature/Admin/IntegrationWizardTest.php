@@ -338,6 +338,11 @@ it('a bérlő-zóna olvasása a reveal ELŐTT történik — egy utólagos hiba 
         {
             return false;
         }
+
+        public function name(): string
+        {
+            return 'stub';
+        }
     });
 
     // Proves the 500 below is THIS stub's exception, and not some other

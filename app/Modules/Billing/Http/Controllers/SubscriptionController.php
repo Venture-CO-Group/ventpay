@@ -6,10 +6,15 @@ namespace App\Modules\Billing\Http\Controllers;
 
 use App\Modules\Billing\Http\Support\SubscriptionAccess;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Subscriptions\Domain\Cancellation\CancellationChannel;
+use App\Modules\Subscriptions\Domain\Cancellation\CancellationDraft;
+use App\Modules\Subscriptions\Domain\Cancellation\CancellationReason;
+use App\Modules\Subscriptions\Domain\Contracts\CancellationFlow;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * A subscription, read and ended through /v1 (Vemoa M3.4, 2026-10-23).
@@ -21,19 +26,24 @@ use Illuminate\Http\Request;
  * decides who may reach which subscription (`SubscriptionAccess`) and what
  * the answer looks like.
  *
- * NO FREE TEXT. The reason recorded is a fixed code-like string; a person's
- * words have no business in an append-only event history reached from a
- * public API (the same rule `/change` follows with its closed reason list).
+ * NO FREE TEXT in the history. The reason the lifecycle records is a fixed
+ * code-like string; a person's words have no business in an append-only event
+ * history reached from a public API (the same rule `/change` follows with its
+ * closed reason list). Since M7.5 (ADR 0009) the cancel takes the customer's
+ * optional `reason_code` and `reason_text` additively: the code goes to the
+ * cancellation request, the words to `reasons` (730 days) — never to the
+ * history, the audit trail or a webhook.
  */
 final class SubscriptionController
 {
-    /** What the event history records for a /v1 cancellation or resume. */
+    /** What the event history records for a /v1 resume. */
     private const REASON = 'requested via /v1 by the consumer app';
 
     public function __construct(
         private readonly Subscriptions $subscriptions,
         private readonly SubscriptionAccess $access,
         private readonly Customers $customers,
+        private readonly CancellationFlow $flow,
     ) {}
 
     public function show(Request $request, string $subscription): JsonResponse
@@ -49,6 +59,8 @@ final class SubscriptionController
 
         $validated = $request->validate([
             'at_period_end' => ['sometimes', 'boolean'],
+            'reason_code' => ['sometimes', 'nullable', Rule::enum(CancellationReason::class)],
+            'reason_text' => ['sometimes', 'nullable', 'string', 'max:'.CancellationDraft::TEXT_LIMIT],
         ]);
 
         // Defaults to the boundary (spec 9.4): the customer keeps what they
@@ -58,7 +70,11 @@ final class SubscriptionController
         // "false" too, and each of them must mean "now", as the contract says.
         $immediately = ! $request->boolean('at_period_end', true);
 
-        $updated = $this->subscriptions->cancel($ref->id, $immediately, self::REASON);
+        $updated = $this->flow->cancel($ref->id, $immediately, new CancellationDraft(
+            CancellationChannel::Api,
+            isset($validated['reason_code']) ? CancellationReason::from($validated['reason_code']) : null,
+            $validated['reason_text'] ?? null,
+        ));
 
         return response()->json(['data' => $this->shape($updated)]);
     }

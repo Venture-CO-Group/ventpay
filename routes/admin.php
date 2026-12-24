@@ -43,6 +43,7 @@ use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RestoreAfterLostDisputeController;
+use App\Modules\Admin\Http\Controllers\RetentionController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
 use App\Modules\Admin\Http\Controllers\RoleLimitsController;
 use App\Modules\Admin\Http\Controllers\SavedViewsController;
@@ -237,6 +238,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/catalog/coupons/new', [CouponWizardController::class, 'create'])->name('catalog.coupon.new');
             Route::get('/catalog/token-packages', CatalogueTokenPackagesController::class)->name('catalog.token-packages');
             Route::get('/catalog/token-packages/new', [TokenPackageWizardController::class, 'create'])->name('catalog.token-package.new');
+            // M7.5 (ADR 0009): save offers (a coupon is a redeemable discount,
+            // so the coupons' threshold) and the cancellation statistics.
+            Route::get('/retention', [RetentionController::class, 'show'])->name('retention');
 
             // The wizards' steps that only CHECK a step (nothing written, so
             // no key) — the same rules the write uses, run on the server.
@@ -257,6 +261,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 Route::post('/catalog/coupons', [CouponWizardController::class, 'store'])->name('catalog.coupon.store');
                 Route::post('/catalog/token-packages', [TokenPackageWizardController::class, 'store'])->name('catalog.token-package.store');
                 Route::post('/catalog/token-packages/{package}/publish', [TokenPackageWizardController::class, 'publish'])->whereUuid('package')->name('catalog.token-package.publish');
+                Route::post('/retention/offers', [RetentionController::class, 'store'])->name('retention.offer.store');
+                Route::post('/retention/offers/{offer}/deactivate', [RetentionController::class, 'deactivate'])->whereUuid('offer')->name('retention.offer.deactivate');
             });
         });
 

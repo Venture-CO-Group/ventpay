@@ -216,6 +216,35 @@ final class DatabaseCoupons implements Coupons
         );
     }
 
+    public function redeemableFor(string $couponId, string $planId, string $currency): ?CouponTerms
+    {
+        if (! Str::isUuid($couponId)) {
+            return null;
+        }
+
+        $coupon = $this->table('coupons')->where('id', $couponId)->first();
+
+        $refused = $coupon === null
+            || ! $coupon->active
+            || ($coupon->redeem_by !== null && Date::parse((string) $coupon->redeem_by)->isPast())
+            || ($coupon->max_redemptions !== null && (int) $coupon->times_redeemed >= (int) $coupon->max_redemptions)
+            || ($coupon->plan_id !== null && $coupon->plan_id !== $planId)
+            || ($coupon->currency !== null && $coupon->currency !== $currency);
+
+        return $refused ? null : $this->termsOf($coupon);
+    }
+
+    public function codeOf(string $couponId): ?string
+    {
+        if (! Str::isUuid($couponId)) {
+            return null;
+        }
+
+        $code = $this->table('coupons')->where('id', $couponId)->value('code');
+
+        return $code === null ? null : (string) $code;
+    }
+
     public function termsFor(string $subscriptionId): array
     {
         return array_map(

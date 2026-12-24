@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Http\Controllers\HostedOnboardingPageController;
 use App\Modules\Payments\Http\Controllers\PaymentLinkPageController;
+use App\Modules\Subscriptions\Http\Controllers\CancellationPageController;
 use Illuminate\Support\Facades\Route;
 
 // Connect V4c (ADR 0012 7., ADR 0007): the guest's payment-link page. No
@@ -27,4 +28,12 @@ Route::middleware('throttle:ventpay-hosted-onboarding')->group(function (): void
     Route::post('/m/onboarding/session', [HostedOnboardingPageController::class, 'refresh'])->name('onboarding.session');
     Route::get('/m/onboarding/{token}', [HostedOnboardingPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('onboarding.landing');
     Route::post('/m/onboarding/{token}', [HostedOnboardingPageController::class, 'start'])->where('token', '[A-Za-z0-9_-]{43}')->name('onboarding.start');
+});
+
+// M7.5 (ADR 0009, ADR 0007): the customer's hosted cancellation page, the
+// same way — no group, no session, no cookie, no CSRF token; the token is the
+// whole credential. Throttled per token and per address, both HMAC-keyed.
+Route::middleware('throttle:ventpay-cancel-page')->group(function (): void {
+    Route::get('/p/cancel/{token}', [CancellationPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('cancel.page');
+    Route::post('/p/cancel/{token}', [CancellationPageController::class, 'submit'])->where('token', '[A-Za-z0-9_-]{43}')->name('cancel.submit');
 });

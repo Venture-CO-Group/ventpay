@@ -466,7 +466,7 @@ Két mód: `at_period_end` (alap) és `immediate`. Az azonnali lemondás arányo
 generálhat (`prorate_on_cancel`, alap: false). Visszaállítás (`resume`) a periódus végéig
 lehetséges, utána új előfizetés jön létre.
 
-*A mentőajánlatos lemondási flow: ADR 0009 (M7.5), nem implementált.*
+*A mentőajánlatos lemondási flow: ADR 0009 (M7.5), megvalósítva a `v1.37.0`-ban — `POST /v1/subscriptions/{id}/cancellation-sessions` → `/p/cancel/{token}`, `GET …/save-offer`, `POST …/save-offer/accept`, a `/cancel` opcionális `reason_code`/`reason_text`-tel; admin `/admin/retention`. A hosztolt oldal a periódus végére mond le; új állapot nincs. Nyitott: HUMAN-QUEUE #175.*
 
 ---
 

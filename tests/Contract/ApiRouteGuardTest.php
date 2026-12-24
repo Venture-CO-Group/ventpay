@@ -230,6 +230,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A platform-nézet `owner`-t kér, és nem kerüli meg a row level
         // securityt: bérlőnként köt és utólag ad össze.
         'GET admin/platform',
+        // M7.5 (ADR 0009): admin.session:finance — save offers and cancellation statistics.
+        'GET admin/retention',
         // UI v2 U9: admin.session:owner, throttle:ventpay-admin, web — the per-role limits.
         'GET admin/settings/role-limits',
         'GET admin/step-up/complete',
@@ -273,6 +275,10 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET m/pay/canceled',
         'GET m/pay/done',
         'GET m/pay/{token}',
+        // M7.5 (ADR 0009, ADR 0007): the hosted cancellation page. The token is
+        // the whole credential; no session, cookie or CSRF; throttled per token
+        // and per address (HMAC-keyed). The GET only shows, the POST decides.
+        'GET p/cancel/{token}',
         // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
         // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
         'GET r/{token}',
@@ -363,6 +369,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/notifications/{notification}/read',
         'POST admin/payments/export',
         'POST admin/payments/{payment}/refund',
+        // M7.5: the save-offer writes (admin.session:finance, admin.tenant(.active), idempotency).
+        'POST admin/retention/offers',
+        'POST admin/retention/offers/{offer}/deactivate',
         'POST admin/search',
         // UI v2 U9: the human money actions (finance / owner), each behind the
         // session role, CSRF, an Idempotency-Key and `throttle:ventpay-admin`.
@@ -392,6 +401,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Connect V6b (#169 (b)): the same page's saved-card form — the token is the whole credential,
         // the same throttle group, no session; the mandate echo and the page's attempt are verified server-side.
         'POST m/pay/{token}/card',
+        // M7.5: the cancellation page's one form (see the GET above).
+        'POST p/cancel/{token}',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
         // ADR 0012 11. (Connect V3b): a Connect-végpont, saját titokkal, zárt listával.

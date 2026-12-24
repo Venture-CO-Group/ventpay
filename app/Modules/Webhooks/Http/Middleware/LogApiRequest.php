@@ -39,9 +39,13 @@ final class LogApiRequest
      * representative) is passed to the provider and kept nowhere in ventPay
      * (ADR 0012 14. (g)) — the developer log included. A merchant's invoicer
      * agent key (V7a) is write-only, and its settings may name a person; a guest's
-     * invoice details (V7b) are a private person's name and address.
+     * invoice details (V7b) are a private person's name and address. A
+     * cancellation's `reason_text` (M7.5) is a customer's words, kept only in
+     * `reasons` for 730 days.
      */
-    private const BODY_NOT_LOGGED = ['v1/merchants', 'v1/merchants/{merchant}', 'v1/merchants/{merchant}/invoicer', 'v1/merchants/{merchant}/customers/{customer}/billing'];
+    private const BODY_NOT_LOGGED = ['v1/merchants', 'v1/merchants/{merchant}', 'v1/merchants/{merchant}/invoicer', 'v1/merchants/{merchant}/customers/{customer}/billing',
+        // M7.5 (ADR 0009): a customer's own words about why they leave.
+        'v1/subscriptions/{subscription}/cancel', 'v1/subscriptions/{subscription}/save-offer/accept'];
 
     public function __construct(
         private readonly ApiRequestLog $log,

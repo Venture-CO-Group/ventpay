@@ -47,6 +47,9 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/catalog/token-packages' => 'guarded',
         'POST admin/catalog/token-packages/validate' => 'none',
         'POST admin/catalog/token-packages/{package}/publish' => 'guarded',
+        // M7.5 (ADR 0009): a save offer hands out a coupon's discount — guarded like the coupons.
+        'POST admin/retention/offers' => 'guarded',
+        'POST admin/retention/offers/{offer}/deactivate' => 'guarded',
         // U5: a mentett nézetek és a lista-exportok nem mozgatnak pénzt; kulcs kell
         // (a nézet írás, az export sorba állíthat és auditál), a kivezetett
         // bérlőn is megengedett: egy nézet törlése vagy egy export nem indít semmit.

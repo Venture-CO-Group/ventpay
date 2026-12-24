@@ -75,6 +75,8 @@ const groups: Group[] = [
     key: 'configure',
     items: [
       { key: 'catalog', href: '/admin/catalog', icon: 'tag' },
+      // M7.5 (ADR 0009): save offers and the cancellation statistics.
+      { key: 'retention', href: '/admin/retention', icon: 'activity' },
       { key: 'connectors', href: '/admin/connectors', icon: 'plug' },
       { key: 'audit', href: '/admin/audit', icon: 'history' },
       { key: 'integrations', href: '/admin/integrations', icon: 'link', visible: () => wizardReachable.value },

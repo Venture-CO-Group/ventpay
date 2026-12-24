@@ -35,6 +35,8 @@ const screens: Array<{ path: string; shows?: string }> = [
   { path: '/admin/customers', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/catalog', shows: 'Pro (példa)' },
   { path: '/admin/catalog/coupons', shows: 'E2E-HUSZ' },
+  // M7.5: the seeded save offer, by its coupon.
+  { path: '/admin/retention', shows: 'E2E-HUSZ' },
   { path: '/admin/documents', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/payments', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/dunning', shows: 'Példa Ügyfél Kft.' },

@@ -57,4 +57,12 @@ final class DatabaseTenants implements TenantDirectory, Tenants
 
         return (string) $timezone;
     }
+
+    public function name(): string
+    {
+        return (string) $this->database->connection()
+            ->table('tenants')
+            ->where('id', $this->context->id())
+            ->value('name');
+    }
 }

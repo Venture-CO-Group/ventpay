@@ -549,8 +549,12 @@ expect "web tier: /r/{token} redacted in every spelling" \
     'redacts "$CADDY_WEB" "/r/[redacted]" /r/TOK //r//TOK /./r/TOK /x/../r/TOK /%2e%2e/r/TOK /R%2FTOK /%72/TOK'
 expect "web tier: /m/onboarding/{token} redacted in every spelling" \
     'redacts "$CADDY_WEB" "/m/onboarding/[redacted]" /m/onboarding/TOK /../m/onboarding/TOK /m//onboarding//TOK /%6d/%6fnboarding/TOK /M%2FONBOARDING%2FTOK'
+expect "web tier: /p/cancel/{token} redacted in every spelling (M7.5)" \
+    'redacts "$CADDY_WEB" "/p/cancel/[redacted]" /p/cancel/TOK //p//cancel/TOK /../p/cancel/TOK /x/../p/cancel/TOK /%2e/p/cancel/TOK /P%2FCANCEL%2FTOK /%70/%63%61%6e%63%65%6c/TOK /index.php/p/cancel/TOK'
+expect "web tier: /p/cancel keeps the query, loses the token" \
+    'redacts "$CADDY_WEB" "/p/cancel/[redacted]?x=1" "/p/cancel/TOK?x=1"'
 expect "web tier: other paths untouched (a token segment needs a separator after it)" \
-    'keeps "$CADDY_WEB" /rx/a /m/payments /m/paypal/x /m/pay /robots.txt /admin /up /build/assets/app.js "/v1/merchant-payments?limit=5"'
+    'keeps "$CADDY_WEB" /rx/a /m/payments /m/paypal/x /m/pay /p/cancel /p/cancellations/x /robots.txt /admin /up /build/assets/app.js "/v1/merchant-payments?limit=5"'
 expect "onboarding edge site: /m/onboarding/{token} redacted in every spelling" \
     'redacts "$CADDY_ONBOARD" "/m/onboarding/[redacted]" /m/onboarding/TOK //m/onboarding/TOK /../m/onboarding/TOK /x/../m/onboarding/TOK /%2e/m/onboarding/TOK /%6d/%6f%6e%62%6f%61%72%64%69%6e%67/TOK'
 expect "onboarding edge site: other paths untouched" \

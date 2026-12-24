@@ -384,7 +384,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the gateway choice per tenant (2026-11-01): activate.
     // + Connect V6a: four merchant GETs, two exports and the merchant refund.
     // + the operator team (HUMAN-QUEUE #126): one GET and four writes.
-    expect($routes)->toHaveCount(96);
+    // + M7.5 retention (ADR 0009): one GET and two writes.
+    expect($routes)->toHaveCount(99);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

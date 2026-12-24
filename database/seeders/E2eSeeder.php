@@ -19,6 +19,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\SaveOffers;
 use App\Support\E2e\E2eRoutes;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
@@ -71,7 +72,9 @@ final class E2eSeeder extends Seeder
         $catalogue->publish($v1->id);
         $catalogue->draftVersion($plan->id);
 
-        app(Coupons::class)->create('E2E-HUSZ', CouponDuration::Once, percentage: Percentage::fromPercent(20));
+        $couponId = app(Coupons::class)->create('E2E-HUSZ', CouponDuration::Once, percentage: Percentage::fromPercent(20));
+        // M7.5: the save offer the hosted cancellation page shows (tests/e2e/cancellation.spec.ts).
+        app(SaveOffers::class)->create($couponId, null);
 
         // A customer, through Customers.
         $customer = app(Customers::class)->create('Példa Ügyfél Kft.', 'pelda@example.test', 'e2e:customer_1');
@@ -97,6 +100,19 @@ final class E2eSeeder extends Seeder
             'previous_period_start' => $now->copy()->subDays(3)->subMonth(),
             'current_period_start' => $now->copy()->subDays(3), 'current_period_end' => $now->copy()->addDays(27),
             'created_at' => $now->copy()->subMonth(), 'updated_at' => $now,
+        ]);
+
+        // M7.5: an active subscription of the same customer for the hosted
+        // cancellation page (tests/e2e/cancellation.spec.ts) — the past-due
+        // one above stays as the dunning screens expect it.
+        DB::table('subscriptions')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'customer_id' => $customer->id,
+            'plan_version_id' => $v1->id, 'state' => 'active', 'currency' => 'HUF',
+            'billing_interval' => 'month', 'interval_count' => 1, 'anchor_at' => $now->copy()->subDays(10),
+            // The first window: nothing closed before it (ClosedWindowWritesTest).
+            'previous_period_start' => null,
+            'current_period_start' => $now->copy()->subDays(10), 'current_period_end' => $now->copy()->addDays(20),
+            'created_at' => $now->copy()->subDays(10), 'updated_at' => $now,
         ]);
 
         // An open, finalised invoice nobody has paid yet.

@@ -191,6 +191,9 @@ return [
             // Connect V7b (ADR 0012 8.): the merchants' fiscal documents and the guests' billing details.
             'merchant_fiscal_documents',
             'merchant_fiscal_buyers',
+            // M7.5 (ADR 0009): the save-offer configuration and the cancellation requests.
+            'save_offers',
+            'cancellation_requests',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -247,6 +250,7 @@ return [
             'merchant_invoicer_accounts',
             'merchant_fiscal_documents',
             'merchant_fiscal_buyers',
+            'cancellation_requests',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -305,6 +309,7 @@ return [
             'gateway_account_stops',
             'role_limits',
             'tenant_terms',
+            'save_offers',
         ],
     ],
 
@@ -452,6 +457,13 @@ return [
      * confirms them (HUMAN-QUEUE #148 (a): a Hungarian connected account and
      * HUF settlement are not yet verified against the provider).
      */
+    // M7.5 (ADR 0009): the hosted cancellation page. A short life (ADR 0009:
+    // "rövid lejárat"), one live address per subscription, one submit.
+    'cancellation' => [
+        'session_minutes' => 60,
+        'rate_limit_per_minute' => 30,
+    ],
+
     'connect' => [
         'countries' => ['HU'],
         'currencies' => ['HUF'],
