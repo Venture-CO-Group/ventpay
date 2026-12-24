@@ -3,6 +3,25 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.34.2] — unreleased — dependency security updates
+
+No feature change; every live switch stays `false`; `/v1` untouched; no migration; lockfiles only.
+
+### Security
+- The scheduled `composer audit` gate has failed on `master` since 2026-12-16 (32 advisories, 9 packages); the
+  `npm audit` step behind it was failing too. Smallest update that clears every advisory, within the existing
+  constraints (`composer update … --with-dependencies`, `npm update axios vite --package-lock-only`):
+  - `symfony/error-handler`, `symfony/http-foundation`, `symfony/http-kernel`, `symfony/mailer`, `symfony/mime`,
+    `symfony/routing` v7.4.26 → v7.4.27 (CVE-2026-149628, CVE-2026-149630, CVE-2026-150267, CVE-2026-151222,
+    CVE-2026-151726 and the rest of the 2026-12-16 Symfony batch); `symfony/console`, `symfony/string` v7.4.26 → v7.4.27
+    with them.
+  - `guzzlehttp/guzzle` 7.18.0 → 7.19.1 (GHSA-jxpx-53gf-mvvw); `guzzlehttp/psr7` 2.13.7 → 2.13.8 with it.
+  - `laravel/reverb` v1.11.1 → v1.15.0 (GHSA-86r2-wh6c-62v8, GHSA-qg34-wrrv-xfp2, GHSA-jg2j-vmc9-5m2p,
+    GHSA-7h55-x58f-7jm7, GHSA-j4w9-pvrg-rwjp).
+  - `league/commonmark` 2.10.12 → 2.11.3 (GHSA-3jp3-hwvj-8g9p).
+  - npm: `axios` 1.20.0 → 1.23.0 (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r; `proxy-from-env` drops out),
+    `vite` 7.3.7 → 7.3.8 (GHSA-p4f5-76q4-ffq7).
+
 ## [1.34.0] — unreleased — the operator team through the ventSSO service member API
 
 Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
