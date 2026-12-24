@@ -52,9 +52,11 @@ interface MerchantFiscalIssuance
      * payment's primary document is unique). Bounded: at most `$limit`
      * documents and the configured number of payments read per call; the
      * returned cursor is where the next call goes on (null: the window was
-     * read to its end — the next call starts over).
+     * read to its end — the next call starts over). A payment whose opening
+     * throws is logged and audited by id and exception class and skipped:
+     * one poisoned payment does not stall the rest.
      *
-     * @return array{opened: list<string>, scanned: int, next_cursor: string|null}
+     * @return array{opened: list<string>, failed: list<string>, scanned: int, next_cursor: string|null, capped: bool}
      */
     public function reconcileMissing(DateTimeInterface $since, DateTimeInterface $before, int $limit, ?string $cursor = null): array;
 

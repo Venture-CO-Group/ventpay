@@ -35,8 +35,19 @@ return new class extends Migration
         $this->freeze(true);
     }
 
+    /**
+     * Unsafe once a settling final invoice exists: the old index would see two primary documents on
+     * the deposit's payment, and the flag that tells them apart would be gone. It refuses then.
+     * Under FORCE RLS a non-superuser owner may read the table as empty; the real guard is the old
+     * unique index itself — rebuilt below before the column goes, its build sees every row and
+     * fails on a deposit with both an advance and a settling final invoice, rolling the step back.
+     */
     public function down(): void
     {
+        if (DB::table('merchant_fiscal_documents')->where('settles_deposit', true)->exists()) {
+            throw new RuntimeException('merchant_fiscal_documents has final invoices that settle a deposit (settles_deposit): this migration cannot be rolled back without losing what tells them apart from the payment\'s own document. Settle that by hand first.');
+        }
+
         $this->freeze(false);
         DB::statement('drop index if exists merchant_fiscal_documents_settlement_unique');
         DB::statement("create unique index merchant_fiscal_documents_primary_unique on merchant_fiscal_documents (tenant_id, livemode, merchant_payment_id) where kind in ('advance_invoice','final_invoice','invoice')");

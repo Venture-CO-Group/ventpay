@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Application\IssueMerchantFiscalDocuments;
 use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalIssuance;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Modules\Platform\Domain\Paging\KeysetCursor;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -61,14 +62,10 @@ final class VentpayReconcileMerchantInvoicesCommand extends Command
 
                 try {
                     $from = Cache::get($cursorKey);
+                    // A cursor this API did not issue (or an older shape) is not trusted: start over.
+                    $from = is_string($from) && KeysetCursor::decode($from) !== null ? $from : null;
                     $result = $context->runFor($tenant->id, function () use ($context, $since, $before, $batch, $from): array {
-                        try {
-                            $result = app(MerchantFiscalIssuance::class)->reconcileMissing($since, $before, $batch, is_string($from) ? $from : null);
-                        } catch (\InvalidArgumentException) {
-                            // A cursor from an older shape: start over.
-                            $result = app(MerchantFiscalIssuance::class)->reconcileMissing($since, $before, $batch);
-                        }
-
+                        $result = app(MerchantFiscalIssuance::class)->reconcileMissing($since, $before, $batch, $from);
                         IssueMerchantFiscalDocuments::forDocuments($context, $result['opened']);
 
                         return $result;
@@ -85,9 +82,11 @@ final class VentpayReconcileMerchantInvoicesCommand extends Command
 
                 $opened += count($result['opened']);
 
-                $capped = $result['next_cursor'] !== null;
+                $capped = $result['capped'];
+                // A payment that could not be given its document is an alarm; the cursor moved past it anyway.
+                $failed += count($result['failed']);
 
-                if ($result['opened'] !== [] || $capped) {
+                if ($result['opened'] !== [] || $result['failed'] !== [] || $capped) {
                     // A document opened here is an event that was lost: worth a person's look.
                     Log::warning('Merchant invoice reconciliation: payments without a document were given one, or the run stopped at its bound.', [
                         'tenant_id' => $tenant->id,
@@ -95,6 +94,7 @@ final class VentpayReconcileMerchantInvoicesCommand extends Command
                         'opened' => count($result['opened']),
                         'scanned' => $result['scanned'],
                         'capped' => $capped,
+                        'failed_merchant_payment_ids' => $result['failed'],
                         'merchant_fiscal_document_ids' => $result['opened'],
                     ]);
                 }

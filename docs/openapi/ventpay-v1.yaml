@@ -2792,13 +2792,14 @@ paths:
             `payment-not-deposit` (nem foglaló), `payment-not-succeeded` (nem sikeres, vagy részben /
             teljesen visszatérített), `advance-invoice-missing` (az előlegszámla még nincs megnyitva —
             később újra), `advance-invoice-failed`, `final-invoice-exists` (az előleget már levonta egy
-            végszámla), `balance-payment-exists`, `merchant-invoicer-not-configured`.
+            végszámla), `balance-payment-exists`, `merchant-invoicer-not-configured`, `deposit-refund-exists` (a foglalónak
+            folyamatban lévő vagy kész visszatérítése van).
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: '`service-date-in-future`, `remaining-amount-not-supported` (a maradék nem 0), érvénytelen dátum vagy összeg, `idempotency-key-reused`.'
+          description: '`service-date-in-future`, `service-date-before-advance` (korábbi, mint az előlegszámla teljesítési napja), `remaining-amount-not-supported` (a maradék nem 0), érvénytelen dátum vagy összeg, `idempotency-key-reused`.'
           content:
             application/problem+json:
               schema:
@@ -3652,7 +3653,7 @@ components:
         service_date:
           type: [string, 'null']
           format: date
-          description: A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben. Elhagyva a mai nap.
+          description: A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben, sem az előlegszámla teljesítési napja előtt. Elhagyva a mai nap.
         remaining_amount:
           type: object
           additionalProperties: false

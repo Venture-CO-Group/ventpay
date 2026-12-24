@@ -23,11 +23,15 @@ enum FinalInvoiceRefusal: string
     /** The booking has a balance payment: its invoice is the one that deducts the advance. */
     case BalancePaymentExists = 'balance-payment-exists';
     case InvoicerNotConfigured = 'merchant-invoicer-not-configured';
+    /** The deposit has a refund (pending or done): what the final invoice deducts then is the accountant's question (HUMAN-QUEUE #155 (6)). */
+    case DepositRefundExists = 'deposit-refund-exists';
     /** The service date lies after the merchant's today. */
     case ServiceDateInFuture = 'service-date-in-future';
+    /** The service date lies before the advance invoice's fulfilment date. */
+    case ServiceDateBeforeAdvance = 'service-date-before-advance';
 
     public function status(): int
     {
-        return $this === self::ServiceDateInFuture ? 422 : 409;
+        return in_array($this, [self::ServiceDateInFuture, self::ServiceDateBeforeAdvance], true) ? 422 : 409;
     }
 }

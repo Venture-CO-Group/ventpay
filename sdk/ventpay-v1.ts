@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 10501ae22de7f860427fe1a4f11968e7676000785945de9e655080095e06eacf
+// Source: e4a5c8c44f7600dc366b86429ce8f8174612220d8f56c027d50b54db5c7bbf60
 
-export const VENTPAY_OPENAPI_SHA256 = '10501ae22de7f860427fe1a4f11968e7676000785945de9e655080095e06eacf'
+export const VENTPAY_OPENAPI_SHA256 = 'e4a5c8c44f7600dc366b86429ce8f8174612220d8f56c027d50b54db5c7bbf60'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -270,7 +270,7 @@ export interface MerchantFiscalDocument {
 
 /** Minden mező elhagyható; üres törzs = ma teljesített szolgáltatás, a foglaló a teljes ár. */
 export interface MerchantFinalInvoiceCreate {
-  /** A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben. Elhagyva a mai nap. */
+  /** A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben, sem az előlegszámla teljesítési napja előtt. Elhagyva a mai nap. */
   service_date?: string | null
   /** A foglalón felüli, a ventPay-en kívül sem számlázott maradék. Ebben a verzióban csak 0 (a foglaló pénznemében); más érték `remaining-amount-not-supported`. */
   remaining_amount?: {

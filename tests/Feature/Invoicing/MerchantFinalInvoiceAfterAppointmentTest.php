@@ -29,6 +29,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -149,7 +150,9 @@ function fa_problem(TestResponse $response, int $status, string $type): void
 }
 
 it('az időpont után: végszámla az előleg levonásával — a teljes ár az előleg, ugyanazon a kiállító úton, a számlázó sorszámával', function () {
+    Carbon::setTestNow('2026-12-18 10:00:00');
     [$deposit, $advance] = fa_deposit(12_700);
+    Carbon::setTestNow('2026-12-24 10:00:00');
 
     $response = fa_final($deposit, ['service_date' => '2026-12-20'])->assertCreated();
     $id = $response->json('data.id');
@@ -180,6 +183,7 @@ it('az időpont után: végszámla az előleg levonásával — a teljes ár az 
     // The deposit's own document is still the advance: the final invoice is not "the payment's" invoice.
     expect(app(MerchantFiscalIssuance::class)->openForPayment($deposit))->toBe($advance)
         ->and(DB::table('audit_logs')->where('action', 'merchant_fiscal_document.opened')->where('resource_id', $id)->exists())->toBeTrue();
+    Carbon::setTestNow();
 });
 
 it('a szolgáltatás napja nélkül a teljesítés napja a tenant mai napja; a remaining_amount 0 ugyanazt jelenti', function () {
@@ -219,7 +223,8 @@ it('409: a foglaló nem sikeres (vagy részben/teljesen visszatérített) — ni
     ));
     $this->context->forget();
 
-    fa_problem(fa_final($deposit), 409, 'payment-not-succeeded');
+    // A refund is the more specific reason: what the final invoice would deduct is the accountant's question.
+    fa_problem(fa_final($deposit), 409, 'deposit-refund-exists');
 
     $this->context->bind($this->tenant->id, Mode::Test);
     $payments = app(MerchantPayments::class);
@@ -339,8 +344,9 @@ it('a lezárt foglalás későbbi hátralék-fizetése sima számlát kap — m�
     expect(fa_doc($doc)->kind)->toBe('invoice')->and(fa_count())->toBe(1);
 });
 
-it('az adatbázis is őrzi: egy foglalóhoz egy lezáró végszámla, és a jelző csak végszámlán állhat', function () {
+it('az adatbázis is őrzi: egy foglalóhoz egy lezáró végszámla (settlement_unique) — egy MÁSIK előleggel sem', function () {
     [$deposit, $advance] = fa_deposit(3_000, true, 'vemoa:schema');
+    [, $otherAdvance] = fa_deposit(3_000, true, 'vemoa:schema-other');
     $this->context->bind($this->tenant->id, Mode::Test);
     $row = (array) fa_doc($advance);
 
@@ -352,7 +358,66 @@ it('az adatbázis is őrzi: egy foglalóhoz egy lezáró végszámla, és a jelz
     ], $over));
 
     $insert([]);
-    expect(fn () => $insert(['advance_document_id' => null, 'state' => 'failed', 'last_error_code' => 'invoicer_rejected']))->toThrow(QueryException::class);
+
+    // A different advance passes the one-final-per-advance index: only settlement_unique stops it.
+    expect(fn () => $insert(['advance_document_id' => $otherAdvance]))
+        ->toThrow(UniqueConstraintViolationException::class, 'merchant_fiscal_documents_settlement_unique');
+});
+
+it('az adatbázis is őrzi: a lezáró jelző előleg nélkül nem állhat (CHECK)', function () {
+    [$deposit, $advance] = fa_deposit(3_000, true, 'vemoa:schema-check');
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $row = (array) fa_doc($advance);
+
+    expect(fn () => DB::table('merchant_fiscal_documents')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $row['tenant_id'], 'livemode' => false, 'merchant_id' => $row['merchant_id'],
+        'merchant_payment_id' => $deposit, 'customer_id' => $row['customer_id'], 'kind' => 'final_invoice', 'state' => 'failed',
+        'last_error_code' => 'invoicer_rejected', 'currency' => 'HUF', 'gross_minor' => 3_000, 'line_description' => 'x',
+        'fulfilment_date' => '2026-12-20', 'settles_deposit' => true, 'attempts' => 0, 'created_at' => now(), 'updated_at' => now(),
+    ]))->toThrow(QueryException::class, 'merchant_fiscal_documents_settles_deposit_check');
+});
+
+it('422: a szolgáltatás napja nem lehet korábbi az előlegszámla teljesítési napjánál', function () {
+    Carbon::setTestNow('2026-12-20 10:00:00');
+    [$deposit] = fa_deposit(3_000, true, 'vemoa:early');
+    Carbon::setTestNow('2026-12-24 10:00:00');
+
+    fa_problem(fa_final($deposit, ['service_date' => '2026-12-19']), 422, 'service-date-before-advance');
+    expect(fa_count())->toBe(0);
+
+    fa_final($deposit, ['service_date' => '2026-12-20'])->assertCreated();
+    Carbon::setTestNow();
+});
+
+it('409: a foglalónak van visszatérítése (folyamatban is) — a levonandó előleg könyvelői kérdés', function () {
+    [$deposit] = fa_deposit(3_000, true, 'vemoa:refund-pending');
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(MerchantPayments::class)->recordRefund($deposit, new MerchantRefundDraft(
+        amount: Money::of(500, new Currency('HUF', 0)), origin: RefundOrigin::Api, status: MerchantRefundStatus::Pending, providerReference: 'null_re_'.Str::random(8),
+    ));
+    $this->context->forget();
+
+    fa_problem(fa_final($deposit), 409, 'deposit-refund-exists');
+    expect(fa_count())->toBe(0);
+});
+
+it('a verseny: ha az ellenőrzés és a beszúrás között egy lezáró végszámla megszületett (egyedi index), 409 final-invoice-exists', function () {
+    [$deposit, $advance] = fa_deposit(3_000, true, 'vemoa:race');
+    [, $otherAdvance] = fa_deposit(3_000, true, 'vemoa:race-other');
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $row = (array) fa_doc($advance);
+    // The competing settlement names ANOTHER advance: the "already deducted" check on this advance
+    // passes, and only the insert's unique index (settlement_unique) catches it.
+    DB::table('merchant_fiscal_documents')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $row['tenant_id'], 'livemode' => false, 'merchant_id' => $row['merchant_id'],
+        'merchant_payment_id' => $deposit, 'customer_id' => $row['customer_id'], 'kind' => 'final_invoice', 'state' => 'pending',
+        'advance_document_id' => $otherAdvance, 'currency' => 'HUF', 'gross_minor' => 3_000, 'line_description' => 'x', 'fulfilment_date' => '2026-12-20',
+        'settles_deposit' => true, 'attempts' => 0, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $this->context->forget();
+
+    fa_problem(fa_final($deposit), 409, 'final-invoice-exists');
+    expect(fa_count())->toBe(1);
 });
 
 it('az adatbázis is őrzi: a jelző csak végszámlán állhat, és beszúrás után nem mozdul', function () {

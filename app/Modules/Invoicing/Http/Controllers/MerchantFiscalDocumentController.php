@@ -156,6 +156,8 @@ final class MerchantFiscalDocumentController
             FinalInvoiceRefusal::BalancePaymentExists => ['Balance payment exists.', 'The booking has a balance payment; its invoice deducts the advance.'],
             FinalInvoiceRefusal::InvoicerNotConfigured => ['Merchant invoicer not configured.', 'The merchant has no invoicer account connected.'],
             FinalInvoiceRefusal::ServiceDateInFuture => ['Service date in the future.', 'The service date is after the merchant\'s today.'],
+            FinalInvoiceRefusal::ServiceDateBeforeAdvance => ['Service date before the advance.', 'The service date is before the advance invoice\'s fulfilment date.'],
+            FinalInvoiceRefusal::DepositRefundExists => ['Deposit has a refund.', 'The deposit has a pending or completed refund; the final invoice is not opened.'],
         };
 
         return Problem::response($refusal->status(), $refusal->value, $title, $detail);

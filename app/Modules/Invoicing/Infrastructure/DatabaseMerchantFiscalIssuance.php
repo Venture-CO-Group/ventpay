@@ -306,6 +306,13 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             throw new FinalInvoiceRefused(FinalInvoiceRefusal::NotADeposit);
         }
 
+        foreach ($this->payments->refundsOf($deposit->id) as $refund) {
+            if (in_array($refund->status, [MerchantRefundStatus::Pending, MerchantRefundStatus::Succeeded], true)) {
+                // Money going (or gone) back: deduct the advance net of it? HUMAN-QUEUE #155 (6).
+                throw new FinalInvoiceRefused(FinalInvoiceRefusal::DepositRefundExists);
+            }
+        }
+
         if ($deposit->status !== MerchantPaymentStatus::Succeeded) {
             // Partly or wholly given back: what the final invoice deducts then is the accountant's
             // question (HUMAN-QUEUE #155 (4)) — the same wait as `advance_invoice_ambiguous`.
@@ -346,6 +353,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                     throw new FinalInvoiceRefused(FinalInvoiceRefusal::FinalInvoiceExists);
                 }
 
+                // The service cannot have been performed before the day the advance invoice states.
+                if ($date < (string) Str::before((string) $advance->fulfilment_date, ' ')) {
+                    throw new FinalInvoiceRefused(FinalInvoiceRefusal::ServiceDateBeforeAdvance);
+                }
+
                 // The full price is the deposit: nothing remains (v1.35.0), so the final invoice states
                 // exactly the advance it deducts — no arithmetic, no second rounding.
                 $gross = Money::of((int) $advance->gross_minor, $deposit->amount->currency);
@@ -376,6 +388,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $limit = max(1, $limit);
         $scanLimit = max($limit, (int) Config::get('ventpay.invoicing.merchant.reconcile_scan_limit', 5000));
         $opened = [];
+        $failed = [];
         $scanned = 0;
 
         do {
@@ -389,12 +402,31 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             foreach (array_values(array_diff($ids, $invoiced)) as $paymentId) {
                 if (count($opened) >= $limit) {
                     // The rest of this page is the next run's: it starts where this page started.
-                    return ['opened' => $opened, 'scanned' => $scanned, 'next_cursor' => $cursor];
+                    return ['opened' => $opened, 'failed' => $failed, 'scanned' => $scanned, 'next_cursor' => $cursor, 'capped' => true];
                 }
 
-                // The same idempotent opening the event would have made: a document that appeared
-                // meanwhile is returned, not doubled.
-                $documentId = $this->openForPayment($paymentId);
+                try {
+                    // The same idempotent opening the event would have made: a document that appeared
+                    // meanwhile is returned, not doubled.
+                    $documentId = $this->openForPayment($paymentId);
+                } catch (Throwable $e) {
+                    // One poisoned payment must not stall the tenant: named, skipped, the scan goes on.
+                    // The class only — a database message may quote the row.
+                    Log::error('The merchant invoice reconciliation could not open a document for a payment.', [
+                        'merchant_payment_id' => $paymentId,
+                        'exception' => $e::class,
+                    ]);
+                    $this->audit->record(
+                        action: 'merchant_fiscal_document.reconcile_failed',
+                        resourceType: 'merchant_payment',
+                        resourceId: $paymentId,
+                        actor: $this->actors->actor(),
+                        changes: ['exception' => $e::class],
+                    );
+                    $failed[] = $paymentId;
+
+                    continue;
+                }
 
                 if ($documentId === null) {
                     continue;
@@ -413,7 +445,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             $cursor = $page->nextCursor;
         } while ($cursor !== null && $scanned < $scanLimit);
 
-        return ['opened' => $opened, 'scanned' => $scanned, 'next_cursor' => $cursor];
+        return ['opened' => $opened, 'failed' => $failed, 'scanned' => $scanned, 'next_cursor' => $cursor, 'capped' => $cursor !== null];
     }
 
     public function due(): array

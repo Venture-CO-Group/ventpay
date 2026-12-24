@@ -25,6 +25,7 @@ use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -96,7 +97,7 @@ function rc_tenant(string $slug): Tenant
 }
 
 /** A payment that succeeded `$minutesAgo` minutes ago — and whose event was lost (no document). */
-function rc_paid(Tenant $tenant, int $minutesAgo, MerchantPaymentStatus $status = MerchantPaymentStatus::Succeeded): string
+function rc_paid(Tenant $tenant, int $minutesAgo, MerchantPaymentStatus $status = MerchantPaymentStatus::Succeeded, MerchantPaymentPurpose $purpose = MerchantPaymentPurpose::Full): string
 {
     $context = app(TenantContext::class);
     $now = Carbon::now();
@@ -104,7 +105,7 @@ function rc_paid(Tenant $tenant, int $minutesAgo, MerchantPaymentStatus $status 
     $context->bind($tenant->id, Mode::Test);
     $payments = app(MerchantPayments::class);
     $id = $payments->record(new MerchantPaymentDraft(
-        merchantId: $tenant->getAttribute('rc_merchant'), customerId: $tenant->getAttribute('rc_customer'), purpose: MerchantPaymentPurpose::Full,
+        merchantId: $tenant->getAttribute('rc_merchant'), customerId: $tenant->getAttribute('rc_customer'), purpose: $purpose,
         amount: Money::of(12_700, new Currency('HUF', 0)), feeSchedule: PlatformFeeSchedule::none(new Currency('HUF', 0)),
         provider: 'null', externalRef: 'vemoa:b-'.Str::random(6), intentReference: 'null_pi_'.Str::random(10),
     ));
@@ -180,6 +181,45 @@ it('korlátos köteg: egy futás legfeljebb a köteg méretét nyitja, a maradé
 
     $this->artisan('ventpay:reconcile-merchant-invoices')->assertSuccessful();
     expect(rc_docs($this->tenant, $ids[2]))->toHaveCount(1);
+});
+
+it('a köteg már az első lapon megtelhet: akkor is jelzi, hogy korlátba ütközött', function () {
+    $ids = [rc_paid($this->tenant, 50), rc_paid($this->tenant, 49)];
+    $this->context->bind($this->tenant->id, Mode::Test);
+
+    $result = app(MerchantFiscalIssuance::class)->reconcileMissing(Carbon::now()->subDays(14), Carbon::now()->subMinutes(30), 1);
+
+    expect($result['opened'])->toHaveCount(1)->and($result['capped'])->toBeTrue()->and($result['failed'])->toBe([]);
+});
+
+it('egy mérgezett fizetés nem állítja meg a tenantot: azonosító és kivételosztály a logban és az auditban, a többi megy', function () {
+    config()->set('ventpay.invoicing.merchant.reconcile_batch', 1);
+    // A row the schema refuses (a line text longer than its column) — for `pass` payments only.
+    config()->set('ventpay.invoicing.merchant.line_descriptions.pass', 'MERGEZETT-'.str_repeat('x', 300));
+    $poisoned = rc_paid($this->tenant, 50, MerchantPaymentStatus::Succeeded, MerchantPaymentPurpose::Pass);
+    $healthy = rc_paid($this->tenant, 49);
+    $lines = [];
+    Log::listen(function ($message) use (&$lines): void {
+        $lines[] = $message->message.' '.json_encode($message->context);
+    });
+
+    // Fails (the alarm) — but the healthy payment behind the poisoned one is opened in the same run.
+    $this->artisan('ventpay:reconcile-merchant-invoices')->assertFailed();
+
+    expect(rc_docs($this->tenant, $poisoned))->toBe([])->and(rc_docs($this->tenant, $healthy))->toHaveCount(1);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $audit = DB::table('audit_logs')->where('action', 'merchant_fiscal_document.reconcile_failed')->where('resource_id', $poisoned)->first();
+    expect($audit)->not->toBeNull()->and(json_decode((string) $audit->changes, true))->toBe(['exception' => QueryException::class]);
+    $this->context->forget();
+
+    $all = implode("\n", $lines);
+    expect($all)->toContain($poisoned)->not->toContain('MERGEZETT');
+
+    // The next run is not stuck behind it either.
+    $later = rc_paid($this->tenant, 40);
+    $this->artisan('ventpay:reconcile-merchant-invoices')->assertFailed();
+    expect(rc_docs($this->tenant, $later))->toHaveCount(1);
 });
 
 it('korlátos olvasás: a felső korlátnál megálló futás a kurzorát a következőre hagyja — a hosszú ablak sorra kerül, nem mindig az eleje', function () {
