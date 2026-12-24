@@ -38,7 +38,8 @@ regenerated); one expand-only migration; the ledger and the golden fixtures are 
 ### Review round (PR #179)
 - The money sentence follows the billing timing: in `arrears` mode, and for a usage-based price in either mode, the page
   and the confirmation say that the current period is still invoiced at its end; only an advance-billed flat price reads
-  "no further fees". All seven locales.
+  "no further fees" — and only once the run has raised the current period's document. A usage-based price on ANY
+  phase of the current period counts (the run decides by the phase that opened it). All seven locales.
 - `openSession` and `/cancel` read the subscription under its lock, so concurrent requests cannot leave two live links or
   two statistics rows. `ventpay:forget-customer` also deletes the customer's cancellation feedback text.
 - Statistics: offered and accepted count the hosted page only, without revoked sessions; offers accepted through `/v1`

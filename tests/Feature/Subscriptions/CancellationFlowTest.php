@@ -515,6 +515,7 @@ function cf_page_and_done(string $tenantId, string $subscriptionId): array
 
 it('előre számlázott átalánydíjnál: a lemondás után újabb díj nincs — az oldalon és a visszaigazoláson', function () {
     config()->set('ventpay.billing.timing', 'advance');
+    cf_billed_ahead($this->alpha->id, $this->subscription);
 
     [$page, $done] = cf_page_and_done($this->alpha->id, $this->subscription);
 
@@ -532,6 +533,90 @@ it('utólagos számlázásnál (arrears) kimondja, hogy a folyó időszak díjá
 
     foreach ([$page, $done] as $html) {
         expect($html)->toContain(e(__('cancel.money.period', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.none', [], 'hu')));
+    }
+});
+
+/** The billing run raised the current period's document at its start (advance mode). */
+function cf_billed_ahead(string $tenantId, string $subscriptionId): void
+{
+    app(TenantContext::class)->runFor($tenantId, function () use ($subscriptionId): void {
+        $subscriptions = app(Subscriptions::class);
+        $subscriptions->billedInAdvance($subscriptionId, $subscriptions->find($subscriptionId)->currentPeriodStart);
+    }, Mode::Test);
+}
+
+/** A published metered version on its own plan; returns the version id. */
+function cf_metered_version(string $key): string
+{
+    $catalogue = app(Catalogue::class);
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('vemoa', $key, 'API '.$key);
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Metered, Money::of(26, $huf), PriceDefinition::metered(Money::of(26, $huf), 'api_calls'));
+    $catalogue->publish($version->id);
+
+    return $version->id;
+}
+
+it('előre számlázott módban, ha a futás a folyó időszakot még nem számlázta ki, kimondja, hogy kiszámlázzuk', function () {
+    config()->set('ventpay.billing.timing', 'advance');
+    // Renewed at the boundary, the run has not raised the new period's document yet.
+    app(TenantContext::class)->runFor($this->alpha->id, fn () => app(Subscriptions::class)
+        ->billedInAdvance($this->subscription, Carbon::parse('2026-02-01T00:00:00', 'Europe/Budapest')), Mode::Test);
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $this->subscription);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.period', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.none', [], 'hu')));
+    }
+});
+
+it('a próbaidő alatt nincs záró számla, a számlázási módtól függetlenül', function () {
+    config()->set('ventpay.billing.timing', 'arrears');
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $version = app(Subscriptions::class)->find($this->subscription)->planVersionId;
+    $trial = $this->subscriptions->create(app(Customers::class)->create('Próba Kft.', null, 'vemoa:biz_trial')->id, $version, 'HUF', trialDays: 14)->id;
+    expect($this->subscriptions->find($trial)->state)->toBe(SubscriptionState::Trialing);
+    $this->context->forget();
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $trial);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.none', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.period', [], 'hu')));
+    }
+});
+
+it('ha az időszak mért áron nyílt és közben átalánydíjra váltott, a futás a használatot még kiszámlázza — az oldal is ezt mondja', function () {
+    config()->set('ventpay.billing.timing', 'advance');
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $metered = cf_metered_version('api-switch');
+    $flat = app(Subscriptions::class)->find($this->subscription)->planVersionId;
+    $id = $this->subscriptions->create(app(Customers::class)->create('Váltó Kft.', null, 'vemoa:biz_switch')->id, $metered, 'HUF')->id;
+    $this->subscriptions->transition($id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->billedInAdvance($id, $this->subscriptions->find($id)->currentPeriodStart);
+    // The lifecycle refuses a mid-period change away from a metered price
+    // (NotProratableByDay); the run's rule must still hold if such a phase
+    // pair exists (a correction, an import), so the phases are written as
+    // the lifecycle would: the metered phase closes, the flat one opens.
+    Carbon::setTestNow(Carbon::now()->addDays(5));
+    $now = Carbon::now();
+    DB::table('subscription_phases')->where('subscription_id', $id)->whereNull('ended_at')->update(['ended_at' => $now, 'updated_at' => $now]);
+    DB::table('subscription_phases')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->alpha->id, 'subscription_id' => $id,
+        'plan_version_id' => $flat, 'quantity' => 1, 'started_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+    DB::table('subscriptions')->where('id', $id)->update(['plan_version_id' => $flat]);
+    expect($this->subscriptions->find($id)->planVersionId)->toBe($flat)
+        ->and($this->subscriptions->phasesIn($id, $this->subscriptions->find($id)->currentPeriodStart, $this->subscriptions->find($id)->currentPeriodEnd))->toHaveCount(2);
+    $this->context->forget();
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $id);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.usage', [], 'hu')))
             ->not->toContain(e(__('cancel.money.none', [], 'hu')));
     }
 });

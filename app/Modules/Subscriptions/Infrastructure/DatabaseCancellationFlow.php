@@ -480,11 +480,19 @@ final class DatabaseCancellationFlow implements CancellationFlow
 
     /**
      * Whether the current period still brings an invoice at its end — the
-     * page must not promise "no further fees" when one will come:
+     * page must not promise "no further fees" when one will come. The same
+     * questions the billing run asks (`DatabaseBillingRun::billAhead()`,
+     * `opensOnUsagePrice()`), over the same facts, so the two cannot drift:
      *  - a trial is not billed (the run asks the state it served under);
+     *  - any phase of the current period on a usage-based price: usage is
+     *    only known — and billed — at the end, whatever the timing; the run
+     *    decides by the phase that OPENED the period, and a usage phase
+     *    anywhere in it can only make this answer more cautious, never less;
      *  - `arrears` (the default): the whole current period, at its end;
-     *  - `advance`: the period was billed when it began, except a
-     *    usage-based price, which is only known — and billed — at the end.
+     *  - `advance`: nothing more once the run has raised this period's
+     *    document (`advanceBilledPeriodStart` at the period start); until
+     *    then — renewed at the boundary, the run not yet through — it still
+     *    will.
      */
     private function closingCharge(SubscriptionRef $subscription): ClosingCharge
     {
@@ -492,18 +500,32 @@ final class DatabaseCancellationFlow implements CancellationFlow
             return ClosingCharge::None;
         }
 
-        $usage = $this->catalogue->priceFor(
-            $subscription->planVersionId,
-            $subscription->currency,
-            $subscription->billingInterval,
-            $subscription->intervalCount,
-        )->definition->model->isUsageBased();
+        $versions = array_map(
+            fn ($phase): string => $phase->planVersionId,
+            $this->subscriptions->phasesIn($subscription->id, $subscription->currentPeriodStart, $subscription->currentPeriodEnd),
+        );
 
-        if ($usage) {
-            return ClosingCharge::Usage;
+        foreach (array_unique([$subscription->planVersionId, ...$versions]) as $versionId) {
+            $usage = $this->catalogue->priceFor(
+                $versionId,
+                $subscription->currency,
+                $subscription->billingInterval,
+                $subscription->intervalCount,
+            )->definition->model->isUsageBased();
+
+            if ($usage) {
+                return ClosingCharge::Usage;
+            }
         }
 
-        return $this->config->get('ventpay.billing.timing') === 'advance' ? ClosingCharge::None : ClosingCharge::Period;
+        if ($this->config->get('ventpay.billing.timing') !== 'advance') {
+            return ClosingCharge::Period;
+        }
+
+        $billedAhead = $subscription->advanceBilledPeriodStart !== null
+            && ! $subscription->advanceBilledPeriodStart->lessThan($subscription->currentPeriodStart);
+
+        return $billedAhead ? ClosingCharge::None : ClosingCharge::Period;
     }
 
     /** What the customer took, for the confirmation: the grant just made. */
