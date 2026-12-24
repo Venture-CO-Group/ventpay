@@ -46,13 +46,18 @@ use RuntimeException;
  * tax profile names the one it means — `--hu-reduced` loads them (V7b
  * merchant invoices), with the same source note: never a guess about which
  * supply is which, that is the merchant's choice of code.
+ *
+ * ORDER: `--hu-reduced` only once the v1.36.0 deploy has FINISHED. Code before
+ * it (a blue/green colour still serving) reads `kind = 'reduced'` without the
+ * code filter, and would answer a plain `reduced` with whichever coded row the
+ * scan reached first.
  */
 final class VentpayLoadTaxRatesCommand extends Command
 {
     /** @var string */
     protected $signature = 'ventpay:load-tax-rates
         {--force : Load even though the rates are unconfirmed.}
-        {--hu-reduced : Also load the two Hungarian reduced rates (reduced_5, reduced_18).}
+        {--hu-reduced : Also load the two Hungarian reduced rates (reduced_5, reduced_18). Only AFTER the v1.36.0 deploy has finished: older code reads kind=reduced without the code filter.}
         {--connection=pgsql_owner : The owner connection to run as}';
 
     /** @var string */

@@ -24,7 +24,7 @@
   (`reduced_5`, `reduced_18`); a kizárási megkötés a `coalesce(code, kind)` szerint; a `reduced` hivatkozás változatlanul
   a kód nélküli sort olvassa. A merchant adóprofilja a kódot nevezi meg, a bizonylat a sor azonosítóját és bázispontját
   tárolja, a Számlázz.hu `afakulcs` „5" / „18". Betöltés: `ventpay:load-tax-rates --hu-reduced` (kérésre).
-- **Megőrzés lejárta** (V7b-utó, #152; tulajdonosi döntés: 10 év): `ventpay:prune-merchant-fiscal` (havonta, owner
+- **Megőrzés lejárta** (V7b-utó, #152; tulajdonosi döntés: 10 év): `ventpay:prune-merchant-fiscal` (kézi `ops`-futás, nincs ütemezve — #174; owner
   kapcsolat, alapból próbafutás, `--force`): a `retain_until` után a vevő-pillanatkép és a PDF megy, a váz marad; a
   vendég vevőadat-sora tíz év érintetlenség és bizonylat-igény hiányában megy. Bérlőnként és világonként, a FORCE RLS
   alatt nem superuser tulajdonossal is (tesztelve), számokkal auditálva.

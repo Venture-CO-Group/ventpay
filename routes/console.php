@@ -301,16 +301,12 @@ Schedule::command('ventpay:prune-fiscal', ['--force'])
     ->onOneServer()
     ->withoutOverlapping(120);
 
-// v1.36.0: the merchant fiscal documents' end of life (ten years, owner
-// decision; BACKLOG V7b-utó): past `retain_until` the buyer snapshot and the PDF
-// go, the skeleton stays; stale guest billing details go. Beside the platform
-// prune and on the same owner connection — which the `ops` container carries
-// (docs/elesitesi-lepesek.md 6.).
-Schedule::command('ventpay:prune-merchant-fiscal', ['--force'])
-    ->monthlyOn(2, '03:50')
-    ->name('ventpay:prune-merchant-fiscal')
-    ->onOneServer()
-    ->withoutOverlapping(120);
+// v1.36.0: `ventpay:prune-merchant-fiscal` (the merchant fiscal documents' end of
+// life) is deliberately NOT scheduled: it runs on the owner connection, and the
+// schema owner's password (owner.env) reaches only the `ops` container, never the
+// scheduler — a monthly entry here would fail every month. Run by hand from `ops`
+// (docs/elesitesi-lepesek.md 6., HUMAN-QUEUE #174 (a)). `ventpay:prune-fiscal`
+// above has the same problem; #174 holds that decision.
 
 // The reporting copy of the balances. Fifteen minutes is a deliberate choice:
 // the authoritative answer is always a sum over the journal (Ledger::balance),

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Tax\Domain\Contracts\TaxRates;
+use App\Modules\Tax\Domain\HomeRateAssumption;
 use Illuminate\Database\QueryException;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
@@ -88,4 +89,20 @@ it('a betöltő --hu-reduced kapcsolóval a két magyar kedvezményes kulcsot is
     // Másodszor: semmit nem ír felül.
     $this->artisan('ventpay:load-tax-rates', ['--force' => true, '--hu-reduced' => true])->assertSuccessful();
     expect($this->ownedTaxRates()->where('kind', 'reduced')->count())->toBe(2);
+});
+
+it('a belföldi feltevés kódonként hasonlít: egy külföldi kód nélküli `reduced` sor nem buktatja a --hu-reduced betöltést', function () {
+    // Germany's 7% is an uncoded `reduced` row; Hungary's 5% is `reduced_5` — not the same rate, not compared.
+    $this->loadTaxRate('DE', 'reduced', 700, '2026-01-01');
+
+    $this->artisan('ventpay:load-tax-rates', ['--force' => true, '--hu-reduced' => true])->assertSuccessful();
+
+    expect($this->ownedTaxRates()->where('country', 'HU')->where('code', 'reduced_5')->exists())->toBeTrue();
+
+    // The same code abroad IS compared: a foreign reduced_18 above Hungary's would still be reported.
+    expect(HomeRateAssumption::violations([
+        (object) ['country' => 'HU', 'kind' => 'reduced', 'code' => 'reduced_18', 'rate_bps' => 1800, 'valid_from' => '2026-01-01', 'valid_to' => null],
+        (object) ['country' => 'XX', 'kind' => 'reduced', 'code' => 'reduced_18', 'rate_bps' => 1900, 'valid_from' => '2026-01-01', 'valid_to' => null],
+        (object) ['country' => 'DE', 'kind' => 'reduced', 'code' => null, 'rate_bps' => 700, 'valid_from' => '2026-01-01', 'valid_to' => null],
+    ], 'HU'))->toHaveCount(1);
 });

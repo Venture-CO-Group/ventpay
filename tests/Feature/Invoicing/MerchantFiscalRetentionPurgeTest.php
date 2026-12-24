@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
 use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
+use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
@@ -64,8 +65,11 @@ beforeEach(function () {
     $this->loadTaxRate('HU', 'standard', 2700, '2010-01-01');
 
     $this->seq = 0;
+    $this->reject = false;
     app()->instance(MerchantInvoicerAdapters::class, new ScriptedMerchantAdapters(new ScriptedInvoicer(
-        onIssue: fn (): FiscalDocumentResult => new FiscalDocumentResult('ext-'.++$this->seq, 'ANNA-'.$this->seq, FiscalDocumentKind::Invoice, true, new PdfResult('%PDF-1.4'), 'reported'),
+        onIssue: fn (): FiscalDocumentResult => $this->reject
+            ? throw new InvoicerRejected('57', 'teszt-elutasítás')
+            : new FiscalDocumentResult('ext-'.++$this->seq, 'ANNA-'.$this->seq, FiscalDocumentKind::Invoice, true, new PdfResult('%PDF-1.4'), 'reported'),
         onFetchPdf: fn (string $id): PdfResult => new PdfResult("%PDF-1.4 {$id}"),
     )));
 
@@ -81,33 +85,33 @@ afterEach(function () {
 });
 
 /** A tenant with one merchant (invoicer configured) and one guest whose billing details are on file. */
-function rp_tenant(string $slug): Tenant
+function rp_tenant(string $slug, ?Tenant $tenant = null, Mode $mode = Mode::Test): Tenant
 {
     $context = app(TenantContext::class);
-    $tenant = Tenant::create(['slug' => $slug, 'name' => $slug, 'timezone' => 'Europe/Budapest']);
-    $context->bind($tenant->id, Mode::Test);
+    $tenant ??= Tenant::create(['slug' => $slug, 'name' => $slug, 'timezone' => 'Europe/Budapest']);
+    $context->bind($tenant->id, $mode);
     $merchant = (string) Str::uuid();
     DB::table('merchants')->insert([
-        'id' => $merchant, 'tenant_id' => $tenant->id, 'external_ref' => 'vemoa:m-'.$slug, 'display_name' => 'Szalon', 'country' => 'HU',
+        'id' => $merchant, 'tenant_id' => $tenant->id, 'external_ref' => 'vemoa:m-'.$slug.'-'.$mode->value, 'display_name' => 'Szalon', 'country' => 'HU',
         'currency' => 'HUF', 'business_category' => 'hair_salon', 'status' => 'active', 'charges_enabled' => true, 'payouts_enabled' => true,
         'requirements' => '{}', 'created_at' => now(), 'updated_at' => now(),
     ]);
     app(MerchantInvoicers::class)->configure($merchant, 'HU', new MerchantInvoicerSettings('hu', false, null, null, MerchantVatStatus::VatRegistered, 'standard'), RP_KEY);
     $context->forget();
-    $tenant->setAttribute('rp_merchant', $merchant);
+    $tenant->setAttribute($mode === Mode::Test ? 'rp_merchant' : 'rp_merchant_live', $merchant);
 
     return $tenant;
 }
 
 /** A guest of the tenant's merchant, their billing details remembered at `$at`. */
-function rp_guest(Tenant $tenant, string $at): string
+function rp_guest(Tenant $tenant, string $at, Mode $mode = Mode::Test): string
 {
     $context = app(TenantContext::class);
     Carbon::setTestNow(Carbon::parse($at));
-    $context->bind($tenant->id, Mode::Test);
+    $context->bind($tenant->id, $mode);
     $customer = (string) Str::uuid();
     DB::table('customers')->insert(['id' => $customer, 'tenant_id' => $tenant->id, 'name' => 'Titkos Vendég', 'external_ref' => 'vemoa:g-'.Str::random(6), 'created_at' => now(), 'updated_at' => now()]);
-    app(MerchantBillingDetails::class)->remember($tenant->getAttribute('rp_merchant'), $customer, new MerchantBuyer('Titkos Vendég', 'HU', '1114', 'Budapest', 'Bartók Béla út 1.'));
+    app(MerchantBillingDetails::class)->remember(rp_merchant($tenant, $mode), $customer, new MerchantBuyer('Titkos Vendég', 'HU', '1114', 'Budapest', 'Bartók Béla út 1.'));
     $context->forget();
     Carbon::setTestNow();
 
@@ -115,14 +119,19 @@ function rp_guest(Tenant $tenant, string $at): string
 }
 
 /** A full payment issued at `$at` (retain_until = $at + 10 years), its PDF archived. @return array{0: string, 1: string} payment, document */
-function rp_issued(Tenant $tenant, string $customer, string $at): array
+function rp_merchant(Tenant $tenant, Mode $mode): string
+{
+    return (string) $tenant->getAttribute($mode === Mode::Test ? 'rp_merchant' : 'rp_merchant_live');
+}
+
+function rp_issued(Tenant $tenant, string $customer, string $at, Mode $mode = Mode::Test): array
 {
     $context = app(TenantContext::class);
     Carbon::setTestNow(Carbon::parse($at));
-    $context->bind($tenant->id, Mode::Test);
+    $context->bind($tenant->id, $mode);
     $payments = app(MerchantPayments::class);
     $payment = $payments->record(new MerchantPaymentDraft(
-        merchantId: $tenant->getAttribute('rp_merchant'), customerId: $customer, purpose: MerchantPaymentPurpose::Full,
+        merchantId: rp_merchant($tenant, $mode), customerId: $customer, purpose: MerchantPaymentPurpose::Full,
         amount: Money::of(12_700, new Currency('HUF', 0)), feeSchedule: PlatformFeeSchedule::none(new Currency('HUF', 0)),
         provider: 'null', externalRef: 'vemoa:b-'.Str::random(6), intentReference: 'null_pi_'.Str::random(10),
     ));
@@ -173,7 +182,7 @@ it('alapból próbafuttatás: megszámolja, mi menne, és semmihez nem nyúl', f
 
     // One line says it all (one expectation per written line).
     $this->artisan('ventpay:prune-merchant-fiscal')
-        ->expectsOutputToContain('1 document(s) (1 PDF(s)) and 1 buyer record(s) would be purged')
+        ->expectsOutputToContain('1 document(s) (1 PDF(s)), 0 unissued snapshot(s) and 1 buyer record(s) would be purged')
         ->assertSuccessful();
 
     expect(rp_doc($old)->buyer)->not->toBeNull()
@@ -340,11 +349,64 @@ it('a séma őrzi: a megőrzésen BELÜL a kiállított bizonylat vevője nem t�
     $this->context->forget();
 });
 
-it('havonta ütemezve, a platform prune-fiscal mellett, átfedés ellen védve', function () {
+it('NINCS ütemezve: az ütemező konténerben nincs owner-jelszó — kézi ops-futás (HUMAN-QUEUE #174 (a))', function () {
     $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'ventpay:prune-merchant-fiscal'));
 
-    expect($event)->not->toBeNull()
-        ->and((string) $event->command)->toContain('--force')
-        ->and($event->withoutOverlapping)->toBeTrue()
-        ->and($event->expression)->toBe('50 3 2 * *');
+    expect($event)->toBeNull();
+});
+
+it('a két világ (teszt/élő) nem ér egymáshoz: mindegyik a saját lejárt sorát, a saját auditjába — a másik megőrzött sorához nem', function () {
+    config()->set('ventpay.live.connect', true);
+    rp_tenant('rp-alpha', $this->tenant, Mode::Live);
+    $testExpired = rp_issued($this->tenant, rp_guest($this->tenant, '2015-03-01T10:00:00Z'), '2015-06-01T10:00:00Z')[1];
+    $liveKept = rp_issued($this->tenant, rp_guest($this->tenant, '2020-03-01T10:00:00Z', Mode::Live), '2020-06-01T10:00:00Z', Mode::Live)[1];
+    $liveExpired = rp_issued($this->tenant, rp_guest($this->tenant, '2015-03-01T10:00:00Z', Mode::Live), '2015-06-02T10:00:00Z', Mode::Live)[1];
+
+    $this->artisan('ventpay:prune-merchant-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect((bool) rp_doc($liveKept)->livemode)->toBeTrue()
+        ->and(rp_doc($testExpired)->buyer)->toBeNull()
+        ->and(rp_doc($liveExpired)->buyer)->toBeNull()
+        ->and(rp_doc($liveKept)->buyer)->not->toBeNull()
+        ->and(rp_doc($liveKept)->pdf_reference)->not->toBe('[retention]');
+
+    $audit = fn (Mode $mode) => DB::connection('pgsql_owner')->table('audit_logs')->where('tenant_id', $this->tenant->id)
+        ->where('livemode', $mode->isLive())->where('action', 'merchant_fiscal_document.retention_purged')->get()
+        ->map(fn (object $r): int => (int) json_decode((string) $r->changes, true)['documents'])->all();
+    expect($audit(Mode::Test))->toBe([1])->and($audit(Mode::Live))->toBe([1]);
+});
+
+it('a hiányzó PDF-fájl nem hiba: a törlés idempotens, a sor megjelölődik', function () {
+    [, $old] = rp_issued($this->tenant, rp_guest($this->tenant, '2015-03-01T10:00:00Z'), '2015-06-01T10:00:00Z');
+    Storage::disk('local')->delete((string) rp_doc($old)->pdf_reference);
+
+    $this->artisan('ventpay:prune-merchant-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(rp_doc($old)->pdf_reference)->toBe('[retention]')->and(rp_doc($old)->buyer)->toBeNull();
+});
+
+it('a soha ki nem állt (failed/abandoned) bizonylat vevő-pillanatképe tíz év után megy, és nem tartja tovább a vendég vevőadat-sorát; a fiatalabb marad', function () {
+    $this->reject = true;
+    $guest = rp_guest($this->tenant, '2015-03-01T10:00:00Z');
+    [, $oldFailed] = rp_issued($this->tenant, $guest, '2015-06-01T10:00:00Z');
+    $young = rp_guest($this->tenant, '2015-03-01T10:00:00Z');
+    [, $youngFailed] = rp_issued($this->tenant, $young, '2020-06-01T10:00:00Z');
+
+    expect(rp_doc($oldFailed)->state)->toBe('failed')->and(rp_doc($oldFailed)->buyer)->not->toBeNull();
+
+    $this->artisan('ventpay:prune-merchant-fiscal')
+        ->expectsOutputToContain('0 document(s) (0 PDF(s)), 1 unissued snapshot(s) and 1 buyer record(s) would be purged')
+        ->assertSuccessful();
+
+    $this->artisan('ventpay:prune-merchant-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(rp_doc($oldFailed)->buyer)->toBeNull()
+        ->and(rp_doc($oldFailed)->state)->toBe('failed')
+        ->and(rp_buyer_exists($guest))->toBeFalse()
+        // Five years old: inside the bound — the snapshot and the guest's details stay.
+        ->and(rp_doc($youngFailed)->buyer)->not->toBeNull()
+        ->and(rp_buyer_exists($young))->toBeTrue();
+
+    $runs = DB::connection('pgsql_owner')->table('maintenance_runs')->where('target', 'merchant_fiscal_unissued_snapshots')->sum('affected');
+    expect((int) $runs)->toBe(1);
 });

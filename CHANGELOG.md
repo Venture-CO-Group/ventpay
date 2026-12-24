@@ -17,19 +17,26 @@ ledger and the golden fixtures are not touched. ventPay still generates no fisca
   code to exactly its row — no fallback either way; `StoredTaxRate::$code`. A merchant's tax profile
   (`default_vat_rate_code`) may cite a code; the document stores the row's id and basis points, and the Számlázz.hu
   `afakulcs` is the whole percentage of the row (`"5"`, `"18"`). The rates stay data: `ventpay:load-tax-rates
-  --hu-reduced` loads the two Hungarian rows with the same source note (#45), only on request.
-- **`ventpay:prune-merchant-fiscal`** (monthly, day 2 at 03:50, beside `ventpay:prune-fiscal`; owner connection; dry
-  run unless `--force`; `--batch`): past `retain_until` (ten years, owner decision) a merchant fiscal document's
+  --hu-reduced` loads the two Hungarian rows with the same source note (#45), only on request — and only after the
+  v1.36.0 deploy has finished (older code reads `kind = 'reduced'` without the code filter). The home-rate assumption
+  compares rates by `coalesce(code, kind)`, so a foreign uncoded `reduced` row does not block the load.
+- **`ventpay:prune-merchant-fiscal`** (owner connection, run by hand from `ops` — NOT scheduled: the scheduler has no
+  `owner.env`, HUMAN-QUEUE #174; dry run unless
+  `--force`; `--batch`): past `retain_until` (ten years, owner decision) a merchant fiscal document's
   `buyer` snapshot is set to NULL and its PDF discarded through its own tenant's archive, the reference marked
   `[retention]`; the skeleton (number, kind, state, figures, rate) stays — the platform prune's shape. Not while a
   newer document that is still open or kept builds on it (`parent_document_id`, `advance_document_id`). A guest's
   `merchant_fiscal_buyers` row goes when it has not been given for ten years and none of their documents with the
-  merchant still needs it. Per tenant and world with the tenant session variable — tested under a NOSUPERUSER
+  merchant still needs it. A document that never issued (`failed`, `abandoned`) loses its buyer snapshot ten years
+  after its creation (conservative; the legal reading is open, BACKLOG V7b-utó (6)) and no longer pins the guest's
+  row. Per tenant and world with the tenant session variable — tested under a NOSUPERUSER
   NOBYPASSRLS owner, as production runs; keyset batches; the fiscal archive lock; the trail is counts only
   (`maintenance_runs` per target, audit `merchant_fiscal_document.retention_purged`). A PDF that cannot be removed
   leaves its row as it was and the run fails as an alarm.
 
 ### Changed
+- A merchant fiscal document whose PDF was discarded at the end of its retention (`[retention]`) reports
+  `pdf_available: false`, and its download answers 409 without asking the archive.
 - The merchant fiscal document freeze trigger (migration `2026_12_25_100100`): an issued document's buyer snapshot may
   become NULL once `retain_until` has passed — and only then; `retain_until` itself is frozen once issued.
 - `ventpay:reconcile-merchant-invoices` (from the v1.35.0 security review): each payment's opening runs in its own

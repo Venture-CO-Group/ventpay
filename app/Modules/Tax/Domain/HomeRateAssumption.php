@@ -35,7 +35,7 @@ final readonly class HomeRateAssumption
      * from July passes a maximum comparison while being exactly the case this
      * exists to catch.
      *
-     * @param  iterable<object{country: string, kind: string, rate_bps: int|string, valid_from: string, valid_to: ?string}>  $rates
+     * @param  iterable<object{country: string, kind: string, code?: ?string, rate_bps: int|string, valid_from: string, valid_to: ?string}>  $rates
      * @return list<string>
      */
     public static function violations(iterable $rates, string $homeCountry): array
@@ -49,7 +49,9 @@ final readonly class HomeRateAssumption
             }
 
             foreach ($all as $ours) {
-                if ($ours->country !== $homeCountry || $ours->kind !== $other->kind) {
+                // The same RATE KEY — `coalesce(code, kind)`, as the exclusion constraint reads it
+                // (v1.36.0): Hungary's `reduced_5` is not Germany's uncoded `reduced`.
+                if ($ours->country !== $homeCountry || self::key($ours) !== self::key($other)) {
                     continue;
                 }
 
@@ -65,6 +67,13 @@ final readonly class HomeRateAssumption
         }
 
         return $violations;
+    }
+
+    private static function key(object $rate): string
+    {
+        $code = $rate->code ?? null;
+
+        return is_string($code) && $code !== '' ? $code : (string) $rate->kind;
     }
 
     private static function overlap(object $left, object $right): bool
