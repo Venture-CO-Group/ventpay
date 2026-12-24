@@ -3,7 +3,7 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-## [1.34.2] — unreleased — dependency security updates
+## [1.34.2] — 2026-12-24 — dependency security updates (ships 1.34.1 too)
 
 No feature change; every live switch stays `false`; `/v1` untouched; no migration; lockfiles only.
 
@@ -21,6 +21,41 @@ No feature change; every live switch stays `false`; `/v1` untouched; no migratio
   - `league/commonmark` 2.10.12 → 2.11.3 (GHSA-3jp3-hwvj-8g9p).
   - npm: `axios` 1.20.0 → 1.23.0 (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r; `proxy-from-env` drops out),
     `vite` 7.3.7 → 7.3.8 (GHSA-p4f5-76q4-ffq7).
+
+## [1.34.1] — 2026-12-24 (released as v1.34.2) — a flat or metered price carries no seats on a plan change either (HUMAN-QUEUE #172)
+
+Every live switch stays `false`; no migration; the ledger and the golden fixtures are not touched. `/v1` is tightened
+by a bug fix the owner approved (2026-12-24, "reject"): no field, path or response shape changes.
+
+### Fixed
+- **`POST /v1/subscriptions/{id}/change` and `/preview` refuse a quantity above one onto a flat or metered price** —
+  422 `quantity-not-applicable` (`pricing_model`, `quantity`), the same `SeatQuantity` rule (Catalog Domain) and the same
+  problem the v1.33.0 paths (checkout `quantity`, `PATCH /v1/subscriptions/{id}`) already give. Asked for every change,
+  not only a seat-only one, and of the resolved quantity: an omitted quantity inherits the seats the subscription has,
+  so a three-seat per-unit subscription moving onto a flat plan sends `quantity: 1`. `changeNow()` and
+  `scheduleChange()` (the boundary phase it opens is the next change's "previous" phase) ask the same rule before any
+  write. **The root cause, corrected in review:** the billing run (`DatabaseBillingRun`, advance and arrears) bills
+  `amount × phase quantity` for every non-metered price, flat included, and so does the proration — a flat price with
+  N seats was billed N-fold, consistently on the invoice and in the proration. It is now refused on every path. The
+  proration formula is unchanged (`amount × quantity`, identical to the billing run); legacy rows, if the data check
+  finds any, keep their current billing until the owner decides. `CompositeMrrMovementReport` and
+  `CompositeRevenueReport` also use `× quantity`, consistent with billing: not changed.
+- Property-based test (`FlatQuantityProrationPropertyTest`, HUF and EUR): the proration lines of a mid-period change
+  are exactly the calculator's split of the amounts the billing run put on the closing and the next document —
+  proration and invoice agree, legacy flat phases with seats included.
+- OpenAPI: the 422 descriptions of `/change` and `/preview` name the refusal (additive text only).
+
+### Added
+- **`php artisan ventpay:list-seat-quantity-mismatches [--tenant=] [--mode=]`** — read-only data check for #172: every
+  subscription whose live phase or pending schedule carries a quantity above one on a flat or metered price (read against
+  the price it is billed in). Ids, pricing model and quantity only — no customer, no name, no amount. Run on prod in the
+  `ops` container (HUMAN-QUEUE #172 has the command line).
+
+### Changed
+- Tests that put seats on a flat price (`ProrationPreviewTest` ×4, `PreviewApiTest` ×1, `ScheduledChangeTest` ×1) now
+  run on per-unit prices of the same amounts, so their figures are unchanged; a flat price with seats is no longer
+  something a change can write. `ScheduledChangeTest` keeps the same-version seat change at the boundary (per-unit) and
+  asserts the flat refusal separately.
 
 ## [1.34.0] — unreleased — the operator team through the ventSSO service member API
 

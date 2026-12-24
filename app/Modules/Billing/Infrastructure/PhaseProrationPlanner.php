@@ -115,16 +115,19 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new InvalidArgumentException('That subscription is already on this plan version.');
         }
 
-        if ($seatOnly) {
-            // The seats of a seat-only change are asked of the price, as
-            // changeNow() asks them — a quantity /change refuses is not priced.
-            SeatQuantity::assertAllowed($this->catalogue->priceFor(
-                $planVersionId,
-                $subscription->currency,
-                $subscription->billingInterval,
-                $subscription->intervalCount,
-            )->definition, (int) $quantity);
-        }
+        $this->assertQuantity($quantity);
+
+        // The seats the change would leave the subscription on are asked of
+        // the target price, as changeNow() asks them, at the same point — a
+        // quantity /change refuses is not priced. Every change, not only a
+        // seat-only one (HUMAN-QUEUE #172, v1.34.1): a flat or metered price
+        // carries one, and an omitted quantity inherits the seats it has.
+        SeatQuantity::assertAllowed($this->catalogue->priceFor(
+            $planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        )->definition, $quantity ?? $this->subscriptions->quantityOf($subscriptionId));
 
         // Both sides, the same as changeNow() asks before it writes.
         //
@@ -144,8 +147,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 $subscription->intervalCount,
             ));
         }
-
-        $this->assertQuantity($quantity);
 
         $phases = $this->phases($subscription);
         $last = $phases === [] ? null : $phases[count($phases) - 1];
@@ -398,7 +399,16 @@ final class PhaseProrationPlanner implements ProrationPlanner
     }
 
     /**
-     * What a phase costs for a whole period: the unit price times the seats.
+     * What a phase costs for a whole period: the unit price times the seats —
+     * the same `amount × quantity` the billing run puts on the document's
+     * subscription line (`DatabaseBillingRun`, advance and arrears), so what
+     * is credited is the prorated share of what was billed.
+     *
+     * HUMAN-QUEUE #172 (v1.34.1): a flat price is billed N-fold by that line
+     * too, so a flat phase with several seats is consistent here and there;
+     * what was wrong is that such a phase could be written at all. Every
+     * writer now refuses it (`SeatQuantity`), and a legacy row keeps the
+     * billing it has until the owner decides.
      *
      * Multiplied before the split, not after: ten seats prorated as one and
      * then multiplied would round once instead of once per whole, and the

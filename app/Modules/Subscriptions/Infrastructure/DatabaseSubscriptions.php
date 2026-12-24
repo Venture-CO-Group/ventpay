@@ -1601,12 +1601,14 @@ final class DatabaseSubscriptions implements Subscriptions
         $quantity ??= $previousQuantity;
         $this->assertQuantity($quantity);
 
-        if ($seatOnly) {
-            // Only here: a plan change that carries a quantity has always been
-            // accepted as given, and tightening it would change /v1. The seats
-            // of a seat-only change are asked of the price.
-            SeatQuantity::assertAllowed($price->definition, $quantity);
-        }
+        // The seats are asked of the target price for every change, not only
+        // a seat-only one (HUMAN-QUEUE #172, owner 2026-12-24, v1.34.1). A
+        // plan change onto a flat price used to take any quantity as given,
+        // and a flat phase with N seats is billed N times the flat fee — by
+        // the billing run's subscription line and by the proration alike.
+        // The quantity is the resolved one: an omitted quantity inherits the
+        // seats the subscription has, and a flat price cannot carry them.
+        SeatQuantity::assertAllowed($price->definition, $quantity);
 
         // Both sides of the change, because proration needs a periodic fee at
         // each end: the credit comes from the plan being left. Checking only
@@ -1867,12 +1869,17 @@ final class DatabaseSubscriptions implements Subscriptions
         // made. Refusing it would remove the capability and buy nothing.
         // The price is still looked up, because a version with no price in
         // this currency and interval cannot be scheduled at all.
-        $this->catalogue->priceFor(
+        //
+        // And its seats are asked of it (HUMAN-QUEUE #172, v1.34.1): the
+        // phase this opens at the boundary is the "previous" phase of the next
+        // mid-period change, so a flat or metered price carrying several
+        // seats here would reach the proration the same way /change did.
+        SeatQuantity::assertAllowed($this->catalogue->priceFor(
             $planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        );
+        )->definition, $quantity);
 
         $id = (string) Str::uuid();
         $now = Date::now();

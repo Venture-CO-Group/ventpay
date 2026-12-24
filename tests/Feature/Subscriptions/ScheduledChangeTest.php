@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\QuantityRefused;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -431,28 +432,48 @@ it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
         ->and(DB::table('subscription_schedules')->where('id', $betaSchedule)->value('applied_at'))->toBeNull();
 });
 
-it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', function () {
-    // A `changeNow()` és a `preview()` az azonos verzióra szóló váltást
-    // elutasítja, mert félidőben arányosítani kellene, és a férőhely-váltás
-    // arányosítása külön packet. A határon viszont nincs mit arányosítani:
-    // a következő periódus teljes áron, az új darabszámon számlázódik.
-    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5);
+it('a határra ütemezett, azonos verziós férőhely-váltás megengedett', function () {
+    // Azonos verzión, férőhelyes áron: a határon nincs mit arányosítani, a
+    // következő periódus teljes áron, az új darabszámon számlázódik. (A
+    // félidei férőhely-váltás a v1.33.0 óta arányosítva megengedett — lásd
+    // SeatQuantityTest —; ez a teszt a határra ütemezett utat őrzi.)
+    $huf = new Currency('HUF', 0);
+    $seat = $this->catalogue->draftVersion((string) DB::table('plan_versions')->where('id', $this->oldVersion)->value('plan_id'));
+    $this->catalogue->addPrice($seat->id, $huf, 'month', PricingModel::PerUnit, Money::of(11_900, $huf));
+    $this->catalogue->publish($seat->id);
 
-    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
-    $this->subscriptions->advancePeriod($this->subscription->id);
+    $subscription = $this->subscriptions->create($this->customerId, $seat->id, 'HUF', quantity: 2);
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    // Ugyanarra a verzióra, más darabszámmal.
+    $scheduleId = $this->subscriptions->scheduleChange($subscription->id, $seat->id, 5);
+
+    Carbon::setTestNow($this->subscriptions->find($subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($subscription->id);
 
     expect($this->subscriptions->applyDueSchedules())->toBe(1);
 
     expect((int) DB::table('subscription_phases')
-        ->where('subscription_id', $this->subscription->id)
+        ->where('subscription_id', $subscription->id)
         ->whereNull('ended_at')
         ->value('quantity'))->toBe(5)
         ->and((int) DB::table('subscription_items')
-            ->where('subscription_id', $this->subscription->id)
+            ->where('subscription_id', $subscription->id)
             ->value('quantity'))->toBe(5)
+        ->and($this->subscriptions->find($subscription->id)->planVersionId)->toBe($seat->id)
         ->and(DB::table('subscription_schedules')->where('id', $scheduleId)->value('applied_at'))->not->toBeNull();
+});
 
-    // Félidőben viszont ugyanez elutasítva.
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, ChangeReason::Upgrade, 9))
-        ->toThrow(InvalidArgumentException::class);
+it('flat árra sem az ütemezés, sem a félidei váltás nem visz egynél több darabot (v1.34.1, HUMAN-QUEUE #172)', function () {
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5))
+        ->toThrow(QuantityRefused::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion, 5))
+        ->toThrow(QuantityRefused::class);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T10:00:00Z'));
+
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, ChangeReason::Upgrade, 9))
+        ->toThrow(QuantityRefused::class)
+        ->and(DB::table('subscription_schedules')->count())->toBe(0)
+        ->and($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->oldVersion);
 });

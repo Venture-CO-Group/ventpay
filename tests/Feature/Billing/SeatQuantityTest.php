@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\QuantityRefused;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -329,4 +331,103 @@ it('a plafon a /change-en és a /preview-n sem kerülhető meg azonos verzióná
     // Another version: the old, wider ceiling (100 000) — not tightened.
     $call('preview', ['plan_version_id' => $other->id, 'quantity' => 5])->assertOk();
     $call('change', ['plan_version_id' => $other->id, 'reason' => 'upgrade', 'quantity' => 5])->assertOk();
+});
+
+/*
+ * HUMAN-QUEUE #172 (owner, 2026-12-24: reject; v1.34.1). A flat price carries
+ * one seat: a flat phase with N seats is billed N times the flat fee, by the
+ * billing run and the proration alike. The v1.33.0 paths already refused
+ * that; `/change` and `/preview` now ask the same `SeatQuantity` rule — for
+ * every change, not only a seat-only one — and answer with the same 422.
+ */
+function seat_change_call(string $tenantId, string $subscriptionId, string $path, array $body): TestResponse
+{
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'venttask', 'tenant_id' => $tenantId, 'scope' => 'subscriptions.read subscriptions.write',
+    ]));
+
+    return test()->withHeaders(['Authorization' => 'Bearer '.$token, 'Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/v1/subscriptions/{$subscriptionId}/{$path}", $body);
+}
+
+function metered_version(string $planId): string
+{
+    $catalogue = app(Catalogue::class);
+    $huf = new Currency('HUF', 0);
+    $version = $catalogue->draftVersion($planId);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Metered, Money::of(26, $huf),
+        PriceDefinition::metered(Money::of(26, $huf), 'api_calls'));
+    $catalogue->publish($version->id);
+
+    return $version->id;
+}
+
+it('#172: a /change és a /preview flat árra több darabot nem fogad — 422 quantity-not-applicable, semmi nem íródik', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $events = DB::table('outbox_events')->count();
+
+    foreach (['preview' => [], 'change' => ['reason' => 'downgrade']] as $path => $extra) {
+        seat_change_call($this->alpha->id, $this->subscription->id, $path, ['plan_version_id' => $this->flat, 'quantity' => 2] + $extra)
+            ->assertStatus(422)
+            ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'quantity-not-applicable'))
+            ->assertJsonPath('pricing_model', 'flat')
+            ->assertJsonPath('quantity', 2);
+    }
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+
+    expect(DB::table('subscriptions')->where('id', $this->subscription->id)->value('plan_version_id'))->toBe($this->perSeat)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())->toBe(1)
+        ->and(DB::table('outbox_events')->count())->toBe($events);
+});
+
+it('#172: a darabszámot örökítő váltás is a szabály alá esik — három férőhelyről flat árra darabszám nélkül 422, eggyel átmegy', function () {
+    seat_change_call($this->alpha->id, $this->subscription->id, 'preview', ['plan_version_id' => $this->flat])
+        ->assertStatus(422)
+        ->assertJsonPath('quantity', 3);
+    seat_change_call($this->alpha->id, $this->subscription->id, 'change', ['plan_version_id' => $this->flat, 'reason' => 'downgrade'])
+        ->assertStatus(422)
+        ->assertJsonPath('quantity', 3);
+
+    $preview = seat_change_call($this->alpha->id, $this->subscription->id, 'preview', ['plan_version_id' => $this->flat, 'quantity' => 1]);
+    $preview->assertOk();
+
+    // 31 napos periódus, 16 nap hátra: jóváírás 3 × 20 000 × 16/31 = 30 968, terhelés 1 × 5 990 × 16/31 = 3 092.
+    $change = seat_change_call($this->alpha->id, $this->subscription->id, 'change', ['plan_version_id' => $this->flat, 'reason' => 'downgrade', 'quantity' => 1]);
+    $change->assertOk()
+        ->assertJsonPath('data.proration.lines.0.amount.amount_minor', -30_968)
+        ->assertJsonPath('data.proration.lines.1.amount.amount_minor', 3_092)
+        ->assertJsonPath('data.proration.lines.1.quantity', 1);
+
+    expect($change->json('data.proration'))->toBe($preview->json('data'));
+});
+
+it('#172: mért árra sem visz darabszámot a váltás — a preview-n és a /change-en ugyanaz a 422', function () {
+    $metered = metered_version($this->teamPlanId);
+
+    foreach (['preview' => [], 'change' => ['reason' => 'downgrade']] as $path => $extra) {
+        seat_change_call($this->alpha->id, $this->flatSubscription->id, $path, ['plan_version_id' => $metered, 'quantity' => 4] + $extra)
+            ->assertStatus(422)
+            ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'quantity-not-applicable'))
+            ->assertJsonPath('pricing_model', 'metered');
+    }
+});
+
+it('#172: a határra ütemezett váltás sem tehet flat vagy mért árra több darabot — a fázis, amit nyitna, a planner elé kerül', function () {
+    $metered = metered_version($this->teamPlanId);
+
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->flat, 5))
+        ->toThrow(QuantityRefused::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->flat))
+        ->toThrow(QuantityRefused::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $metered, 2))
+        ->toThrow(QuantityRefused::class);
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+    expect(DB::table('subscription_schedules')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'subscription.change_scheduled')->count())->toBe(0);
+
+    // Eggyel megengedett — és a férőhelyes árra továbbra is bármennyi.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->flat, 1);
+    expect(DB::table('subscription_schedules')->count())->toBe(1);
 });

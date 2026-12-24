@@ -243,6 +243,10 @@ interface Subscriptions
      * priced by the same proration, recorded as a `quantity` change, and only
      * for a price that carries seats (`SeatQuantity`). The same version and
      * the same seats is still refused — there is nothing to change.
+     *
+     * Every change asks its resolved quantity of the target price
+     * (`SeatQuantity`, HUMAN-QUEUE #172, v1.34.1): a flat or metered price
+     * carries one, so more — given, or inherited — is `QuantityRefused`.
      */
     public function changeNow(
         string $subscriptionId,
@@ -255,7 +259,8 @@ interface Subscriptions
     /**
      * Schedules a plan change for the next period boundary (spec 9.3).
      *
-     * A null quantity keeps the seats the subscription has, as above.
+     * A null quantity keeps the seats the subscription has, as above, and is
+     * asked of the target price the same way (`SeatQuantity`, v1.34.1).
      */
     public function scheduleChange(string $subscriptionId, string $planVersionId, ?int $quantity = null): string;
 
