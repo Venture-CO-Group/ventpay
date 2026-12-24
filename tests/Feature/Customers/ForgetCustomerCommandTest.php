@@ -152,6 +152,18 @@ it('a törölt ügyfél használati sorainak érvénytelenítési indoklásait i
         ->and(DB::table('usage_records')->where('id', $record)->exists())->toBeTrue();
 });
 
+it('a törölt ügyfél lemondási megjegyzéseit is törli, a 730 nap előtt (M7.5)', function () {
+    $reason = app(Reasons::class)->store('subscription', $this->subscription, 'subscription.cancellation_feedback', 'Anna szerint drága.');
+    $other = app(Reasons::class)->store('subscription', (string) Str::uuid(), 'subscription.cancellation_feedback', 'Másik ügyfél.');
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->expectsOutputToContain('1 cancellation feedback text(s)')
+        ->assertSuccessful();
+
+    expect(DB::table('reasons')->where('id', $reason)->exists())->toBeFalse()
+        ->and(DB::table('reasons')->where('id', $other)->exists())->toBeTrue();
+});
+
 it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {
     $now = now();
     $matching = (string) Str::uuid();

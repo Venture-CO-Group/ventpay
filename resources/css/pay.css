@@ -109,3 +109,69 @@ a.pay__button {
   text-align: center;
   text-decoration: none;
 }
+
+/* The hosted cancellation page (/p/cancel, M7.5, ADR 0009). The offer and the
+   cancellation are two choices of the SAME weight: one variant, one size, side
+   by side — neither is the accent, neither is a link. */
+.pay__text {
+  margin: var(--vt-space-3) 0 0;
+}
+
+.pay__label {
+  display: block;
+  margin-top: var(--vt-space-4);
+  font: var(--vt-type-body-m-medium);
+}
+
+.pay__select,
+.pay__textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--vt-space-2);
+  padding: var(--vt-space-2) var(--vt-space-3);
+  border: 1px solid var(--vt-border-strong);
+  border-radius: var(--vt-radius-md);
+  background: var(--vt-bg-base);
+  color: var(--vt-text-primary);
+  font: var(--vt-type-body-m);
+}
+
+.pay__hint {
+  margin: var(--vt-space-1) 0 0;
+  color: var(--vt-text-secondary);
+}
+
+.pay__offer {
+  margin-top: var(--vt-space-5);
+  padding: var(--vt-space-4);
+  border: 1px solid var(--vt-border-subtle);
+  border-radius: var(--vt-radius-md);
+}
+
+.pay__subheading {
+  margin: 0;
+  font: var(--vt-type-body-m-medium);
+}
+
+.pay__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  margin-top: var(--vt-space-5);
+}
+
+.pay__button--choice {
+  flex: 1 1 0;
+  margin-top: 0;
+  border: 1px solid var(--vt-border-strong);
+  background: transparent;
+  color: var(--vt-text-primary);
+}
+
+.pay__back {
+  margin: var(--vt-space-4) 0 0;
+}
+
+.pay__link {
+  color: var(--vt-text-primary);
+}

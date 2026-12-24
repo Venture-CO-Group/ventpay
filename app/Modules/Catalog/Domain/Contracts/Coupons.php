@@ -41,6 +41,19 @@ interface Coupons
     ): GrantedDiscount;
 
     /**
+     * The terms this coupon would be granted on for a subscription of this
+     * plan and currency NOW — or null when `redeem()` would refuse it: not
+     * this tenant's, deactivated, past its redeem-by date, out of
+     * redemptions, for another plan, or in another currency. A read for
+     * whoever must decide whether to offer it (the save offer, ADR 0009); it
+     * reserves nothing, so `redeem()` may still refuse a race.
+     */
+    public function redeemableFor(string $couponId, string $planId, string $currency): ?CouponTerms;
+
+    /** The code of this tenant's coupon, or null for an id it does not have. */
+    public function codeOf(string $couponId): ?string;
+
+    /**
      * The terms a subscription's live discounts were granted on.
      *
      * @return list<CouponTerms>

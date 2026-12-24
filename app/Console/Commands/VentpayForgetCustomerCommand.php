@@ -58,6 +58,8 @@ use InvalidArgumentException;
  *   the dunning process row stays — forgetting the customer does not unmake
  *   the chase — but an admin's own words about them do not have a reason to
  *   outlive the person they are about either.
+ * - the customer's free-text cancellation feedback (`reasons` where
+ *   `action = 'subscription.cancellation_feedback'`, M7.5), before its 730 days.
  *
  * Documents, payments, tax determinations, the ledger and fiscal documents
  * are not touched: they are the accounting record (eight years).
@@ -169,9 +171,10 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s), %d dunning override reason(s), %d usage void reason(s).',
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s), %d dunning override reason(s), %d usage void reason(s), %d cancellation feedback text(s).',
             $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
             $counts['outbox_customer_ref'], $counts['delivery_customer_ref'], $counts['dunning_reasons'], $counts['usage_reasons'],
+            $counts['cancellation_feedback'],
         ));
 
         if ($unreached > 0) {
@@ -194,7 +197,7 @@ final class VentpayForgetCustomerCommand extends Command
      * @param  list<string>  $vatNumbers
      * @param  list<string>  $emails  lowercased, the fallback match for a row
      *                                with no `subject_ref`
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int, dunning_reasons: int, usage_reasons: int}
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int, dunning_reasons: int, usage_reasons: int, cancellation_feedback: int}
      */
     private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, array $emails): array
     {
@@ -253,6 +256,17 @@ final class VentpayForgetCustomerCommand extends Command
             ->whereIn('subject_id', fn ($query) => $query->select('id')->from('usage_records')
                 ->where('tenant_id', $tenantId)
                 ->whereIn('subscription_id', $subscriptions))
+            ->delete();
+
+        // The customer's own words about why they cancelled (M7.5, ADR 0009):
+        // kept 730 days for the statistics' sake, but an erasure does not wait
+        // for that — the reason codes on `cancellation_requests` stay, the
+        // text goes (PR #179 review).
+        $cancellationFeedback = $subscriptions === [] ? 0 : $owner->table('reasons')
+            ->where('tenant_id', $tenantId)
+            ->where('subject_type', 'subscription')
+            ->where('action', 'subscription.cancellation_feedback')
+            ->whereIn('subject_id', $subscriptions)
             ->delete();
 
         // Only this tenant's checks of this customer's numbers, only those no
@@ -333,6 +347,7 @@ final class VentpayForgetCustomerCommand extends Command
             'delivery_customer_ref' => $deliveryCustomerRef,
             'dunning_reasons' => $dunningReasons,
             'usage_reasons' => $usageReasons,
+            'cancellation_feedback' => $cancellationFeedback,
         ];
 
         // In the same transaction: thinning append-only tables is exactly

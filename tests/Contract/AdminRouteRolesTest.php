@@ -77,6 +77,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/catalog/plans/{plan}/versions/{version}/setup' => 'finance',
         'GET admin/catalog/coupons/new' => 'finance',
         'GET admin/catalog/token-packages/new' => 'finance',
+        // M7.5 (ADR 0009): save offers and the cancellation statistics.
+        'GET admin/retention' => 'finance',
         'POST admin/catalog/plans' => 'finance',
         'POST admin/catalog/plans/{plan}/versions' => 'finance',
         'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'finance',
@@ -86,6 +88,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/catalog/token-packages' => 'finance',
         'POST admin/catalog/token-packages/validate' => 'finance',
         'POST admin/catalog/token-packages/{package}/publish' => 'finance',
+        'POST admin/retention/offers' => 'finance',
+        'POST admin/retention/offers/{offer}/deactivate' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

@@ -576,6 +576,26 @@ utána 410. **Teendő:** a fogyasztó app átirányítás-engedélylistáján a 
 `hosted_url`-t használja, a gateway hosztjai (`checkout.stripe.com`, `billing.stripe.com`) kivehetők. Az `url` elhagyása a
 `/v1`-ből tulajdonosi döntés (v2 vagy kivezetési ablak), nem ennek a kiadásnak a része.
 
+### 3.0.15 A lemondási flow és a mentőajánlat (M7.5, ADR 0009, `v1.37.0`, 2026-12-24)
+
+**Új esemény nincs.** A lemondás a meglévő `subscription.changed` (`change: cancel_at_period_end`), az ajánlat elfogadása a
+kedvezmény meglévő útja; a `reason_code` és a szabad szöveg **nem** kerül a webhookba (ADR 0009 nyitott kérdés 3, #175).
+
+**A szabályok annak az appnak, amelyik saját lemondási képernyőt épít** (a hosztolt oldal ezeket magától tartja):
+
+- **Az ajánlat egy kattintással átugorható**: a lemondó gomb ugyanazon a képernyőn van, mint az ajánlat, azonos méretű és
+  súlyú; nincs megerősítő lépés, nincs rejtett vagy kétértelmű gomb.
+- **A lemondás nem több lépés, mint a feliratkozás.** Az ok opcionális, soha nem kötelező mező.
+- **Legfeljebb egy ajánlat**, láncolt ajánlat nincs: amit a `GET /v1/subscriptions/{id}/save-offer` ad (`available:
+  false` = nincs mit mutatni). A `description` a kérés nyelvén kész mondat; a kuponkód soha nem jön.
+- **Elfogadás:** `POST /v1/subscriptions/{id}/save-offer/accept` a `save_offer_id`-vel és `Idempotency-Key`-jel;
+  előfizetésenként egyszer, utána 409 (`save-offer-unavailable`).
+- **Lemondás:** `POST /v1/subscriptions/{id}/cancel`, opcionális `reason_code` (zárt lista) és `reason_text` (≤ 500
+  karakter; 730 napig őrizzük, auditba és webhookba nem kerül). Az app írja ki, mikor szűnik meg a hozzáférés.
+- **Hosztolt oldal helyett:** `POST /v1/subscriptions/{id}/cancellation-sessions` → `data.url` (`/p/cancel/{token}`),
+  egyszer adja vissza (ugyanazzal a kulccsal ismételve `url: null`), 60 percig él; titokként kezelendő. A `return_url`
+  originjének a bérlő visszatérési listáján kell lennie (`tenant_return_urls`).
+
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
 Tervezett cserénél a régi kulcs egy ablakon át elfogadott marad, és mindkét

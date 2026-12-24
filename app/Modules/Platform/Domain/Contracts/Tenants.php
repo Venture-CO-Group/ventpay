@@ -24,4 +24,10 @@ interface Tenants
      * Its records stay; nobody new may be let in.
      */
     public function isOffboarded(): bool;
+
+    /**
+     * The bound tenant's display name — what a customer-facing page names the
+     * service by (the cancellation page, ADR 0009).
+     */
+    public function name(): string;
 }

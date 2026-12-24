@@ -1,6 +1,6 @@
 # ADR 0009 — Lemondási flow
 
-**Állapot:** Elfogadva (2026-10-14) — megvalósítás: M7 BACKLOG (U11)
+**Állapot:** Elfogadva (2026-10-14) — megvalósítva: M7.5, `v1.37.0` (2026-12-24). Eltérések és a builder konzervatív döntései: HUMAN-QUEUE #175 (csak kedvezmény-ajánlat; a hosztolt oldal csak `at_period_end`; `save_offers` soronként egy csomag a `plan_ids` helyett; `reason_code` nem kerül a webhookba)
 **Kapcsolódó:** `docs/plans/ui-v2.md` U11; prompt §2.7; spec 9.4; HUMAN-QUEUE #113, #129; ADR 0004, ADR 0007
 **Érinti:** Subscriptions, Catalog, Reporting, Platform, Admin
 

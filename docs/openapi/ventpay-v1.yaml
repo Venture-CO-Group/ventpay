@@ -616,6 +616,19 @@ paths:
                 at_period_end:
                   type: boolean
                   default: true
+                reason_code:
+                  description: >
+                    M7.5 (ADR 0009), additív, opcionális: a lemondás oka egy zárt
+                    kódlistából. A lemondási kérésen marad (statisztika); a
+                    kimenő webhookba nem kerül.
+                  allOf:
+                    - $ref: '#/components/schemas/CancellationReasonCode'
+                reason_text:
+                  type: string
+                  maxLength: 500
+                  description: >
+                    M7.5, additív, opcionális: az ügyfél saját szavai. 730 napig
+                    őrizzük, auditba, API-naplóba és webhookba nem kerül.
       responses:
         '200':
           description: Az előfizetés a lemondás után
@@ -674,6 +687,180 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: Az előfizetés már lezárult.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/cancellation-sessions:
+    post:
+      summary: Hosztolt lemondási oldal nyitása
+      description: >
+        M7.5 (ADR 0009, ADR 0007), additív. A ventPay saját lemondási oldala
+        (`/p/cancel/{token}`) a fogyasztó app által már azonosított ügyfélnek:
+        egy képernyő, opcionális ok, legfeljebb egy mentőajánlat, és a lemondás
+        egyetlen gomb. Az oldal a periódus végére mond le. A token egyszeri,
+        60 percig él, és egy új session a régit visszavonja. A `url` CSAK az
+        első válaszban jön; ugyanazzal a kulccsal ismételt kérés ugyanazt a
+        sessiont adja `url: null`-lal. Csak `trialing`, `active`, `past_due`
+        vagy `paused`, még le nem mondott előfizetésre (különben 409).
+      operationId: createCancellationSession
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                return_url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+                  description: >
+                    https; az originje a bérlő visszatérési listáján kell legyen
+                    (`tenant_return_urls`), különben 422. Az oldalon „Vissza"
+                    linkként jelenik meg.
+                locale:
+                  type: string
+                  enum: [en, hu, de, fr, it, es, ru]
+                  description: Az oldal nyelve; hiányában az `Accept-Language`.
+      responses:
+        '201':
+          description: A session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CancellationSession'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            Az előfizetés nem mondható le az oldalon (lezárult, szünetel
+            vagy már le van mondva) — `subscription-not-cancellable`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Hibás bemenet, nem engedélyezett `return_url` origin, vagy a kulcsot
+            más kérés már használta (`idempotency-key-reused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/save-offer:
+    get:
+      summary: A most felkínálható mentőajánlat
+      description: >
+        M7.5 (ADR 0009), additív. Az az EGY ajánlat, amit ez az előfizetés most
+        kaphat — a saját lemondási képernyőt építő app ugyanazt mutatja, mint a
+        hosztolt oldal. Nincs ajánlat, ha nincs aktív beállítás, a kupon már
+        nem váltható be erre a csomagra és devizára, az előfizetés már
+        elfogadott egyet, vagy már le van mondva. A kuponkód soha nem jön.
+      operationId: getSaveOffer
+      security:
+        - serviceToken: [subscriptions.read]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200':
+          description: 'Az ajánlat, vagy `available: false`'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [subscription_id, available, offer]
+                    properties:
+                      subscription_id:
+                        type: string
+                        format: uuid
+                      available:
+                        type: boolean
+                      offer:
+                        nullable: true
+                        allOf:
+                          - $ref: '#/components/schemas/SaveOffer'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/save-offer/accept:
+    post:
+      summary: A mentőajánlat elfogadása
+      description: >
+        M7.5 (ADR 0009), additív. A kedvezményt a kupon-motor adja az
+        előfizetésre; előfizetésenként legfeljebb egyszer. Ugyanazzal a kulccsal
+        ismételve ugyanazt a választ adja; új kulccsal, vagy ha az ajánlat már
+        nem érhető el, 409 (`save-offer-unavailable`). Az előfizetés nem
+        mondódik le.
+      operationId: acceptSaveOffer
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [save_offer_id]
+              properties:
+                save_offer_id:
+                  type: string
+                  format: uuid
+                  description: A `GET …/save-offer` válaszának `offer.id`-je.
+                reason_code:
+                  $ref: '#/components/schemas/CancellationReasonCode'
+                reason_text:
+                  type: string
+                  maxLength: 500
+                  description: Az ügyfél szavai; 730 napig, auditba és webhookba nem kerül.
+      responses:
+        '200':
+          description: 'A rögzített lemondási kérés, `outcome: offer_accepted`'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CancellationRequest'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Az ajánlat nem érhető el ennek az előfizetésnek (`save-offer-unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Hibás bemenet.
           content:
             application/problem+json:
               schema:
@@ -4112,6 +4299,88 @@ components:
                   váltja át újra: egy múltbeli hónap nem mozoghat attól, hogy
                   ma más az árfolyam.
 
+    CancellationReasonCode:
+      type: string
+      description: M7.5 (ADR 0009) — a lemondás oka, zárt lista; bővülhet.
+      enum: [too_expensive, not_using, missing_features, switching_service, technical_issues, temporary_pause, other]
+    SaveOffer:
+      type: object
+      description: >
+        M7.5 (ADR 0009) — egy mentőajánlat, ahogy az ügyfél látja. Pontosan az
+        egyik `percent_off` és `amount_off` közül nem null. A kuponkód nincs benne.
+      required: [id, kind, percent_off, amount_off, duration, duration_in_periods, description]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [discount]
+        percent_off:
+          type: [string, 'null']
+          description: Formázott százalék (`"20%"`), csak megjelenítésre.
+        amount_off:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        duration:
+          type: string
+          enum: [once, repeating, forever]
+        duration_in_periods:
+          type: [integer, 'null']
+        description:
+          type: string
+          description: Egy mondat a kérés nyelvén („20% kedvezmény a következő 3 számlázási időszakra").
+    CancellationRequest:
+      type: object
+      description: M7.5 (ADR 0009) — egy lemondási kérés; ok-kód, kimenet, szabad szöveg nélkül.
+      required: [id, subscription_id, channel, reason_code, outcome, save_offer_id, created_at, completed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        channel:
+          type: string
+          enum: [api, hosted, admin]
+        reason_code:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/CancellationReasonCode'
+        outcome:
+          type: [string, 'null']
+          enum: [cancelled, offer_accepted, abandoned, null]
+        save_offer_id:
+          type: [string, 'null']
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+    CancellationSession:
+      type: object
+      description: M7.5 (ADR 0009, ADR 0007) — a hosztolt lemondási oldal sessionje.
+      required: [id, subscription_id, url, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            `https://…/p/cancel/{token}` — CSAK az első válaszban; ugyanazzal a
+            kulccsal ismételve null. Titokként kezelendő: aki birtokolja, lemondhat.
+        expires_at:
+          type: string
+          format: date-time
     Money:
       type: object
       required: [amount_minor, currency, display]

@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 6251cf51068b282b2a02bbe1e36e78051e38ed63bff359578f09cada619401b6
+// Source: bbb06f0ccedafba1511fbc894b4ff8ebebc2ee49af5810b920b2c0cf78d0026f
 
-export const VENTPAY_OPENAPI_SHA256 = '6251cf51068b282b2a02bbe1e36e78051e38ed63bff359578f09cada619401b6'
+export const VENTPAY_OPENAPI_SHA256 = 'bbb06f0ccedafba1511fbc894b4ff8ebebc2ee49af5810b920b2c0cf78d0026f'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -539,6 +539,43 @@ export interface JournalEntry {
   }[]
 }
 
+/** M7.5 (ADR 0009) — a lemondás oka, zárt lista; bővülhet. */
+export type CancellationReasonCode = 'too_expensive' | 'not_using' | 'missing_features' | 'switching_service' | 'technical_issues' | 'temporary_pause' | 'other'
+
+/** M7.5 (ADR 0009) — egy mentőajánlat, ahogy az ügyfél látja. Pontosan az egyik `percent_off` és `amount_off` közül nem null. A kuponkód nincs benne. */
+export interface SaveOffer {
+  id: string
+  kind: 'discount'
+  /** Formázott százalék (`"20%"`), csak megjelenítésre. */
+  percent_off: string | null
+  amount_off: Money | null
+  duration: 'once' | 'repeating' | 'forever'
+  duration_in_periods: number | null
+  /** Egy mondat a kérés nyelvén („20% kedvezmény a következő 3 számlázási időszakra"). */
+  description: string
+}
+
+/** M7.5 (ADR 0009) — egy lemondási kérés; ok-kód, kimenet, szabad szöveg nélkül. */
+export interface CancellationRequest {
+  id: string
+  subscription_id: string
+  channel: 'api' | 'hosted' | 'admin'
+  reason_code: CancellationReasonCode | null
+  outcome: 'cancelled' | 'offer_accepted' | 'abandoned' | null
+  save_offer_id: string | null
+  created_at: string
+  completed_at: string | null
+}
+
+/** M7.5 (ADR 0009, ADR 0007) — a hosztolt lemondási oldal sessionje. */
+export interface CancellationSession {
+  id: string
+  subscription_id: string
+  /** `https://…/p/cancel/{token}` — CSAK az első válaszban; ugyanazzal a kulccsal ismételve null. Titokként kezelendő: aki birtokolja, lemondhat. */
+  url: string | null
+  expires_at: string
+}
+
 export interface Money {
   amount_minor: number
   currency: string
@@ -686,6 +723,10 @@ export interface CancelSubscriptionParams {
 /** Request body of `cancelSubscription`. */
 export type CancelSubscriptionRequest = {
   at_period_end?: boolean
+  /** M7.5 (ADR 0009), additív, opcionális: a lemondás oka egy zárt kódlistából. A lemondási kérésen marad (statisztika); a kimenő webhookba nem kerül. */
+  reason_code?: CancellationReasonCode
+  /** M7.5, additív, opcionális: az ügyfél saját szavai. 730 napig őrizzük, auditba, API-naplóba és webhookba nem kerül. */
+  reason_text?: string
 }
 
 /** Successful response body of `cancelSubscription`. */
@@ -701,6 +742,57 @@ export interface ResumeSubscriptionParams {
 /** Successful response body of `resumeSubscription`. */
 export type ResumeSubscriptionResponse = {
   data: Subscription
+}
+
+/** Path and query parameters of `createCancellationSession`. */
+export interface CreateCancellationSessionParams {
+  subscription: string
+}
+
+/** Request body of `createCancellationSession`. */
+export type CreateCancellationSessionRequest = {
+  /** https; az originje a bérlő visszatérési listáján kell legyen (`tenant_return_urls`), különben 422. Az oldalon „Vissza" linkként jelenik meg. */
+  return_url?: string
+  /** Az oldal nyelve; hiányában az `Accept-Language`. */
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru'
+}
+
+/** Successful response body of `createCancellationSession`. */
+export type CreateCancellationSessionResponse = {
+  data: CancellationSession
+}
+
+/** Path and query parameters of `getSaveOffer`. */
+export interface GetSaveOfferParams {
+  subscription: string
+}
+
+/** Successful response body of `getSaveOffer`. */
+export type GetSaveOfferResponse = {
+  data: {
+    subscription_id: string
+    available: boolean
+    offer: SaveOffer | null
+  }
+}
+
+/** Path and query parameters of `acceptSaveOffer`. */
+export interface AcceptSaveOfferParams {
+  subscription: string
+}
+
+/** Request body of `acceptSaveOffer`. */
+export type AcceptSaveOfferRequest = {
+  /** A `GET …/save-offer` válaszának `offer.id`-je. */
+  save_offer_id: string
+  reason_code?: CancellationReasonCode
+  /** Az ügyfél szavai; 730 napig, auditba és webhookba nem kerül. */
+  reason_text?: string
+}
+
+/** Successful response body of `acceptSaveOffer`. */
+export type AcceptSaveOfferResponse = {
+  data: CancellationRequest
 }
 
 /** Path and query parameters of `listInvoices`. */
@@ -1383,6 +1475,9 @@ export const operations = {
   changeSubscriptionQuantity: { method: 'PATCH', path: '/subscriptions/{subscription}' },
   cancelSubscription: { method: 'POST', path: '/subscriptions/{subscription}/cancel' },
   resumeSubscription: { method: 'POST', path: '/subscriptions/{subscription}/resume' },
+  createCancellationSession: { method: 'POST', path: '/subscriptions/{subscription}/cancellation-sessions' },
+  getSaveOffer: { method: 'GET', path: '/subscriptions/{subscription}/save-offer' },
+  acceptSaveOffer: { method: 'POST', path: '/subscriptions/{subscription}/save-offer/accept' },
   listInvoices: { method: 'GET', path: '/invoices' },
   getInvoicePdf: { method: 'GET', path: '/invoices/{invoice}/pdf' },
   recordUsage: { method: 'POST', path: '/usage' },

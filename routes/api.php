@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Http\Controllers\CancellationController;
 use App\Modules\Billing\Http\Controllers\CheckoutSessionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
@@ -65,7 +66,20 @@ Route::prefix('v1')
             Route::middleware(['scope:subscriptions.write', 'idempotency'])->group(function (): void {
                 Route::post('{subscription}/cancel', [SubscriptionController::class, 'cancel']);
                 Route::post('{subscription}/resume', [SubscriptionController::class, 'resume']);
+                // M7.5 (ADR 0009): the save offer, taken — at most once.
+                Route::post('{subscription}/save-offer/accept', [CancellationController::class, 'accept']);
             });
+
+            // M7.5 (ADR 0009): the one offer a subscription may be shown now.
+            Route::middleware('scope:subscriptions.read')
+                ->get('{subscription}/save-offer', [CancellationController::class, 'offer']);
+
+            // M7.5 (ADR 0009, ADR 0007): ventPay's hosted cancellation page.
+            // `no-store`: the answer carries the token, a bearer address kept
+            // nowhere but in the caller's hands; a repeat reaches the handler,
+            // which answers the same session without it.
+            Route::middleware(['scope:subscriptions.write', 'idempotency:no-store'])
+                ->post('{subscription}/cancellation-sessions', [CancellationController::class, 'session']);
         });
 
         // Specifikáció 3.4 point 2, HUMAN-QUEUE #119: send the customer to the

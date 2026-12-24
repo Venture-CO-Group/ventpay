@@ -23,9 +23,11 @@ it('csak testing környezetben és pontosan true kapcsolóval regisztrálódik',
 ]);
 
 it('a tesztkészletben (kapcsoló nélkül) az útvonal nem létezik', function () {
-    expect(Route::has('e2e.login'))->toBeFalse();
+    expect(Route::has('e2e.login'))->toBeFalse()
+        ->and(Route::has('e2e.cancel'))->toBeFalse();
 
     $this->get('/__e2e/login?role=owner')->assertNotFound();
+    $this->get('/__e2e/cancel')->assertNotFound();
 });
 
 it('az e2e-előkészítő megtagadja a futást, ha URL-alapú adatbázis-beállítás van — a migrate:fresh máshová mutatna', function (string $connection) {
