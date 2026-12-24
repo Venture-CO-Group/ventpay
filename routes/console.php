@@ -301,6 +301,13 @@ Schedule::command('ventpay:prune-fiscal', ['--force'])
     ->onOneServer()
     ->withoutOverlapping(120);
 
+// v1.36.0: `ventpay:prune-merchant-fiscal` (the merchant fiscal documents' end of
+// life) is deliberately NOT scheduled: it runs on the owner connection, and the
+// schema owner's password (owner.env) reaches only the `ops` container, never the
+// scheduler — a monthly entry here would fail every month. Run by hand from `ops`
+// (docs/elesitesi-lepesek.md 6., HUMAN-QUEUE #174 (a)). `ventpay:prune-fiscal`
+// above has the same problem; #174 holds that decision.
+
 // The reporting copy of the balances. Fifteen minutes is a deliberate choice:
 // the authoritative answer is always a sum over the journal (Ledger::balance),
 // and this snapshot exists so a report does not pay for that sum — it carries

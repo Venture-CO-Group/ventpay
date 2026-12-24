@@ -239,6 +239,8 @@ Ezek a tételek nem blokkolnak kapcsolót. Akkor esedékesek, amikor az esemény
 | egy idempotens kérés paramétereinek változása | #36 |
 | a kétszeres terhelés riasztásának olvasója | #30 |
 | a nyolc év lejárta (2036-01-01) | #79 |
+| az első merchant-bizonylat tíz éve lejár (`retain_until`, 2036-12-12-től) | `ops ventpay:prune-merchant-fiscal` (próbafutás: mit törölne) → `ops ventpay:prune-merchant-fiscal --force`, havonta kézzel. NINCS ütemezve: az owner-jelszó (`owner.env`) csak az `ops` konténerben van (HUMAN-QUEUE #174 (a)); a platform `prune-fiscal` ütemezése ugyanebbe ütközik (#174) |
+| a két magyar kedvezményes kulcs (`reduced_5`, `reduced_18`) betöltése — CSAK a `v1.36.0` deploy BEFEJEZÉSE UTÁN | `ops ventpay:load-tax-rates --force --hu-reduced`. Előtte nem: a blue/green váltás alatt a régi szín kódszűrő nélkül olvassa a `kind='reduced'` sorokat, és egy sima `reduced` hivatkozásra a véletlenül elsőként talált kódos sort adná. Ventpay-döntés a #45 szerint, nem adótanácsadói vélemény |
 | a `FACILITATOR_LIVE` bekapcsolása | a PCI-besorolás új értékelése (`docs/pci-saq-a-eljaras.md` 4.) |
 
 ## 7. Kódtételek

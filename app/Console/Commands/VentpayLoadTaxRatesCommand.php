@@ -40,15 +40,24 @@ use RuntimeException;
  * `source` column says exactly that: the engine cannot tell a confirmed rate
  * from an unconfirmed one — only a person reading the row can.
  *
- * Standard rates only (#45 (f)): no product charges a reduced rate, and the
- * schema's one `reduced` slot per country cannot hold Hungary's two (18% and
- * 5%) — loading one of them would be a guess about which product meant which.
+ * Standard rates by default (#45 (f)): the platform's own products charge no
+ * reduced rate. Since v1.36.0 a rate CODE refines a kind, so Hungary's two
+ * reduced rates are two rows, `reduced_5` and `reduced_18`, and a merchant's
+ * tax profile names the one it means — `--hu-reduced` loads them (V7b
+ * merchant invoices), with the same source note: never a guess about which
+ * supply is which, that is the merchant's choice of code.
+ *
+ * ORDER: `--hu-reduced` only once the v1.36.0 deploy has FINISHED. Code before
+ * it (a blue/green colour still serving) reads `kind = 'reduced'` without the
+ * code filter, and would answer a plain `reduced` with whichever coded row the
+ * scan reached first.
  */
 final class VentpayLoadTaxRatesCommand extends Command
 {
     /** @var string */
     protected $signature = 'ventpay:load-tax-rates
         {--force : Load even though the rates are unconfirmed.}
+        {--hu-reduced : Also load the two Hungarian reduced rates (reduced_5, reduced_18). Only AFTER the v1.36.0 deploy has finished: older code reads kind=reduced without the code filter.}
         {--connection=pgsql_owner : The owner connection to run as}';
 
     /** @var string */
@@ -82,6 +91,15 @@ final class VentpayLoadTaxRatesCommand extends Command
      * invoice with a 2026 rate.
      */
     private const VALID_FROM = '2026-01-01';
+
+    /**
+     * Hungary's reduced rates (Áfa tv. 82. § (2), 3. sz. melléklet — 5%; 82. §
+     * (3), 3/A. sz. melléklet — 18%), by code, in basis points. Loaded only on
+     * request: a merchant's profile cites the code, the row says the rate.
+     *
+     * @var array<string, int>
+     */
+    private const HU_REDUCED = ['reduced_5' => 500, 'reduced_18' => 1800];
 
     // At most 120 characters: the column's width, and a longer one fails the
     // whole load (the transaction takes every row back with it).
@@ -142,6 +160,32 @@ final class VentpayLoadTaxRatesCommand extends Command
                     ]);
 
                     $loaded++;
+                }
+
+                if ($this->option('hu-reduced') === true) {
+                    foreach (self::HU_REDUCED as $code => $bps) {
+                        // The same rule as above: a row on file for the code is never replaced.
+                        if ($database->table('tax_rates')->where('country', 'HU')->where('code', $code)->exists()) {
+                            $skipped++;
+
+                            continue;
+                        }
+
+                        $database->table('tax_rates')->insert([
+                            'id' => (string) Str::uuid(),
+                            'country' => 'HU',
+                            'kind' => 'reduced',
+                            'code' => $code,
+                            'rate_bps' => $bps,
+                            'valid_from' => self::VALID_FROM,
+                            'valid_to' => null,
+                            'source' => self::SOURCE,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+
+                        $loaded++;
+                    }
                 }
 
                 $violations = HomeRateAssumption::violations($database->table('tax_rates')->get(), $home);

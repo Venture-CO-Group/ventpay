@@ -56,11 +56,18 @@ final readonly class DatabaseMerchantFiscalDocuments implements MerchantFiscalDo
         return $row === null ? null : $this->view($row);
     }
 
+    /**
+     * What `ventpay:prune-merchant-fiscal` leaves in `pdf_reference` once the retention date
+     * has passed and the file is gone (the platform prune's marker, `FiscalRetentionEligibility`).
+     */
+    private const RETENTION_MARKER = '[retention]';
+
     public function pdf(string $documentId): PdfResult
     {
         $reference = $this->table()->where('id', $documentId)->where('state', 'issued')->value('pdf_reference');
 
-        if (! is_string($reference) || $reference === '') {
+        if (! is_string($reference) || $reference === '' || $reference === self::RETENTION_MARKER) {
+            // Not archived yet — or discarded at the end of its retention: no file to ask the archive for.
             throw InvoicePdfNotReady::create();
         }
 
@@ -93,7 +100,7 @@ final readonly class DatabaseMerchantFiscalDocuments implements MerchantFiscalDo
             errorCode: $status === MerchantFiscalStatus::Failed && $row->last_error_code !== null
                 ? MerchantFiscalFailure::from((string) $row->last_error_code)
                 : null,
-            pdfAvailable: $row->pdf_reference !== null,
+            pdfAvailable: is_string($row->pdf_reference) && $row->pdf_reference !== '' && $row->pdf_reference !== self::RETENTION_MARKER,
         );
     }
 

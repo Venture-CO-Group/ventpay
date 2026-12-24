@@ -6,6 +6,7 @@ use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalKind;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantTaxTreatment;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Percentage;
 
 /*
  * Connect V7b (ADR 0012 8.): the net / VAT split of a merchant's gross payment.
@@ -94,4 +95,32 @@ it('az előleg-, a vég- és az egyszerű számla fajtája a fizetés céljábó
         ->and(MerchantFiscalKind::forPurpose('balance', hasOpenAdvance: true))->toBe(MerchantFiscalKind::FinalInvoice)
         // A balance with no advance behind it has nothing to deduct: one ordinary invoice.
         ->and(MerchantFiscalKind::forPurpose('balance', hasOpenAdvance: false))->toBe(MerchantFiscalKind::Invoice);
+});
+
+it('v1.36.0: az 5% és a 18% kulcson EGY kerekítés — az áfa a bruttóból egyszer számolt rész, a nettó a maradék, a kulcs szava egész szám', function () {
+    mt_srand(20261224);
+
+    foreach (range(1, 1_000) as $case) {
+        $bps = [500, 1_800][$case % 2];
+        // HUF (exponent 0) and EUR (exponent 2): the split is the currency's minor unit either way.
+        $currency = $case % 3 === 0 ? new Currency('EUR', 2) : new Currency('HUF', 0);
+        $gross = Money::of(mt_rand(1, 90_000_000), $currency);
+
+        $amounts = MerchantTaxTreatment::rated($bps, 'rate-row-id')->amountsFor($gross);
+
+        // The one rounding: the VAT is the gross's tax part, taken once; the net is what is left.
+        $vat = $gross->taxOf(Percentage::ofBasisPoints($bps));
+
+        expect($amounts->vat->equals($vat))->toBeTrue()
+            ->and($amounts->net->equals($gross->minus($vat)))->toBeTrue()
+            ->and($amounts->net->plus($amounts->vat)->equals($gross))->toBeTrue()
+            ->and(is_int($amounts->vat->amountMinor) && is_int($amounts->net->amountMinor))->toBeTrue()
+            ->and($amounts->rate)->toBe((string) intdiv($bps, 100));
+
+        // Never further than half a minor unit from the exact share (bps / (10000 + bps) of the gross),
+        // checked in integers: |vat * (10000 + bps) - gross * bps| <= (10000 + bps) / 2.
+        $exactTimesDenominator = $gross->amountMinor * $bps;
+        $denominator = 10_000 + $bps;
+        expect(abs($amounts->vat->amountMinor * $denominator - $exactTimesDenominator) * 2)->toBeLessThanOrEqual($denominator);
+    }
 });

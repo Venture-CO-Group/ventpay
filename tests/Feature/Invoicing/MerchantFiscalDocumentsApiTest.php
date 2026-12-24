@@ -219,6 +219,30 @@ it('a PDF a DocumentArchive-ból jön, letöltésként, gyorsítótár nélkül;
         ->assertJsonPath('type', 'https://ventpay.app/problems/invoice-pdf-not-ready');
 });
 
+it('v1.36.0: a megőrzés után törölt PDF ([retention]) nem elérhető: pdf_available false, a letöltés 409 — az archívumot meg sem kérdezi', function () {
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(MerchantBillingDetails::class)->remember($this->merchant, $this->customer, new MerchantBuyer('Vera', 'HU', '1114', 'Budapest', 'Bartók 1.'));
+    $this->context->forget();
+    [$payment, $document] = fd_invoiced();
+    $retrieves = 0;
+    app()->instance(DocumentArchive::class, new ScriptedDocumentArchive(onRetrieve: function () use (&$retrieves): never {
+        $retrieves++;
+
+        throw new RuntimeException('nem kellett volna kérdezni');
+    }));
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    DB::table('merchant_fiscal_documents')->where('id', $document)->update(['pdf_reference' => '[retention]']);
+    $this->context->forget();
+
+    $this->withHeaders(fd_headers($this->tenant->id))->getJson("/v1/merchant-payments/{$payment}/fiscal-documents")
+        ->assertOk()->assertJsonPath('data.0.pdf_available', false);
+    $this->withHeaders(fd_headers($this->tenant->id))->getJson("/v1/merchant-fiscal-documents/{$document}/pdf")->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/invoice-pdf-not-ready');
+
+    expect($retrieves)->toBe(0);
+});
+
 it('a PDF idegen előtagú és másik bérlős hívónak 404', function () {
     [, $document] = fd_invoiced(issue: false);
 

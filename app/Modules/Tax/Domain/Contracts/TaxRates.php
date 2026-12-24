@@ -20,7 +20,11 @@ interface TaxRates
      *                           the rate table to look for a row that is
      *                           already there. CountryCode is what produces the
      *                           canonical form.
-     * @param  string  $kind  one of standard, reduced, zero, exempt
+     * @param  string  $kind  one of standard, reduced, zero, exempt — the
+     *                        kind's uncoded row — or a rate code that
+     *                        refines a kind (`reduced_5`, `reduced_18`,
+     *                        v1.36.0), matched exactly: a code never falls
+     *                        back to its kind, and a kind never to a code
      * @param  string  $onDate  the day of supply, Y-m-d — not today: a
      *                          document finalised in August for a July period
      *                          charges July's rate

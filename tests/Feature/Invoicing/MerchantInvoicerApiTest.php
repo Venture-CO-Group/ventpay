@@ -188,6 +188,19 @@ it('a törzs alakja ellenőrzött: kulcs, nyelv, adóprofil', function (array $o
     'áfakörös kulcskód nélkül' => [['tax_profile' => ['vat_status' => 'vat_registered', 'default_vat_rate_code' => null]], 'tax_profile.default_vat_rate_code'],
 ]);
 
+it('v1.36.0: a finomított kedvezményes kód (reduced_18) elfogadott, ha a táblában hatályos; a nem létező kód (reduced_7) 422', function () {
+    $this->loadTaxRate('HU', 'reduced', 1_800, code: 'reduced_18');
+    $id = inv_merchant($this->tenant->id);
+
+    inv_put($this->tenant->id, $id, inv_body(['tax_profile' => ['vat_status' => 'vat_registered', 'default_vat_rate_code' => 'reduced_7']]))
+        ->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/unknown-vat-rate-code');
+
+    inv_put($this->tenant->id, $id, inv_body(['tax_profile' => ['vat_status' => 'vat_registered', 'default_vat_rate_code' => 'reduced_18']]))
+        ->assertOk();
+
+    expect(inv_row($this->tenant->id, $id)->default_vat_rate_code)->toBe('reduced_18');
+});
+
 it('áfakörösnél a kulcskód a merchant országában hatályos sor a ventPay adótáblájában — nem kódból', function () {
     $id = inv_merchant($this->tenant->id);
 

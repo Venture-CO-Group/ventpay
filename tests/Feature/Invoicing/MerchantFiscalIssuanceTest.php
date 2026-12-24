@@ -18,6 +18,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantBuyer;
+use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalDocumentPastRetention;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerSettings;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
 use App\Modules\Invoicing\Infrastructure\MerchantInvoicerAdapters;
@@ -376,6 +377,34 @@ it('az adókulcs a ventPay adótáblájából jön, a számla napján: a reduced
     $none = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 10_500, 'vemoa:red2', $merchant, $customer));
     expect(mf_doc($none)->last_error_code)->toBe('tax_profile_incomplete');
 });
+
+it('v1.36.0: a két magyar kedvezményes kulcs — a merchant kódja (reduced_5 / reduced_18) a táblabeli sort választja, a sor azonosítóját tárolja, a számlázónak "5" / "18" megy', function (string $code, int $bps, int $gross, int $vat, string $word) {
+    $rowId = $this->loadTaxRate('HU', 'reduced', $bps, code: $code);
+    // The other reduced code is in force too: the merchant's code decides, not the order of the rows.
+    $this->loadTaxRate('HU', 'reduced', $bps === 500 ? 1_800 : 500, code: $bps === 500 ? 'reduced_18' : 'reduced_5');
+    [$merchant, $customer] = mf_parents();
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, $code);
+    mf_buyer($merchant, $customer);
+
+    $payment = mf_payment(MerchantPaymentPurpose::Full, $gross, 'vemoa:'.$code, $merchant, $customer);
+    $id = mf_issue_payment($payment);
+    $doc = mf_doc($id);
+
+    expect($doc->state)->toBe('issued')
+        ->and([(int) $doc->rate_bps, (string) $doc->tax_rate_id, (int) $doc->net_minor, (int) $doc->vat_minor, (int) $doc->gross_minor])
+        ->toBe([$bps, $rowId, $gross - $vat, $vat, $gross])
+        ->and($this->invoicer->lastInvoice->amounts->rate)->toBe($word);
+
+    // A partial refund's correction inherits the parent's rate row, whatever the profile says by then.
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, 'standard');
+    $correction = mf_doc(mf_issue_refund(mf_refund($payment, 1_000)));
+    expect($correction->kind)->toBe('correction')
+        ->and([(int) $correction->rate_bps, (string) $correction->tax_rate_id])->toBe([$bps, $rowId])
+        ->and($this->invoicer->lastCorrection?->amounts->rate)->toBe($word);
+})->with([
+    'szálláshely 18%' => ['reduced_18', 1_800, 11_800, 1_800, '18'],
+    'vendéglátás 5%' => ['reduced_5', 500, 10_500, 500, '5'],
+]);
 
 it('fiók nélkül a bizonylat failed/invoicer_not_configured és kimegy a merchant_invoice.failed; a beállítás után újrasorba áll és kiáll', function () {
     [$merchant, $customer] = mf_parents();
@@ -847,4 +876,25 @@ it('az eredeti hibáját örökölt gyerek újranyílik, ha az eredeti (újranyi
     $this->issuance->issue($primary);
 
     expect(mf_doc($primary)->state)->toBe('issued')->and(mf_doc($child)->state)->toBe('issued')->and((bool) mf_doc($child)->inherited_failure)->toBeFalse();
+});
+
+it('v1.36.0: a tíz évnél régebbi, soha ki nem állt bizonylat nem kerül vissza a sorba — a megőrzés után a pillanatkép már nincs, a mai vevőadattal nem állhat ki', function () {
+    config()->set('ventpay.retention.merchant_fiscal_years', 10);
+    [$merchant, $customer] = mf_parents();
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, 'standard');
+    $old = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700, 'vemoa:regi', $merchant, $customer));
+    $fresh = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700, 'vemoa:friss', $merchant, $customer));
+    expect([mf_doc($old)->state, mf_doc($old)->last_error_code])->toBe(['failed', 'buyer_data_missing']);
+    // Created eleven years ago (the retention purge has nulled — or would null — its snapshot).
+    DB::table('merchant_fiscal_documents')->where('id', $old)->update(['created_at' => now()->subYears(11)]);
+    mf_buyer($merchant, $customer);
+
+    // The automatic requeue (new billing details) passes it over; the young one goes back.
+    expect($this->issuance->requeue($merchant, ['buyer_data_missing'], $customer))->toBe([$fresh])
+        ->and(mf_doc($old)->state)->toBe('failed');
+
+    // An operator's reopen is refused with a clear reason.
+    expect(fn () => $this->issuance->reopen($old, 'javítva', 'anna'))
+        ->toThrow(MerchantFiscalDocumentPastRetention::class, 'retention');
+    expect(mf_doc($old)->state)->toBe('failed');
 });

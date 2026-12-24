@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: e4a5c8c44f7600dc366b86429ce8f8174612220d8f56c027d50b54db5c7bbf60
+// Source: 6251cf51068b282b2a02bbe1e36e78051e38ed63bff359578f09cada619401b6
 
-export const VENTPAY_OPENAPI_SHA256 = 'e4a5c8c44f7600dc366b86429ce8f8174612220d8f56c027d50b54db5c7bbf60'
+export const VENTPAY_OPENAPI_SHA256 = '6251cf51068b282b2a02bbe1e36e78051e38ed63bff359578f09cada619401b6'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -296,7 +296,7 @@ export interface MerchantBillingDetailsInput {
 
 export interface MerchantTaxProfile {
   vat_status: 'subject_exempt' | 'vat_registered'
-  /** A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) — nem százalék, nem kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél kötelező, és a merchant országában ma hatályos sornak kell lennie. */
+  /** A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) vagy a fajtán belüli kulcskód (`reduced_5`, `reduced_18` — a két magyar kedvezményes kulcs, `v1.36.0`) — nem százalék, nem kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél kötelező, és a merchant országában ma hatályos sornak kell lennie. */
   default_vat_rate_code?: string | null
 }
 

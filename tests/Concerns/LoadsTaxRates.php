@@ -65,6 +65,7 @@ trait LoadsTaxRates
         int $bps,
         string $from = '2020-01-01',
         ?string $to = null,
+        ?string $code = null,
     ): string {
         $id = (string) Str::uuid();
 
@@ -72,6 +73,9 @@ trait LoadsTaxRates
             'id' => $id,
             'country' => $country,
             'kind' => $kind,
+            // v1.36.0: the refined key within a kind (`reduced_5`, `reduced_18`); only sent when given,
+            // so a test of the schema before the column exists is not broken by the helper.
+            ...($code === null ? [] : ['code' => $code]),
             'rate_bps' => $bps,
             'valid_from' => $from,
             'valid_to' => $to,
