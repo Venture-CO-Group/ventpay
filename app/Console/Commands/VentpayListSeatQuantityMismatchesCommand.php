@@ -15,10 +15,11 @@ use Throwable;
 /**
  * The data check of HUMAN-QUEUE #172 (v1.34.1).
  *
- * Before v1.34.1 `/change` accepted any quantity onto a flat price, and the
- * proration multiplied it while the billing run billed the fee once. The
- * change is refused now and the planner prices a flat phase once, but rows
- * written before that still say what they said. This lists them: every
+ * Before v1.34.1 `/change` accepted any quantity onto a flat price, and a
+ * flat phase with N seats is billed N times the flat fee — by the billing
+ * run's subscription line and by the proration alike. Every writer refuses it
+ * now, but rows written before that still say what they said, and keep the
+ * billing they have until the owner decides. This lists them: every
  * subscription with a live phase, or a pending schedule, that carries a
  * quantity above one on a flat or metered price — read against the price the
  * subscription is billed in (currency, interval, interval count).

@@ -1603,11 +1603,11 @@ final class DatabaseSubscriptions implements Subscriptions
 
         // The seats are asked of the target price for every change, not only
         // a seat-only one (HUMAN-QUEUE #172, owner 2026-12-24, v1.34.1). A
-        // plan change onto a flat price used to take any quantity as given;
-        // the billing run bills that fee once, and the proration multiplied
-        // it — an N-fold credit or charge against a document that carried
-        // one. The quantity is the resolved one: an omitted quantity inherits
-        // the seats the subscription has, and a flat price cannot carry them.
+        // plan change onto a flat price used to take any quantity as given,
+        // and a flat phase with N seats is billed N times the flat fee — by
+        // the billing run's subscription line and by the proration alike.
+        // The quantity is the resolved one: an omitted quantity inherits the
+        // seats the subscription has, and a flat price cannot carry them.
         SeatQuantity::assertAllowed($price->definition, $quantity);
 
         // Both sides of the change, because proration needs a periodic fee at

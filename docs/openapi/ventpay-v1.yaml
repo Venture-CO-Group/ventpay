@@ -375,8 +375,8 @@ paths:
             az örökölt — egynél több. Ugyanaz a szabály és ugyanaz a 422, mint
             a `PATCH /subscriptions/{subscription}` és a checkout `quantity`
             mezőjén (1.33.0); `quantity: 1`-gyel a váltás átmegy. Korábban az
-            ilyen kérést a rendszer elfogadta, és a flat díj arányosítását a
-            darabszámmal szorozta, miközben a számla egyszer számlázza.
+            ilyen kérést a rendszer elfogadta, és a flat díjat — a számlán és
+            az arányosításban egyaránt — a darabszámmal szorozta.
           content:
             application/problem+json:
               schema:

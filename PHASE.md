@@ -22,8 +22,10 @@
 
 - **Hibajavítás:** a `/change` és a `/preview` (és a `changeNow()`, `scheduleChange()`) flat vagy mért cél-árra egynél
   több darabot 422 `quantity-not-applicable`-lel utasít el — ugyanaz a `SeatQuantity` szabály, mint a v1.33.0 útjain;
-  az elhagyott darabszám az örököltet jelenti. A `PhaseProrationPlanner` a `PriceCalculator`-ral áraz: flat egyszer,
-  bármit mond a régi fázis. Property-based teszt.
+  az elhagyott darabszám az örököltet jelenti. Helyesbített gyökérok: a flat ár N darabbal a számlán és az
+  arányosításban is N-szeres volt (konzisztensen); most nem keletkezhet ilyen sor. Az arányosítás képlete változatlan;
+  property-teszt (HUF, EUR) méri, hogy az arányosítás a ténylegesen kiszámlázott összegek arányos része. A régi sorok a
+  tulajdonosi döntésig a mostani számlázásukon maradnak.
 - **Adatellenőrzés:** `ventpay:list-seat-quantity-mismatches` (csak olvas, azonosítók és darabszám); élesben futtatandó (#172).
 - Aranyminta-fixture nem változott; migráció nincs; kapcsoló nem érintett.
 

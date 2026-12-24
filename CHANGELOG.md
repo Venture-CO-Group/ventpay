@@ -13,14 +13,17 @@ by a bug fix the owner approved (2026-12-24, "reject"): no field, path or respon
   422 `quantity-not-applicable` (`pricing_model`, `quantity`), the same `SeatQuantity` rule (Catalog Domain) and the same
   problem the v1.33.0 paths (checkout `quantity`, `PATCH /v1/subscriptions/{id}`) already give. Asked for every change,
   not only a seat-only one, and of the resolved quantity: an omitted quantity inherits the seats the subscription has,
-  so a three-seat per-unit subscription moving onto a flat plan sends `quantity: 1`. Before, the change was accepted and
-  `PhaseProrationPlanner` prorated `unit price × quantity` while the billing run (`PriceCalculator`) bills a flat fee
-  once — an N-fold credit or charge against the document. `changeNow()` and `scheduleChange()` (the boundary phase it
-  opens is the next change's "previous" phase) ask the same rule before any write.
-- **`PhaseProrationPlanner` prices a phase with the billing run's `PriceCalculator`**: per-unit × seats, a flat fee once,
-  whatever quantity a phase written before this fix carries. Property-based tests (`FlatQuantityProrationPropertyTest`):
-  a flat proration is independent of the stored seats and never exceeds one period's fee; a per-unit proration is one
-  rounding of the whole.
+  so a three-seat per-unit subscription moving onto a flat plan sends `quantity: 1`. `changeNow()` and
+  `scheduleChange()` (the boundary phase it opens is the next change's "previous" phase) ask the same rule before any
+  write. **The root cause, corrected in review:** the billing run (`DatabaseBillingRun`, advance and arrears) bills
+  `amount × phase quantity` for every non-metered price, flat included, and so does the proration — a flat price with
+  N seats was billed N-fold, consistently on the invoice and in the proration. It is now refused on every path. The
+  proration formula is unchanged (`amount × quantity`, identical to the billing run); legacy rows, if the data check
+  finds any, keep their current billing until the owner decides. `CompositeMrrMovementReport` and
+  `CompositeRevenueReport` also use `× quantity`, consistent with billing: not changed.
+- Property-based test (`FlatQuantityProrationPropertyTest`, HUF and EUR): the proration lines of a mid-period change
+  are exactly the calculator's split of the amounts the billing run put on the closing and the next document —
+  proration and invoice agree, legacy flat phases with seats included.
 - OpenAPI: the 422 descriptions of `/change` and `/preview` name the refusal (additive text only).
 
 ### Added
@@ -30,9 +33,10 @@ by a bug fix the owner approved (2026-12-24, "reject"): no field, path or respon
   `ops` container (HUMAN-QUEUE #172 has the command line).
 
 ### Changed
-- Tests that encoded the N-fold flat proration (`ProrationPreviewTest`: "a mennyiség szorozza…", the explicit quantity
-  through the contract, the credit carrying the old quantity, the scheduled quantity) now run on per-unit prices of the
-  same amounts, so their figures are unchanged; a flat price with seats is no longer something a change can write.
+- Tests that put seats on a flat price (`ProrationPreviewTest` ×4, `PreviewApiTest` ×1, `ScheduledChangeTest` ×1) now
+  run on per-unit prices of the same amounts, so their figures are unchanged; a flat price with seats is no longer
+  something a change can write. `ScheduledChangeTest` keeps the same-version seat change at the boundary (per-unit) and
+  asserts the flat refusal separately.
 
 ## [1.34.0] — unreleased — the operator team through the ventSSO service member API
 

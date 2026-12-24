@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
-use App\Modules\Catalog\Domain\Pricing\PriceCalculator;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,137 +23,143 @@ use Tests\Concerns\RefreshesSchema;
 uses(RefreshesSchema::class);
 
 /*
- * HUMAN-QUEUE #172, the planner's own guard (v1.34.1). `.claude/rules/money.md`:
- * money-computing code gets a property-based test. Fixed seed, so a failure
- * reproduces.
+ * HUMAN-QUEUE #172 (v1.34.1): proration and invoice must agree.
+ * `.claude/rules/money.md`: money-computing code gets a property-based test.
+ * Fixed seeds, so a failure reproduces.
  *
- * The refusal on `/change` keeps new flat phases at one seat, but a phase
- * written before it — or by any path that never asked — may still say five.
- * The billing run (`PriceCalculator`) bills a flat price once whatever the
- * quantity, so the proration must price a phase exactly as the billing run
- * does: the properties below are stated against that, not against a second
- * implementation of the split.
+ * The billing run puts `amount × phase quantity` on a period's subscription
+ * line for every proratable price — flat included (`DatabaseBillingRun`,
+ * advance and arrears). The proration of a mid-period change must be the
+ * prorated share of exactly those billed amounts: the credit of what the
+ * closing document billed for the old phase, the charge of what the next one
+ * bills for the new phase. The oracle is the billing run's own document lines
+ * run through the calculator — not a second copy of the planner's arithmetic.
+ *
+ * Legacy flat phases with several seats (written before v1.34.1, which now
+ * refuses them on every path) are part of the domain on purpose: they keep
+ * their N-fold billing until the owner decides, and their proration must keep
+ * matching it.
  */
 beforeEach(function () {
     $this->context = app(TenantContext::class);
     $this->catalogue = app(Catalogue::class);
     $this->subscriptions = app(Subscriptions::class);
-    $this->planner = app(ProrationPlanner::class);
-    $this->customers = app(Customers::class);
 
-    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($tenant->id, Mode::Test);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id, Mode::Test);
 
-    $this->huf = new Currency('HUF', 0);
     $this->planId = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro')->id;
 });
 
 afterEach(fn () => Carbon::setTestNow());
 
-function prop_version(string $planId, PricingModel $model, int $amount): string
+function agree_version(string $planId, Currency $currency, PricingModel $model, int $amount): string
 {
     $catalogue = app(Catalogue::class);
-    $huf = new Currency('HUF', 0);
     $version = $catalogue->draftVersion($planId);
-    $catalogue->addPrice($version->id, $huf, 'month', $model, Money::of($amount, $huf));
+    $catalogue->addPrice($version->id, $currency, 'month', $model, Money::of($amount, $currency));
     $catalogue->publish($version->id);
 
     return $version->id;
 }
 
-/**
- * A subscription on `$versionId` since 1 March whose live phase and item say
- * `$seats` — written the way a pre-v1.34.1 change could leave it.
- */
-function prop_subscription(string $versionId, int $seats, int $n): string
+/** @return array{list<string>, list<int>} the document's line kinds and amounts, in order */
+function agree_lines(string $subscriptionId, string $periodStart): array
 {
+    $document = DB::table('billing_documents')
+        ->where('subscription_id', $subscriptionId)
+        ->where('period_start', Carbon::parse($periodStart, 'Europe/Budapest')->utc()->toIso8601String())
+        ->first();
+
+    expect($document)->not->toBeNull();
+
+    $lines = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->orderBy('line_number')->get();
+
+    return [
+        $lines->map(fn ($line): string => (string) $line->kind)->all(),
+        $lines->map(fn ($line): int => (int) $line->amount_minor)->all(),
+    ];
+}
+
+it('a félidei váltás arányosítása a számlázási futás által ténylegesen kiszámlázott összegek arányos része', function (string $code, int $exponent, int $seed) {
+    mt_srand($seed);
+    $currency = new Currency($code, $exponent);
+    $cases = [];
+
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $subscription = app(Subscriptions::class)->create(app(Customers::class)->create("Ügyfél {$n}")->id, $versionId, 'HUF');
-    app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    for ($n = 0; $n < 8; $n++) {
+        $fromModel = mt_rand(0, 1) === 0 ? PricingModel::Flat : PricingModel::PerUnit;
+        $toModel = mt_rand(0, 1) === 0 ? PricingModel::Flat : PricingModel::PerUnit;
+        $seats = mt_rand(1, 40);
+        // Onto a flat price a change carries one seat: anything else is refused.
+        $newSeats = $toModel === PricingModel::Flat ? 1 : mt_rand(1, 40);
 
-    DB::table('subscription_phases')->where('subscription_id', $subscription->id)->update(['quantity' => $seats]);
-    DB::table('subscription_items')->where('subscription_id', $subscription->id)->update(['quantity' => $seats]);
+        $from = agree_version($this->planId, $currency, $fromModel, mt_rand(1, 3_000_000));
+        $to = agree_version($this->planId, $currency, $toModel, mt_rand(1, 3_000_000));
 
-    return $subscription->id;
-}
+        $customer = untaxed_customer(app(Customers::class)->create("Ügyfél {$n}")->id);
+        $subscription = $this->subscriptions->create($customer, $from, $code);
+        $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
-/** @return list<int> */
-function prop_amounts(iterable $lines): array
-{
-    $out = [];
+        // A flat phase with seats is a legacy row: no writer creates one now.
+        DB::table('subscription_phases')->where('subscription_id', $subscription->id)->update(['quantity' => $seats]);
+        DB::table('subscription_items')->where('subscription_id', $subscription->id)->update(['quantity' => $seats]);
 
-    foreach ($lines as $line) {
-        $out[] = $line->amount->amountMinor;
+        $cases[] = [
+            'id' => $subscription->id, 'to' => $to, 'seats' => $seats, 'newSeats' => $newSeats,
+            'day' => mt_rand(2, 28), 'hour' => mt_rand(0, 23), 'from' => $from,
+        ];
     }
 
-    return $out;
-}
+    // Changes in time order: the clock only moves forward.
+    usort($cases, fn (array $a, array $b): int => [$a['day'], $a['hour']] <=> [$b['day'], $b['hour']]);
 
-it('flat áron a fázis darabszáma nem szorozza az arányosítást — a számlázási futás is egyszer számlázza', function () {
-    mt_srand(20261224);
-
-    for ($n = 0; $n < 25; $n++) {
-        $old = mt_rand(1, 500_000);
-        $new = mt_rand(1, 500_000);
-        $seats = mt_rand(2, 50);
-        $day = mt_rand(2, 28);
-
-        $from = prop_version($this->planId, PricingModel::Flat, $old);
-        $to = prop_version($this->planId, PricingModel::Flat, $new);
-
-        $legacy = prop_subscription($from, $seats, $n);
-        $single = prop_subscription($from, 1, $n + 1000);
-
-        Carbon::setTestNow(Carbon::parse(sprintf('2026-03-%02dT00:00:00', $day), 'Europe/Budapest'));
-
-        $legacyPreview = prop_amounts($this->planner->preview($legacy, $to, 1)->lines);
-        $singlePreview = prop_amounts($this->planner->preview($single, $to, 1)->lines);
-
-        // Independent of the stored seats: the one-seat answer, to the forint.
-        expect($legacyPreview)->toBe($singlePreview, "seed case {$n}: {$old} → {$new}, {$seats} seats, day {$day}")
-            // Never more back than the period's flat fee, which is all the
-            // billing run ever charged for it.
-            ->and(-$legacyPreview[0])->toBeLessThanOrEqual(
-                (new PriceCalculator)->total(
-                    $this->catalogue->priceFor($from, 'HUF', 'month')->definition,
-                    $seats,
-                )->amountMinor,
-            )
-            ->and($legacyPreview[1])->toBeLessThanOrEqual($new);
-
-        // The billing run's read of the recorded change says the same.
-        $this->subscriptions->changeNow($legacy, $to, ChangeReason::Downgrade, 1);
-
-        expect(prop_amounts($this->planner->forRecordedChange($legacy)->lines))->toBe($legacyPreview);
+    foreach ($cases as $i => $case) {
+        $cases[$i]['at'] = Carbon::parse(sprintf('2026-03-%02dT%02d:00:00', $case['day'], $case['hour']), 'Europe/Budapest');
+        Carbon::setTestNow($cases[$i]['at']);
+        $this->subscriptions->changeNow($case['id'], $case['to'], ChangeReason::Upgrade, $case['newSeats']);
     }
-});
 
-it('férőhelyes áron viszont a darabszám szoroz — a szétosztás előtt, egy kerekítéssel', function () {
-    mt_srand(20261225);
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+    Carbon::setTestNow(Carbon::parse('2026-05-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
 
-    for ($n = 0; $n < 25; $n++) {
-        $old = mt_rand(1, 200_000);
-        $new = mt_rand(1, 200_000);
-        $seats = mt_rand(2, 50);
-        $day = mt_rand(2, 28);
+    $calculator = app(ProrationCalculator::class);
+    $march = new Period(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'), Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'));
 
-        $from = prop_version($this->planId, PricingModel::PerUnit, $old);
-        $to = prop_version($this->planId, PricingModel::PerUnit, $new);
+    foreach ($cases as $case) {
+        [$kinds, $amounts] = agree_lines($case['id'], '2026-03-01T00:00:00');
+        [$nextKinds, $nextAmounts] = agree_lines($case['id'], '2026-04-01T00:00:00');
 
-        $many = prop_subscription($from, $seats, $n);
-        $one = prop_subscription($from, 1, $n + 1000);
+        expect($kinds)->toBe(['subscription', 'proration_credit', 'proration_debit'])
+            ->and($nextKinds)->toBe(['subscription']);
 
-        Carbon::setTestNow(Carbon::parse(sprintf('2026-03-%02dT00:00:00', $day), 'Europe/Budapest'));
+        // What the billing run billed for each phase, read off its documents.
+        $expected = array_map(
+            fn ($line): int => $line->amount->amountMinor,
+            $calculator->planChange(
+                period: $march,
+                changeAt: $case['at'],
+                oldAmount: Money::of($amounts[0], $currency),
+                newAmount: Money::of($nextAmounts[0], $currency),
+                timezone: 'Europe/Budapest',
+                oldPlanVersionId: $case['from'],
+                newPlanVersionId: $case['to'],
+                oldQuantity: $case['seats'],
+                newQuantity: $case['newSeats'],
+            )->lines,
+        );
 
-        [$manyCredit, $manyDebit] = prop_amounts($this->planner->preview($many, $to)->lines);
-        [$oneCredit, $oneDebit] = prop_amounts($this->planner->preview($one, $to)->lines);
-
-        // One rounding of the whole, not `seats` roundings of a seat: the two
-        // differ by at most half a forint per seat.
-        expect(abs($manyCredit - $seats * $oneCredit) * 2)->toBeLessThanOrEqual($seats)
-            ->and(abs($manyDebit - $seats * $oneDebit) * 2)->toBeLessThanOrEqual($seats)
-            ->and(-$manyCredit)->toBeLessThanOrEqual($old * $seats)
-            ->and($manyDebit)->toBeLessThanOrEqual($new * $seats);
+        expect([$amounts[1], $amounts[2]])->toBe($expected, sprintf(
+            '%s: %d seats → %d seats on day %d %02d:00', $code, $case['seats'], $case['newSeats'], $case['day'], $case['hour'],
+        ))
+            // Never more back than was billed, never more charged than will be.
+            ->and(-$amounts[1])->toBeLessThanOrEqual($amounts[0])
+            ->and($amounts[2])->toBeLessThanOrEqual($nextAmounts[0]);
     }
-});
+})->with([
+    'HUF, kitevő 0' => ['HUF', 0, 20261224],
+    'EUR, kitevő 2' => ['EUR', 2, 20261225],
+]);

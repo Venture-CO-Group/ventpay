@@ -12,7 +12,6 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
-use App\Modules\Catalog\Domain\Pricing\PriceCalculator;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -400,16 +399,16 @@ final class PhaseProrationPlanner implements ProrationPlanner
     }
 
     /**
-     * What a phase costs for a whole period — asked of the billing run's own
-     * `PriceCalculator`, so the proration credits and charges exactly what the
-     * document bills: a per-unit price times the seats, a flat price once.
+     * What a phase costs for a whole period: the unit price times the seats —
+     * the same `amount × quantity` the billing run puts on the document's
+     * subscription line (`DatabaseBillingRun`, advance and arrears), so what
+     * is credited is the prorated share of what was billed.
      *
-     * HUMAN-QUEUE #172 (v1.34.1): this was `unit price × quantity` for every
-     * proratable price, flat included, while the billing run bills a flat fee
-     * once whatever the phase says. A flat phase carrying five seats came back
-     * as five times the credit the invoice ever charged. `/change` now refuses
-     * the quantity (`SeatQuantity`), and this is the guard for a phase written
-     * before that, or by a path that never asked.
+     * HUMAN-QUEUE #172 (v1.34.1): a flat price is billed N-fold by that line
+     * too, so a flat phase with several seats is consistent here and there;
+     * what was wrong is that such a phase could be written at all. Every
+     * writer now refuses it (`SeatQuantity`), and a legacy row keeps the
+     * billing it has until the owner decides.
      *
      * Multiplied before the split, not after: ten seats prorated as one and
      * then multiplied would round once instead of once per whole, and the
@@ -439,6 +438,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 
-        return (new PriceCalculator)->total($price->definition, $phase->quantity);
+        return $price->amount->times($phase->quantity);
     }
 }
