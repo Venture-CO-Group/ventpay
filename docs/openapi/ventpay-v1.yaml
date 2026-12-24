@@ -2743,6 +2743,67 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /merchant-payments/{payment}/final-invoice:
+    post:
+      summary: Végszámla „az időpont után" a csak előleget fizetett foglaláshoz (v1.35.0)
+      description: >
+        HUMAN-QUEUE 152 (a). A foglalást csak foglalóval fizették (előlegszámla kiállt vagy
+        kiállás alatt), a maradékot a ventPay nem terheli: ez a végszámla levonja az
+        előlegszámlát, és a foglalót mondja teljes árnak (`remaining_amount` = 0). A végszámla a
+        foglaló fizetéséhez tartozik (`merchant_payment_id` = a foglaló), saját fizetése nincs.
+        Ugyanazon a kiállító úton megy, mint minden merchant-bizonylat (a `invoicing` sor,
+        újrapróbálás, visszakérdezés, PDF-archiválás); a válasz a bizonylat, ahogy áll
+        (többnyire `pending`), a kimenetelt a `merchant_invoice.issued` / `.failed` webhook
+        jelzi. A teszt világ őre itt is áll: nem deklarált teszt-fiók kulcsával a bizonylat
+        `invoicer_key_not_test_account` hibával bukik, hívás nélkül. A sorszámot a számlázó adja
+        (6. tiltás). Ha a foglaláshoz hátralék-fizetés tartozik, annak a számlája vonja le az
+        előleget (409).
+      operationId: createMerchantFinalInvoice
+      security:
+        - serviceToken: [merchant_payments.write]
+      parameters:
+        - $ref: '#/components/parameters/MerchantPaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantFinalInvoiceCreate'
+      responses:
+        '201':
+          description: A végszámla megnyitva (`kind` = `final_invoice`).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MerchantFiscalDocument'
+        '404':
+          description: '`not-found` — idegen előtagú, másik bérlőé vagy nem létező fizetés.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            `payment-not-deposit` (nem foglaló), `payment-not-succeeded` (nem sikeres, vagy részben /
+            teljesen visszatérített), `advance-invoice-missing` (az előlegszámla még nincs megnyitva —
+            később újra), `advance-invoice-failed`, `final-invoice-exists` (az előleget már levonta egy
+            végszámla), `balance-payment-exists`, `merchant-invoicer-not-configured`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: '`service-date-in-future`, `remaining-amount-not-supported` (a maradék nem 0), érvénytelen dátum vagy összeg, `idempotency-key-reused`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /merchant-fiscal-documents/{document}/pdf:
     get:
       summary: Egy merchant-számla PDF-je (V7b)
@@ -3583,6 +3644,23 @@ components:
           type: [boolean, 'null']
           description: Elmúlhat-e a hiba magától vagy a merchant javításával (újrasorba áll). Hiba nélkül null.
         pdf_available: { type: boolean }
+    MerchantFinalInvoiceCreate:
+      type: object
+      additionalProperties: false
+      description: Minden mező elhagyható; üres törzs = ma teljesített szolgáltatás, a foglaló a teljes ár.
+      properties:
+        service_date:
+          type: [string, 'null']
+          format: date
+          description: A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben. Elhagyva a mai nap.
+        remaining_amount:
+          type: object
+          additionalProperties: false
+          required: [amount_minor, currency]
+          properties:
+            amount_minor: { type: integer, format: int64, minimum: 0 }
+            currency: { type: string, minLength: 3, maxLength: 3 }
+          description: A foglalón felüli, a ventPay-en kívül sem számlázott maradék. Ebben a verzióban csak 0 (a foglaló pénznemében); más érték `remaining-amount-not-supported`.
     MerchantBillingDetailsInput:
       type: object
       required: [name, address]

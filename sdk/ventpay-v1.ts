@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 58099b16a9ebff9ca8ec17ae7b6d6253c518302d3032583a611678e0dc069b07
+// Source: 10501ae22de7f860427fe1a4f11968e7676000785945de9e655080095e06eacf
 
-export const VENTPAY_OPENAPI_SHA256 = '58099b16a9ebff9ca8ec17ae7b6d6253c518302d3032583a611678e0dc069b07'
+export const VENTPAY_OPENAPI_SHA256 = '10501ae22de7f860427fe1a4f11968e7676000785945de9e655080095e06eacf'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -266,6 +266,17 @@ export interface MerchantFiscalDocument {
   /** Elmúlhat-e a hiba magától vagy a merchant javításával (újrasorba áll). Hiba nélkül null. */
   retryable: boolean | null
   pdf_available: boolean
+}
+
+/** Minden mező elhagyható; üres törzs = ma teljesített szolgáltatás, a foglaló a teljes ár. */
+export interface MerchantFinalInvoiceCreate {
+  /** A szolgáltatás (teljesítés) napja, a merchant időzónájában; nem lehet a jövőben. Elhagyva a mai nap. */
+  service_date?: string | null
+  /** A foglalón felüli, a ventPay-en kívül sem számlázott maradék. Ebben a verzióban csak 0 (a foglaló pénznemében); más érték `remaining-amount-not-supported`. */
+  remaining_amount?: {
+    amount_minor: number
+    currency: string
+  }
 }
 
 export interface MerchantBillingDetailsInput {
@@ -1279,6 +1290,19 @@ export type ListMerchantFiscalDocumentsResponse = {
   data: MerchantFiscalDocument[]
 }
 
+/** Path and query parameters of `createMerchantFinalInvoice`. */
+export interface CreateMerchantFinalInvoiceParams {
+  payment: string
+}
+
+/** Request body of `createMerchantFinalInvoice`. */
+export type CreateMerchantFinalInvoiceRequest = MerchantFinalInvoiceCreate
+
+/** Successful response body of `createMerchantFinalInvoice`. */
+export type CreateMerchantFinalInvoiceResponse = {
+  data: MerchantFiscalDocument
+}
+
 /** Path and query parameters of `getMerchantFiscalDocumentPdf`. */
 export interface GetMerchantFiscalDocumentPdfParams {
   document: string
@@ -1397,6 +1421,7 @@ export const operations = {
   createMerchantRefund: { method: 'POST', path: '/merchant-payments/{payment}/refunds' },
   listMerchantRefunds: { method: 'GET', path: '/merchant-payments/{payment}/refunds' },
   listMerchantFiscalDocuments: { method: 'GET', path: '/merchant-payments/{payment}/fiscal-documents' },
+  createMerchantFinalInvoice: { method: 'POST', path: '/merchant-payments/{payment}/final-invoice' },
   getMerchantFiscalDocumentPdf: { method: 'GET', path: '/merchant-fiscal-documents/{document}/pdf' },
   createMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links' },
   revokeMerchantPaymentLink: { method: 'POST', path: '/merchant-payment-links/{link}/revoke' },

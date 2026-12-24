@@ -333,7 +333,9 @@ A #152 (a)–(f) döntései szerint (lásd HUMAN-QUEUE #152). Ami eltér a tervt
 3. **Végszámla.** A maradék terhelésekor áll ki, ha a foglaláshoz (azonos merchant + vendég + `external_ref`)
    pontosan egy nyitott előlegszámla tartozik; több: `advance_invoice_ambiguous`. A végszámla a TELJES összeget
    (előleg + maradék) mondja és hivatkozik az előlegszámlára. Az „időpont után" kiváltó (csak előleget fizetett
-   foglalás) fogyasztói végpontot kér — nyitott (BACKLOG).
+   foglalás): `POST /v1/merchant-payments/{id}/final-invoice` (`v1.35.0`) — a foglaló a teljes ár, a végszámla a
+   foglaló fizetéséhez tartozik (`settles_deposit`), és nem a fizetés saját bizonylata. Az elveszett eseményeket az
+   egyeztető söprés (`ventpay:reconcile-merchant-invoices`, `v1.35.0`) pótolja.
 4. **Sztornó/helyesbítő.** A szülő a fizetés elsődleges bizonylata; a sztornó a szülő adatait állítja, a helyesbítő a
    visszatérített bruttót a szülő kulcsán; a szülő kiállására vár (kísérlet nélkül), ha az elbukott, a gyerek örökli a
    hibakódját. A végszámla sztornója a maradék visszatérítésekor: a szülő a fizetés saját bizonylata — pontosítás a

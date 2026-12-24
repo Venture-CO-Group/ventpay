@@ -158,6 +158,10 @@ Route::prefix('v1')
             Route::get('merchant-fiscal-documents/{document}/pdf', [MerchantFiscalDocumentController::class, 'pdf']);
         });
 
+        // v1.35.0: the final invoice of a booking paid only as a deposit ("after the appointment").
+        Route::middleware(['scope:merchant_payments.write', 'idempotency'])
+            ->post('merchant-payments/{payment}/final-invoice', [MerchantFiscalDocumentController::class, 'finalInvoice']);
+
         // Connect V4c (ADR 0012 7.): a payment link — ventPay's own
         // `/m/pay/{token}` page. `no-store`: the answer carries the token, a
         // bearer address kept nowhere but in the caller's hands; a repeat

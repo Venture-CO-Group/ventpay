@@ -1090,6 +1090,15 @@ return [
                 'full' => env('INVOICING_MERCHANT_LINE_FULL', 'Szolgáltatás'),
                 'pass' => env('INVOICING_MERCHANT_LINE_PASS', 'Szolgáltatás díja (le nem mondott időpont)'),
             ],
+            // v1.35.0, the reconciliation sweep (`ventpay:reconcile-merchant-invoices`): a
+            // succeeded payment with no document after the grace window lost its event. The
+            // grace outlasts the outbox relay and the queue; the look-back bounds the scan; the
+            // batch bounds what one run opens per tenant and world; the scan limit bounds what
+            // one run reads.
+            'reconcile_grace_minutes' => (int) env('INVOICING_MERCHANT_RECONCILE_GRACE_MINUTES', 30),
+            'reconcile_lookback_days' => (int) env('INVOICING_MERCHANT_RECONCILE_LOOKBACK_DAYS', 14),
+            'reconcile_batch' => (int) env('INVOICING_MERCHANT_RECONCILE_BATCH', 100),
+            'reconcile_scan_limit' => (int) env('INVOICING_MERCHANT_RECONCILE_SCAN_LIMIT', 5000),
         ],
 
         // The issuing companies live in config/issuers/<key>.php (Laravel

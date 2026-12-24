@@ -819,6 +819,39 @@ final class DatabaseMerchantPayments implements MerchantPayments
         );
     }
 
+    public function settledBetween(\DateTimeInterface $since, \DateTimeInterface $before, ?string $cursor = null, int $limit = 200): MerchantPaymentPage
+    {
+        $after = KeysetCursor::decode($cursor);
+
+        if ($cursor !== null && $after === null) {
+            throw new InvalidArgumentException('The cursor is not one this API issued.');
+        }
+
+        $settled = [MerchantPaymentStatus::Succeeded->value, MerchantPaymentStatus::PartiallyRefunded->value, MerchantPaymentStatus::Refunded->value];
+
+        $rows = $this->table('merchant_payments')
+            ->whereIn('status', $settled)
+            ->where('succeeded_at', '>=', Carbon::instance($since))
+            ->where('succeeded_at', '<', Carbon::instance($before))
+            ->when($after !== null, fn (Builder $q) => $q->whereRaw('(succeeded_at, id) > (?, ?)', $after?->boundary() ?? []))
+            ->orderBy('succeeded_at')
+            ->orderBy('id')
+            ->limit(max(1, $limit) + 1)
+            ->get()
+            ->all();
+
+        $more = count($rows) > max(1, $limit);
+        $rows = array_slice($rows, 0, max(1, $limit));
+        $last = $rows === [] ? null : $rows[count($rows) - 1];
+
+        return new MerchantPaymentPage(
+            payments: array_map(fn (object $row): MerchantPaymentView => $this->view($row, []), $rows),
+            nextCursor: $more && $last !== null
+                ? KeysetCursor::at(Carbon::parse((string) $last->succeeded_at), (string) $last->id)->encode()
+                : null,
+        );
+    }
+
     public function settleCheckout(string $id, MerchantCheckoutReadback $readback): void
     {
         $this->assertConnectAllowed('payment update');
