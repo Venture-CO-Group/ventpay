@@ -20,6 +20,7 @@ use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\MerchantFiscal\FinalInvoiceRefusal;
 use App\Modules\Invoicing\Domain\MerchantFiscal\FinalInvoiceRefused;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantBuyer;
+use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalDocumentPastRetention;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalFailure;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalKind;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantIssuanceRefused;
@@ -481,6 +482,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             ->whereIn('state', ['failed', 'abandoned'])
             ->whereIn('last_error_code', $errorCodes)
             ->when($customerId !== null, fn (Builder $q) => $q->where('customer_id', $customerId))
+            // Not one past the retention bound: its snapshot is forgotten (v1.36.0).
+            ->where('created_at', '>=', $this->retentionBound())
             ->orderBy('created_at')
             ->pluck('id')
             ->all();
@@ -511,7 +514,23 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             throw new \InvalidArgumentException('A document that failed with advance_invoice_ambiguous cannot be reopened: it has no single advance to deduct. Settle the booking\'s advances first.');
         }
 
+        $created = $this->documents()->where('id', $documentId)->whereIn('state', ['failed', 'abandoned'])->value('created_at');
+
+        if ($created !== null && Carbon::parse((string) $created)->lessThan($this->retentionBound())) {
+            throw MerchantFiscalDocumentPastRetention::for($documentId);
+        }
+
         $this->putBack($documentId, 'merchant_fiscal_document.reopened', ['reason' => Str::limit($reason, 200, ''), 'operator' => Str::limit($operator, 100, '')]);
+    }
+
+    /**
+     * The retention bound of a never-issued document (`ventpay:prune-merchant-fiscal` nulls its
+     * buyer snapshot past it): older than this, it is never put back — issuing it would take the
+     * guest's CURRENT details, not the ones of the supply.
+     */
+    private function retentionBound(): Carbon
+    {
+        return Carbon::instance(Date::now())->subYears(max(1, (int) Config::get('ventpay.retention.merchant_fiscal_years', 10)));
     }
 
     /**
@@ -523,6 +542,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             $moved = $this->documents()
                 ->where('id', $id)
                 ->whereIn('state', ['failed', 'abandoned'])
+                // The last word, in the same statement: never a document past the bound.
+                ->where('created_at', '>=', $this->retentionBound())
                 ->update([
                     'state' => 'pending', 'next_attempt_at' => null, 'claimed_at' => null, 'inherited_failure' => false, 'updated_at' => Date::now(),
                     // The budget is new; the memory is not: an earlier attempt may have

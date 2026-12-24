@@ -37,6 +37,9 @@ ledger and the golden fixtures are not touched. ventPay still generates no fisca
 ### Changed
 - A merchant fiscal document whose PDF was discarded at the end of its retention (`[retention]`) reports
   `pdf_available: false`, and its download answers 409 without asking the archive.
+- A never-issued merchant fiscal document older than the retention bound (ten years from creation) is never put back
+  in the queue: `requeue` passes it over, `reopen` refuses it (`MerchantFiscalDocumentPastRetention`) — its buyer
+  snapshot is forgotten, and the guest's current details must not stand in for it.
 - The merchant fiscal document freeze trigger (migration `2026_12_25_100100`): an issued document's buyer snapshot may
   become NULL once `retain_until` has passed — and only then; `retain_until` itself is frozen once issued.
 - `ventpay:reconcile-merchant-invoices` (from the v1.35.0 security review): each payment's opening runs in its own

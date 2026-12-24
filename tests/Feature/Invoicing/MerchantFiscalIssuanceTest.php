@@ -18,6 +18,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantBuyer;
+use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalDocumentPastRetention;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerSettings;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
 use App\Modules\Invoicing\Infrastructure\MerchantInvoicerAdapters;
@@ -875,4 +876,25 @@ it('az eredeti hibáját örökölt gyerek újranyílik, ha az eredeti (újranyi
     $this->issuance->issue($primary);
 
     expect(mf_doc($primary)->state)->toBe('issued')->and(mf_doc($child)->state)->toBe('issued')->and((bool) mf_doc($child)->inherited_failure)->toBeFalse();
+});
+
+it('v1.36.0: a tíz évnél régebbi, soha ki nem állt bizonylat nem kerül vissza a sorba — a megőrzés után a pillanatkép már nincs, a mai vevőadattal nem állhat ki', function () {
+    config()->set('ventpay.retention.merchant_fiscal_years', 10);
+    [$merchant, $customer] = mf_parents();
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, 'standard');
+    $old = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700, 'vemoa:regi', $merchant, $customer));
+    $fresh = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700, 'vemoa:friss', $merchant, $customer));
+    expect([mf_doc($old)->state, mf_doc($old)->last_error_code])->toBe(['failed', 'buyer_data_missing']);
+    // Created eleven years ago (the retention purge has nulled — or would null — its snapshot).
+    DB::table('merchant_fiscal_documents')->where('id', $old)->update(['created_at' => now()->subYears(11)]);
+    mf_buyer($merchant, $customer);
+
+    // The automatic requeue (new billing details) passes it over; the young one goes back.
+    expect($this->issuance->requeue($merchant, ['buyer_data_missing'], $customer))->toBe([$fresh])
+        ->and(mf_doc($old)->state)->toBe('failed');
+
+    // An operator's reopen is refused with a clear reason.
+    expect(fn () => $this->issuance->reopen($old, 'javítva', 'anna'))
+        ->toThrow(MerchantFiscalDocumentPastRetention::class, 'retention');
+    expect(mf_doc($old)->state)->toBe('failed');
 });
