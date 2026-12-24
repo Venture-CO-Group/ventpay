@@ -203,6 +203,15 @@ Schedule::command('ventpay:sweep-merchant-invoices')
     ->name('ventpay:sweep-merchant-invoices')
     ->withoutOverlapping(30);
 
+// v1.35.0: a succeeded merchant payment with no fiscal document after the grace
+// window lost its event — it gets its document through the same idempotent
+// opening (HUMAN-QUEUE #155 (3)). Hourly, off the quarter hours the payment
+// sweeper takes; bounded per run, so a backlog drains over several.
+Schedule::command('ventpay:reconcile-merchant-invoices')
+    ->hourlyAt(40)
+    ->name('ventpay:reconcile-merchant-invoices')
+    ->withoutOverlapping(60);
+
 Schedule::command('ventpay:reconcile-merchant-payments')
     ->dailyAt('05:55')
     ->name('ventpay:reconcile-merchant-payments')

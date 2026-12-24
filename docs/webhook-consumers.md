@@ -526,6 +526,12 @@ Mezők: `merchant_fiscal_document_id`, `merchant_payment_id`, `merchant_id`, `ki
 
 Mindkettő az előtag-szűrő alá esik, mint a 3.0.9.
 
+**`v1.35.0` — új mező és új esemény nincs.** A `POST /v1/merchant-payments/{id}/final-invoice` („az időpont után"
+végszámla a csak foglalót fizetett foglaláshoz) ugyanezt a két eseményt adja `kind: final_invoice`-szal; a
+`merchant_payment_id` ilyenkor a FOGLALÓ fizetése (a végszámlának saját fizetése nincs), tehát egy foglalóhoz két
+`issued` is jöhet: az előlegszámláé és a végszámláé. Az egyeztető söprés (`ventpay:reconcile-merchant-invoices`) egy
+elveszett fizetési esemény után pótolja a bizonylatot — erről is a szokásos `merchant_invoice.*` jön, késve.
+
 ### 3.0.13 `merchant.off_platform_charge_detected` (Connect V6b, ADR 0012 14. (a), HUMAN-QUEUE #169 (b), 2026-12-13)
 
 Egy vendég platform-szintű mentett kártyáját a vendég a merchantra szóló mandátum elfogadása után a merchant fiókjára

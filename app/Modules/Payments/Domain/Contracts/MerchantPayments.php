@@ -174,6 +174,14 @@ interface MerchantPayments
     public function flagForAttention(string $id): bool;
 
     /**
+     * The payments whose money arrived (succeeded, partially or fully refunded)
+     * with their success in [$since, $before), oldest first, keyset-paged on
+     * (success time, id). For the reconciliation sweeps — not narrowed to a
+     * caller. A cursor this API did not issue is an `InvalidArgumentException`.
+     */
+    public function settledBetween(\DateTimeInterface $since, \DateTimeInterface $before, ?string $cursor = null, int $limit = 200): MerchantPaymentPage;
+
+    /**
      * A payment's refunds, oldest first — every status, so a refused or
      * returned refund is visible too.
      *

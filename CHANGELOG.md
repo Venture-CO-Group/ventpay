@@ -3,6 +3,40 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.35.0] — unreleased — the final invoice "after the appointment", the merchant invoice reconciliation sweep
+
+Every live switch stays `false`; `/v1` only extended (one new operation); one expand-only migration; the ledger and the
+golden fixtures are not touched. ventPay still generates no fiscal number and calls no tax authority.
+
+### Added
+- **`POST /v1/merchant-payments/{payment}/final-invoice`** (BACKLOG V7b-utó (1), HUMAN-QUEUE #152 (a)): the final
+  invoice of a booking paid only as a deposit, whose remainder ventPay never charges. `merchant_payments.write`,
+  `Idempotency-Key`. Body (all optional): `service_date` (Y-m-d, the merchant's day, not in the future; default today)
+  and `remaining_amount` (`{amount_minor, currency}`; only `0` in this version — the deposit is the full price). It
+  deducts the deposit's advance invoice, states the advance's gross (no arithmetic, no second rounding), names the
+  deposit's payment, and goes through the existing V7b pipeline (the row is the outbox, the `invoicing` queue, retry
+  with the query-back, `DocumentArchive`, `merchant_invoice.issued` / `.failed`, the test-world key guard). 201 with
+  the `MerchantFiscalDocument`; 409 `payment-not-deposit`, `payment-not-succeeded`, `advance-invoice-missing`,
+  `advance-invoice-failed`, `final-invoice-exists`, `balance-payment-exists`, `merchant-invoicer-not-configured`,
+  `deposit-refund-exists` (any pending or completed refund of the deposit); 422 `service-date-in-future`,
+  `service-date-before-advance` (before the advance invoice's fulfilment date), `remaining-amount-not-supported`,
+  validation. OpenAPI + SDK regenerated.
+- **`ventpay:reconcile-merchant-invoices`** (hourly at :40; BACKLOG V7b-utó (9), HUMAN-QUEUE #155 (3)): a merchant
+  payment whose money arrived and that has no fiscal document after the grace window (30 min) lost its event; it is
+  given its document through the same idempotent `openForPayment()` and queued. Per tenant and world under RLS; bounded
+  (batch 100 documents, 5 000 payments read per run, a cursor that carries over); a payment whose opening throws is
+  logged and audited by id and exception class (`merchant_fiscal_document.reconcile_failed`), skipped, and the run
+  fails as an alarm — the rest of the tenant is not held up; audit
+  `merchant_fiscal_document.reconciled`, a warning with ids and counts — never a guest. `INVOICING_MERCHANT_RECONCILE_*`.
+- `MerchantPayments::settledBetween()` (Payments Domain contract): the settled payments of a time window, keyset-paged.
+
+### Changed
+- `merchant_fiscal_documents.settles_deposit` (migration `2026_12_24_100000`): a final invoice that settles a deposit
+  is not the payment's own document; the one-primary-document-per-payment index excludes it, a sibling index allows one
+  per deposit, the freeze trigger keeps the flag immutable. A later balance payment of a settled booking gets a plain
+  invoice (the advance is deducted already); a refund of the deposit still corrects the advance invoice (both open
+  accountant questions, HUMAN-QUEUE #155 (6)). The migration's `down()` refuses once settling rows exist.
+
 ## [1.34.2] — 2026-12-24 — dependency security updates (ships 1.34.1 too)
 
 No feature change; every live switch stays `false`; `/v1` untouched; no migration; lockfiles only.

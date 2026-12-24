@@ -17,6 +17,8 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Invoicing\Domain\MerchantFiscal\FinalInvoiceRefusal;
+use App\Modules\Invoicing\Domain\MerchantFiscal\FinalInvoiceRefused;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantBuyer;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalFailure;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalKind;
@@ -28,6 +30,7 @@ use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
+use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentStatus;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentView;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantRefundStatus;
@@ -41,6 +44,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Support\Logging\SafeReason;
+use DateTimeInterface;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -125,7 +129,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
     private function primaryIdOf(string $merchantPaymentId): ?string
     {
-        $id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->whereIn('kind', self::PRIMARY)->value('id');
+        // The payment's own document — never a final invoice that settles a deposit and only names it.
+        $id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->whereIn('kind', self::PRIMARY)->where('settles_deposit', false)->value('id');
 
         return $id === null ? null : (string) $id;
     }
@@ -144,7 +149,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return $found;
         }
 
-        $primary = fn (): ?object => $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->first();
+        // A refund of a deposit corrects its advance invoice, also after a final invoice settled the
+        // booking (HUMAN-QUEUE #155: an accountant may narrow this).
+        $primary = fn (): ?object => $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->where('settles_deposit', false)->first();
         $parent = $primary();
 
         if ($parent === null) {
@@ -262,7 +269,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
      */
     private function openWaitingReversals(object $doc): void
     {
-        if (! in_array((string) $doc->kind, self::PRIMARY, true)) {
+        if (! in_array((string) $doc->kind, self::PRIMARY, true) || (bool) ($doc->settles_deposit ?? false)) {
             return;
         }
 
@@ -288,6 +295,157 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 $this->issue($child);
             }
         }
+    }
+
+    public function openFinalAfterAppointment(string $depositPaymentId, ?string $serviceDate): string
+    {
+        $deposit = $this->payments->find($depositPaymentId)
+            ?? throw new \InvalidArgumentException('No such merchant payment on the bound tenant and world.');
+
+        if ($deposit->purpose !== MerchantPaymentPurpose::Deposit) {
+            throw new FinalInvoiceRefused(FinalInvoiceRefusal::NotADeposit);
+        }
+
+        foreach ($this->payments->refundsOf($deposit->id) as $refund) {
+            if (in_array($refund->status, [MerchantRefundStatus::Pending, MerchantRefundStatus::Succeeded], true)) {
+                // Money going (or gone) back: deduct the advance net of it? HUMAN-QUEUE #155 (6).
+                throw new FinalInvoiceRefused(FinalInvoiceRefusal::DepositRefundExists);
+            }
+        }
+
+        if ($deposit->status !== MerchantPaymentStatus::Succeeded) {
+            // Partly or wholly given back: what the final invoice deducts then is the accountant's
+            // question (HUMAN-QUEUE #155 (4)) — the same wait as `advance_invoice_ambiguous`.
+            throw new FinalInvoiceRefused(FinalInvoiceRefusal::PaymentNotSucceeded);
+        }
+
+        $today = $this->day(null);
+        $date = $serviceDate ?? $today;
+
+        if ($date > $today) {
+            throw new FinalInvoiceRefused(FinalInvoiceRefusal::ServiceDateInFuture);
+        }
+
+        if (! $this->database->connection()->table('merchant_invoicer_accounts')->where('merchant_id', $deposit->merchantId)->exists()) {
+            throw new FinalInvoiceRefused(FinalInvoiceRefusal::InvoicerNotConfigured);
+        }
+
+        if ($deposit->externalRef !== null) {
+            foreach ($this->payments->page($deposit->merchantId, $deposit->externalRef, $deposit->customerId, null, 200)->payments as $candidate) {
+                if ($candidate->purpose === MerchantPaymentPurpose::Balance && ! $candidate->status->isFinal()) {
+                    // A balance that is (or may still be) paid: ITS invoice deducts the advance.
+                    throw new FinalInvoiceRefused(FinalInvoiceRefusal::BalancePaymentExists);
+                }
+            }
+        }
+
+        try {
+            return $this->database->connection()->transaction(function () use ($deposit, $date): string {
+                $advance = $this->documents()->where('merchant_payment_id', $deposit->id)->where('kind', 'advance_invoice')
+                    ->where('settles_deposit', false)->lockForUpdate()->first()
+                    ?? throw new FinalInvoiceRefused(FinalInvoiceRefusal::AdvanceInvoiceMissing);
+
+                if (! in_array((string) $advance->state, ['pending', 'issued'], true)) {
+                    throw new FinalInvoiceRefused(FinalInvoiceRefusal::AdvanceInvoiceFailed);
+                }
+
+                if ($this->documents()->where('kind', 'final_invoice')->where('advance_document_id', $advance->id)->exists()) {
+                    throw new FinalInvoiceRefused(FinalInvoiceRefusal::FinalInvoiceExists);
+                }
+
+                // The service cannot have been performed before the day the advance invoice states.
+                if ($date < (string) Str::before((string) $advance->fulfilment_date, ' ')) {
+                    throw new FinalInvoiceRefused(FinalInvoiceRefusal::ServiceDateBeforeAdvance);
+                }
+
+                // The full price is the deposit: nothing remains (v1.35.0), so the final invoice states
+                // exactly the advance it deducts — no arithmetic, no second rounding.
+                $gross = Money::of((int) $advance->gross_minor, $deposit->amount->currency);
+                $descriptions = (array) Config::get('ventpay.invoicing.merchant.line_descriptions', []);
+
+                return $this->insert([
+                    'merchant_id' => $deposit->merchantId,
+                    'merchant_payment_id' => $deposit->id,
+                    'customer_id' => $deposit->customerId,
+                    'kind' => MerchantFiscalKind::FinalInvoice->value,
+                    'state' => 'pending',
+                    'settles_deposit' => true,
+                    'advance_document_id' => (string) $advance->id,
+                    'currency' => $gross->currency->code,
+                    'gross_minor' => $gross->amountMinor,
+                    'line_description' => (string) ($descriptions['balance'] ?? 'Szolgáltatás'),
+                    'fulfilment_date' => $date,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // A balance payment's final invoice (or a concurrent request) took the advance first.
+            throw new FinalInvoiceRefused(FinalInvoiceRefusal::FinalInvoiceExists);
+        }
+    }
+
+    public function reconcileMissing(DateTimeInterface $since, DateTimeInterface $before, int $limit, ?string $cursor = null): array
+    {
+        $limit = max(1, $limit);
+        $scanLimit = max($limit, (int) Config::get('ventpay.invoicing.merchant.reconcile_scan_limit', 5000));
+        $opened = [];
+        $failed = [];
+        $scanned = 0;
+
+        do {
+            $page = $this->payments->settledBetween($since, $before, $cursor, min(200, $scanLimit));
+            $ids = array_map(fn (MerchantPaymentView $payment): string => $payment->id, $page->payments);
+            $scanned += count($ids);
+
+            $invoiced = $ids === [] ? [] : $this->documents()->whereIn('merchant_payment_id', $ids)->whereIn('kind', self::PRIMARY)
+                ->where('settles_deposit', false)->pluck('merchant_payment_id')->map(fn (mixed $id): string => (string) $id)->all();
+
+            foreach (array_values(array_diff($ids, $invoiced)) as $paymentId) {
+                if (count($opened) >= $limit) {
+                    // The rest of this page is the next run's: it starts where this page started.
+                    return ['opened' => $opened, 'failed' => $failed, 'scanned' => $scanned, 'next_cursor' => $cursor, 'capped' => true];
+                }
+
+                try {
+                    // The same idempotent opening the event would have made: a document that appeared
+                    // meanwhile is returned, not doubled.
+                    $documentId = $this->openForPayment($paymentId);
+                } catch (Throwable $e) {
+                    // One poisoned payment must not stall the tenant: named, skipped, the scan goes on.
+                    // The class only — a database message may quote the row.
+                    Log::error('The merchant invoice reconciliation could not open a document for a payment.', [
+                        'merchant_payment_id' => $paymentId,
+                        'exception' => $e::class,
+                    ]);
+                    $this->audit->record(
+                        action: 'merchant_fiscal_document.reconcile_failed',
+                        resourceType: 'merchant_payment',
+                        resourceId: $paymentId,
+                        actor: $this->actors->actor(),
+                        changes: ['exception' => $e::class],
+                    );
+                    $failed[] = $paymentId;
+
+                    continue;
+                }
+
+                if ($documentId === null) {
+                    continue;
+                }
+
+                $this->audit->record(
+                    action: 'merchant_fiscal_document.reconciled',
+                    resourceType: 'merchant_payment',
+                    resourceId: $paymentId,
+                    actor: $this->actors->actor(),
+                    changes: ['merchant_fiscal_document_id' => $documentId],
+                );
+                $opened[] = $documentId;
+            }
+
+            $cursor = $page->nextCursor;
+        } while ($cursor !== null && $scanned < $scanLimit);
+
+        return ['opened' => $opened, 'failed' => $failed, 'scanned' => $scanned, 'next_cursor' => $cursor, 'capped' => $cursor !== null];
     }
 
     public function due(): array
@@ -974,7 +1132,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $this->documents()->where('id', $doc->id)->update(['pdf_reference' => $reference, 'last_archive_error' => null, 'updated_at' => Date::now()]);
     }
 
-    private function day(?\DateTimeInterface $at): string
+    private function day(?DateTimeInterface $at): string
     {
         return Carbon::instance($at ?? Date::now())->setTimezone($this->tenantRecords->timezone())->toDateString();
     }
