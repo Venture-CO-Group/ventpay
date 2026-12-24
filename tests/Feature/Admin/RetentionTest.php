@@ -143,7 +143,8 @@ it('a statisztika okonként és havonta számol, a szabad szöveg nélkül, csak
             ->has('months', 1)
             ->where('months.0.plan', 'Pro')
             ->where('months.0.cancelled', 2)
-            ->where('months.0.accepted', 1)
+            ->where('months.0.accepted', 0)
+            ->where('months.0.acceptedViaApi', 1)
             ->etc());
 
     // The live world of the same tenant sees none of it.

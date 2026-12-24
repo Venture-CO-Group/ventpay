@@ -78,13 +78,15 @@ final class CancellationPageController
             return $this->message($request, $page, $page->state, 410);
         }
 
-        $date = Carbon::instance($page->accessUntil)->setTimezone($page->timezone)->locale($locale)->isoFormat('LLL');
+        $date = Carbon::instance($page->accessUntil)->setTimezone($page->timezone)->locale($locale)->isoFormat('LL');
 
         return response()->view($page->state === 'done' ? 'cancel.done' : 'cancel.page', [
             'locale' => $locale,
             'service' => $page->serviceName,
             'plan' => $page->planName,
             'date' => $date,
+            // The money sentence: honest about a closing invoice (arrears, usage).
+            'closingCharge' => $page->closingCharge->value,
             'paused' => $page->subscriptionState === SubscriptionState::Paused,
             'pastDue' => $page->subscriptionState === SubscriptionState::PastDue,
             'offer' => $page->offer === null ? null : SaveOfferDescription::of($page->offer, $locale),

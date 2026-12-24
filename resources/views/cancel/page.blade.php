@@ -17,7 +17,7 @@
 <h1 class="pay__merchant">{{ __('cancel.heading', [], $locale) }}</h1>
 <p class="pay__note">{{ $service }} · {{ __('cancel.plan', ['plan' => $plan], $locale) }}</p>
 <p class="pay__text">{{ __($paused ? 'cancel.access.paused' : 'cancel.access.default', ['date' => $date], $locale) }}</p>
-<p class="pay__text">{{ __('cancel.money', [], $locale) }}@if ($pastDue) {{ __('cancel.money_past_due', [], $locale) }}@endif</p>
+<p class="pay__text">{{ __('cancel.money.'.$closingCharge, [], $locale) }}@if ($pastDue) {{ __('cancel.money_past_due', [], $locale) }}@endif</p>
 <p class="pay__note">{{ __('cancel.statutory', [], $locale) }}</p>
 <form method="post" action="" novalidate>
 @if ($offerGone)

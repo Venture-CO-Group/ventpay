@@ -13,7 +13,11 @@ return [
         'default' => 'Si vous résiliez, votre abonnement prend fin le :date. D’ici là, vous pouvez tout utiliser comme avant.',
         'paused' => 'Votre abonnement est actuellement suspendu. Si vous résiliez, il ne reprendra pas et prendra fin le :date.',
     ],
-    'money' => 'Après la résiliation, aucun autre frais ne sera facturé. Les frais des périodes déjà payées ne sont pas remboursés.',
+    'money' => [
+        'none' => 'Après la résiliation, aucun autre frais ne sera facturé. Les frais des périodes déjà payées ne sont pas remboursés.',
+        'period' => 'Les frais de la période en cours seront encore facturés à la fin de la période ; ensuite, aucun autre frais ne sera facturé.',
+        'usage' => 'Votre consommation de la période en cours sera encore facturée à la fin de la période ; ensuite, aucun autre frais ne sera facturé. Les frais déjà payés ne sont pas remboursés.',
+    ],
     'money_past_due' => 'La résiliation n’annule pas les frais déjà dus et encore impayés.',
     'statutory' => 'La résiliation n’affecte pas votre droit de rétractation ni les autres droits que vous tenez de la loi.',
     'reason' => [
@@ -50,7 +54,7 @@ return [
     'done' => [
         'cancelled' => [
             'title' => 'Votre abonnement est résilié',
-            'body' => 'Votre abonnement prend fin le :date. D’ici là, vous pouvez tout utiliser comme avant, et aucun autre frais ne sera facturé.',
+            'body' => 'Votre abonnement prend fin le :date. D’ici là, vous pouvez tout utiliser comme avant.',
             'resume' => 'Si vous changez d’avis, la résiliation peut être annulée avant cette date. Contactez pour cela le prestataire.',
         ],
         'offer_accepted' => [

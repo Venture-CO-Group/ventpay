@@ -13,7 +13,11 @@ return [
         'default' => 'Si cancelas, tu suscripción termina el :date. Hasta entonces puedes usarlo todo como antes.',
         'paused' => 'Tu suscripción está en pausa. Si cancelas, no se reanudará y terminará el :date.',
     ],
-    'money' => 'Después de cancelar no cobraremos más cargos. Los cargos de los periodos ya pagados no se reembolsan.',
+    'money' => [
+        'none' => 'Después de cancelar no cobraremos más cargos. Los cargos de los periodos ya pagados no se reembolsan.',
+        'period' => 'El cargo del periodo actual se facturará todavía al final del periodo; después no cobraremos más cargos.',
+        'usage' => 'Tu consumo del periodo actual se facturará todavía al final del periodo; después no cobraremos más cargos. Los cargos ya pagados no se reembolsan.',
+    ],
     'money_past_due' => 'La cancelación no elimina los cargos ya vencidos y aún no pagados.',
     'statutory' => 'La cancelación no afecta a tu derecho de desistimiento ni a otros derechos que te reconozca la ley.',
     'reason' => [
@@ -50,7 +54,7 @@ return [
     'done' => [
         'cancelled' => [
             'title' => 'Tu suscripción está cancelada',
-            'body' => 'Tu suscripción termina el :date. Hasta entonces puedes usarlo todo como antes y no se cobrarán más cargos.',
+            'body' => 'Tu suscripción termina el :date. Hasta entonces puedes usarlo todo como antes.',
             'resume' => 'Si cambias de opinión, la cancelación puede retirarse antes de esa fecha. Para ello, contacta con el proveedor.',
         ],
         'offer_accepted' => [

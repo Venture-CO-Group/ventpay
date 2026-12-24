@@ -22,6 +22,7 @@ final readonly class CancellationPage
         public string $planName,
         public SubscriptionState $subscriptionState,
         public DateTimeImmutable $accessUntil,
+        public ClosingCharge $closingCharge,
         public string $timezone,
         public ?SaveOfferTerms $offer,
         public ?CancellationOutcome $outcome,

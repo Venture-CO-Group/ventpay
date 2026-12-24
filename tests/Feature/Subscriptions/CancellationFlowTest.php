@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\Coupons\CouponDuration;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -16,6 +17,7 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
+use App\Modules\Subscriptions\Domain\Contracts\CancellationStatistics;
 use App\Modules\Subscriptions\Domain\Contracts\SaveOffers;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -497,4 +499,102 @@ it('minden lemondási ok-kódnak van felirata minden nyelven', function () {
         $messages = require base_path("lang/{$locale}/cancel.php");
         expect(array_keys($messages['reasons']))->toBe(['too_expensive', 'not_using', 'missing_features', 'switching_service', 'technical_issues', 'temporary_pause', 'other']);
     }
+});
+
+// ------------------------------------------------- review round (PR #179)
+
+/** The page and the confirmation, in Hungarian, for a fresh session. */
+function cf_page_and_done(string $tenantId, string $subscriptionId): array
+{
+    $token = cf_session($tenantId, $subscriptionId);
+    $page = (string) test()->get('/p/cancel/'.$token, ['Accept-Language' => 'hu'])->assertOk()->getContent();
+    $done = (string) test()->post('/p/cancel/'.$token, ['action' => 'cancel'], ['Accept-Language' => 'hu'])->assertOk()->getContent();
+
+    return [$page, $done];
+}
+
+it('előre számlázott átalánydíjnál: a lemondás után újabb díj nincs — az oldalon és a visszaigazoláson', function () {
+    config()->set('ventpay.billing.timing', 'advance');
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $this->subscription);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.none', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.period', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.usage', [], 'hu')));
+    }
+});
+
+it('utólagos számlázásnál (arrears) kimondja, hogy a folyó időszak díját még kiszámlázzuk', function () {
+    config()->set('ventpay.billing.timing', 'arrears');
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $this->subscription);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.period', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.none', [], 'hu')));
+    }
+});
+
+it('használatalapú árnál előre számlázott módban is kimondja, hogy a folyó időszak használatát még kiszámlázzuk', function () {
+    config()->set('ventpay.billing.timing', 'advance');
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $catalogue = app(Catalogue::class);
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('vemoa', 'api', 'API');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Metered, Money::of(26, $huf), PriceDefinition::metered(Money::of(26, $huf), 'api_calls'));
+    $catalogue->publish($version->id);
+    $metered = $this->subscriptions->create(app(Customers::class)->create('Mért Kft.', null, 'vemoa:biz_3')->id, $version->id, 'HUF')->id;
+    $this->subscriptions->transition($metered, SubscriptionState::Active, 'fizetve');
+    $this->context->forget();
+
+    [$page, $done] = cf_page_and_done($this->alpha->id, $metered);
+
+    foreach ([$page, $done] as $html) {
+        expect($html)->toContain(e(__('cancel.money.usage', [], 'hu')))
+            ->not->toContain(e(__('cancel.money.none', [], 'hu')));
+    }
+});
+
+it('a dátum csak nap, óra nélkül', function () {
+    $token = cf_session($this->alpha->id, $this->subscription);
+    $html = (string) $this->get('/p/cancel/'.$token, ['Accept-Language' => 'hu'])->assertOk()->getContent();
+
+    expect($html)->toContain('2026. április 1.')->not->toContain('0:00');
+});
+
+it('a CSP szkriptet nem enged, keretbe nem tehető, és csak magának küld űrlapot', function () {
+    $token = cf_session($this->alpha->id, $this->subscription);
+    $csp = (string) $this->get('/p/cancel/'.$token)->assertOk()->headers->get('Content-Security-Policy');
+
+    expect($csp)->toContain("default-src 'none'")
+        ->toContain("frame-ancestors 'none'")
+        ->toContain("form-action 'self'")
+        ->not->toContain('script-src');
+});
+
+it('a német lemondó gomb a BGB 312k szerinti felirat', function () {
+    expect(__('cancel.cancel_button', [], 'de'))->toBe('Jetzt kündigen');
+});
+
+it('a statisztika a visszavont sessiont nem számolja ajánlatként, és az API-n át elfogadottat külön adja', function () {
+    cf_session($this->alpha->id, $this->subscription);          // revoked by the next one
+    $token = cf_session($this->alpha->id, $this->subscription);
+    $this->post('/p/cancel/'.$token, ['action' => 'cancel'])->assertOk();
+
+    cf_post($this->alpha->id, "/v1/subscriptions/{$this->second}/save-offer/accept", ['save_offer_id' => $this->offerId])->assertOk();
+
+    // Well past every session's expiry: a revoked one would otherwise read as "offered, not taken".
+    Carbon::setTestNow(Carbon::now()->addDays(2));
+
+    $stats = app(TenantContext::class)->runFor($this->alpha->id, fn () => app(CancellationStatistics::class)
+        ->since(Carbon::parse('2026-01-01')), Mode::Test);
+
+    expect($stats->rows)->toHaveCount(1)
+        ->and($stats->rows[0]->offered)->toBe(1)
+        ->and($stats->rows[0]->accepted)->toBe(0)
+        ->and($stats->rows[0]->acceptedViaApi)->toBe(1)
+        ->and($stats->rows[0]->abandoned)->toBe(0)
+        ->and($stats->rows[0]->cancelled)->toBe(1);
 });

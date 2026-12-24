@@ -15,7 +15,11 @@ return [
         'default' => 'If you cancel, your subscription ends on :date. Until then you can use everything as before.',
         'paused' => 'Your subscription is currently paused. If you cancel, it will not restart, and it ends on :date.',
     ],
-    'money' => 'After you cancel, we will not charge any further fees. Fees for periods already paid are not refunded.',
+    'money' => [
+        'none' => 'After you cancel, we will not charge any further fees. Fees for periods already paid are not refunded.',
+        'period' => 'The fee for the current period will still be invoiced at the end of the period; after that, no further fees are charged.',
+        'usage' => 'Your usage in the current period will still be invoiced at the end of the period; after that, no further fees are charged. Fees already paid are not refunded.',
+    ],
     'money_past_due' => 'Cancelling does not remove fees that are already due and still unpaid.',
     'statutory' => 'Any right of withdrawal or other right you have by law is not affected by cancelling.',
     'reason' => [
@@ -52,7 +56,7 @@ return [
     'done' => [
         'cancelled' => [
             'title' => 'Your subscription is cancelled',
-            'body' => 'Your subscription ends on :date. Until then you can use everything as before, and no further fees will be charged.',
+            'body' => 'Your subscription ends on :date. Until then you can use everything as before.',
             'resume' => 'If you change your mind, the cancellation can be withdrawn before that date. Please contact the provider.',
         ],
         'offer_accepted' => [

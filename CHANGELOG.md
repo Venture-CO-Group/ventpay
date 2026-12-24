@@ -35,6 +35,15 @@ regenerated); one expand-only migration; the ledger and the golden fixtures are 
 - Caddy log redaction for `/p/cancel/{token}` (plain and percent-encoded; `deploy/tests/deploy_test.sh`).
 - Playwright `tests/e2e/cancellation.spec.ts`: one click skips the offer and the cancellation goes through.
 
+### Review round (PR #179)
+- The money sentence follows the billing timing: in `arrears` mode, and for a usage-based price in either mode, the page
+  and the confirmation say that the current period is still invoiced at its end; only an advance-billed flat price reads
+  "no further fees". All seven locales.
+- `openSession` and `/cancel` read the subscription under its lock, so concurrent requests cannot leave two live links or
+  two statistics rows. `ventpay:forget-customer` also deletes the customer's cancellation feedback text.
+- Statistics: offered and accepted count the hosted page only, without revoked sessions; offers accepted through `/v1`
+  get their own column. Date only (no time) on the page; German button "Jetzt kündigen" (BGB §312k); CSP asserted.
+
 ### Decisions (HUMAN-QUEUE #175)
 - Discount offers only (a pause offer needs an automatic resume that does not exist yet); the hosted page cancels at
   period end only; `reason_code` stays out of the outbound webhook; `save_offers` holds one plan per row instead of

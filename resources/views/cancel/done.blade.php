@@ -20,6 +20,7 @@
 <p class="pay__text" role="status">{{ __('cancel.done.offer_accepted.body', ['discount' => $offer ?? ''], $locale) }}</p>
 @else
 <p class="pay__text" role="status">{{ __('cancel.done.cancelled.body', ['date' => $date], $locale) }}</p>
+<p class="pay__text">{{ __('cancel.money.'.$closingCharge, [], $locale) }}</p>
 <p class="pay__text">{{ __('cancel.done.cancelled.resume', [], $locale) }}</p>
 @endif
 @if ($returnUrl !== null)

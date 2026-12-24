@@ -93,6 +93,7 @@ final class RetentionController
                 'offered' => $r->offered,
                 'accepted' => $r->accepted,
                 'abandoned' => $r->abandoned,
+                'acceptedViaApi' => $r->acceptedViaApi,
                 'acceptanceRate' => $this->rate($r->accepted, $r->offered),
             ], $stats->rows),
         ]);

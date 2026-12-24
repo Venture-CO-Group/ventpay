@@ -13,7 +13,11 @@ return [
         'default' => 'Se disdici, il tuo abbonamento termina il :date. Fino ad allora puoi usare tutto come prima.',
         'paused' => 'Il tuo abbonamento è attualmente in pausa. Se disdici, non riprenderà e terminerà il :date.',
     ],
-    'money' => 'Dopo la disdetta non addebiteremo altri importi. Gli importi dei periodi già pagati non vengono rimborsati.',
+    'money' => [
+        'none' => 'Dopo la disdetta non addebiteremo altri importi. Gli importi dei periodi già pagati non vengono rimborsati.',
+        'period' => 'L’importo del periodo in corso verrà ancora fatturato alla fine del periodo; dopo non addebiteremo altri importi.',
+        'usage' => 'Il tuo consumo nel periodo in corso verrà ancora fatturato alla fine del periodo; dopo non addebiteremo altri importi. Gli importi già pagati non vengono rimborsati.',
+    ],
     'money_past_due' => 'La disdetta non cancella gli importi già scaduti e non ancora pagati.',
     'statutory' => 'La disdetta non pregiudica il diritto di recesso né gli altri diritti previsti dalla legge.',
     'reason' => [
@@ -50,7 +54,7 @@ return [
     'done' => [
         'cancelled' => [
             'title' => 'Il tuo abbonamento è disdetto',
-            'body' => 'Il tuo abbonamento termina il :date. Fino ad allora puoi usare tutto come prima e non verranno addebitati altri importi.',
+            'body' => 'Il tuo abbonamento termina il :date. Fino ad allora puoi usare tutto come prima.',
             'resume' => 'Se cambi idea, la disdetta può essere revocata prima di quella data. Rivolgiti al fornitore.',
         ],
         'offer_accepted' => [

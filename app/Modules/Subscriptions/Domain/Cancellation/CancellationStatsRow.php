@@ -12,7 +12,10 @@ final readonly class CancellationStatsRow
         public string $planId,
         public int $cancelled,
         public int $offered,
+        /** On the hosted page, of `offered`. */
         public int $accepted,
         public int $abandoned,
+        /** Through `/v1` (the app's own screen, where ventPay does not see the showing). */
+        public int $acceptedViaApi = 0,
     ) {}
 }

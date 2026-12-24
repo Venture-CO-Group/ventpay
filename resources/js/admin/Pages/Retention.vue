@@ -30,6 +30,9 @@ type Month = {
   offered: number
   accepted: number
   abandoned: number
+  // Accepted on an app's own screen: ventPay never sees that offer shown,
+  // so it stays out of the rate.
+  acceptedViaApi: number
   acceptanceRate: string | null
 }
 
@@ -112,6 +115,7 @@ const monthColumns = computed<VtDataColumn<MonthRow>[]>(() => [
   { key: 'accepted', label: t('retention.accepted'), align: 'right', mono: true },
   { key: 'rate', label: t('retention.rate'), align: 'right', mono: true },
   { key: 'abandoned', label: t('retention.abandoned'), align: 'right', mono: true },
+  { key: 'acceptedViaApi', label: t('retention.acceptedViaApi'), align: 'right', mono: true },
 ])
 const monthRows = computed<MonthRow[]>(() =>
   props.months.map((m) => ({

@@ -22,6 +22,7 @@ use App\Modules\Subscriptions\Domain\Cancellation\CancellationOutcome;
 use App\Modules\Subscriptions\Domain\Cancellation\CancellationPage;
 use App\Modules\Subscriptions\Domain\Cancellation\CancellationReason;
 use App\Modules\Subscriptions\Domain\Cancellation\CancellationRequestView;
+use App\Modules\Subscriptions\Domain\Cancellation\ClosingCharge;
 use App\Modules\Subscriptions\Domain\Cancellation\IssuedCancellationSession;
 use App\Modules\Subscriptions\Domain\Cancellation\SaveOfferTerms;
 use App\Modules\Subscriptions\Domain\Cancellation\SaveOfferUnavailable;
@@ -75,13 +76,15 @@ final class DatabaseCancellationFlow implements CancellationFlow
 
     public function cancel(string $subscriptionId, bool $immediately, CancellationDraft $draft): SubscriptionRef
     {
-        $before = $this->subscriptions->find($subscriptionId);
+        return $this->database->connection()->transaction(function () use ($subscriptionId, $immediately, $draft): SubscriptionRef {
+            // Read under the subscription's lock: two concurrent cancels see
+            // one another, and only the first writes a statistics row.
+            $before = $this->subscriptions->lockAndFind($subscriptionId);
 
-        // The lifecycle writes nothing for a second boundary cancellation;
-        // neither does this — the statistics count customers, not retries.
-        $alreadyEnding = ! $immediately && $before->cancelAtPeriodEnd && ! $before->state->isTerminal();
+            // The lifecycle writes nothing for a second boundary cancellation;
+            // neither does this — the statistics count customers, not retries.
+            $alreadyEnding = ! $immediately && $before->cancelAtPeriodEnd && ! $before->state->isTerminal();
 
-        return $this->database->connection()->transaction(function () use ($before, $immediately, $draft, $alreadyEnding): SubscriptionRef {
             $after = $this->subscriptions->cancel($before->id, $immediately, self::LIFECYCLE_REASON[$draft->channel->value]);
 
             if (! $alreadyEnding) {
@@ -146,20 +149,24 @@ final class DatabaseCancellationFlow implements CancellationFlow
             return new IssuedCancellationSession($this->view($existing), null);
         }
 
-        $subscription = $this->subscriptions->find($subscriptionId);
-
-        if ($subscription->cancelAtPeriodEnd || ! in_array($subscription->state, self::SESSION_STATES, true)) {
-            throw SubscriptionNotCancellable::make();
-        }
-
-        $offer = $this->currentOffer($subscription)[1] ?? null;
         $token = OpaqueToken::generate();
         $id = (string) Str::uuid();
         $now = Carbon::now();
         $expiresAt = $now->copy()->addMinutes((int) $this->config->get('ventpay.cancellation.session_minutes', 60));
 
         try {
-            $this->database->connection()->transaction(function () use ($id, $token, $subscription, $offer, $returnUrl, $locale, $requestKey, $requestHash, $now, $expiresAt): void {
+            $this->database->connection()->transaction(function () use ($id, $token, $subscriptionId, $returnUrl, $locale, $requestKey, $requestHash, $now, $expiresAt): void {
+                // Under the subscription's lock: two concurrent issues run one
+                // after the other, so the second revokes the first and never
+                // leaves two live addresses; the state is read where it holds.
+                $subscription = $this->subscriptions->lockAndFind($subscriptionId);
+
+                if ($subscription->cancelAtPeriodEnd || ! in_array($subscription->state, self::SESSION_STATES, true)) {
+                    throw SubscriptionNotCancellable::make();
+                }
+
+                $offer = $this->currentOffer($subscription)[1] ?? null;
+
                 // ADR 0007: one live address per subscription; a new one
                 // withdraws the old (which then answers as unknown).
                 $this->table()
@@ -461,6 +468,7 @@ final class DatabaseCancellationFlow implements CancellationFlow
             planName: $this->catalogue->plan($this->planOf($subscription))->name,
             subscriptionState: $subscription->state,
             accessUntil: $subscription->currentPeriodEnd->toDateTimeImmutable(),
+            closingCharge: $this->closingCharge($subscription),
             timezone: $this->tenant->timezone(),
             offer: $offer,
             outcome: $row->outcome === null ? null : CancellationOutcome::from((string) $row->outcome),
@@ -470,14 +478,44 @@ final class DatabaseCancellationFlow implements CancellationFlow
         );
     }
 
+    /**
+     * Whether the current period still brings an invoice at its end — the
+     * page must not promise "no further fees" when one will come:
+     *  - a trial is not billed (the run asks the state it served under);
+     *  - `arrears` (the default): the whole current period, at its end;
+     *  - `advance`: the period was billed when it began, except a
+     *    usage-based price, which is only known — and billed — at the end.
+     */
+    private function closingCharge(SubscriptionRef $subscription): ClosingCharge
+    {
+        if ($subscription->state === SubscriptionState::Trialing) {
+            return ClosingCharge::None;
+        }
+
+        $usage = $this->catalogue->priceFor(
+            $subscription->planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        )->definition->model->isUsageBased();
+
+        if ($usage) {
+            return ClosingCharge::Usage;
+        }
+
+        return $this->config->get('ventpay.billing.timing') === 'advance' ? ClosingCharge::None : ClosingCharge::Period;
+    }
+
     /** What the customer took, for the confirmation: the grant just made. */
     private function grantedOffer(string $subscriptionId, string $offerId): ?SaveOfferTerms
     {
         $couponId = $this->database->connection()->table('save_offers')->where('id', $offerId)->value('coupon_id');
-        $grants = $this->coupons->grantsFor($subscriptionId);
+        $code = $couponId === null ? null : $this->coupons->codeOf((string) $couponId);
+        // The save offer's own coupon, not whichever grant came last.
+        $grants = array_values(array_filter($this->coupons->grantsFor($subscriptionId), fn ($g): bool => $code !== null && $g->code === $code));
         $grant = end($grants);
 
-        return $couponId === null || $grant === false ? null : new SaveOfferTerms(
+        return $grant === false ? null : new SaveOfferTerms(
             offerId: $offerId,
             percentage: $grant->terms->percentage,
             amount: $grant->terms->amount,

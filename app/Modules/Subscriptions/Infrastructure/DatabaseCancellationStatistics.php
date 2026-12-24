@@ -42,8 +42,14 @@ final readonly class DatabaseCancellationStatistics implements CancellationStati
             ->where('created_at', '>=', $since)
             ->selectRaw("to_char(created_at at time zone 'UTC', 'YYYY-MM') as month, plan_id")
             ->selectRaw("count(*) filter (where outcome = 'cancelled') as cancelled")
-            ->selectRaw('count(*) filter (where save_offer_id is not null and (outcome is not null or expires_at < ?)) as offered', [$now])
-            ->selectRaw("count(*) filter (where outcome = 'offer_accepted') as accepted")
+            // Offered and accepted on the hosted page only: that is where ventPay
+            // knows an offer was SHOWN. A page withdrawn by a newer one was
+            // never decided on and is not counted (PR #179 review).
+            ->selectRaw("count(*) filter (where channel = 'hosted' and revoked_at is null and save_offer_id is not null and (outcome is not null or expires_at < ?)) as offered", [$now])
+            ->selectRaw("count(*) filter (where channel = 'hosted' and outcome = 'offer_accepted') as accepted")
+            // A consumer app's own screen: only the acceptance reaches ventPay,
+            // never the showing — counted apart so it does not inflate the rate.
+            ->selectRaw("count(*) filter (where channel <> 'hosted' and outcome = 'offer_accepted') as accepted_via_api")
             ->selectRaw("count(*) filter (where outcome = 'abandoned' or (outcome is null and revoked_at is null and expires_at < ?)) as abandoned", [$now])
             ->groupBy('month', 'plan_id')
             ->orderByDesc('month')
@@ -55,6 +61,7 @@ final readonly class DatabaseCancellationStatistics implements CancellationStati
                 cancelled: (int) $row->cancelled,
                 offered: (int) $row->offered,
                 accepted: (int) $row->accepted,
+                acceptedViaApi: (int) $row->accepted_via_api,
                 abandoned: (int) $row->abandoned,
             ))
             ->all();
