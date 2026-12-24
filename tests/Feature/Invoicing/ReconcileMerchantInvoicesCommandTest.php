@@ -340,3 +340,41 @@ it('ütemezve van, óránként, átfedés ellen védett', function () {
 
     expect($event)->not->toBeNull()->and($event->withoutOverlapping)->toBeTrue()->and($event->expression)->toBe('40 * * * *');
 });
+
+it('egy fizetés SQL-hibája a külső tranzakcióban csak azt a fizetést görgeti vissza (mentési pont): az audit megíródik, a kurzor halad, a többi megnyílik', function () {
+    // v1.36.0 (a v1.35.0 biztonsági review-ja): a hiba a bizonylat saját
+    // tranzakcióján KÍVÜL, a fizetés első olvasásában történik. Mentési pont
+    // nélkül a külső tranzakció „aborted" állapotba kerül, a hibát rögzítő
+    // audit-írás is elbukik, és az egész tenant-futás megszakad.
+    $poisoned = rc_paid($this->tenant, 50);
+    $healthy = rc_paid($this->tenant, 49);
+    $fired = false;
+    $connection = DB::connection();
+    $connection->beforeExecuting(function (string $query, array $bindings) use ($connection, $poisoned, &$fired): void {
+        if ($fired || ! str_starts_with($query, 'select') || ! str_contains($query, '"merchant_fiscal_documents"') || ! in_array($poisoned, $bindings, true)
+            // The payment's own look-up (`limit 1`), not the page's `in (…)` read.
+            || ! str_contains($query, 'limit 1')) {
+            return;
+        }
+
+        $fired = true;
+        // A real SQL error on the same connection, inside whatever transaction is open.
+        $connection->select('select 1 / 0');
+    });
+
+    expect($connection->transactionLevel())->toBeGreaterThan(0);
+
+    $this->artisan('ventpay:reconcile-merchant-invoices')->assertFailed();
+
+    expect($fired)->toBeTrue()
+        ->and(rc_docs($this->tenant, $poisoned))->toBe([])
+        ->and(rc_docs($this->tenant, $healthy))->toHaveCount(1);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $audit = DB::table('audit_logs')->where('action', 'merchant_fiscal_document.reconcile_failed')->where('resource_id', $poisoned)->first();
+    expect($audit)->not->toBeNull()->and(json_decode((string) $audit->changes, true))->toBe(['exception' => QueryException::class]);
+    $this->context->forget();
+
+    // The cursor moved past it: the next run does not try the poisoned payment again.
+    $this->artisan('ventpay:reconcile-merchant-invoices')->assertSuccessful();
+});

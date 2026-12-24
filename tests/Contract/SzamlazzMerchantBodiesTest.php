@@ -7,6 +7,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantTaxTreatment;
 use App\Modules\Invoicing\Infrastructure\SzamlazzHuInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -191,3 +192,21 @@ it('a platform saját számlájának törzse a bővítéstől nem változik: nin
     expect($xml)->not->toContain('elolegszamla')->not->toContain('vegszamla')->not->toContain('fizetve')
         ->not->toContain('sendEmail')->not->toContain('szamlaszamElotag');
 });
+
+it('v1.36.0: a két magyar kedvezményes kulcs az ÁFA-kulcs mezőben "5" és "18" — a táblabeli bázispontból, sémának megfelelően (új aranyminta nélkül)', function (int $bps, int $gross, string $word, int $net, int $vat) {
+    $amounts = MerchantTaxTreatment::rated($bps, 'rate-row-id')->amountsFor(Money::of($gross, new Currency('HUF', 0)));
+
+    mb_invoicer()->issue(mb_request(InvoiceRole::Standard, $amounts, ['reference' => 'mfd-r'.$bps, 'line' => 'Szolgáltatás']));
+
+    $xml = mb_sent_xml();
+
+    expect($amounts->rate)->toBe($word)
+        ->and($xml)->toContain("<afakulcs>{$word}</afakulcs>")
+        ->and($xml)->toContain("<nettoErtek>{$net}</nettoErtek>")
+        ->and($xml)->toContain("<afaErtek>{$vat}</afaErtek>")
+        ->and($xml)->toContain("<bruttoErtek>{$gross}</bruttoErtek>")
+        ->and(mb_valid($xml))->toBeTrue();
+})->with([
+    '5%' => [500, 10_500, '5', 10_000, 500],
+    '18%' => [1_800, 11_800, '18', 10_000, 1_800],
+]);

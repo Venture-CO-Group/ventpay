@@ -3687,9 +3687,10 @@ components:
           type: [string, 'null']
           maxLength: 20
           description: >
-            A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) — nem százalék, nem
-            kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél kötelező, és a
-            merchant országában ma hatályos sornak kell lennie.
+            A ventPay adókulcs-táblájának fajtája (`standard`, `reduced`, …) vagy a fajtán belüli
+            kulcskód (`reduced_5`, `reduced_18` — a két magyar kedvezményes kulcs, `v1.36.0`) —
+            nem százalék, nem kódba égetve (11. tiltás). Alanyi adómentesnél null, áfakörösnél
+            kötelező, és a merchant országában ma hatályos sornak kell lennie.
     OnboardingSession:
       type: object
       required: [mode, components, client_bootstrap, hosted_url, expires_at]

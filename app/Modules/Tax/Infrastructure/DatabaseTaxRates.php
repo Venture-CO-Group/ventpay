@@ -24,11 +24,22 @@ final readonly class DatabaseTaxRates implements TaxRates
 {
     public function __construct(private DatabaseManager $database) {}
 
+    /** The categories a rate belongs to; anything else asked for is a code inside one. */
+    private const KINDS = ['standard', 'reduced', 'zero', 'exempt'];
+
     public function inForce(string $country, string $kind, string $onDate): ?StoredTaxRate
     {
         $row = $this->table()
             ->where('country', $country)
-            ->where('kind', $kind)
+            // A kind reads its uncoded row — what every reference written before
+            // v1.36.0 means; a code (`reduced_18`) reads exactly its own row. No
+            // fallback either way: with Hungary's two reduced rates in force,
+            // `reduced` guessing between 5% and 18% would be a rate nobody chose.
+            ->when(
+                in_array($kind, self::KINDS, true),
+                fn (Builder $query) => $query->where('kind', $kind)->whereNull('code'),
+                fn (Builder $query) => $query->where('code', $kind),
+            )
             ->where('valid_from', '<=', $onDate)
             ->where(fn (Builder $query) => $query->whereNull('valid_to')->orWhere('valid_to', '>=', $onDate))
             // The one that covers the day. Overlapping rows cannot exist: an
@@ -52,6 +63,7 @@ final readonly class DatabaseTaxRates implements TaxRates
             rateBps: (int) $row->rate_bps,
             validFrom: Str::before((string) $row->valid_from, ' '),
             validTo: $row->valid_to === null ? null : Str::before((string) $row->valid_to, ' '),
+            code: $row->code === null ? null : (string) $row->code,
         );
     }
 

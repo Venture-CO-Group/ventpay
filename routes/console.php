@@ -301,6 +301,17 @@ Schedule::command('ventpay:prune-fiscal', ['--force'])
     ->onOneServer()
     ->withoutOverlapping(120);
 
+// v1.36.0: the merchant fiscal documents' end of life (ten years, owner
+// decision; BACKLOG V7b-utó): past `retain_until` the buyer snapshot and the PDF
+// go, the skeleton stays; stale guest billing details go. Beside the platform
+// prune and on the same owner connection — which the `ops` container carries
+// (docs/elesitesi-lepesek.md 6.).
+Schedule::command('ventpay:prune-merchant-fiscal', ['--force'])
+    ->monthlyOn(2, '03:50')
+    ->name('ventpay:prune-merchant-fiscal')
+    ->onOneServer()
+    ->withoutOverlapping(120);
+
 // The reporting copy of the balances. Fifteen minutes is a deliberate choice:
 // the authoritative answer is always a sum over the journal (Ledger::balance),
 // and this snapshot exists so a report does not pay for that sum — it carries

@@ -239,6 +239,7 @@ Ezek a tételek nem blokkolnak kapcsolót. Akkor esedékesek, amikor az esemény
 | egy idempotens kérés paramétereinek változása | #36 |
 | a kétszeres terhelés riasztásának olvasója | #30 |
 | a nyolc év lejárta (2036-01-01) | #79 |
+| az első merchant-bizonylat tíz éve lejár (`retain_until`, 2036-12-12-től) | `ops ventpay:prune-merchant-fiscal` (próbafutás: mit törölne) → `ops ventpay:prune-merchant-fiscal --force`. Havonta ütemezve is (a 2. napon 03:50, a `prune-fiscal` után), de az owner-jelszó (`owner.env`) csak az `ops` konténerben van: amíg az ütemező nem kapja meg, a két prune az `ops`-ból fut kézzel (v1.36.0) |
 | a `FACILITATOR_LIVE` bekapcsolása | a PCI-besorolás új értékelése (`docs/pci-saq-a-eljaras.md` 4.) |
 
 ## 7. Kódtételek

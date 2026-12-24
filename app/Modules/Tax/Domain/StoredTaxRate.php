@@ -21,5 +21,10 @@ final readonly class StoredTaxRate
         public int $rateBps,
         public string $validFrom,
         public ?string $validTo,
+        /**
+         * The rate's own name inside its kind (`reduced_5`, `reduced_18` —
+         * v1.36.0), or null for the kind's one uncoded row.
+         */
+        public ?string $code = null,
     ) {}
 }

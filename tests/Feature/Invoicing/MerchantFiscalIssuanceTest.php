@@ -377,6 +377,34 @@ it('az adókulcs a ventPay adótáblájából jön, a számla napján: a reduced
     expect(mf_doc($none)->last_error_code)->toBe('tax_profile_incomplete');
 });
 
+it('v1.36.0: a két magyar kedvezményes kulcs — a merchant kódja (reduced_5 / reduced_18) a táblabeli sort választja, a sor azonosítóját tárolja, a számlázónak "5" / "18" megy', function (string $code, int $bps, int $gross, int $vat, string $word) {
+    $rowId = $this->loadTaxRate('HU', 'reduced', $bps, code: $code);
+    // The other reduced code is in force too: the merchant's code decides, not the order of the rows.
+    $this->loadTaxRate('HU', 'reduced', $bps === 500 ? 1_800 : 500, code: $bps === 500 ? 'reduced_18' : 'reduced_5');
+    [$merchant, $customer] = mf_parents();
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, $code);
+    mf_buyer($merchant, $customer);
+
+    $payment = mf_payment(MerchantPaymentPurpose::Full, $gross, 'vemoa:'.$code, $merchant, $customer);
+    $id = mf_issue_payment($payment);
+    $doc = mf_doc($id);
+
+    expect($doc->state)->toBe('issued')
+        ->and([(int) $doc->rate_bps, (string) $doc->tax_rate_id, (int) $doc->net_minor, (int) $doc->vat_minor, (int) $doc->gross_minor])
+        ->toBe([$bps, $rowId, $gross - $vat, $vat, $gross])
+        ->and($this->invoicer->lastInvoice->amounts->rate)->toBe($word);
+
+    // A partial refund's correction inherits the parent's rate row, whatever the profile says by then.
+    mf_configure($merchant, MerchantVatStatus::VatRegistered, 'standard');
+    $correction = mf_doc(mf_issue_refund(mf_refund($payment, 1_000)));
+    expect($correction->kind)->toBe('correction')
+        ->and([(int) $correction->rate_bps, (string) $correction->tax_rate_id])->toBe([$bps, $rowId])
+        ->and($this->invoicer->lastCorrection?->amounts->rate)->toBe($word);
+})->with([
+    'szálláshely 18%' => ['reduced_18', 1_800, 11_800, 1_800, '18'],
+    'vendéglátás 5%' => ['reduced_5', 500, 10_500, 500, '5'],
+]);
+
 it('fiók nélkül a bizonylat failed/invoicer_not_configured és kimegy a merchant_invoice.failed; a beállítás után újrasorba áll és kiáll', function () {
     [$merchant, $customer] = mf_parents();
     mf_buyer($merchant, $customer);

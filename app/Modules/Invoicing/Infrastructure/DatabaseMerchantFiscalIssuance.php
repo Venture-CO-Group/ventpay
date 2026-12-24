@@ -407,8 +407,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
                 try {
                     // The same idempotent opening the event would have made: a document that appeared
-                    // meanwhile is returned, not doubled.
-                    $documentId = $this->openForPayment($paymentId);
+                    // meanwhile is returned, not doubled. Each payment in its own (nested) transaction —
+                    // a savepoint when the caller already holds one: an SQL error rolls back this
+                    // payment alone, and the audit row below and the rest of the run still write
+                    // (v1.36.0, from the v1.35.0 security review).
+                    $documentId = $this->database->connection()->transaction(fn (): ?string => $this->openForPayment($paymentId));
                 } catch (Throwable $e) {
                     // One poisoned payment must not stall the tenant: named, skipped, the scan goes on.
                     // The class only — a database message may quote the row.
