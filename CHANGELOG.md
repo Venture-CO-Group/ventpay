@@ -21,6 +21,7 @@ No feature change; every live switch stays `false`; `/v1` untouched; no migratio
   - `league/commonmark` 2.10.12 → 2.11.3 (GHSA-3jp3-hwvj-8g9p).
   - npm: `axios` 1.20.0 → 1.23.0 (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r; `proxy-from-env` drops out),
     `vite` 7.3.7 → 7.3.8 (GHSA-p4f5-76q4-ffq7).
+
 ## [1.34.1] — 2026-12-24 (released as v1.34.2) — a flat or metered price carries no seats on a plan change either (HUMAN-QUEUE #172)
 
 Every live switch stays `false`; no migration; the ledger and the golden fixtures are not touched. `/v1` is tightened
