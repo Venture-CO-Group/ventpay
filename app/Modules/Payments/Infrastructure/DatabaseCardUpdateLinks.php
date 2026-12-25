@@ -238,15 +238,39 @@ final readonly class DatabaseCardUpdateLinks implements CardUpdateLinks
             $customerReference = $this->database->connection()->table('checkout_sessions')
                 ->where('id', $checkout->id)->value('gateway_customer_reference');
 
-            // The page this link opened last is the one that may use it.
-            $bound = $this->table()->where('id', $locked->id)->whereNull('used_at')->whereNull('revoked_at')->update([
-                'setup_session_id' => $checkout->id,
-                'gateway_customer_id' => $customerReference,
-                'updated_at' => Carbon::now(),
-            ]);
+            // The page this link opened last is the one that may use it. The
+            // provider was asked outside the lock, so two presses can answer
+            // in either order: only the press whose sequence is still the
+            // link's latest binds (`checkout_count` = this sequence), in one
+            // conditional write. A press overtaken while it waited binds
+            // nothing — otherwise the late answer would rebind the link to
+            // the page the customer is NOT finishing, the card would be saved
+            // and the link never used (PR #180 review, BLOCKING 1).
+            $bound = $this->table()->where('id', $locked->id)
+                ->where('checkout_count', $sequence)
+                ->whereNull('used_at')->whereNull('revoked_at')
+                ->update([
+                    'setup_session_id' => $checkout->id,
+                    'gateway_customer_id' => $customerReference,
+                    'updated_at' => Carbon::now(),
+                ]);
 
-            if ($bound !== 1 || $checkout->hostedUrl === null) {
-                // Used or withdrawn while the provider was being asked.
+            if ($bound !== 1) {
+                $current = $this->table()->where('id', $locked->id)->first();
+
+                if ($current === null || $current->revoked_at !== null) {
+                    // Withdrawn while the provider was being asked.
+                    return null;
+                }
+
+                // Overtaken by a later press (the customer follows that one),
+                // or used meanwhile: the page again, in its current state —
+                // no provider address handed out for a page that cannot use
+                // the link.
+                return new CardUpdateOpening($this->pageOf($current, $this->stateOf($current)), null);
+            }
+
+            if ($checkout->hostedUrl === null) {
                 return null;
             }
 

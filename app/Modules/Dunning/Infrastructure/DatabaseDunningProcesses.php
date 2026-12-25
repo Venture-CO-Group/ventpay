@@ -917,6 +917,22 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
      * itself is not sent twice) and never revokes the one already mailed.
      * Null when the process has no subscription, or no link can be issued:
      * the notice still goes, without it.
+     *
+     * LOCK ORDER (PR #180 review, SHOULD 4). This runs inside the caller's
+     * transaction, which already holds the `dunning_processes` row
+     * (`recordFailure()` / `recordAttempt()` lock it first). `issue()` then
+     * locks the `subscriptions` row (`lockAndFind`) and last the
+     * `card_update_links` rows. The one order every path takes is:
+     *
+     *   dunning_processes → subscriptions → card_update_links
+     *
+     * `/v1` issuing takes the tail of it (subscriptions → card_update_links);
+     * opening, completing and revoking a link lock `card_update_links` alone;
+     * `resumeAfterCardUpdate()` runs from the relay in its own transaction
+     * and locks `dunning_processes` alone; `RunDunning::moveTo()` transitions
+     * the subscription outside any dunning lock. No path locks a
+     * subscription and THEN a dunning process, so no cycle exists. A new
+     * path that needs both must take them in this order.
      */
     private function cardUpdateLink(string $id, string $billingDocumentId, string $mailKey): ?string
     {

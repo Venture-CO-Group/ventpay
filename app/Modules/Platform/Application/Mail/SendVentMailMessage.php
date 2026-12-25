@@ -80,7 +80,7 @@ final class SendVentMailMessage implements ShouldQueue
                 $database->connection()->table('mail_dispatches')
                     ->where('id', $this->mailDispatchId)
                     ->where('status', 'pending')
-                    ->update(['status' => 'suppressed', 'updated_at' => Date::now()]);
+                    ->update(['status' => 'suppressed', 'updated_at' => Date::now(), 'data' => self::withoutLinks($row->data)]);
 
                 Log::info('ventMail: the test world does not send mail; a queued message was suppressed.', [
                     'mail_dispatch_id' => $this->mailDispatchId,
@@ -157,7 +157,7 @@ final class SendVentMailMessage implements ShouldQueue
 
             $database->connection()->table('mail_dispatches')
                 ->where('id', $this->mailDispatchId)
-                ->update(['status' => 'sent', 'sent_at' => Date::now(), 'updated_at' => Date::now()]);
+                ->update(['status' => 'sent', 'sent_at' => Date::now(), 'updated_at' => Date::now(), 'data' => self::withoutLinks($row->data)]);
         }, $this->mode);
     }
 
@@ -207,13 +207,44 @@ final class SendVentMailMessage implements ShouldQueue
 
     private function markFailed(DatabaseManager $database, Throwable $e): void
     {
+        $data = $database->connection()->table('mail_dispatches')->where('id', $this->mailDispatchId)->value('data');
+
         $database->connection()->table('mail_dispatches')
             ->where('id', $this->mailDispatchId)
             ->update([
                 'status' => 'failed',
                 'last_error' => SafeReason::of($e),
                 'updated_at' => Date::now(),
-            ]);
+            ] + ($data === null ? [] : ['data' => self::withoutLinks((string) $data)]));
+    }
+
+    /**
+     * The row's data without its link-valued variables (keys ending in
+     * `_url`), once the row is settled — sent, refused or suppressed.
+     *
+     * A link such as the hosted card update page's (`card_update_url`, M7.6)
+     * is a bearer credential: whoever holds it can act on the customer's
+     * subscription. ventMail has it once the send is accepted; ventPay has
+     * no reason to keep a second copy until the prune (HUMAN-QUEUE #176 (2)).
+     * The rest of the row — template, address, the plain variables — stays
+     * for the record and the retention that already governs it. The same
+     * key rule as `ApiLogRedaction` (keys ending in `url`).
+     */
+    private static function withoutLinks(string $json): string
+    {
+        $data = json_decode($json, true);
+
+        if (! is_array($data)) {
+            return $json;
+        }
+
+        foreach (array_keys($data) as $key) {
+            if (is_string($key) && str_ends_with(strtolower($key), '_url')) {
+                unset($data[$key]);
+            }
+        }
+
+        return (string) json_encode($data === [] ? new \stdClass : $data, JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**

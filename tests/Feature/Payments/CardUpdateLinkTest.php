@@ -5,9 +5,11 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\CardUpdate\CardUpdateOrigin;
 use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
+use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -60,6 +62,8 @@ beforeEach(function () {
     $this->providerSession = 'open';
     $this->providerCustomer = CU_CUSTOMER;
     $this->sessionsCreated = 0;
+    $this->providerCard = 'pm_CuPr0be1';
+    $this->onSessionCreate = null;
     Carbon::setTestNow(Carbon::parse('2026-03-10T09:00:00Z'));
 
     config()->set('ventpay.payments.driver', 'stripe');
@@ -156,10 +160,18 @@ function cu_provider(string $sessionStatus = 'open', ?string $customer = null): 
         'api.stripe.com/v1/checkout/sessions/*' => fn (Request $request) => Http::response([
             'id' => substr($request->url(), strrpos($request->url(), '/') + 1), 'object' => 'checkout.session', 'mode' => 'setup',
             'status' => test()->providerSession, 'url' => null, 'customer' => test()->providerCustomer,
-            'setup_intent' => test()->providerSession === 'complete' ? 'seti_CuPr0be1' : null, 'expires_at' => 1_792_000_000,
+            'setup_intent' => test()->providerSession === 'complete' ? 'seti_'.substr(test()->providerCard, 3) : null, 'expires_at' => 1_792_000_000,
         ]),
         'api.stripe.com/v1/checkout/sessions' => function () {
             $id = 'cs_test_CuPr0be'.(++test()->sessionsCreated);
+
+            // A second press arriving while the provider still answers the
+            // first: the hook runs once, inside the first call.
+            if (test()->onSessionCreate !== null) {
+                $hook = test()->onSessionCreate;
+                test()->onSessionCreate = null;
+                $hook();
+            }
 
             return Http::response([
                 'id' => $id, 'object' => 'checkout.session', 'mode' => 'setup', 'status' => 'open',
@@ -168,9 +180,9 @@ function cu_provider(string $sessionStatus = 'open', ?string $customer = null): 
             ]);
         },
         'api.stripe.com/v1/setup_intents/*' => fn () => Http::response([
-            'id' => 'seti_CuPr0be1', 'object' => 'setup_intent', 'status' => 'succeeded', 'usage' => 'off_session',
+            'id' => 'seti_'.substr(test()->providerCard, 3), 'object' => 'setup_intent', 'status' => 'succeeded', 'usage' => 'off_session',
             'customer' => test()->providerCustomer, 'mandate' => null,
-            'payment_method' => ['id' => 'pm_CuPr0be1', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 9, 'exp_year' => 2031]],
+            'payment_method' => ['id' => test()->providerCard, 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 9, 'exp_year' => 2031]],
         ]),
     ]);
 }
@@ -445,9 +457,11 @@ it('a sikeres kártyacsere visszakérdezve elhasználja a linket: kártya, mand�
         ->and(cu_count('audit_logs', 'action', 'card_update_link.used'))->toBe(1);
 
     // The audit entry carries no card detail (D1: not in audit).
-    expect((string) collect(cu_rows('audit_logs'))->firstWhere('action', 'card_update_link.used')?->changes)
-        ->toContain('payment_method_id')
-        ->not->toContain('4242')->not->toContain('2031');
+    // Read as values, not substrings: four digits can sit inside a uuid.
+    $changes = json_decode((string) collect(cu_rows('audit_logs'))->firstWhere('action', 'card_update_link.used')?->changes, true);
+
+    expect(array_keys($changes))->toEqualCanonicalizing(['subscription_id', 'checkout_id', 'payment_method_id'])
+        ->and(array_values($changes))->not->toContain('4242')->not->toContain('2031')->not->toContain(9)->not->toContain(2031);
 
     $this->get('/p/card/'.$token)->assertStatus(410);
     $this->post('/p/card/'.$token)->assertStatus(410);
@@ -527,6 +541,33 @@ it('a megerősítés a laphoz kötött: egy korábbi, felülírt fizetési oldal
 
     expect(cu_rows('card_update_links')[0]->used_at)->toBeNull();
 
+    cu_complete('cs_test_CuPr0be2');
+
+    expect(cu_rows('card_update_links')[0]->used_at)->not->toBeNull();
+});
+
+it('dupla kattintás, fordított válaszsorrend: a link a LEGUTÓBBI oldalhoz kötődik, nem a későn válaszolóhoz (#180 review BLOCKING 1)', function () {
+    cu_provider();
+    $token = cu_token();
+
+    // Press A asks the provider; while it waits, press B opens and binds
+    // page 2. A's answer (page 1) arrives last.
+    $this->onSessionCreate = function () use ($token): void {
+        $opening = app(CardUpdateLinks::class)->open($token);
+        expect($opening?->redirectUrl)->not->toBeNull();
+    };
+
+    // A, superseded while it waited: no provider page is handed out — the
+    // card page shows again, and the customer follows B.
+    $this->post('/p/card/'.$token)->assertOk();
+
+    [$link] = cu_rows('card_update_links');
+    expect((int) $link->checkout_count)->toBe(2)
+        ->and($this->sessionsCreated)->toBe(2)
+        ->and(cu_count('checkout_sessions', 'gateway_reference', 'cs_test_CuPr0be2'))->toBe(1)
+        ->and(collect(cu_rows('checkout_sessions'))->firstWhere('gateway_reference', 'cs_test_CuPr0be2')->id)->toBe($link->setup_session_id);
+
+    // The customer finishes B: the link is used, and dunning hears of it.
     cu_complete('cs_test_CuPr0be2');
 
     expect(cu_rows('card_update_links')[0]->used_at)->not->toBeNull();
@@ -636,10 +677,101 @@ it('sikeres kártyacsere után a dunning újrapróbálást ütemez', function ()
     $this->context->bind($this->alpha->id, Mode::Test);
     $process = DB::table('dunning_processes')->first();
 
+    // Decision (f): today's pass on the tenant's charging days — 2026-03-10
+    // is a Tuesday in Budapest, so exactly now, not a rung of the old schedule.
+    $audit = collect(cu_rows('audit_logs'))->firstWhere('action', 'dunning.resumed_after_card_update');
+    $changes = json_decode((string) $audit->changes, true);
+
     expect($process->state)->toBe('active')
-        ->and(Carbon::parse((string) $process->next_attempt_at)->lessThanOrEqualTo(Carbon::now()->addDays(3)))->toBeTrue()
-        ->and(cu_count('audit_logs', 'action', 'dunning.resumed_after_card_update'))->toBe(1)
-        ->and(app(DunningProcesses::class)->due(Carbon::now()->addDays(3)))->toHaveCount(1);
+        ->and(Carbon::parse((string) $process->next_attempt_at)->equalTo(Carbon::now()))->toBeTrue()
+        ->and($changes['state_before'])->toBe('awaiting_customer')
+        ->and($changes['from'])->toBeNull()
+        ->and($changes['to'])->toBe(Carbon::now()->utc()->toIso8601String())
+        ->and(app(DunningProcesses::class)->due(Carbon::now()))->toHaveCount(1);
+});
+
+it('a kártyacsere egy hétvégi napon a következő terhelési napra ütemez', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-14T09:00:00Z')); // Saturday
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $documentId = cu_document($this->subscription, $this->customer, 12_700);
+    app(DunningProcesses::class)->recordFailure($documentId, $this->customer, 'card_unusable');
+
+    expect(app(DunningProcesses::class)->resumeAfterCardUpdate($this->subscription))->toBe(1);
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->setTimezone('Europe/Budapest');
+
+    expect($next->isWeekday())->toBeTrue()
+        ->and($next->toDateString())->toBe('2026-03-16');
+});
+
+it('a futó kísérlet (élő claim) folyamatát a kártyacsere nem mozdítja', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $documentId = cu_document($this->subscription, $this->customer, 12_700);
+    app(DunningProcesses::class)->recordFailure($documentId, $this->customer, 'card_unusable');
+    DB::table('dunning_processes')->update(['state' => 'active', 'next_attempt_at' => Carbon::now()->addDays(5), 'attempt_claimed_at' => Carbon::now()->subMinute()]);
+    $before = DB::table('dunning_processes')->first();
+
+    expect(app(DunningProcesses::class)->resumeAfterCardUpdate($this->subscription))->toBe(0);
+
+    $after = DB::table('dunning_processes')->first();
+
+    expect($after->next_attempt_at)->toBe($before->next_attempt_at)
+        ->and($after->state)->toBe('active')
+        ->and(DB::table('audit_logs')->where('action', 'dunning.resumed_after_card_update')->count())->toBe(0);
+});
+
+it('a már esedékes folyamatot a kártyacsere érintetlenül hagyja; a későbbit mára hozza', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $documentId = cu_document($this->subscription, $this->customer, 12_700);
+    app(DunningProcesses::class)->recordFailure($documentId, $this->customer, 'card_unusable');
+    $due = Carbon::now()->subHour();
+    DB::table('dunning_processes')->update(['state' => 'active', 'next_attempt_at' => $due]);
+
+    expect(app(DunningProcesses::class)->resumeAfterCardUpdate($this->subscription))->toBe(0)
+        ->and(Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->equalTo($due))->toBeTrue();
+
+    DB::table('dunning_processes')->update(['next_attempt_at' => Carbon::now()->addDays(4)]);
+
+    expect(app(DunningProcesses::class)->resumeAfterCardUpdate($this->subscription))->toBe(1)
+        ->and(Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->equalTo(Carbon::now()))->toBeTrue();
+});
+
+it('a kártyacsere utáni újrapróbálás az ÚJ kártyát terheli, nem a régit (#180 security SHOULD 3)', function () {
+    // The old card: saved through an earlier link, with its mandate.
+    cu_provider();
+    $this->providerCard = 'pm_CuOld0001';
+    cu_open(cu_token());
+    cu_complete('cs_test_CuPr0be1');
+
+    // It stops working; dunning asks the customer, who saves a new card.
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $documentId = cu_document($this->subscription, $this->customer, 12_700);
+    app(DunningProcesses::class)->recordFailure($documentId, $this->customer, 'card_unusable');
+    $url = (string) app(Mailer::class)->suppressed()[0]->data['card_update_url'];
+    $this->context->forget();
+
+    $this->providerCard = 'pm_CuNew0002';
+    cu_open(substr($url, strrpos($url, '/') + 1));
+    cu_complete('cs_test_CuPr0be2');
+
+    $used = collect(cu_rows('card_update_links'))->firstWhere('origin', 'dunning');
+    expect($used->used_at)->not->toBeNull();
+
+    // The retry asks the provider with the new card.
+    Http::fake(['api.stripe.com/v1/payment_intents*' => Http::response(
+        json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/stripe/payment_intent_off_session_succeeded.json'), true),
+    )]);
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+    expect(app(Payments::class)->usablePaymentMethodFor($this->customer))->toBe((string) $used->payment_method_id);
+
+    app(RunDunning::class)->handle();
+
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/v1/payment_intents')
+        && $request->method() === 'POST'
+        && ($request->data()['payment_method'] ?? null) === 'pm_CuNew0002');
+    Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/v1/payment_intents')
+        && ($request->data()['payment_method'] ?? null) === 'pm_CuOld0001');
 });
 
 /** A finalised document of the subscription, owed in full. */

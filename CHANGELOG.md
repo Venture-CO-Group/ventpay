@@ -41,6 +41,15 @@ the ledger and the golden fixtures are not touched. No card data reaches ventPay
 - Texts in `lang/{hu,en,de,fr,it,es,ru}/card.php` (written by Claude). Caddy log redaction for `/p/card/{token}` (plain
   and percent-encoded; `deploy/tests/deploy_test.sh`) — the trust-box edge needs the same rule.
 
+### Review round (PR #180)
+- Two quick presses whose provider answers arrive in reverse order: only the link's latest page binds (a conditional
+  write on `checkout_count`); the overtaken press shows the card page again and hands out no provider address.
+- A settled `mail_dispatches` row (sent, refused, suppressed) loses its link-valued variables (keys ending in `_url`):
+  the card update link lives in ventPay's mail table only until the send.
+- Tests: the dunning resume lands on today's pass exactly (and on Monday from a Saturday), skips a process a pass is
+  claiming and one already due; the retry after a card update charges the new card. The lock order
+  `dunning_processes → subscriptions → card_update_links` is documented.
+
 ### Decisions (HUMAN-QUEUE #176)
 - A `/v1` endpoint for the consumer apps (ADR 0007 open question 2), each page press opens a fresh provider page bound
   to the link (the provider's URL is never stored), the link outlives no tenant and serves no live world while live

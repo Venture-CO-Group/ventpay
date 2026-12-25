@@ -133,6 +133,42 @@ it('sikeres válaszra elküldöttre állítja a sort', function () {
         ->and($row->sent_at)->not->toBeNull();
 });
 
+it('küldés után a link-értékű változók (`*_url`) kikerülnek a sorból — a ventMail megkapta, a ventPay nem őrzi (M7.6, #176 (2))', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send(new MailMessage(
+        to: 'anna@example.test',
+        subject: null,
+        template: 'ventpay.dunning.customer_action_required',
+        data: ['billing_document_id' => 'doc-1', 'failure_code' => 'card_unusable', 'card_update_url' => 'https://pay.example.test/p/card/example-link'],
+    ));
+
+    Http::assertSent(fn (Request $request): bool => $request['v:card_update_url'] === 'https://pay.example.test/p/card/example-link');
+
+    $row = DB::table('mail_dispatches')->first();
+
+    expect($row->status)->toBe('sent')
+        ->and(json_decode((string) $row->data, true))->toEqualCanonicalizing(['billing_document_id' => 'doc-1', 'failure_code' => 'card_unusable'])
+        ->and((string) $row->data)->not->toContain('example-link');
+});
+
+it('elutasított küldés után sem marad link a sorban', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'MISSING_RECIPIENT', 'message' => 'x']], 400)]);
+
+    app(Mailer::class)->send(new MailMessage(
+        to: 'anna@example.test',
+        subject: null,
+        template: 'ventpay.dunning.customer_action_required',
+        data: ['billing_document_id' => 'doc-1', 'card_update_url' => 'https://pay.example.test/p/card/example-link'],
+    ));
+
+    $row = DB::table('mail_dispatches')->first();
+
+    expect($row->status)->toBe('failed')
+        ->and((string) $row->data)->not->toContain('example-link')
+        ->and(json_decode((string) $row->data, true))->toBe(['billing_document_id' => 'doc-1']);
+});
+
 it('4xx elutasításra NEM próbálja újra — a sor elmarasztaltra áll, kivétel nem szökik ki', function () {
     Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'MISSING_RECIPIENT', 'message' => 'Legalább egy címzett kötelező.']], 400)]);
 
