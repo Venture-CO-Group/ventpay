@@ -51,3 +51,22 @@ it('az őr valódi hívót lát — nem nulla fájlt', function () {
 
     expect($callers)->not->toBeEmpty();
 });
+
+/**
+ * M7.3 (security review of #183): the confirmed country a PRICE is resolved for
+ * reads the mandate country as independent evidence beside the billing address.
+ * If a caller could hand `acceptMandate()` a client-supplied country, the two
+ * pieces would both be the customer's own word and a cheaper price could be
+ * bought by typing the same country twice. The allow-list above is the guard;
+ * this pins that it stays empty while pricing relies on it, so adding a caller
+ * means changing the price rule on purpose, not by accident.
+ */
+it('az ár-feloldás miatt a megbízás-ország hívólistája üres, és a ConfirmedCustomerCountry ugyanazt a gyűjtőt használja', function () {
+    expect(COUNTRY_GIVING_MANDATE_CALLERS)->toBe([]);
+
+    $gatherer = (string) file_get_contents(app_path('Modules/Tax/Infrastructure/GatheredCustomerEvidence.php'));
+    $query = (string) file_get_contents(app_path('Modules/Tax/Domain/ConfirmedCustomerCountry.php'));
+
+    expect($gatherer)->toContain('mandateCountryFor')
+        ->and($query)->toContain('CustomerEvidence');
+});

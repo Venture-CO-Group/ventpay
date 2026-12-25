@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
+import { Head, Link, router } from '@inertiajs/vue3'
 import { VtButton, VtCard, VtField, VtInput, VtPageHeader, VtSelect, VtTable, VtWizard, type VtColumn, type VtSelectOption, type VtStep } from '@venture-co-group/ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -43,10 +43,9 @@ const { errorText } = useCatalogueWizard()
 // One error bag per kind of write: an error on one must not light up another.
 const planStep = useWizardStep('plan')
 const priceStep = useWizardStep('price')
-// Adding and removing are two intentions, each with its own key; they share
-// one error bag because both answer on the same part of the screen.
+// Adding is one intention; each removal is its own (below). They share one error
+// bag because both answer on the same part of the screen.
 const overrideStep = useWizardStep('override')
-const overrideRemoveStep = useWizardStep('override')
 const publishStep = useWizardStep('publish')
 
 // Everything typed is text; the backend parses it. The screen never turns a
@@ -120,8 +119,34 @@ const addOverride = (): void => {
     overrideForm.amount = ''
   })
 }
+// A redirect that carries an error is a stored answer to its key: reusing the key
+// would replay that refusal. So the key is renewed whenever a request finishes,
+// success or not — one key per row, and the loading state is per row too.
+watch(overrideStep.busy, (busy) => {
+  if (!busy) {
+    overrideStep.renewKey()
+  }
+})
+const rowId = (row: Override): string => `${row.priceId}:${row.country}`
+const removalKeys = new Map<string, string>()
+const removing = ref<string[]>([])
 const removeOverride = (row: OverrideRow): void => {
-  overrideRemoveStep.submit(`${base.value}/overrides/remove`, { price_id: row.priceId, country: row.country })
+  const id = rowId(row)
+  if (removing.value.includes(id)) {
+    return
+  }
+  const key = removalKeys.get(id) ?? crypto.randomUUID()
+  removalKeys.set(id, key)
+  removing.value = [...removing.value, id]
+  router.post(`${base.value}/overrides/remove`, { price_id: row.priceId, country: row.country }, {
+    headers: { 'Idempotency-Key': key },
+    errorBag: 'override',
+    preserveScroll: true,
+    onFinish: () => {
+      removalKeys.delete(id)
+      removing.value = removing.value.filter((x) => x !== id)
+    },
+  })
 }
 
 const currencyOptions = computed<VtSelectOption[]>(() => props.currencies.map((c) => ({ value: c.code, label: c.code })))
@@ -326,7 +351,7 @@ const tierError = (index: number, field: string): string | undefined =>
               <div v-if="overrideRows.length" class="cw__scroll">
                 <VtTable :columns="overrideColumns" :rows="overrideRows" :caption="t('catalogWizard.plan.overridesTitle')">
                   <template #cell="{ row, column, value }">
-                    <VtButton v-if="column.key === 'remove'" type="button" variant="ghost" size="sm" :loading="overrideRemoveStep.busy.value" @click="removeOverride(row)">
+                    <VtButton v-if="column.key === 'remove'" type="button" variant="ghost" size="sm" :loading="removing.includes(rowId(row))" @click="removeOverride(row)">
                       {{ t('catalogWizard.plan.overrideRemove') }}
                     </VtButton>
                     <template v-else>{{ value }}</template>

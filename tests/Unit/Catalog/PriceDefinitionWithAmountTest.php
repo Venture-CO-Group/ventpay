@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\PriceCalculator;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -60,4 +61,28 @@ it('property: a felülírt definíciót az EGY kalkulátor árazza — a total a
                 ->and($calculator->total($perUnit, $quantity)->currency->code)->toBe($currency->code);
         }
     }
+});
+
+it('a withAmount minden mezőt megtart, az összeg kivételével — egy későbbi új mező (tax_behavior) sem nullázódhat', function () {
+    $assertKeepsEverything = function (object $original, object $changed, array $amountProperties, int $atLeast): void {
+        $reflection = new ReflectionClass($original);
+        $checked = 0;
+
+        foreach ($reflection->getProperties() as $property) {
+            if (in_array($property->getName(), $amountProperties, true)) {
+                continue;
+            }
+
+            expect($property->getValue($changed))->toEqual($property->getValue($original), $reflection->getShortName().'::$'.$property->getName());
+            $checked++;
+        }
+
+        expect($checked)->toBeGreaterThanOrEqual($atLeast);
+    };
+
+    $package = PriceDefinition::package(Money::of(5_000, $this->eur), 1000);
+    $assertKeepsEverything($package, $package->withAmount(Money::of(4_500, $this->eur)), ['amount'], 5);
+
+    $ref = new PriceRef('p1', 'v1', 'EUR', 'month', 3, $package, Money::of(5_000, $this->eur));
+    $assertKeepsEverything($ref, $ref->withAmount(Money::of(4_500, $this->eur)), ['amount', 'definition'], 5);
 });

@@ -30,14 +30,12 @@ final readonly class PriceRef
      */
     public function withAmount(Money $amount): self
     {
-        return new self(
-            $this->id,
-            $this->planVersionId,
-            $this->currency,
-            $this->interval,
-            $this->intervalCount,
-            $this->definition->withAmount($amount),
-            $amount,
-        );
+        // Every property by name, the amount and its definition swapped: a
+        // field added later (tax_behavior) is carried automatically.
+        return new self(...[
+            ...get_object_vars($this),
+            'definition' => $this->definition->withAmount($amount),
+            'amount' => $amount,
+        ]);
     }
 }

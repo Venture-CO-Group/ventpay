@@ -167,6 +167,11 @@ it('csak fix egységáron: sávos és mért árra, és más devizájú összegre
         ->and(DB::table('price_country_overrides')->count())->toBe(0);
 });
 
+it('ismeretlen ár azonosítója PriceOverrideRefused, nem általános kivétel', function () {
+    expect(fn () => $this->overrides->set((string) Str::uuid(), 'DE', Money::of(1, $this->eur)))->toThrow(PriceOverrideRefused::class)
+        ->and(fn () => $this->overrides->remove((string) Str::uuid(), 'DE'))->toThrow(PriceOverrideRefused::class);
+});
+
 it('az ország ISO-kód: kisbetűs normalizálódik, nem ország elutasított', function () {
     $ref = $this->overrides->set($this->eurPrice->id, 'de', Money::of(2_500, $this->eur));
 

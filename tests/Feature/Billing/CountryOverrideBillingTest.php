@@ -324,14 +324,27 @@ it('property: a csomagváltás előnézete és a végrehajtott váltás ugyanazt
         Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
         $subscription = override_subscribe($this, located_customer('DE', 'HUF'), $v1, 'HUF', mt_rand(1, 9));
 
-        Carbon::setTestNow(Carbon::parse('2026-03-0'.mt_rand(2, 9).'T12:00:00', 'Europe/Budapest'));
+        $quantity = mt_rand(1, 9);
+        $subscription = override_subscribe($this, located_customer('DE', 'HUF'), $v1, 'HUF', $quantity);
+
+        // On a day boundary, so the days left are a whole number: March has 31 days.
+        $day = mt_rand(2, 9);
+        Carbon::setTestNow(Carbon::parse(sprintf('2026-03-%02dT00:00:00', $day), 'Europe/Budapest'));
         $preview = $this->planner->preview($subscription, $v2);
         $this->subscriptions->changeNow($subscription, $v2, ChangeReason::CustomerRequest);
         $applied = $this->planner->forRecordedChange($subscription);
 
-        $shape = fn ($result): array => array_map(fn ($l): array => [$l->kind->value, $l->amount->amountMinor], $result->lines);
+        $amounts = fn ($result): array => array_map(fn ($l): int => $l->amount->amountMinor, $result->lines);
 
-        expect($shape($applied))->toBe($shape($preview));
+        // Worked out from the OVERRIDES, independently of the calculator: the credit is the old
+        // override's seats and the charge the new one's, each cut to the 32 - $day days left, half up.
+        $left = 32 - $day;
+        $share = fn (int $whole): int => intdiv(2 * $whole * $left + 31, 62);
+        $expected = [-$share($overrideOld * $quantity), $share($overrideNew * $quantity)];
+
+        // Equality alone would pass if both sides priced the list price; the expected amounts cannot.
+        expect($amounts($preview))->toBe($expected)
+            ->and($amounts($applied))->toBe($expected);
     }
 });
 

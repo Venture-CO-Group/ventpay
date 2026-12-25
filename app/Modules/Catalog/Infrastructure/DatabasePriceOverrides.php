@@ -179,7 +179,7 @@ final class DatabasePriceOverrides implements PriceOverrides
         if ($price === null) {
             // Another tenant's price is "no such price" from here, as it is
             // everywhere in the catalogue.
-            throw new InvalidArgumentException("No price {$priceId} in this tenant.");
+            throw PriceOverrideRefused::unknownPrice($priceId);
         }
 
         if ($price->published_at !== null) {

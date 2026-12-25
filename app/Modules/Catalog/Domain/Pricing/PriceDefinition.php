@@ -94,7 +94,9 @@ final readonly class PriceDefinition
             throw new InvalidArgumentException('The override is in a different currency than the price.');
         }
 
-        return new self($this->model, $this->currency, $amount, packageSize: $this->packageSize);
+        // Every property by name, the amount swapped: a field added later is
+        // carried without anyone remembering to list it here.
+        return new self(...[...get_object_vars($this), 'amount' => $amount]);
     }
 
     /**
