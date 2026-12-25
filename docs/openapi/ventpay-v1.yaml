@@ -761,6 +761,70 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /subscriptions/{subscription}/card-update-links:
+    post:
+      summary: Hosztolt kártyafrissítő link kérése
+      description: >
+        M7.6 (ADR 0007), additív. A ventPay saját kártyafrissítő oldala
+        (`/p/card/{token}`) az előfizetés ügyfelének: az oldal gombja a fizetési
+        szolgáltató hosztolt kártyaoldalára visz (setup mód, a ventPay oldalán
+        nincs kártyamező és nincs PSP-szkript — SAQ-A). A link 72 óráig él,
+        egyszer használható (az első, visszakérdezéssel megerősített
+        kártyamentés elhasználja), és előfizetésenként egy élő link van: egy új
+        a régit visszavonja. A `url` CSAK az első válaszban jön; ugyanazzal a
+        kulccsal ismételt kérés ugyanazt a linket adja `url: null`-lal. A
+        sikeres csere után a behajtás (dunning) újrapróbál. Még első kártyára
+        váró (`incomplete`, `incomplete_expired`) előfizetésre 409.
+      operationId: createCardUpdateLink
+      security:
+        - serviceToken: [subscriptions.write]
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                locale:
+                  type: string
+                  enum: [en, hu, de, fr, it, es, ru]
+                  description: Az oldal nyelve; hiányában az `Accept-Language`.
+      responses:
+        '201':
+          description: A link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CardUpdateLink'
+        '404':
+          description: Nincs ilyen, a hívó számára látható előfizetés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            Az előfizetés még az első kártyájára vár, vagy a bérlő kivezetve —
+            `card-update-unavailable`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Hibás bemenet, vagy a kulcsot más kérés már használta
+            (`idempotency-key-reused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /subscriptions/{subscription}/save-offer:
     get:
       summary: A most felkínálható mentőajánlat
@@ -4379,6 +4443,36 @@ components:
             `https://…/p/cancel/{token}` — CSAK az első válaszban; ugyanazzal a
             kulccsal ismételve null. Titokként kezelendő: aki birtokolja, lemondhat.
         expires_at:
+          type: string
+          format: date-time
+    CardUpdateLink:
+      type: object
+      description: M7.6 (ADR 0007) — a hosztolt kártyafrissítő link. Szolgáltatói mező nincs benne.
+      required: [id, subscription_id, customer_id, status, url, expires_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [active, used, expired, revoked]
+        url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            `https://…/p/card/{token}` — CSAK az első válaszban; ugyanazzal a
+            kulccsal ismételve null. Titokként kezelendő: aki birtokolja, kártyát
+            menthet az előfizetésre. E-mailben csak a törzsbe, a tárgyba soha.
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
           type: string
           format: date-time
     Money:

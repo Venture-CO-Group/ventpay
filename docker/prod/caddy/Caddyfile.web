@@ -35,9 +35,9 @@ import snippets/security-headers.caddy
 
 	# ADR 0007 / V4c review: a token in a path is a credential — the payment
 	# link page (/m/pay/{token}), the provider redirect (/r/{token}) and the
-	# hosted onboarding page (/m/onboarding/{token}, V5a) and the hosted
-	# cancellation page (/p/cancel/{token}, M7.5) are logged with the
-	# token replaced. The onboarding page's refresh carries its nonce in the
+	# hosted onboarding page (/m/onboarding/{token}, V5a), the hosted
+	# cancellation page (/p/cancel/{token}, M7.5) and the hosted card update
+	# page (/p/card/{token}, M7.6) are logged with the token replaced. The onboarding page's refresh carries its nonce in the
 	# body, which is never logged. The trust-box edge does the same for its
 	# own log (HUMAN-QUEUE #162). One listener for both hosts: pay.ventureco.app
 	# and the hosted onboarding's own origin, onboard.ventureco.app (owner
@@ -61,11 +61,13 @@ import snippets/security-headers.caddy
 				regexp "(?i)^[^?]*?/m(/|%2f)+pay(/|%2f)+[^?]*" "/m/pay/[redacted]"
 				regexp "(?i)^[^?]*?/m(/|%2f)+onboarding(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
 				regexp "(?i)^[^?]*?/p(/|%2f)+cancel(/|%2f)+[^?]*" "/p/cancel/[redacted]"
+				regexp "(?i)^[^?]*?/p(/|%2f)+card(/|%2f)+[^?]*" "/p/card/[redacted]"
 				regexp "(?i)^[^?]*?/r(/|%2f)+[^?]*" "/r/[redacted]"
 				regexp "(?i)^[^?]*?(/|%2f)+(m|%6d)(/|%2f)+(p|%70)(a|%61)(y|%79)(/|%2f)+[^?]*" "/m/pay/[redacted]"
 				regexp "(?i)^[^?]*?(/|%2f)+(r|%72)(/|%2f)+[^?]*" "/r/[redacted]"
 				regexp "(?i)^[^?]*?(/|%2f)+(m|%6d)(/|%2f)+(o|%6f)(n|%6e)(b|%62)(o|%6f)(a|%61)(r|%72)(d|%64)(i|%69)(n|%6e)(g|%67)(/|%2f)+[^?]*" "/m/onboarding/[redacted]"
 				regexp "(?i)^[^?]*?(/|%2f)+(p|%70)(/|%2f)+(c|%63)(a|%61)(n|%6e)(c|%63)(e|%65)(l|%6c)(/|%2f)+[^?]*" "/p/cancel/[redacted]"
+				regexp "(?i)^[^?]*?(/|%2f)+(p|%70)(/|%2f)+(c|%63)(a|%61)(r|%72)(d|%64)(/|%2f)+[^?]*" "/p/card/[redacted]"
 			}
 			request>headers>Referer delete
 			# The 303 from /m/pay carries /r/{token}; the 302 from /r the

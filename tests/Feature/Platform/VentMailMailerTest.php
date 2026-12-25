@@ -470,10 +470,15 @@ it('egy kimondott tárgyat (régi sor, más hívó) továbbra is elküld — a k
     Http::assertSent(fn (Request $request): bool => $request['subject'] === 'Explicit subject');
 });
 
-it('a dunning értesítés pontosan a ventMail sablon két változóját küldi, tárgy nélkül', function () {
+it('a dunning értesítés pontosan a ventMail sablon három változóját küldi, tárgy nélkül (M7.6: a kártyafrissítő link a törzsben)', function () {
     $message = DunningCustomerNotice::message('anna@example.test', 'doc-1', 'card_declined', 'k', 'customer:1');
 
     expect($message->template)->toBe('ventpay.dunning.customer_action_required')
         ->and($message->subject)->toBeNull()
-        ->and($message->data)->toBe(['billing_document_id' => 'doc-1', 'failure_code' => 'card_declined']);
+        ->and($message->data)->toBe(['billing_document_id' => 'doc-1', 'failure_code' => 'card_declined', 'card_update_url' => null]);
+
+    $linked = DunningCustomerNotice::message('anna@example.test', 'doc-1', 'card_unusable', 'k', 'customer:1', 'https://pay.example.test/p/card/example-link');
+
+    expect($linked->subject)->toBeNull()
+        ->and($linked->data['card_update_url'])->toBe('https://pay.example.test/p/card/example-link');
 });

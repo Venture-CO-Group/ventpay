@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: bbb06f0ccedafba1511fbc894b4ff8ebebc2ee49af5810b920b2c0cf78d0026f
+// Source: ed6c2936be57343790ef9f452afa73a80d17ff00552db1c09c592e653dd76f92
 
-export const VENTPAY_OPENAPI_SHA256 = 'bbb06f0ccedafba1511fbc894b4ff8ebebc2ee49af5810b920b2c0cf78d0026f'
+export const VENTPAY_OPENAPI_SHA256 = 'ed6c2936be57343790ef9f452afa73a80d17ff00552db1c09c592e653dd76f92'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -576,6 +576,18 @@ export interface CancellationSession {
   expires_at: string
 }
 
+/** M7.6 (ADR 0007) — a hosztolt kártyafrissítő link. Szolgáltatói mező nincs benne. */
+export interface CardUpdateLink {
+  id: string
+  subscription_id: string
+  customer_id: string
+  status: 'active' | 'used' | 'expired' | 'revoked'
+  /** `https://…/p/card/{token}` — CSAK az első válaszban; ugyanazzal a kulccsal ismételve null. Titokként kezelendő: aki birtokolja, kártyát menthet az előfizetésre. E-mailben csak a törzsbe, a tárgyba soha. */
+  url: string | null
+  expires_at: string
+  created_at: string
+}
+
 export interface Money {
   amount_minor: number
   currency: string
@@ -760,6 +772,22 @@ export type CreateCancellationSessionRequest = {
 /** Successful response body of `createCancellationSession`. */
 export type CreateCancellationSessionResponse = {
   data: CancellationSession
+}
+
+/** Path and query parameters of `createCardUpdateLink`. */
+export interface CreateCardUpdateLinkParams {
+  subscription: string
+}
+
+/** Request body of `createCardUpdateLink`. */
+export type CreateCardUpdateLinkRequest = {
+  /** Az oldal nyelve; hiányában az `Accept-Language`. */
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru'
+}
+
+/** Successful response body of `createCardUpdateLink`. */
+export type CreateCardUpdateLinkResponse = {
+  data: CardUpdateLink
 }
 
 /** Path and query parameters of `getSaveOffer`. */
@@ -1476,6 +1504,7 @@ export const operations = {
   cancelSubscription: { method: 'POST', path: '/subscriptions/{subscription}/cancel' },
   resumeSubscription: { method: 'POST', path: '/subscriptions/{subscription}/resume' },
   createCancellationSession: { method: 'POST', path: '/subscriptions/{subscription}/cancellation-sessions' },
+  createCardUpdateLink: { method: 'POST', path: '/subscriptions/{subscription}/card-update-links' },
   getSaveOffer: { method: 'GET', path: '/subscriptions/{subscription}/save-offer' },
   acceptSaveOffer: { method: 'POST', path: '/subscriptions/{subscription}/save-offer/accept' },
   listInvoices: { method: 'GET', path: '/invoices' },

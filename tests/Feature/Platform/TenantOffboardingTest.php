@@ -7,6 +7,8 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Application\ProvisionWorkspaceMember;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Payments\Domain\CardUpdate\CardUpdateOrigin;
+use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -102,6 +104,29 @@ it('a kivezetés törli a bérlő `reasons` sorait is — azokat is, amiket egy 
         ->assertSuccessful();
 
     expect(DB::table('reasons')->where('id', $reasonId)->exists())->toBeFalse();
+});
+
+it('a kivezetés a bérlő minden élő kártyafrissítő linkjét visszavonja (M7.6, ADR 0007)', function () {
+    $customer = app(Customers::class)->create('Kilépő Ügyfél')->id;
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($version->id);
+    $subscription = app(Subscriptions::class)->create($customer, $version->id, 'HUF')->id;
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Active, 'fizetve');
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Canceled, 'lemondta');
+    app(CardUpdateLinks::class)
+        ->issue($subscription, CardUpdateOrigin::Api);
+
+    $this->artisan('ventpay:offboard-tenant', ['tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    $link = DB::table('card_update_links')->first();
+
+    expect($link->revoked_at)->not->toBeNull()
+        ->and($link->revoke_reason)->toBe('tenant_offboarded');
 });
 
 it('másodszor futtatva sikeres, és nem ír újra semmit', function () {

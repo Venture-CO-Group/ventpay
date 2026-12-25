@@ -16,6 +16,8 @@ use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningProcessNotFound;
 use App\Modules\Dunning\Domain\DunningSchedule;
 use App\Modules\Dunning\Domain\DunningTooSoon;
+use App\Modules\Payments\Domain\CardUpdate\CardUpdateOrigin;
+use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -68,6 +70,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         private CurrentActor $actors,
         private DunningSchedule $schedule,
         private Reasons $reasons,
+        private CardUpdateLinks $cardUpdateLinks,
     ) {}
 
     public function recordFailure(
@@ -313,6 +316,62 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         }
 
         return $process;
+    }
+
+    public function resumeAfterCardUpdate(string $subscriptionId): int
+    {
+        if (! Str::isUuid($subscriptionId)) {
+            return 0;
+        }
+
+        return (int) $this->database->connection()->transaction(function () use ($subscriptionId): int {
+            $now = Date::now();
+            // Today, on the tenant's charging days: the new card is asked at
+            // the next pass, not at the next rung of an old schedule.
+            $at = $this->schedule->onBusinessDay($now->copy(), $this->tenantRecords->timezone())->copy()->utc();
+            $lease = max(600, (int) Config::get('ventpay.dunning.claim_lease_seconds', 7_200));
+            $resumed = 0;
+
+            $processes = $this->processes()
+                ->where('subscription_id', $subscriptionId)
+                ->whereIn('state', ['active', 'awaiting_customer'])
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($processes as $process) {
+                if ($process->attempt_claimed_at !== null
+                    && Carbon::parse((string) $process->attempt_claimed_at)->greaterThan($now->copy()->subSeconds($lease))) {
+                    // A pass is at the provider with this process right now.
+                    continue;
+                }
+
+                $waiting = (string) $process->state === 'awaiting_customer';
+                $next = $process->next_attempt_at === null ? null : Carbon::parse((string) $process->next_attempt_at);
+
+                if (! $waiting && $next !== null && ! $next->greaterThan($at)) {
+                    // Already due no later than that.
+                    continue;
+                }
+
+                $this->update((string) $process->id, ['state' => 'active', 'next_attempt_at' => $at]);
+
+                $this->audit->record(
+                    action: 'dunning.resumed_after_card_update',
+                    resourceType: 'dunning_process',
+                    resourceId: (string) $process->id,
+                    actor: $this->actors->actor(),
+                    changes: [
+                        'state_before' => (string) $process->state,
+                        'from' => $next?->copy()->utc()->toIso8601String(),
+                        'to' => $at->toIso8601String(),
+                    ],
+                );
+
+                $resumed++;
+            }
+
+            return $resumed;
+        });
     }
 
     public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim
@@ -808,10 +867,13 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // inside, a rolled-back attempt would still tell the customer to act
         // on a state that never existed. With no transaction open it runs at
         // once.
+        $mailKey = "dunning:{$id}:{$trigger}:{$attempt}";
+
         $message = DunningCustomerNotice::message(
             to: $email,
             billingDocumentId: $billingDocumentId,
             failureCode: $failureCode,
+            cardUpdateUrl: $this->cardUpdateLink($id, $billingDocumentId, $mailKey),
             // One ask, one row — a replayed `payment.failed` event or a
             // re-run sweep reaching this same process at the same attempt
             // count must not write (and send) a second notice. `$attempt` is
@@ -827,7 +889,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // counts that land on the same value often enough to matter. Two
             // asks sharing one un-namespaced key collapsed into one row, and
             // the second customer notice was silently never sent.
-            idempotencyKey: "dunning:{$id}:{$trigger}:{$attempt}",
+            idempotencyKey: $mailKey,
             // Opaque to Platform — only "this is about customer X", so an
             // erasure request can find the row without knowing what address
             // it went to at the time.
@@ -846,6 +908,41 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 ]);
             }
         });
+    }
+
+    /**
+     * The customer's hosted card update link for this ask (M7.6, ADR 0007),
+     * through Payments' Domain contract. Keyed by the mail's own key: a
+     * replay of the same ask finds the same link (no address — the mail
+     * itself is not sent twice) and never revokes the one already mailed.
+     * Null when the process has no subscription, or no link can be issued:
+     * the notice still goes, without it.
+     */
+    private function cardUpdateLink(string $id, string $billingDocumentId, string $mailKey): ?string
+    {
+        $subscriptionId = $this->processes()->where('id', $id)->value('subscription_id');
+
+        if ($subscriptionId === null) {
+            return null;
+        }
+
+        try {
+            return $this->cardUpdateLinks->issue(
+                (string) $subscriptionId,
+                CardUpdateOrigin::Dunning,
+                $billingDocumentId,
+                null,
+                hash('sha256', 'dunning|'.$mailKey),
+                hash('sha256', (string) $subscriptionId.'|'.$billingDocumentId),
+            )->url;
+        } catch (Throwable $e) {
+            Log::warning('The dunning notice goes without a card update link.', [
+                'dunning_process_id' => $id,
+                'exception' => $e::class,
+            ]);
+
+            return null;
+        }
     }
 
     /**

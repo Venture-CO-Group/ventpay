@@ -70,6 +70,21 @@ final class DunningServiceProvider extends ModuleServiceProvider
                 return;
             }
 
+            if ($event->name === 'card_update_link.used') {
+                // M7.6: a new card through the hosted link — ask again.
+                $subscriptionId = $event->payload['subscription_id'] ?? null;
+
+                if (is_string($subscriptionId)) {
+                    $this->app->make(TenantContext::class)->runFor(
+                        $event->tenantId,
+                        fn () => $this->app->make(DunningProcesses::class)->resumeAfterCardUpdate($subscriptionId),
+                        $event->mode ?? $this->app->make(TenantContext::class)->mode(),
+                    );
+                }
+
+                return;
+            }
+
             $documentId = $event->payload['billing_document_id'] ?? null;
 
             if (! is_string($documentId)) {

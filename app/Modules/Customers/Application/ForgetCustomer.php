@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
+use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Payments\Domain\Contracts\MerchantPaymentLinks;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -41,6 +42,7 @@ final readonly class ForgetCustomer
         private BillingDocumentBrowse $documents,
         private Payments $payments,
         private MerchantPaymentLinks $paymentLinks,
+        private CardUpdateLinks $cardUpdateLinks,
         private FiscalRecords $fiscalRecords,
         private FiscalIssuance $fiscal,
         private MerchantBillingDetails $merchantBilling,
@@ -108,6 +110,10 @@ final readonly class ForgetCustomer
 
             // A link's text is the caller's, and may name the guest anyway.
             $this->paymentLinks->forgetCustomer($customerId);
+
+            // ADR 0007 (GDPR): the customer's live card update links answer
+            // as unknown from now on.
+            $this->cardUpdateLinks->revokeForCustomer($customerId, 'customer_forgotten');
 
             // The details kept for the merchants' future invoices; the issued documents'
             // own snapshots stay (retention).

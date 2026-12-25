@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Http\Controllers\CancellationController;
+use App\Modules\Billing\Http\Controllers\CardUpdateLinkController;
 use App\Modules\Billing\Http\Controllers\CheckoutSessionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
@@ -80,6 +81,11 @@ Route::prefix('v1')
             // which answers the same session without it.
             Route::middleware(['scope:subscriptions.write', 'idempotency:no-store'])
                 ->post('{subscription}/cancellation-sessions', [CancellationController::class, 'session']);
+
+            // M7.6 (ADR 0007): ventPay's hosted card update page. `no-store`
+            // for the same reason: the answer carries the token, once.
+            Route::middleware(['scope:subscriptions.write', 'idempotency:no-store'])
+                ->post('{subscription}/card-update-links', [CardUpdateLinkController::class, 'store']);
         });
 
         // Specifikáció 3.4 point 2, HUMAN-QUEUE #119: send the customer to the

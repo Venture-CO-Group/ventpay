@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\CardUpdate\CardUpdateOrigin;
+use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -162,6 +164,22 @@ it('a törölt ügyfél lemondási megjegyzéseit is törli, a 730 nap előtt (M
 
     expect(DB::table('reasons')->where('id', $reason)->exists())->toBeFalse()
         ->and(DB::table('reasons')->where('id', $other)->exists())->toBeTrue();
+});
+
+it('a törölt ügyfél élő kártyafrissítő linkjeit visszavonja (M7.6, ADR 0007)', function () {
+    $url = (string) app(CardUpdateLinks::class)
+        ->issue($this->subscription, CardUpdateOrigin::Api)->url;
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    $link = DB::table('card_update_links')->first();
+
+    expect($link->revoked_at)->not->toBeNull()
+        ->and($link->revoke_reason)->toBe('customer_forgotten');
+
+    app(TenantContext::class)->forget();
+    $this->withoutVite()->get('/p/card/'.substr($url, strrpos($url, '/') + 1))->assertNotFound();
 });
 
 it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {

@@ -135,6 +135,13 @@ final class VentpayOffboardTenantCommand extends Command
                 // rather than waiting for a tenant purge that may never come.
                 $reasons = $owner->table('reasons')->where('tenant_id', $tenantId)->delete();
 
+                // ADR 0007 (GDPR): every live card update link of the tenant,
+                // in both worlds, answers as unknown from now on — the
+                // forget pass below reaches only customers not forgotten yet.
+                $links = $owner->table('card_update_links')->where('tenant_id', $tenantId)
+                    ->whereNull('used_at')->whereNull('revoked_at')
+                    ->update(['revoked_at' => $now, 'revoke_reason' => 'tenant_offboarded', 'revoked_by_sub' => $this->actors->actor()->type.':'.($this->actors->actor()->id ?? ''), 'updated_at' => $now]);
+
                 $owner->table('tenants')->where('id', $tenantId)->whereNull('offboarded_at')
                     ->update(['offboarded_at' => $now, 'updated_at' => $now]);
 
@@ -143,6 +150,7 @@ final class VentpayOffboardTenantCommand extends Command
                     'webhook_endpoints_silenced' => $endpoints,
                     'workspace_members_removed' => $members,
                     'reasons_removed' => $reasons,
+                    'card_update_links_revoked' => $links,
                 ];
 
                 $this->maintenance->record(
@@ -157,6 +165,7 @@ final class VentpayOffboardTenantCommand extends Command
                         'webhook_endpoints_silenced' => implode(',', $endpoints),
                         'workspace_members_removed' => $members,
                         'reasons_removed' => $reasons,
+                        'card_update_links_revoked' => $links,
                     ],
                 );
 

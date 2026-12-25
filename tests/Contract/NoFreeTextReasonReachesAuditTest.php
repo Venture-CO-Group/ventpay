@@ -78,6 +78,12 @@ $allowlist = [
         "'reason' => \$reason," => 1,
         "changes: ['reason' => \$reason]," => 1,
     ],
+    // A card update link's withdrawal (M7.6): a fixed code — 'superseded'
+    // (a new link), 'customer_forgotten' (`ForgetCustomer`) — the column
+    // `revoke_reason` is varchar(32). CODED.
+    'app/Modules/Payments/Infrastructure/DatabaseCardUpdateLinks.php' => [
+        "changes: ['reason' => \$reason]," => 1,
+    ],
     // `ventpay:reopen-period` (accounting_periods.reopen_reason): OPERATOR
     // RECORD, the precedent the config file itself documents.
     'app/Modules/Ledger/Infrastructure/DatabaseReconciliation.php' => [

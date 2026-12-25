@@ -14,7 +14,8 @@
       "subject": "template",
       "variables": {
         "billing_document_id": "string — the billing document the failed payment belongs to",
-        "failure_code": "string|null — the closed failure code; not sent when there is none"
+        "failure_code": "string|null — the closed failure code; not sent when there is none",
+        "card_update_url": "string|null — the customer's hosted card update link (/p/card/{token}, M7.6): single use, 72 hours; a bearer address — put it in the body only, never the subject; null when the dunning has no subscription to update a card for"
       }
     },
     {
