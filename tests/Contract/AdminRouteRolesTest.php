@@ -83,6 +83,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/retention' => 'finance',
         'POST admin/catalog/plans' => 'finance',
         'POST admin/catalog/plans/{plan}/versions' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides' => 'finance',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides/remove' => 'finance',
         'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'finance',
         'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'finance',
         'POST admin/catalog/coupons' => 'finance',

@@ -362,6 +362,12 @@ TILOS:
 - fázis átugrása: adótanácsadói megerősítés nélkül nem indul
 ```
 
+**Állapot:** ✅ `v1.40.0` (2026-12-25). Nyitva (M7.3-utó, HUMAN-QUEUE #178):
+- ⬜ A riportok (MRR, bevétel) a felülírt összeget olvassák (ma a listaárat — `pricesByIds`); pénzügyi riport, a tulajdonos dönt a sorrendről.
+- ⬜ Sima megújításkori újrarögzítés (új fázis a megújítási határon), ha a tulajdonos kéri (#178 (b)).
+- ⬜ MNB-fallback a 3. lépcsőn: `fx_fallback_enabled` tenant-beállítás + származtatott ár (`derived=true`), ha kell.
+- ⬜ Publikus `/v1` végpont a felülírásokra (additív, OpenAPI + SDK), ha egy fogyasztó app kéri.
+
 ### M7.4 — P6 `tax_behavior` (bruttó/nettó)
 
 **Ág:** `feat/m7-tax-behavior`

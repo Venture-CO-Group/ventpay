@@ -1,6 +1,6 @@
 # ADR 0008 — Ár-feloldás: bruttó/nettó ár és ország-felülírás
 
-**Állapot:** Elfogadva (2026-10-14) — megvalósítás: M7 BACKLOG, adótanácsadói megerősítés után (D9, HUMAN-QUEUE #131)
+**Állapot:** Elfogadva (2026-10-14) — az ország-felülírás (3.–7. pont) megvalósítva az M7.3-ban (`v1.40.0`, 2026-12-25; eltérések: lásd „M7.3 megvalósítás”); a `tax_behavior` (1.–2. pont) az M7.4-re vár. Adótanácsadói megerősítés: D9, HUMAN-QUEUE #131 ✅
 **Kapcsolódó:** `docs/plans/ui-v2.md` D9, U7; prompt §2.2, §2.6; spec 7.4, 11.2; ADR 0001 (pénz kerekítése), ADR 0002 (fix devizás katalógus), ADR 0004
 **Érinti:** Catalog, Tax, Fx, Subscriptions, Billing, Invoicing
 
@@ -118,3 +118,18 @@ hívja, mint a valós számlázás.
 - **Országonként külön `price` sor:** szétfeszítené a katalógust. A felülírás-tábla mellett a
   deviza-ár marad az alap.
 - **Kérésenkénti FX-újraszámolás:** a spec 7.4 kifejezetten tiltja. Elvetve.
+
+## M7.3 megvalósítás (2026-12-25) — eltérések az ADR szövegétől
+
+- **Rögzítés a fázison.** A `price_country` a `subscription_phases`-en él, nem a `subscription_items`-en (6. pont): a
+  számlázás és az arányosítás fázisokból számol. Az összeg, a forrás és a felülírás azonosítója nem tárolódik — a
+  megjelentetett verzió felülírásai befagynak, tehát az újrafeloldás bitre ugyanazt adja.
+- **Újrarögzítés fázis-nyitáskor**: létrehozás, azonnali és ütemezett váltás. Létszámváltás örököl; sima megújítás nem
+  áraz újra (a 4. nyitott kérdésre: a felülírás a következő fázis-nyitáskor lép életbe).
+- **Mód-független tábla** (nincs `livemode`), mint a katalógus többi táblája (ADR 0004). A tábla `updated_at`-ot is
+  kapott (a `set` idempotens upsert).
+- **Csak fix összegű modell** (flat, per_unit, package) — a 3. nyitott kérdés javaslata szerint; az adatbázis is megtagadja.
+- **Feloldási sorrend 3. lépcsője (MNB-fallback) nincs megépítve**: a `fx_fallback_enabled` tenant-beállítás nem létezik.
+- **`PriceResolver::resolve(planVersionId, currency, interval, intervalCount, ?country)`** a ténylegesen megvalósult
+  szignatúra (a számlázás intervallum szerint is keres), `ResolvedPrice` = ár (a felülírt összeggel) + forrás +
+  felülírás-azonosító + ország.

@@ -7,10 +7,14 @@ namespace App\Modules\Catalog\Providers;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\CatalogueBrowse;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\Contracts\PriceOverrides;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Infrastructure\DatabaseCatalogue;
 use App\Modules\Catalog\Infrastructure\DatabaseCatalogueBrowse;
 use App\Modules\Catalog\Infrastructure\DatabaseCoupons;
+use App\Modules\Catalog\Infrastructure\DatabasePriceOverrides;
+use App\Modules\Catalog\Infrastructure\DatabasePriceResolver;
 use App\Modules\Catalog\Infrastructure\DatabaseTokenPackages;
 use App\Providers\ModuleServiceProvider;
 
@@ -29,6 +33,8 @@ final class CatalogServiceProvider extends ModuleServiceProvider
             TokenPackages::class => DatabaseTokenPackages::class,
             Coupons::class => DatabaseCoupons::class,
             CatalogueBrowse::class => DatabaseCatalogueBrowse::class,
+            PriceOverrides::class => DatabasePriceOverrides::class,
+            PriceResolver::class => DatabasePriceResolver::class,
         ];
     }
 }

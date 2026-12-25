@@ -18,7 +18,7 @@ $ownership = [
         'public_link_routes'],
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
-    'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],
+    'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'price_country_overrides', 'features', 'plan_features', 'coupons', 'discounts', 'token_packages', 'token_package_prices'],
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events',
         // M7.5 (ADR 0009): the save offers and the cancellation requests.
         'save_offers', 'cancellation_requests'],

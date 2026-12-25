@@ -12,6 +12,7 @@ use App\Modules\Billing\Domain\Documents\NextInvoiceLine;
 use App\Modules\Billing\Domain\Documents\NextInvoicePreview;
 use App\Modules\Billing\Domain\Proration\ProrationLine;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -71,6 +72,7 @@ final class DatabaseBillingRun implements BillingRun
         private readonly TenantContext $tenants,
         private readonly Subscriptions $subscriptions,
         private readonly Catalogue $catalogue,
+        private readonly PriceResolver $prices,
         private readonly ProrationPlanner $proration,
         private readonly Currencies $currencies,
         private readonly Trace $trace,
@@ -252,12 +254,16 @@ final class DatabaseBillingRun implements BillingRun
         }
 
         $opening = $phases[0];
-        $price = $this->catalogue->priceFor(
+        // Through the resolver, at the country the phase was pinned to (ADR
+        // 0008): the same call the arrears line, the proration and the
+        // preview make — one calculator.
+        $price = $this->prices->resolve(
             $opening->planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        );
+            $opening->priceCountry,
+        )->price;
 
         if ($price->amount === null) {
             return [];
@@ -1252,12 +1258,13 @@ final class DatabaseBillingRun implements BillingRun
         $lines = [];
 
         if ($opening !== null) {
-            $price = $this->catalogue->priceFor(
+            $price = $this->prices->resolve(
                 $opening->planVersionId,
                 $subscription->currency,
                 $subscription->billingInterval,
                 $subscription->intervalCount,
-            );
+                $opening->priceCountry,
+            )->price;
 
             if ($price->definition->model->isUsageBased()) {
                 // A metered price's quantity is the MEASUREMENT, never the

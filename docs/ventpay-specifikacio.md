@@ -335,7 +335,7 @@ a devizás bizonylat-kiállítás **leáll**, nem becsül.
 
 ### 7.4 A multi-currency modell — döntés
 
-*Ár-feloldás (országszintű felülírás, `tax_behavior`): ADR 0008 (M7.3, M7.4), nem implementált.*
+*Ár-feloldás: ADR 0008. Az országszintű felülírás megvalósítva (M7.3, `v1.40.0`): a futó előfizetés országát a fázis nyitásakor rögzítjük, a megújítás önmagában nem áraz újra. A `tax_behavior` még nem implementált (M7.4).*
 
 > **Ez a nyitott döntés le van zárva, felülírható.** A választás: **fix per-deviza katalógus
 > az elsődleges, MNB konverzió a másodlagos.**

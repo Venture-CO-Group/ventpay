@@ -261,6 +261,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 Route::post('/catalog/plans', [CataloguePlanWizardController::class, 'store'])->name('catalog.plan.store');
                 Route::post('/catalog/plans/{plan}/versions', [CataloguePlanWizardController::class, 'draft'])->whereUuid('plan')->name('catalog.plan.draft');
                 Route::post('/catalog/plans/{plan}/versions/{version}/prices', [CataloguePlanWizardController::class, 'addPrice'])->whereUuid(['plan', 'version'])->name('catalog.plan.price');
+                Route::post('/catalog/plans/{plan}/versions/{version}/overrides', [CataloguePlanWizardController::class, 'setOverride'])->whereUuid(['plan', 'version'])->name('catalog.plan.override');
+                Route::post('/catalog/plans/{plan}/versions/{version}/overrides/remove', [CataloguePlanWizardController::class, 'removeOverride'])->whereUuid(['plan', 'version'])->name('catalog.plan.override.remove');
                 Route::post('/catalog/plans/{plan}/versions/{version}/publish', [CataloguePlanWizardController::class, 'publish'])->whereUuid(['plan', 'version'])->name('catalog.plan.publish');
                 Route::post('/catalog/coupons', [CouponWizardController::class, 'store'])->name('catalog.coupon.store');
                 Route::post('/catalog/token-packages', [TokenPackageWizardController::class, 'store'])->name('catalog.token-package.store');

@@ -22,4 +22,20 @@ final readonly class PriceRef
         /** Null for tiered prices, where the amounts live on the tiers. */
         public ?Money $amount = null,
     ) {}
+
+    /**
+     * The same price at a country's amount (ADR 0008 3.). The id stays the
+     * base price's: a subscription's item points at the price, never at an
+     * override row.
+     */
+    public function withAmount(Money $amount): self
+    {
+        // Every property by name, the amount and its definition swapped: a
+        // field added later (tax_behavior) is carried automatically.
+        return new self(...[
+            ...get_object_vars($this),
+            'definition' => $this->definition->withAmount($amount),
+            'amount' => $amount,
+        ]);
+    }
 }

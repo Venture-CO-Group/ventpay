@@ -74,6 +74,32 @@ final readonly class PriceDefinition
     }
 
     /**
+     * The same price at another amount — a country override (ADR 0008 3.).
+     *
+     * Only a fixed-unit model has ONE amount to replace: flat, per-unit, and
+     * package. A tiered price has a table, and a metered one is billed after
+     * the fact from usage; an override on either would be a second pricing
+     * model by the back door (ADR 0008, open question 3).
+     *
+     * The model, the package size and the currency stay the base price's, so
+     * the one calculator prices the override exactly as it prices the price.
+     */
+    public function withAmount(Money $amount): self
+    {
+        if (! $this->model->isOverridable()) {
+            throw new InvalidArgumentException("A '{$this->model->value}' price has no single amount to override.");
+        }
+
+        if (! $amount->currency->is($this->currency)) {
+            throw new InvalidArgumentException('The override is in a different currency than the price.');
+        }
+
+        // Every property by name, the amount swapped: a field added later is
+        // carried without anyone remembering to list it here.
+        return new self(...[...get_object_vars($this), 'amount' => $amount]);
+    }
+
+    /**
      * The tier table has to be ordered, gapless and closed at exactly one end.
      * Every one of those is a wrong invoice if it slips through.
      */

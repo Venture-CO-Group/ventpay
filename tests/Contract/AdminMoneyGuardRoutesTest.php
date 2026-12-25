@@ -40,6 +40,8 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // semmit nem írnak, ezért kulcs sincs rajtuk: none.
         'POST admin/catalog/plans' => 'guarded',
         'POST admin/catalog/plans/{plan}/versions' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides' => 'guarded',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides/remove' => 'guarded',
         'POST admin/catalog/plans/{plan}/versions/{version}/prices' => 'guarded',
         'POST admin/catalog/plans/{plan}/versions/{version}/publish' => 'guarded',
         'POST admin/catalog/coupons' => 'guarded',

@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
@@ -47,6 +48,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
     public function __construct(
         private readonly Subscriptions $subscriptions,
         private readonly Catalogue $catalogue,
+        private readonly PriceResolver $prices,
         private readonly Currencies $currencies,
         private readonly Tenants $tenants,
         private readonly ProrationCalculator $calculator,
@@ -160,6 +162,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // The same question the written phase answers, asked at the same
             // moment the real change would be recorded at.
             prorates: $subscription->proratesAt(Date::now()),
+            // The pin the written phase would get, from the rule the change
+            // itself asks — so the preview prices the phase it is previewing.
+            priceCountry: $this->subscriptions->priceCountryForChange($subscriptionId, $planVersionId),
         );
 
         return $this->prorateAcross($subscription, [...$phases, $hypothetical], $this->currentPeriod($subscription));
@@ -416,12 +421,15 @@ final class PhaseProrationPlanner implements ProrationPlanner
      */
     private function amountOf(SubscriptionPhaseRef $phase, SubscriptionRef $subscription): Money
     {
-        $price = $this->catalogue->priceFor(
+        // At the country the PHASE was pinned to, not the subscription's
+        // latest: each stretch is priced as it was sold (ADR 0008 6.).
+        $price = $this->prices->resolve(
             $phase->planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        );
+            $phase->priceCountry,
+        )->price;
 
         if (! $price->definition->model->isProratableByDay() || $price->amount === null) {
             // Asked of the model. The old test was whether a single amount

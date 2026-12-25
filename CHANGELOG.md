@@ -3,6 +3,54 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.40.0] — unreleased — M7.3: country-level price overrides
+
+Every live switch stays `false`; `/v1` is untouched (no public endpoint in this packet); two expand-only migrations; the
+ledger and the golden fixtures are not touched. The tax advisor's confirmation (D9, HUMAN-QUEUE #131) was re-stated by
+the owner on 2026-12-25 — the prerequisite of the packet is met.
+
+### Added
+- **`price_country_overrides`** (Catalog; ADR 0008 3.): `(price_id, country)` unique, `country` upper-case ISO CHECK,
+  `amount_minor` integer 0 … 10^15 in the price's own currency, tenant RLS (FORCE). **Mode-independent**, like the rest of
+  the catalogue (ADR 0004) — see the deviation below. Frozen with its version by its own trigger
+  (`ventpay_refuse_published_override_change`, SECURITY DEFINER, tenant-filtered lookups, no oracle), which also refuses
+  an override on a tiered or metered price; the truncate guard is attached.
+- **`PriceResolver`** (Catalog Domain, ADR 0008 4., 7.): THE price lookup — override for the confirmed country, then the
+  currency's price (the MNB fallback is not built: `fx_fallback_enabled` does not exist, which reads as off →
+  `PriceNotAvailable`). `ResolvedPrice` carries the price with the override's amount already in it, so every consumer
+  keeps reading `amount` / `definition` unchanged. The billing run (advance and arrears lines), the proration planner
+  and the change preview all resolve through it; there is no second path.
+- **`PriceOverrides`** contract (`set` idempotent per price+country, `remove`, `forVersion`): drafts only
+  (`PlanVersionPublished` otherwise), fixed-amount models only (flat, per unit, package — ADR 0008 open question 3),
+  audited (`price_override.set` / `.removed`).
+- **The pin** (ADR 0008 6.): `subscription_phases.price_country`, set when a phase OPENS — at creation, at an immediate
+  plan change, at a scheduled change — and never rewritten. A seat-only change inherits the open phase's pin; a plain
+  renewal opens no phase and re-prices nothing; the customer's evidence moving never re-prices a running subscription.
+  `Subscriptions::priceCountryForChange()` is the one rule the change, the scheduled change and the change's preview ask.
+- **The country** (ADR 0008 5.): `Tax\ConfirmedCustomerCountry` — the country only when at least two pieces of the SAME
+  evidence the tax decision gathers (billing address, card country, mandate country) agree and none contradicts; else
+  null (= no override). The gatherer moved out of `DocumentTax` into `CustomerEvidence` (Tax Domain contract) so the
+  document's tax and the price's country read one source, in the same order.
+- **Plan wizard step** (U7): country prices on the prices step — `POST …/versions/{version}/overrides` and
+  `…/overrides/remove` (finance, `Idempotency-Key`, admin.tenant.active), validated on the server (amount by the
+  currency's exponent, assigned ISO country, a price of THIS version, an overridable model). Only `@venture-co-group/ui`
+  components and tokens; the amounts are formatted by the backend; hu / en strings.
+
+### Changed
+- `DocumentTax` takes a `CustomerEvidence` instead of `Payments`; what it gathers and the order are unchanged.
+- `Catalogue::priceFor()` throws `PriceNotAvailable` (an `InvalidArgumentException`, same message) for a missing price.
+- `PriceView` has an optional `id`; `CountryCode::assigned()` lists the codes for the wizard.
+
+### Tests
+- Property: preview ≡ invoice for an overridden country (EUR and HUF, random price, override and seats), proration
+  preview ≡ applied change, the override's amount through the one calculator (`PriceDefinition::withAmount`),
+  confirmed-country rule over random evidence. Contract lists (routes, tables, livemode categories) extended.
+
+### Not changed, on purpose
+- M7.4 (`tax_behavior`) slots in without rework: it adds a column on `prices` and a field on `PriceRef`; an override
+  inherits its base price's behaviour (`PriceRef::withAmount()` keeps every other field), so neither the override table
+  nor the resolver nor the pin changes.
+
 ## [1.39.0] — unreleased — M7.7: the public document page `/p/invoice/{token}`
 
 Every live switch stays `false`; `/v1` is extended, nothing changed; one expand-only migration; the ledger and the

@@ -7,14 +7,12 @@ namespace App\Modules\Billing\Infrastructure;
 use App\Modules\Billing\Domain\Documents\LineTax;
 use App\Modules\Billing\Domain\Documents\SupplyDate;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Tax\Domain\Contracts\CustomerEvidence;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\CountryCode;
-use App\Modules\Tax\Domain\Evidence;
-use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
@@ -44,7 +42,7 @@ final readonly class DocumentTax
 
     public function __construct(
         private Customers $customers,
-        private Payments $payments,
+        private CustomerEvidence $evidence,
         private TaxEngine $engine,
         private TaxRates $rates,
         private Tenants $tenants,
@@ -109,45 +107,10 @@ final readonly class DocumentTax
             && $identity->validatedAt !== null
             && strtoupper($identity->country) === strtoupper($country);
 
-        $evidence = [new Evidence(EvidenceKind::BillingAddress, $country)];
-
-        // Where the card was issued (#107 (a)): evidence a VPN does not move,
-        // from the provider's own answer about the card. With it beside the
-        // address, a cross-border consumer has the two pieces that agree; a
-        // card from elsewhere is a contradiction a person looks at.
-        $cardCountry = $this->payments->paymentMethodCountryFor($customerId);
-
-        if ($cardCountry !== null && $this->isCountry($cardCountry)) {
-            $evidence[] = new Evidence(EvidenceKind::PaymentMethodCountry, $cardCountry);
-        }
-        $mandateCountry = $this->payments->mandateCountryFor($customerId);
-
-        if ($mandateCountry !== null && $this->isCountry($mandateCountry)) {
-            // Where the customer gave consent — the request's country, never
-            // the address (specifikáció 21.4). The second piece of location
-            // evidence a cross-border consumer needs (11.2), and — since
-            // HUMAN-QUEUE #46 (reopened) — the one piece of evidence a
-            // non-Union consumer needs on its own.
-            //
-            // Recorded as `IpCountry` because `mandateCountryFor()` is
-            // server-side BY CONTRACT (`Payments::acceptMandate()` is meant to
-            // take the country from the request's IP, never from a field the
-            // client sends and never copied from the billing address) — which
-            // is what would make it independent. NOT YET ENFORCED: nothing
-            // today stops a caller of `acceptMandate()` from passing a
-            // client-supplied or checkout-metadata country instead, and
-            // `DocumentTax` has no way to tell the difference once it is
-            // stored — see HUMAN-QUEUE #107 (b), which asks for the
-            // contract test that closes this. If that source ever changes (a
-            // provider-reported card country, say), the KIND recorded here
-            // has to change with it: the Tax engine's independent-evidence
-            // gate is an ALLOWLIST of kinds it trusts for this (`IpCountry`,
-            // `PaymentMethodCountry`), not "anything that is not the
-            // address" — so a source change that keeps the old kind would
-            // silently keep trusting a signal that is no longer what the
-            // kind says it is.
-            $evidence[] = new Evidence(EvidenceKind::IpCountry, $mandateCountry);
-        }
+        // The same evidence the price resolver reads (M7.3): gathered in the
+        // Tax module, once, so the document's tax and a price's country cannot
+        // come to believe different things about the customer.
+        $evidence = $this->evidence->gather($customerId);
 
         // The day the fiscal document will state as its fulfilment date, from
         // the same function the invoicer reads — the rate is asked for THAT
