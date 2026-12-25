@@ -183,8 +183,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         // A balance added to a settling final invoice: its increase is a dependency too (#181 review).
         $increase = $parent !== null && (bool) ($parent->settles_deposit ?? false) ? $this->increaseOf($refund->paymentId, $parent) : null;
 
-        if ($parent === null || $payment === null || ! in_array((string) $parent->state, ['pending', 'issued'], true)
-            || ($increase !== null && ! in_array((string) $increase->state, ['pending', 'issued'], true))) {
+        $blockedBy = $increase !== null && ! in_array((string) $increase->state, ['pending', 'issued'], true) ? (string) $increase->id : null;
+
+        if ($parent === null || $payment === null || ! in_array((string) $parent->state, ['pending', 'issued'], true) || $blockedBy !== null) {
             // No invoice stands to be corrected: never issued, or it failed
             // and nothing was ever reported to the tax authority.
             $this->audit->record(
@@ -192,8 +193,19 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 resourceType: 'merchant_payment',
                 resourceId: $refund->paymentId,
                 actor: $this->actors->actor(),
-                changes: ['merchant_refund_id' => $merchantRefundId],
+                changes: ['merchant_refund_id' => $merchantRefundId] + ($blockedBy === null ? [] : ['blocked_by_document_id' => $blockedBy]),
             );
+
+            if ($blockedBy !== null) {
+                // The refund waits behind an increase that failed or was abandoned: it follows once a
+                // person puts that increase back and it issues. Told once per refund (#181 review).
+                $this->alarm('merchant_invoice.refund_blocked', $merchantRefundId, [
+                    'merchant_refund_id' => $merchantRefundId,
+                    'merchant_payment_id' => $refund->paymentId,
+                    'blocked_by_document_id' => $blockedBy,
+                    'final_invoice_id' => (string) $parent->id,
+                ]);
+            }
 
             return null;
         }
@@ -605,10 +617,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $purpose = $payment->purpose->value;
         $advance = null;
         $ambiguous = false;
+        $behindUnissuedStorno = [];
 
         if ($purpose === 'balance' && $payment->externalRef !== null) {
             // Locked first, then the advances: the same order everywhere a balance is decided.
-            $settled = $this->settlingFinals($payment);
+            [$settled, $behindUnissuedStorno] = $this->settlingFinals($payment);
             [$open, $partial] = $this->openAdvances($payment);
 
             if (count($settled) === 1 && $open === []) {
@@ -648,6 +661,17 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
         if ($ambiguous) {
             $this->announceFailure($this->documents()->where('id', $id)->first(), 0, MerchantFiscalFailure::AdvanceAmbiguous, 'failed');
+        }
+
+        if ($kind === MerchantFiscalKind::Invoice && $behindUnissuedStorno !== []) {
+            // A plain invoice because the final invoice has a storno that has not issued (yet): if
+            // that storno never issues, the final invoice still stands and this balance belonged on
+            // it. Only a person can tell (#181 review).
+            $this->alarm('merchant_invoice.balance_behind_unissued_storno', $payment->id, [
+                'merchant_payment_id' => $payment->id,
+                'merchant_fiscal_document_id' => $id,
+                'final_invoice_id' => $behindUnissuedStorno[0],
+            ]);
         }
 
         return $id;
@@ -762,11 +786,13 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
     /**
      * The final invoices that settled a deposit of this booking (same merchant, guest, external
-     * reference and currency) and still stand — not cancelled by a pending or issued storno — row-locked. The
-     * storno check runs after the lock, as its own statement: a storno committed while this
-     * waited is seen.
+     * reference and currency) and still stand — no storno row of any state on them — row-locked.
+     * The storno check runs after the lock, as its own statement: a storno committed while this
+     * waited is seen. A failed or abandoned storno is not dead: `requeue()` and `reopen()` put it
+     * back, and a storno over a corrected invoice would break the V7b rule (#181 review). The
+     * second list names the finals excluded by a storno that has not issued: a person is told.
      *
-     * @return list<object>
+     * @return array{0: list<object>, 1: list<string>}
      */
     private function settlingFinals(MerchantPaymentView $balance): array
     {
@@ -780,16 +806,26 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         }
 
         if ($deposits === []) {
-            return [];
+            return [[], []];
         }
 
         $finals = $this->documents()->where('kind', MerchantFiscalKind::FinalInvoice->value)->where('settles_deposit', true)
             ->whereIn('merchant_payment_id', $deposits)->orderBy('created_at')->lockForUpdate()->get()->all();
 
-        return array_values(array_filter($finals, fn (object $final): bool => ! $this->documents()
-            ->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Storno->value)
-            // Only a storno that stands or will (#181 review): a failed one cancelled nothing.
-            ->whereIn('state', ['pending', 'issued'])->exists()));
+        $standing = [];
+        $behindUnissued = [];
+
+        foreach ($finals as $final) {
+            $storno = $this->documents()->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Storno->value)->value('state');
+
+            if ($storno === null) {
+                $standing[] = $final;
+            } elseif ((string) $storno !== 'issued') {
+                $behindUnissued[] = (string) $final->id;
+            }
+        }
+
+        return [$standing, $behindUnissued];
     }
 
     /** A balance paid after the settlement: the correction that adds it to the final invoice. */
@@ -907,6 +943,18 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $reference = (string) $doc->id;
 
         if ($kind === MerchantFiscalKind::Storno) {
+            if ($this->documents()->where('parent_document_id', $parent->id)->where('kind', MerchantFiscalKind::Correction->value)
+                ->whereIn('state', ['pending', 'issued'])->exists()) {
+                // Defence in depth (#181 review): a storno cancels the WHOLE document, and a correction
+                // on it would then come off (or on) twice. Never sent; a person decides.
+                $this->alarm('merchant_invoice.storno_held_over_correction', (string) $doc->id, [
+                    'merchant_fiscal_document_id' => (string) $doc->id,
+                    'parent_document_id' => (string) $parent->id,
+                ]);
+
+                throw new MerchantIssuanceRefused(MerchantFiscalFailure::Unavailable, 'the document to cancel carries a correction');
+            }
+
             // A storno states what the document it cancels states.
             $this->documents()->where('id', $doc->id)->update([
                 'net_minor' => $parent->net_minor, 'vat_minor' => $parent->vat_minor,
@@ -1015,6 +1063,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
         if ($standing - (int) $doc->gross_minor < 0) {
             Log::warning('A decreasing correction would take a settling final invoice below zero; it waits.', [
+                'merchant_fiscal_document_id' => (string) $doc->id,
+                'final_invoice_id' => (string) $final->id,
+            ]);
+            // Once per document, not once per sweep (#181 review): it waits for a person.
+            $this->alarm('merchant_invoice.correction_held_below_zero', (string) $doc->id, [
                 'merchant_fiscal_document_id' => (string) $doc->id,
                 'final_invoice_id' => (string) $final->id,
             ]);
@@ -1370,6 +1423,17 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
     private function day(?DateTimeInterface $at): string
     {
         return Carbon::instance($at ?? Date::now())->setTimezone($this->tenantRecords->timezone())->toDateString();
+    }
+
+    /**
+     * An outbox alarm (`ventpay.outbox.alarms`: the log, the admin bell; `alerts.mail_alarms`: the
+     * operator mail) — once per thing it is about. Ids only. Not a published event.
+     *
+     * @param  array<string, string>  $payload
+     */
+    private function alarm(string $name, string $about, array $payload): void
+    {
+        $this->outbox->recordOnce(new OutboxEvent($name, $payload), $name.':'.$about);
     }
 
     private function documents(): Builder

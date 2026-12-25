@@ -2153,6 +2153,14 @@ return [
             // A conversion ran on a quotation older than the day asked for.
             // Inside the threshold it is allowed; it is never silent.
             'fx.rate_stale',
+            // A merchant's fiscal documents that only a person can unblock (v1.38.1, PR #181 review):
+            // a balance's refund behind an increase that failed or was abandoned; a decrease that
+            // would take a settling final invoice below zero; a storno held because its final invoice
+            // carries a correction; a balance put on a plain invoice behind a storno not yet issued.
+            'merchant_invoice.refund_blocked',
+            'merchant_invoice.correction_held_below_zero',
+            'merchant_invoice.storno_held_over_correction',
+            'merchant_invoice.balance_behind_unissued_storno',
         ],
     ],
 
@@ -2183,6 +2191,14 @@ return [
             // a renewal on the books as paid whose money may never come.
             'payment.mit_uncaptured',
             'payment.mit_charge_lost',
+            // A merchant's fiscal documents that only a person can unblock (v1.38.1, PR #181 review):
+            // a balance's refund behind an increase that failed or was abandoned; a decrease that
+            // would take a settling final invoice below zero; a storno held because its final invoice
+            // carries a correction; a balance put on a plain invoice behind a storno not yet issued.
+            'merchant_invoice.refund_blocked',
+            'merchant_invoice.correction_held_below_zero',
+            'merchant_invoice.storno_held_over_correction',
+            'merchant_invoice.balance_behind_unissued_storno',
         ],
         // The test world's alarms are rehearsals: not mailed unless asked for.
         'test_world' => filter_var(env('VENTPAY_ALERT_TEST_WORLD', false), FILTER_VALIDATE_BOOLEAN),

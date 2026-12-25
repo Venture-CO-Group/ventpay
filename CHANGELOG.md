@@ -45,9 +45,16 @@ calls no tax authority.
   state, still rules out a storno; a balance's refund is always a correction.
 - A last floor before a decrease of a settling final invoice is sent: the final invoice's gross plus its ISSUED
   corrections must stay ≥ 0 after it — otherwise it waits (no attempt consumed) and logs a warning.
-- Only a pending or issued storno excludes a final invoice from taking a balance's increase (a failed storno cancelled
-  nothing).
-- Tests: failed / pending increase then refund, the floor, the failed storno, the property test with failing increases
+- A storno row in ANY state excludes the final invoice from a balance's increase: a failed or abandoned storno is
+  put back by `requeue()` / `reopen()`, and a storno over a corrected invoice breaks V7b. A balance put on a plain
+  invoice behind a storno that has not issued raises an alarm. Defence in depth: a storno is never sent while its
+  parent carries a pending or issued correction — it waits, with an alarm.
+- Operator alarms (outbox alarms, mailed; once per thing they are about, ids only, not published):
+  `merchant_invoice.refund_blocked` (a balance's refund behind a failed / abandoned increase — the audit names the
+  increase), `merchant_invoice.correction_held_below_zero`, `merchant_invoice.storno_held_over_correction`,
+  `merchant_invoice.balance_behind_unissued_storno`.
+- Tests: failed / pending increase then refund, the floor, a failed storno that is requeued (never a storno and a
+  correction both issued), the held storno, the property test with failing increases
   (the issued total is never negative at any step), and a real two-process race (`CommitsToDatabase`, `pcntl_fork`):
   a full deposit refund and a balance against one final invoice never leave both a storno and an increase.
 

@@ -349,6 +349,12 @@ function sd_fiscal_total(string $final): int
     return $total;
 }
 
+/** How many times an outbox alarm of this name was recorded (each one: the log, the bell, the operator mail). */
+function sd_alarms(string $name): int
+{
+    return app(TenantContext::class)->runFor(test()->tenant->id, fn () => DB::table('outbox_events')->where('name', $name)->count(), Mode::Test);
+}
+
 function sd_fail(string $id, string $state = 'abandoned', string $code = 'invoicer_unavailable'): void
 {
     app(TenantContext::class)->runFor(test()->tenant->id, fn () => DB::table('merchant_fiscal_documents')->where('id', $id)
@@ -366,7 +372,13 @@ it('BLOCKING (#181 review): elbukott növelő után a hátralék visszatéríté
 
     expect(sd_issuance()->openForRefund($balanceRefund))->toBeNull()
         ->and(collect(sd_children($final))->where('merchant_refund_id', $balanceRefund)->all())->toBe([])
-        ->and(DB::table('audit_logs')->where('action', 'merchant_fiscal_document.refund_without_invoice')->where('resource_id', $balance)->exists())->toBeTrue();
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'merchant_fiscal_document.refund_without_invoice')->where('resource_id', $balance)->value('changes'), true))
+        ->toMatchArray(['merchant_refund_id' => $balanceRefund, 'blocked_by_document_id' => $increase])
+        // Somebody is told — once, however often the refund event is redelivered.
+        ->and(sd_issuance()->openForRefund($balanceRefund))->toBeNull()
+        ->and(sd_alarms('merchant_invoice.refund_blocked'))->toBe(1)
+        ->and(config('ventpay.outbox.alarms'))->toContain('merchant_invoice.refund_blocked')
+        ->and(config('ventpay.alerts.mail_alarms'))->toContain('merchant_invoice.refund_blocked');
 
     // The deposit's full refund meanwhile: a correction (the final invoice has a correction row), measured on what stands.
     $depositDoc = sd_issuance()->openForRefund(sd_refund($deposit, 10_000));
@@ -434,23 +446,69 @@ it('a csökkentő kiállításának utolsó őre: ha a végszámla kiállított 
     ])));
 
     sd_issuance()->issue($decrease);
+    // The next sweep: held again, alerted not again.
+    DB::table('merchant_fiscal_documents')->where('id', $decrease)->update(['next_attempt_at' => null]);
+    sd_issuance()->issue($decrease);
 
     expect(sd_doc($decrease)->state)->toBe('pending')
         ->and($this->invoicer->correctCalls)->toBe(0)
-        ->and(sd_fiscal_total($final))->toBe(3_000);
+        ->and(sd_fiscal_total($final))->toBe(3_000)
+        ->and(sd_alarms('merchant_invoice.correction_held_below_zero'))->toBe(1)
+        ->and(config('ventpay.alerts.mail_alarms'))->toContain('merchant_invoice.correction_held_below_zero');
 });
 
-it('SHOULD (#181 review): csak az élő (függő vagy kiállt) sztornó zárja ki a végszámlát — egy elbukott sztornó után a hátralék a végszámlát növeli', function () {
-    [$deposit, , $final] = sd_settled(3_000, 'vemoa:failed-storno');
+it('#181 review: egy elbukott sztornó NEM halott (requeue) — a végszámla kizárva marad, a hátralék sima számlát kap riadóval; a requeue után sztornó és helyesbítő soha nem áll ki együtt', function () {
+    [$deposit, , $final] = sd_settled(3_000, 'vemoa:requeued-storno');
     $storno = sd_issuance()->openForRefund(sd_refund($deposit, 3_000));
-    sd_fail($storno, 'failed');
+    // The merchant's key is wrong when the storno goes out.
+    sd_fail($storno, 'failed', 'invoicer_key_invalid');
 
-    $balance = sd_payment(MerchantPaymentPurpose::Balance, 2_000, 'vemoa:failed-storno');
+    $balance = sd_payment(MerchantPaymentPurpose::Balance, 2_000, 'vemoa:requeued-storno');
     $doc = sd_issuance()->openForPayment($balance);
+    sd_issuance()->openForPayment($balance);
 
     expect(sd_doc($storno)->kind)->toBe('storno')
-        ->and(sd_doc($doc)->kind)->toBe('correction')
-        ->and(sd_doc($doc)->parent_document_id)->toBe($final);
+        ->and(sd_doc($doc)->kind)->toBe('invoice')
+        ->and(sd_doc($doc)->parent_document_id)->toBeNull()
+        // A person is told that the balance went on a plain invoice behind a storno that has not issued.
+        ->and(sd_alarms('merchant_invoice.balance_behind_unissued_storno'))->toBe(1)
+        ->and(config('ventpay.alerts.mail_alarms'))->toContain('merchant_invoice.balance_behind_unissued_storno');
+
+    // The merchant fixes the key: the storno is requeued and issues — alone on the final invoice.
+    $issuance = sd_issuance();
+    $issuance->requeue($this->merchant, ['invoicer_key_invalid']);
+    $issuance->issue($storno);
+    $issuance->issue($doc);
+    $children = collect(sd_children($final));
+
+    expect(sd_doc($storno)->state)->toBe('issued')
+        ->and(sd_doc($doc)->state)->toBe('issued')
+        ->and($children->where('state', 'issued')->where('kind', 'storno')->count())->toBe(1)
+        ->and($children->where('state', 'issued')->where('kind', 'correction')->count())->toBe(0)
+        ->and(sd_fiscal_total($final))->toBe(0);
+});
+
+it('#181 review, mélységi védelem: a sztornót nem küldi, ha a szülőjén függő vagy kiállt helyesbítő áll — riadóval vár', function () {
+    [$deposit, , $final] = sd_settled(3_000, 'vemoa:storno-guard');
+    $storno = sd_issuance()->openForRefund(sd_refund($deposit, 3_000));
+    // A correction that reached the final invoice by a path this code does not take (a hand fix, an older release).
+    $balance = sd_payment(MerchantPaymentPurpose::Balance, 2_000, 'vemoa:storno-guard');
+    $row = (array) sd_doc($storno);
+    $this->context->bind($this->tenant->id, Mode::Test);
+    DB::transaction(fn () => DB::table('merchant_fiscal_documents')->insert(array_merge($row, [
+        'id' => (string) Str::uuid(), 'kind' => 'correction', 'merchant_payment_id' => $balance, 'merchant_refund_id' => null,
+        'gross_minor' => 2_000, 'state' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+    ])));
+
+    sd_issuance()->issue($storno);
+    DB::table('merchant_fiscal_documents')->where('id', $storno)->update(['next_attempt_at' => null]);
+    sd_issuance()->issue($storno);
+
+    expect(sd_doc($storno)->state)->toBe('pending')
+        ->and((int) sd_doc($storno)->attempts)->toBe(0)
+        ->and($this->invoicer->stornoCalls)->toBe(0)
+        ->and(sd_alarms('merchant_invoice.storno_held_over_correction'))->toBe(1)
+        ->and(config('ventpay.alerts.mail_alarms'))->toContain('merchant_invoice.storno_held_over_correction');
 });
 
 it('tulajdonság: tetszőleges hátralék- és visszatérítés-sorozatra, elbukó növelőkkel is, a végszámla kiállított összege soha nem negatív, és a javítások után bitre foglaló + hátralékok − visszatérítések; minden bizonylaton nettó + áfa = bruttó', function () {
