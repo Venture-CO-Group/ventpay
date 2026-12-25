@@ -9,6 +9,9 @@ import AdminLayout from '../Layouts/AdminLayout.vue'
 
 type Tier = { upTo: number | null; unitAmount: string; flatAmount: string | null }
 type Price = {
+  id: string
+  // Whether the server lets a country carry its own amount on this price.
+  overridable: boolean
   currency: string
   interval: 'day' | 'week' | 'month' | 'year'
   intervalCount: number
@@ -20,11 +23,16 @@ type Price = {
   tiers: Tier[]
 }
 
+// A country's own amount for one price; the amount is formatted by the backend.
+type Override = { priceId: string; country: string; amount: string }
+
 const props = defineProps<{
   // Null on the first step: nothing exists yet.
   plan: { id: string; productKey: string; planKey: string; name: string } | null
   version: { id: string; version: number; published: boolean } | null
   prices: Price[]
+  overrides: Override[]
+  countries: string[]
   currencies: { code: string; exponent: number }[]
   models: string[]
   intervals: string[]
@@ -35,6 +43,10 @@ const { errorText } = useCatalogueWizard()
 // One error bag per kind of write: an error on one must not light up another.
 const planStep = useWizardStep('plan')
 const priceStep = useWizardStep('price')
+// Adding and removing are two intentions, each with its own key; they share
+// one error bag because both answer on the same part of the screen.
+const overrideStep = useWizardStep('override')
+const overrideRemoveStep = useWizardStep('override')
 const publishStep = useWizardStep('publish')
 
 // Everything typed is text; the backend parses it. The screen never turns a
@@ -60,6 +72,18 @@ watch(() => props.plan?.id, (id) => {
   }
 })
 
+const overrideForm = reactive({ priceId: '', country: '', amount: '' })
+const overridablePrices = computed(() => props.prices.filter((p) => p.overridable))
+watch(
+  overridablePrices,
+  (list) => {
+    if (!list.some((p) => p.id === overrideForm.priceId)) {
+      overrideForm.priceId = list[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
+
 const steps = computed<VtStep[]>(() => [
   { id: 'plan', label: t('catalogWizard.plan.stepPlan') },
   { id: 'prices', label: t('catalogWizard.plan.stepPrices') },
@@ -69,6 +93,36 @@ const steps = computed<VtStep[]>(() => [
 const isTiered = computed(() => price.model === 'tiered_graduated' || price.model === 'tiered_volume')
 const hasAmount = computed(() => !isTiered.value)
 const exponent = computed(() => props.currencies.find((c) => c.code === price.currency)?.exponent ?? 0)
+
+const priceLabel = (p: Price): string => `${p.currency} / ${t(`interval.${p.interval}`, p.intervalCount)}`
+const overridePriceOptions = computed<VtSelectOption[]>(() => overridablePrices.value.map((p) => ({ value: p.id, label: priceLabel(p) })))
+const overrideCountryOptions = computed<VtSelectOption[]>(() => props.countries.map((c) => ({ value: c, label: c })))
+const overrideCurrency = computed(() => props.prices.find((p) => p.id === overrideForm.priceId)?.currency ?? '')
+const overrideExponent = computed(() => props.currencies.find((c) => c.code === overrideCurrency.value)?.exponent ?? 0)
+
+type OverrideRow = Override & { price: string; remove: string }
+const overrideRows = computed<OverrideRow[]>(() =>
+  props.overrides.map((o) => {
+    const price = props.prices.find((p) => p.id === o.priceId)
+
+    return { ...o, price: price ? priceLabel(price) : '', remove: '' }
+  }),
+)
+const overrideColumns = computed<VtColumn<OverrideRow>[]>(() => [
+  { key: 'country', label: t('catalogWizard.plan.overrideCountry'), mono: true },
+  { key: 'price', label: t('catalogWizard.plan.overridePrice') },
+  { key: 'amount', label: t('catalogWizard.plan.amount'), align: 'right', mono: true },
+  { key: 'remove', label: '' },
+])
+
+const addOverride = (): void => {
+  overrideStep.submit(`${base.value}/overrides`, { price_id: overrideForm.priceId, country: overrideForm.country, amount: overrideForm.amount }, () => {
+    overrideForm.amount = ''
+  })
+}
+const removeOverride = (row: OverrideRow): void => {
+  overrideRemoveStep.submit(`${base.value}/overrides/remove`, { price_id: row.priceId, country: row.country })
+}
 
 const currencyOptions = computed<VtSelectOption[]>(() => props.currencies.map((c) => ({ value: c.code, label: c.code })))
 const intervalOptions = computed<VtSelectOption[]>(() => props.intervals.map((i) => ({ value: i, label: t(`interval.${i}`, 1) })))
@@ -264,6 +318,39 @@ const tierError = (index: number, field: string): string | undefined =>
 
               <VtButton type="button" variant="secondary" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
             </div>
+
+            <section v-if="overridablePrices.length" class="cw__fields cw__fields--wide" :aria-label="t('catalogWizard.plan.overridesTitle')">
+              <h2 class="cw__heading">{{ t('catalogWizard.plan.overridesTitle') }}</h2>
+              <p class="cw__meta">{{ t('catalogWizard.plan.overridesHint') }}</p>
+
+              <div v-if="overrideRows.length" class="cw__scroll">
+                <VtTable :columns="overrideColumns" :rows="overrideRows" :caption="t('catalogWizard.plan.overridesTitle')">
+                  <template #cell="{ row, column, value }">
+                    <VtButton v-if="column.key === 'remove'" type="button" variant="ghost" size="sm" :loading="overrideRemoveStep.busy.value" @click="removeOverride(row)">
+                      {{ t('catalogWizard.plan.overrideRemove') }}
+                    </VtButton>
+                    <template v-else>{{ value }}</template>
+                  </template>
+                </VtTable>
+              </div>
+
+              <p v-if="overrideStep.errors.value.wizard || overrideStep.errors.value.tenant_offboarded" class="cw__error" role="alert">
+                {{ errorText(overrideStep.errors.value.wizard ?? 'tenant_offboarded') }}
+              </p>
+
+              <div class="cw__fields">
+                <VtField :label="t('catalogWizard.plan.overridePrice')" :error="errorText(overrideStep.errors.value.price_id)" required>
+                  <VtSelect v-model="overrideForm.priceId" :options="overridePriceOptions" />
+                </VtField>
+                <VtField :label="t('catalogWizard.plan.overrideCountry')" :error="errorText(overrideStep.errors.value.country)" required>
+                  <VtSelect v-model="overrideForm.country" :options="overrideCountryOptions" />
+                </VtField>
+                <VtField :label="t('catalogWizard.plan.amount')" :hint="t('catalogWizard.plan.amountHint', { n: overrideExponent })" :error="errorText(overrideStep.errors.value.amount)" required>
+                  <VtInput v-model="overrideForm.amount" :invalid="!!overrideStep.errors.value.amount" />
+                </VtField>
+                <VtButton type="button" variant="secondary" :loading="overrideStep.busy.value" @click="addOverride">{{ t('catalogWizard.plan.overrideAdd') }}</VtButton>
+              </div>
+            </section>
           </div>
         </template>
 

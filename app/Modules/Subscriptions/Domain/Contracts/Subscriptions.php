@@ -47,6 +47,17 @@ interface Subscriptions
     public function quantityOf(string $subscriptionId): int;
 
     /**
+     * The country a phase opened NOW onto this plan version would be pinned to
+     * (ADR 0008 6.) — the one rule the change, the scheduled change and the
+     * change's preview all ask, so they cannot price differently.
+     *
+     * A seat-only change (the same version) inherits the open phase's pin: it
+     * is not a renewal. A move onto another version resolves the customer's
+     * CONFIRMED country at that moment, or null.
+     */
+    public function priceCountryForChange(string $subscriptionId, string $planVersionId): ?string;
+
+    /**
      * Every subscription this customer holds, in any state.
      *
      * Every state on purpose: entitlements resolve from the one that grants

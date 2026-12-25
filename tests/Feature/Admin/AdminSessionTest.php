@@ -386,7 +386,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + the operator team (HUMAN-QUEUE #126): one GET and four writes.
     // + M7.5 retention (ADR 0009): one GET and two writes.
     // + M7.7 (ADR 0007): the withdrawal of a document's public link.
-    expect($routes)->toHaveCount(100);
+    // + M7.3 (ADR 0008): the plan wizard's country-price step, set and remove.
+    expect($routes)->toHaveCount(102);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

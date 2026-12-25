@@ -10,6 +10,7 @@ use App\Modules\Catalog\Domain\PlanRef;
 use App\Modules\Catalog\Domain\PlanVersionNotPublishable;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
 use App\Modules\Catalog\Domain\PlanVersionRef;
+use App\Modules\Catalog\Domain\PriceNotAvailable;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -388,9 +389,7 @@ final class DatabaseCatalogue implements Catalogue
             ->first();
 
         if ($row === null) {
-            throw new InvalidArgumentException(
-                "Plan version {$planVersionId} has no {$currency} price for one {$interval}."
-            );
+            throw PriceNotAvailable::for($planVersionId, $currency, $interval);
         }
 
         return $this->toPriceRef($row);

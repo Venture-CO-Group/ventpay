@@ -56,6 +56,16 @@ final readonly class CountryCode
 
     private function __construct(public string $value) {}
 
+    /**
+     * Every officially assigned code, for a screen that offers a choice.
+     *
+     * @return list<string>
+     */
+    public static function assigned(): array
+    {
+        return self::ASSIGNED;
+    }
+
     public static function parse(string $input): self
     {
         $code = strtoupper(trim($input));

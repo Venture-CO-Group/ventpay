@@ -317,6 +317,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/catalog/coupons/validate',
         'POST admin/catalog/plans',
         'POST admin/catalog/plans/{plan}/versions',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides',
+        'POST admin/catalog/plans/{plan}/versions/{version}/overrides/remove',
         'POST admin/catalog/plans/{plan}/versions/{version}/prices',
         'POST admin/catalog/plans/{plan}/versions/{version}/publish',
         'POST admin/catalog/token-packages',

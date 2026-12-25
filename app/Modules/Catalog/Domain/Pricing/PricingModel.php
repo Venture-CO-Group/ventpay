@@ -26,6 +26,20 @@ enum PricingModel: string
     }
 
     /**
+     * Whether a country may carry its own amount for this model (ADR 0008 3.).
+     *
+     * The fixed-amount models only: one number to replace, priced by the same
+     * calculator. A tier table or a measurement has no such number.
+     */
+    public function isOverridable(): bool
+    {
+        return match ($this) {
+            self::Flat, self::PerUnit, self::Package => true,
+            self::TieredGraduated, self::TieredVolume, self::Metered => false,
+        };
+    }
+
+    /**
      * Whether the amount depends on how much was used, which is only known
      * when the period closes.
      */

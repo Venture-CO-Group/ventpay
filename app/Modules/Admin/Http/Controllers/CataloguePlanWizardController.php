@@ -12,9 +12,11 @@ use App\Modules\Catalog\Domain\Browse\PriceView;
 use App\Modules\Catalog\Domain\Browse\TierView;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\CatalogueBrowse;
+use App\Modules\Catalog\Domain\Contracts\PriceOverrides;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Catalog\Domain\PlanVersionNotPublishable;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
+use App\Modules\Catalog\Domain\PriceOverrideRefused;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\Pricing\Tier;
@@ -23,6 +25,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
+use App\Modules\Tax\Domain\CountryCode;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -50,6 +53,7 @@ final class CataloguePlanWizardController
     public function __construct(
         private readonly Catalogue $catalogue,
         private readonly CatalogueBrowse $browse,
+        private readonly PriceOverrides $overrides,
         private readonly Currencies $currencies,
         private readonly AdminScope $scope,
     ) {}
@@ -110,6 +114,11 @@ final class CataloguePlanWizardController
             'plan' => CatalogueController::summary($detail->plan),
             'version' => ['id' => $view->id, 'version' => $view->version, 'published' => false],
             'prices' => array_map(fn (PriceView $p): array => [
+                'id' => $p->id,
+                // Whether this price can carry a country's own amount: only a
+                // fixed amount can (ADR 0008 3.). The screen offers the step
+                // on what the server says, never on a model list of its own.
+                'overridable' => $p->model->isOverridable(),
                 'currency' => $p->currency,
                 'interval' => $p->interval,
                 'intervalCount' => $p->intervalCount,
@@ -123,6 +132,7 @@ final class CataloguePlanWizardController
                     'flatAmount' => $t->flatAmount->isZero() ? null : $t->flatAmount->displayIn($locale),
                 ], $p->tiers),
             ], $view->prices),
+            'overrides' => $this->overridesOf($view, $locale),
         ]);
     }
 
@@ -190,6 +200,81 @@ final class CataloguePlanWizardController
         return back();
     }
 
+    /**
+     * Step 2b (M7.3): one country's own amount on one of the draft's prices.
+     * Repeatable, and idempotent — the same price and country is the same row.
+     *
+     * The price is looked up on THIS version first: an id of another version's
+     * price is not a thing this step can address, and answering "invalid" for
+     * it and for a missing one keeps the two indistinguishable.
+     */
+    public function setOverride(Request $request, string $plan, string $version): RedirectResponse
+    {
+        [, $view] = $this->find($plan, $version);
+
+        $price = $this->priceOn($view, $request->input('price_id'));
+        $currency = $price === null ? null : $this->currencyOf($price->currency);
+
+        $data = $request->validateWithBag('override', [
+            'price_id' => ['required', 'uuid'],
+            'country' => ['required', 'string', 'size:2', function (string $attribute, mixed $value, Closure $fail): void {
+                try {
+                    CountryCode::parse((string) $value);
+                } catch (InvalidArgumentException) {
+                    $fail('unknown_country');
+                }
+            }],
+            'amount' => ['required', 'string', $this->amountRule($currency)],
+        ]);
+
+        if ($price === null || $currency === null) {
+            return back()->withErrors(['wizard' => 'invalid'], 'override');
+        }
+
+        try {
+            $this->overrides->set(
+                (string) $price->id,
+                $data['country'],
+                Money::of((int) DecimalAmount::toMinor($data['amount'], $currency), $currency),
+            );
+        } catch (PlanVersionPublished) {
+            return back()->withErrors(['wizard' => 'published'], 'override');
+        } catch (PriceOverrideRefused) {
+            // A model with no single amount, a currency that is not the
+            // price's: the domain's own rules, caught at its edge.
+            return back()->withErrors(['wizard' => 'invalid'], 'override');
+        }
+
+        return back();
+    }
+
+    /** Takes one country's amount off a draft's price. Removing what is not there is not an error. */
+    public function removeOverride(Request $request, string $plan, string $version): RedirectResponse
+    {
+        [, $view] = $this->find($plan, $version);
+
+        $data = $request->validateWithBag('override', [
+            'price_id' => ['required', 'uuid'],
+            'country' => ['required', 'string', 'size:2'],
+        ]);
+
+        $price = $this->priceOn($view, $data['price_id']);
+
+        if ($price === null) {
+            return back()->withErrors(['wizard' => 'invalid'], 'override');
+        }
+
+        try {
+            $this->overrides->remove((string) $price->id, $data['country']);
+        } catch (PlanVersionPublished) {
+            return back()->withErrors(['wizard' => 'published'], 'override');
+        } catch (PriceOverrideRefused) {
+            return back()->withErrors(['wizard' => 'invalid'], 'override');
+        }
+
+        return back();
+    }
+
     /** Step 3: freeze the version. */
     public function publish(string $plan, string $version): RedirectResponse
     {
@@ -236,6 +321,33 @@ final class CataloguePlanWizardController
         abort(404);
     }
 
+    private function priceOn(PlanVersionView $view, mixed $priceId): ?PriceView
+    {
+        if (! is_string($priceId)) {
+            return null;
+        }
+
+        foreach ($view->prices as $price) {
+            if ($price->id === $priceId) {
+                return $price;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<array{priceId: string, country: string, amount: string}>
+     */
+    private function overridesOf(PlanVersionView $view, string $locale): array
+    {
+        return array_map(fn ($override): array => [
+            'priceId' => $override->priceId,
+            'country' => $override->country,
+            'amount' => $override->amount->displayIn($locale),
+        ], $this->overrides->forVersion($view->id));
+    }
+
     private function currencyOf(mixed $code): ?Currency
     {
         if (! is_string($code)) {
@@ -275,6 +387,9 @@ final class CataloguePlanWizardController
             ),
             'models' => array_map(fn (PricingModel $m): string => $m->value, PricingModel::cases()),
             'intervals' => self::INTERVALS,
+            // The countries a price can be overridden for: the same assigned
+            // ISO list the tax decision validates against.
+            'countries' => CountryCode::assigned(),
         ];
     }
 }

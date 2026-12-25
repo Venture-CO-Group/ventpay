@@ -29,5 +29,13 @@ final readonly class SubscriptionPhaseRef
          * already earned.
          */
         public bool $prorates = true,
+        /**
+         * The confirmed country this stretch's price was resolved for, pinned
+         * when the phase opened (ADR 0008 6.), or null — the currency's price.
+         *
+         * Read by every consumer that prices the phase, and rewritten by none:
+         * a customer's evidence moving never re-prices a running subscription.
+         */
+        public ?string $priceCountry = null,
     ) {}
 }

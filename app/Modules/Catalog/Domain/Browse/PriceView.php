@@ -22,5 +22,7 @@ final readonly class PriceView
         public ?int $packageSize,
         public ?string $meterKey,
         public array $tiers,
+        /** The price row's id, for a screen that addresses it (a country override). */
+        public ?string $id = null,
     ) {}
 }

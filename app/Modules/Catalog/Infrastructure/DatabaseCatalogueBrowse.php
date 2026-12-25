@@ -225,6 +225,7 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
                     unitAmount: Money::of((int) $t->unit_amount_minor, $currency),
                     flatAmount: Money::of((int) $t->flat_amount_minor, $currency),
                 ), $tiers[(string) $p->id] ?? []),
+                id: (string) $p->id,
             );
         }
 

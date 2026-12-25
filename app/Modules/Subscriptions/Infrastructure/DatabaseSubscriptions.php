@@ -31,6 +31,7 @@ use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
+use App\Modules\Tax\Domain\ConfirmedCustomerCountry;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -63,6 +64,7 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly Trace $trace,
         private readonly Tenants $tenantDirectory,
         private readonly Customers $customers,
+        private readonly ConfirmedCustomerCountry $countries,
     ) {}
 
     public function create(
@@ -88,6 +90,10 @@ final class DatabaseSubscriptions implements Subscriptions
         // cross a module boundary, and a query without the interval would pick
         // between a monthly and a yearly price at random.
         $price = $this->catalogue->priceFor($planVersionId, $currency, $interval, $intervalCount);
+        // Pinned on the first phase (ADR 0008 6.): the country the customer is
+        // CONFIRMED in right now, or null. Asked before the transaction — it
+        // reads other modules, and nothing here depends on it being atomic.
+        $priceCountry = $this->countries->for($customerId);
         $now = Date::now();
         $timezone = $this->timezone();
 
@@ -100,7 +106,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $this->database->connection()->transaction(function () use (
             $id, $customerId, $planVersionId, $currency, $price, $period, $state,
-            $trialDays, $quantity, $now, $interval, $intervalCount, $timezone
+            $trialDays, $quantity, $now, $interval, $intervalCount, $timezone, $priceCountry
         ): void {
             // Inside the transaction, under the customer's share lock: a
             // subscription for somebody forgotten would be invoiced next month
@@ -160,6 +166,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 // first phase begins before the trial ends, and that is the
                 // one period nobody is invoiced for.
                 'prorates' => $trialDays === null,
+                'price_country' => $priceCountry,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -213,6 +220,31 @@ final class DatabaseSubscriptions implements Subscriptions
         $this->row($subscriptionId);
 
         return $this->currentQuantity($subscriptionId);
+    }
+
+    public function priceCountryForChange(string $subscriptionId, string $planVersionId): ?string
+    {
+        return $this->countryForNewPhase($this->row($subscriptionId), $planVersionId);
+    }
+
+    /**
+     * ADR 0008 6.: where a phase opened now takes its price country from.
+     *
+     * The same version is a seat change and inherits the open phase's pin; a
+     * move onto another version is the one place a price is looked at afresh.
+     */
+    private function countryForNewPhase(object $subscription, string $planVersionId): ?string
+    {
+        if ((string) $subscription->plan_version_id === $planVersionId) {
+            $pin = $this->table('subscription_phases')
+                ->where('subscription_id', (string) $subscription->id)
+                ->whereNull('ended_at')
+                ->value('price_country');
+
+            return $pin === null ? null : (string) $pin;
+        }
+
+        return $this->countries->for((string) $subscription->customer_id);
     }
 
     public function lockAndFind(string $subscriptionId): SubscriptionRef
@@ -374,6 +406,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 startedAt: Carbon::parse((string) $row->started_at),
                 endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
                 prorates: (bool) $row->prorates,
+                priceCountry: $row->price_country === null ? null : (string) $row->price_country,
             ))
             ->all();
     }
@@ -1635,8 +1668,13 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $now = Date::now();
 
+        // The phase this opens is pinned to a country by the one rule the
+        // preview asks as well (ADR 0008 6.): the same version keeps the pin,
+        // another version resolves the confirmed country now.
+        $priceCountry = $this->countryForNewPhase($row, $planVersionId);
+
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity, $priceCountry
         ): void {
             // The subscription row is held, and the seats re-read under it —
             // for every immediate change, not only a seat-only one. Two writers
@@ -1715,6 +1753,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'quantity' => $quantity,
                 'started_at' => $now,
                 'prorates' => $this->proratesAt($row, $now),
+                'price_country' => $priceCountry,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -2249,6 +2288,8 @@ final class DatabaseSubscriptions implements Subscriptions
                 return false;
             }
 
+            $priceCountry = $this->countryForNewPhase($subscription, (string) $schedule->plan_version_id);
+
             // The price the new version carries for what this subscription
             // already agreed to: same currency, same interval. Without moving
             // the item too, the subscription would say one version and its
@@ -2303,6 +2344,10 @@ final class DatabaseSubscriptions implements Subscriptions
                 'quantity' => (int) $schedule->quantity,
                 'started_at' => $effectiveAt,
                 'prorates' => $this->proratesAt($subscription, $effectiveAt),
+                // Resolved at the boundary the change takes effect (ADR 0008
+                // 6.): the confirmed country NOW, from the row as it was
+                // before this moved it onto the scheduled version.
+                'price_country' => $priceCountry,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
