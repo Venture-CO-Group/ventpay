@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Customers\Domain\Contracts\CustomerSearchIndex;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -109,6 +110,16 @@ Schedule::command('ventpay:expire-tokens')
     ->dailyAt('04:30')
     ->name('ventpay:expire-tokens')
     ->withoutOverlapping(30);
+
+// The customer search index, rebuilt from Postgres once a day (M7.1, ADR 0013): the net under the
+// outbox — a missed event or a restored index heals by morning, and a document of a forgotten
+// customer that a sync could not remove is swept. Only with SEARCH_DRIVER=meilisearch (and its
+// host and key); on the application connection under row level security, NEVER the owner's.
+Schedule::command('ventpay:reindex-search')
+    ->dailyAt('03:40')
+    ->when(fn (): bool => app(CustomerSearchIndex::class)->enabled())
+    ->name('ventpay:reindex-search')
+    ->withoutOverlapping(120);
 
 // Specifikáció 7.3: the day's exchange rates, once a day.
 //

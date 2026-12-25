@@ -10,7 +10,8 @@
 #
 # DATABASE ROLES: the serving containers get only .env, whose DB_USERNAME is the
 # RLS-bound runtime role (ventpay_app). The schema owner's credentials
-# (owner.env) reach the one-off `ops` container alone, for migrations: the
+# (owner.env) reach the one-off `ops` container alone, for migrations — and so does the
+# Meilisearch MASTER key (meili.env), for `ventpay:create-search-key` only: the
 # tables FORCE row level security, but their owner can switch it off (ALTER
 # TABLE ... NO FORCE), so a serving container holding the owner's password could
 # read every tenant.
@@ -53,7 +54,7 @@ services:
     <<: *php
     command: ["worker"]
     environment:
-      HORIZON_SUPERVISORS: ventpay-default,ventpay-webhooks-out,ventpay-mail
+      HORIZON_SUPERVISORS: ventpay-default,ventpay-webhooks-out,ventpay-mail,ventpay-search
     volumes:
       - archive:/app/storage/app/private
     stop_signal: SIGTERM
@@ -95,7 +96,7 @@ services:
   ops:
     image: ghcr.io/venture-co-group/ventpay:${VENTPAY_TAG:?VENTPAY_TAG is set by deploy.sh}
     profiles: ["ops"]
-    env_file: [.env, owner.env]
+    env_file: [.env, owner.env, meili.env]
     entrypoint: ["php"]
     command: ["artisan", "list"]
     volumes:
