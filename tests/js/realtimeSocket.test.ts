@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { connectRealtime, reconnectDelay, RECONNECT_MAX_MS, type SocketLike } from '../../resources/js/admin/Composables/realtimeSocket.ts'
+import { connectRealtime, reconnectDelay, RECONNECT_MAX_MS, SignRefused, type SocketLike } from '../../resources/js/admin/Composables/realtimeSocket.ts'
 
 class FakeSocket implements SocketLike {
     sent: unknown[] = []
@@ -103,8 +103,10 @@ test('answers the server ping', () => {
     assert.deepEqual(sockets[0].sent, [{ event: 'pusher:pong', data: {} }])
 })
 
-test('a refused signature closes the socket and does not retry', async () => {
-    const { sockets, timers } = harness(async () => null)
+test('a refusal (SignRefused: 403, 404, signed out) closes the socket and does not retry', async () => {
+    const { sockets, timers } = harness(async () => {
+        throw new SignRefused()
+    })
     sockets[0].receive(established())
     await flush()
 
@@ -113,15 +115,45 @@ test('a refused signature closes the socket and does not retry', async () => {
     assert.equal(sockets.length, 1)
 })
 
-test('a signing call that throws is a refusal, not a crash', async () => {
-    const { sockets, timers } = harness(async () => {
-        throw new Error('signed out')
-    })
-    sockets[0].receive(established())
-    await flush()
+test('anything else that goes wrong while signing (419, 429, 5xx, network, an empty answer) backs off and retries', async () => {
+    for (const failure of [
+        async (): Promise<string | null> => {
+            throw new Error('network down')
+        },
+        async (): Promise<string | null> => null,
+    ]) {
+        const { sockets, timers } = harness(failure)
+        sockets[0].receive(established())
+        await flush()
 
-    assert.equal(sockets[0].closed, true)
-    assert.equal(timers.length, 0)
+        assert.equal(sockets[0].closed, true)
+        assert.equal(timers.length, 1)
+        timers[0].run()
+        assert.equal(sockets.length, 2)
+    }
+})
+
+test('a success after several failures starts the backoff over at the minimum', async () => {
+    let healthy = false
+    const { sockets, timers } = harness(async () => {
+        if (!healthy) throw new Error('503')
+        return 'key:signature'
+    })
+
+    for (let i = 0; i < 3; i += 1) {
+        sockets[i].receive(established())
+        await flush()
+        timers[i].run()
+    }
+    assert.deepEqual(timers.map((t) => t.ms), [500, 1000, 2000])
+
+    healthy = true
+    sockets[3].receive(established())
+    await flush()
+    sockets[3].receive({ event: 'pusher_internal:subscription_succeeded', channel: CHANNEL, data: '{}' })
+    sockets[3].close()
+
+    assert.equal(timers[3].ms, 500)
 })
 
 test('reconnects with a growing, capped delay, and starts over after a success', async () => {

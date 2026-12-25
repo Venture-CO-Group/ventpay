@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Application\Realtime;
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Domain\Realtime\AdminChannel;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 
 /**
@@ -49,7 +48,7 @@ final readonly class RealtimeSettings
     /**
      * @return array{key: string, url: string, channel: string, authEndpoint: string}|null
      */
-    public function forShell(Request $request): ?array
+    public function forShell(): ?array
     {
         $channel = $this->enabled() ? $this->channelOfSession() : null;
 
@@ -57,17 +56,42 @@ final readonly class RealtimeSettings
             return null;
         }
 
-        $configured = Config::get('ventpay.realtime.public_url');
+        $url = $this->socketUrl();
+
+        if ($url === null) {
+            return null;
+        }
 
         return [
             'key' => (string) Config::get('broadcasting.connections.reverb.key'),
-            // Same origin by default: the in-image web tier proxies `/app` to Reverb.
-            'url' => $this->filled($configured)
-                ? rtrim((string) $configured, '/')
-                : ($request->isSecure() ? 'wss://' : 'ws://').$request->getHttpHost().'/app',
+            'url' => $url,
             'channel' => $channel->privateName(),
             'authEndpoint' => self::AUTH_ENDPOINT,
         ];
+    }
+
+    /**
+     * `VENTPAY_REALTIME_PUBLIC_URL` when the browser must connect elsewhere; else the
+     * application's own origin (APP_URL) under `/app`, which the in-image web tier proxies
+     * to Reverb. FROM CONFIGURATION, never the request's Host header: that is the
+     * client's to write. Neither set: no address, no socket, the bell polls.
+     */
+    private function socketUrl(): ?string
+    {
+        $configured = Config::get('ventpay.realtime.public_url');
+
+        if ($this->filled($configured)) {
+            return rtrim((string) $configured, '/');
+        }
+
+        $origin = parse_url((string) Config::get('app.url'));
+        $host = is_array($origin) ? ($origin['host'] ?? null) : null;
+
+        if (! is_string($host) || $host === '') {
+            return null;
+        }
+
+        return (($origin['scheme'] ?? 'https') === 'https' ? 'wss://' : 'ws://').$host.(isset($origin['port']) ? ':'.$origin['port'] : '').'/app';
     }
 
     private function filled(mixed $value): bool

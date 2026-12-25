@@ -33,8 +33,8 @@ case "$role" in
         ;;
     reverb)
         # Optional (M7.2, compose profile `realtime`). Plain HTTP/WebSocket on
-        # 8080 inside the stack; the web tier proxies /app to it.
-        warm_caches
+        # 8080 inside the stack; the web tier proxies /app to it. No cache warming:
+        # it gets no application environment, and the Reverb server needs none.
         exec php artisan reverb:start --host=0.0.0.0 --port=8080
         ;;
     web)

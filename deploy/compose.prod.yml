@@ -78,6 +78,8 @@ services:
     environment:
       APP_URL: ${APP_URL:?APP_URL missing from .env}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?TRUSTED_PROXIES missing from .env}
+      # M7.2: only to decide whether /app is proxied to reverb or answers 404.
+      BROADCAST_CONNECTION: ${BROADCAST_CONNECTION:-null}
     volumes:
       - fpm:/run/php
     restart: unless-stopped
@@ -92,18 +94,41 @@ services:
     cpus: 0.25
 
   # OPTIONAL realtime (M7.2): Reverb, for the notification centre's live toasts
-  # and counter. A profile-gated service, so the `docker compose up` that
-  # deploy.sh runs starts it ONLY when the box's .env says COMPOSE_PROFILES=realtime
-  # (the owner's decision, D8: server capacity) — and the application only
-  # publishes to it with BROADCAST_CONNECTION=reverb. Off, the bell polls.
-  # Reached by browsers through the web tier's `/app` route, never directly:
-  # no host port. It relays and holds no database credential; the app key and
-  # secret come from .env (set-secret.sh REVERB_APP_KEY / REVERB_APP_SECRET).
+  # and counter. Profile-gated: deploy.sh adds the `realtime` profile ONLY when
+  # .env says BROADCAST_CONNECTION=reverb (the owner's decision, D8: server
+  # capacity), the same line that makes the application publish to it. Off, the
+  # bell polls. Browsers reach it through the web tier's `/app` route, never
+  # directly: no host port.
+  #
+  # IT IS AN INTERNET-FACING WEBSOCKET PARSER, so it is NOT a `*php` service: no
+  # env_file (the application's .env — database, Redis, Stripe, signing and
+  # merchant-secrets keys — never reaches it), an explicit short environment,
+  # the default network only (no database, no Redis). It needs neither an
+  # APP_KEY nor a cache: it relays what the application signs with the Reverb
+  # secret, and holds nothing but that triplet (set-secret.sh REVERB_APP_ID /
+  # REVERB_APP_KEY / REVERB_APP_SECRET). Its restart signal is an in-process
+  # array cache: a redeploy restarts the container anyway.
+  # tests/Contract/DeployComposeTest.php holds this list closed.
   reverb:
-    <<: *php
+    image: ghcr.io/venture-co-group/ventpay:${VENTPAY_TAG:?VENTPAY_TAG is set by deploy.sh}
     profiles: ["realtime"]
+    restart: unless-stopped
     command: ["reverb"]
-    networks: [default, data]
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      # The allowed origin is this host; empty means Reverb refuses every origin.
+      APP_URL: ${APP_URL:-}
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      REVERB_APP_ID: ${REVERB_APP_ID:-}
+      REVERB_APP_KEY: ${REVERB_APP_KEY:-}
+      REVERB_APP_SECRET: ${REVERB_APP_SECRET:-}
+      REVERB_APP_MAX_CONNECTIONS: ${REVERB_APP_MAX_CONNECTIONS:-200}
+    networks: [default]
     stop_signal: SIGTERM
     stop_grace_period: 20s
     mem_limit: 256m

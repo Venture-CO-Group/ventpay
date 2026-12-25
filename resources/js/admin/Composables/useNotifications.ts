@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { adminRequest, SignedOut } from './adminRequest'
-import { connectRealtime } from './realtimeSocket'
+import { adminRequest, RequestFailed, SignedOut } from './adminRequest'
+import { createPoller, POLL_CONNECTED_MS, POLL_MS } from './pollSchedule'
+import { connectRealtime, SignRefused } from './realtimeSocket'
 
 // The bell. The list is the truth and is POLLED; with Reverb on (M7.2) a socket
 // adds an instant nudge on top: the bell refreshes the moment an alarm is
@@ -18,8 +19,7 @@ export type RealtimeConfig = { key: string; url: string; channel: string; authEn
 /** What a broadcast carries: an id, the alarm's kind and a time. Words come from the screen's own catalogue. */
 export type RaisedNotification = { id: string; kind: string; at: string }
 
-export const POLL_MS = 30_000
-export const POLL_CONNECTED_MS = 300_000
+export { POLL_CONNECTED_MS, POLL_MS }
 
 type Options = {
   realtime?: () => RealtimeConfig | null
@@ -39,15 +39,18 @@ export function useNotifications(enabled: () => boolean, options: Options = {}) 
   const unread = ref(0)
   const live = ref(false)
 
-  let timer: ReturnType<typeof setTimeout> | undefined
   let link: { close: () => void } | undefined
-  let stopped = false
+  const poller = createPoller({ run: refresh, isLive: () => live.value })
 
   async function guarded<T>(call: () => Promise<T | null>): Promise<T | null> {
     try {
       return await call()
     } catch (error) {
-      if (error instanceof SignedOut) window.location.reload()
+      if (error instanceof SignedOut) {
+        // The session ended: the socket goes with it, then the shell lands on the sign-in.
+        link?.close()
+        window.location.reload()
+      }
       return null
     }
   }
@@ -72,13 +75,6 @@ export function useNotifications(enabled: () => boolean, options: Options = {}) 
     await refresh()
   }
 
-  function schedule(): void {
-    if (stopped) return
-    timer = setTimeout(() => {
-      void refresh().finally(schedule)
-    }, live.value ? POLL_CONNECTED_MS : POLL_MS)
-  }
-
   async function raised(notification: RaisedNotification): Promise<void> {
     const known = notifications.value.some((n) => n.id === notification.id)
     await refresh()
@@ -96,13 +92,31 @@ export function useNotifications(enabled: () => boolean, options: Options = {}) 
       key: config.key,
       channel: config.channel,
       // The server signs from the admin session; null is its refusal.
-      sign: async (socketId, channel) =>
-        (await adminRequest<{ auth: string }>('POST', config.authEndpoint, { body: { socket_id: socketId, channel_name: channel } }))?.auth ?? null,
+      sign: async (socketId, channel) => {
+        try {
+          const body = await adminRequest<{ auth: string }>('POST', config.authEndpoint, {
+            body: { socket_id: socketId, channel_name: channel },
+            strict: true,
+          })
+
+          return body?.auth ?? null
+        } catch (error) {
+          // 403 and 404 (not our channel, Reverb off) and a signed-out session are final;
+          // a 419, a 429, a 5xx or the network are not — they back off and try again.
+          if (error instanceof SignedOut || (error instanceof RequestFailed && (error.status === 403 || error.status === 404))) {
+            throw new SignRefused()
+          }
+
+          throw error
+        }
+      },
       onEvent: (event, data) => {
         if (event === 'notification.raised' && isRaised(data)) void raised(data)
       },
       onState: (connected) => {
         live.value = connected
+        // The poll's pace follows the socket at once, both ways.
+        poller.reschedule()
         // Whatever was raised while the socket was down.
         if (connected) void refresh()
       },
@@ -111,13 +125,12 @@ export function useNotifications(enabled: () => boolean, options: Options = {}) 
 
   onMounted(() => {
     void refresh()
-    schedule()
+    poller.start()
     connect()
   })
 
   onBeforeUnmount(() => {
-    stopped = true
-    if (timer !== undefined) clearTimeout(timer)
+    poller.stop()
     link?.close()
   })
 

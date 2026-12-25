@@ -20,13 +20,15 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
  * put in the constructor. The unread count is not carried either: the client
  * asks for it (the list is the truth, the broadcast is a nudge).
  *
- * AFTER COMMIT: the alarm is raised inside the transaction of the state change
- * it describes; announcing it before that commits could announce a rollback.
- * Queued on `default`, so a slow or dead Reverb never holds the request.
+ * AFTER COMMIT, by the raiser: the alarm is raised inside the transaction of the
+ * state change it describes; announcing it before that commits could announce a
+ * rollback. Queued on `default`, so a slow or dead Reverb never holds the request.
  */
 final class NotificationBroadcast implements ShouldBroadcast
 {
-    public bool $afterCommit = true;
+    // Deliberately not Laravel's own after-commit flag: the raiser defers the dispatch itself
+    // (RaiseAlarmNotification), inside its own guard.
+    public bool $afterCommit = false;
 
     public function __construct(
         public readonly string $notificationId,

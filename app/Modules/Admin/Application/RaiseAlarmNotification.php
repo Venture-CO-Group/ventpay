@@ -56,24 +56,33 @@ final readonly class RaiseAlarmNotification
             return;
         }
 
-        try {
-            // `broadcast()`, not `event()`: this is a nudge to an open screen, not a
-            // domain event (those go through the outbox, and a contract test holds
-            // the line). The row it announces is already written; losing the nudge
-            // costs one poll interval.
-            broadcast(new NotificationBroadcast(
-                $id,
-                $this->tenants->id(),
-                $this->tenants->mode(),
-                $alarm->name,
-                Date::now()->toIso8601String(),
-            ));
-        } catch (Throwable $e) {
-            Log::warning('An admin notification could not be announced in realtime.', [
-                'event' => $alarm->name,
-                'notification_id' => $id,
-                'exception' => $e::class,
-            ]);
-        }
+        $event = new NotificationBroadcast(
+            $id,
+            $this->tenants->id(),
+            $this->tenants->mode(),
+            $alarm->name,
+            Date::now()->toIso8601String(),
+        );
+
+        // After the caller's transaction commits — and OURS to guard. Laravel's own
+        // `$afterCommit` would run the queue push in the root transaction's callbacks,
+        // outside any try/catch here: a Redis failure would throw out of the caller's
+        // `DB::transaction()` AFTER it committed and skip the callbacks behind it. Run
+        // at once when there is no transaction; dropped with it on a rollback.
+        $this->database->connection()->afterCommit(function () use ($event, $id, $alarm): void {
+            try {
+                // `broadcast()`, not `event()`: this is a nudge to an open screen, not a
+                // domain event (those go through the outbox, and a contract test holds
+                // the line). The row it announces is already written; losing the nudge
+                // costs one poll interval.
+                broadcast($event);
+            } catch (Throwable $e) {
+                Log::warning('An admin notification could not be announced in realtime.', [
+                    'event' => $alarm->name,
+                    'notification_id' => $id,
+                    'exception' => $e::class,
+                ]);
+            }
+        });
     }
 }

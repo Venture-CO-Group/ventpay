@@ -18,8 +18,8 @@ need no credential, and without Reverb the notification centre polls exactly as 
   malformed name: 403. Signed out: the admin session middleware's own 401; a role below `readonly`: 403; Reverb off: 404.
   The authorisation is the existing ventSSO admin session; there is no session or token handling of its own.
 - **`NotificationBroadcast`** (`notification.raised`): an id, the alarm's kind (a name from the fixed alarm list) and a time —
-  never the underlying event's payload, an amount, an address or a card. After commit, queued on `default`, and wrapped
-  in its own guard: a dead Reverb costs the live update, never the alarm.
+  never the underlying event's payload, an amount, an address or a card. Dispatched from the raiser's own `afterCommit` callback (not Laravel's flag, whose queue push
+  runs outside any guard of ours), queued on `default`, and wrapped in its own try/catch: a dead Reverb costs the live update, never the alarm.
 - **Shell**: `shell.realtime` (`key`, `url`, `channel`, `authEndpoint`) — `null` while Reverb is off, so the bell polls. The key is
   public by the Pusher protocol; the secret never leaves the server. `ventpay.realtime.public_url` overrides the same-origin
   `ws(s)://host/app` for a browser that must connect elsewhere (development: `ws://127.0.0.1:8093/app`).
@@ -29,13 +29,24 @@ need no credential, and without Reverb the notification centre polls exactly as 
   gives up for good only on a refusal. While the socket is up the poll slows from 30 s to 5 min as a safety net; the moment it
   drops the poll is back at 30 s.
 - **Production, optional** (`deploy/compose.prod.yml`): a `reverb` service behind the `realtime` compose profile (256 MB, no host
-  port, no database credential), a `reverb` role in the image entrypoint and health check, and a `/app` route in the web tier's
-  Caddyfile (a WebSocket upgrade passes through the edge unchanged). `init-env.sh` writes `BROADCAST_CONNECTION=null` and an
-  empty `REVERB_*` triplet; `set-secret.sh` accepts `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`.
-  `config/broadcasting.php` and `config/reverb.php` (allowed origin = `APP_URL`'s host).
+  port). **It is an internet-facing WebSocket parser, so it is not a `*php` service:** no `env_file` (the application's `.env` —
+  database, Redis, Stripe, signing and merchant-secrets keys — never reaches it), an explicit short environment (its own app
+  triplet, `APP_URL` for the origin, the connection cap, `array` cache/session and `sync` queue), the default network only (no
+  database, no Redis), and no `APP_KEY` at all (the server boots and relays without one; verified). `tests/Contract/DeployComposeTest.php`
+  holds the list closed. `deploy.sh` derives the profile from `BROADCAST_CONNECTION=reverb` (one switch, like Meilisearch's) and
+  brings every colour down with all profiles. A `reverb` role in the image entrypoint and health check, and an `/app` route in the
+  web tier's Caddyfile: proxied to Reverb with realtime on, a plain 404 with it off. `init-env.sh` writes `BROADCAST_CONNECTION=null`,
+  an empty `REVERB_*` triplet, `REVERB_APP_MAX_CONNECTIONS=200` and `REVERB_APP_RATE_LIMITING_ENABLED=true`; `set-secret.sh`
+  accepts `REVERB_APP_ID`, `REVERB_APP_KEY` and `REVERB_APP_SECRET` (the secret: at least 32 letters and digits).
+  `config/broadcasting.php` and `config/reverb.php`: clients may send no events (`accept_client_events_from = none`), a
+  connection cap and rate limiting are on, and the allowed origin is `APP_URL`'s host — an empty list (refuse every origin)
+  when there is none, never `*`.
 
 ### Changed
 - `AdminNotifications::raise()` returns the new notification's id (or `null` for a repeat) instead of a bool.
+- The socket address comes from configuration (`VENTPAY_REALTIME_PUBLIC_URL`, else `APP_URL`), never the request's Host header.
+- The socket client treats only 401/403/404 from the auth endpoint as final; 419, 429, 5xx and the network back off and retry, and
+  a success restarts the backoff at the minimum. The poll returns to 30 s the moment the socket drops. A 401 on the poll closes the socket.
 - The web tier's draining answer for `/up` is now a `handle` block, so the new catch-all `handle` cannot swallow it.
 
 ### Tests

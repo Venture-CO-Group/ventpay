@@ -25,8 +25,9 @@
 #                            this is the sanctioned writer of .env)
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
 #   REVERB_APP_ID / REVERB_APP_KEY / REVERB_APP_SECRET
-#                            the optional realtime server's app triplet (M7.2; any random letters and digits:
-#                            the secret signs the channel authorisation). Enabling it is the owner's decision (D8)
+#                            the optional realtime server's app triplet (M7.2). The SECRET signs the channel authorisation:
+#                            at least 32 letters/digits — openssl rand -hex 32 | ./set-secret.sh REVERB_APP_SECRET.
+#                            Enabling realtime is the owner's decision (D8)
 #   MEILISEARCH_MASTER_KEY   the Meilisearch MASTER key (M7.1; at least 32 characters). Goes to meili.env, NOT .env: only
 #                            the meilisearch and ops containers read it, never an app container. Generate it in the pipe:
 #                            openssl rand -hex 32 | ./set-secret.sh MEILISEARCH_MASTER_KEY
@@ -141,6 +142,9 @@ case "$key" in
     # ventSSO's numeric organization id: it is built into a URL path, so digits only.
     VENTSSO_MEMBERS_ORGANIZATION_ID)
         [[ "$value" =~ ^[1-9][0-9]{0,17}$ ]] || { echo "not a ventSSO organization id (digits only); nothing changed" >&2; exit 1; } ;;
+    # The signing secret of the realtime channels: long, and no punctuation.
+    REVERB_APP_SECRET)
+        [[ "$value" =~ ^[A-Za-z0-9]{32,}$ ]] || { echo "not at least 32 letters and digits (openssl rand -hex 32); nothing changed" >&2; exit 1; } ;;
     VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS)
         [[ "$value" =~ ^base64:[A-Za-z0-9+/]{43}=(,base64:[A-Za-z0-9+/]{43}=)*$ ]] || { echo "not a comma list of base64: 32-byte keys; nothing changed" >&2; exit 1; } ;;
     *)

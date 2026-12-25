@@ -36,15 +36,23 @@ import snippets/security-headers.caddy
 
 	# M7.2, OPTIONAL: the realtime socket. Reverb's Pusher-protocol endpoint is
 	# /app/{key}; the WebSocket upgrade passes through the edge and this tier
-	# untouched. With the `realtime` profile off there is no `reverb` host and
-	# this answers 502 — which the bell reads as "no socket" and keeps polling.
-	# The path is the application's own: nothing under /app is a Laravel route.
-	@reverb path /app /app/*
-	handle @reverb {
+	# untouched. The path is the application's own: nothing under /app is a Laravel
+	# route. With BROADCAST_CONNECTION != reverb (the default: the `reverb` service
+	# does not even run) /app answers a plain 404, not a 502 — the bell reads
+	# either as "no socket" and keeps polling.
+	@realtime_on {
+		path /app /app/*
+		expression `"{$BROADCAST_CONNECTION:null}" == "reverb"`
+	}
+	handle @realtime_on {
 		reverse_proxy reverb:8080 {
 			# Never trust what a client says about who it is behind.
 			header_up -X-Forwarded-Prefix
 		}
+	}
+	@realtime_off path /app /app/*
+	handle @realtime_off {
+		respond 404
 	}
 
 	handle {

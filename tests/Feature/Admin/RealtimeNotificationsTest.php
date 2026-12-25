@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Broadcasting\PrivateChannel;
+use Illuminate\Contracts\Broadcasting\Factory as BroadcastingFactory;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -156,10 +157,58 @@ it('broadcasts once per source event and never for an ordinary event', function 
     Event::assertDispatchedTimes(NotificationBroadcast::class, 1);
 });
 
-it('waits for the commit of the change it announces', function () {
-    $event = new NotificationBroadcast((string) Str::uuid(), (string) Str::uuid(), Mode::Test, 'payment.outcome_unknown', now()->toIso8601String());
+it('waits for the commit of the change it announces, and then announces once', function () {
+    ($this->reverb)();
+    Event::fake([NotificationBroadcast::class]);
 
-    expect($event->afterCommit)->toBeTrue();
+    DB::transaction(function () {
+        ($this->alarm)();
+
+        // Written, not yet announced: a rollback would otherwise announce what never happened.
+        expect(DB::table('admin_notifications')->count())->toBe(1);
+        Event::assertNotDispatched(NotificationBroadcast::class);
+    });
+
+    Event::assertDispatchedTimes(NotificationBroadcast::class, 1);
+});
+
+it('announces nothing for a change that rolls back', function () {
+    ($this->reverb)();
+    Event::fake([NotificationBroadcast::class]);
+
+    try {
+        DB::transaction(function () {
+            ($this->alarm)();
+
+            throw new RuntimeException('the state change failed');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(DB::table('admin_notifications')->count())->toBe(0);
+    Event::assertNotDispatched(NotificationBroadcast::class);
+});
+
+it('survives a queue that is down at the moment of commit: the caller transaction does not throw and the alarm stays', function () {
+    ($this->reverb)();
+    $factory = Mockery::mock(BroadcastingFactory::class);
+    $factory->shouldReceive('queue')->andThrow(new RuntimeException('redis is down'));
+    $this->app->instance(BroadcastingFactory::class, $factory);
+    $afterwards = [];
+
+    // The outer transaction is the caller's (the state change the alarm describes).
+    $result = DB::transaction(function () use (&$afterwards) {
+        ($this->alarm)();
+        DB::afterCommit(function () use (&$afterwards) {
+            $afterwards[] = 'a later callback still ran';
+        });
+
+        return 'committed';
+    });
+
+    expect($result)->toBe('committed')
+        ->and($afterwards)->toBe(['a later callback still ran'])
+        ->and(DB::table('admin_notifications')->count())->toBe(1);
 });
 
 it('carries an id, a kind and a time, and nothing from the event payload', function () {
@@ -241,6 +290,8 @@ it('degrades to polling: with Reverb off the bell still lists, and the shell off
 
 it('tells the shell where to connect, with the channel of this session and no secret', function () {
     ($this->reverb)();
+    // From configuration, never from the request's Host header.
+    config()->set('app.url', 'https://pay.example.test');
 
     $response = $this->withSession(($this->session)('readonly', 'live'))->get('/admin');
 
@@ -248,10 +299,28 @@ it('tells the shell where to connect, with the channel of this session and no se
         ->where('shell.realtime.key', 'test-app-key')
         ->where('shell.realtime.channel', "private-ventpay.admin.{$this->tenant->id}.live")
         ->where('shell.realtime.authEndpoint', '/admin/broadcasting/auth')
-        ->where('shell.realtime.url', fn ($url) => str_starts_with((string) $url, 'ws') && str_ends_with((string) $url, '/app'))
+        ->where('shell.realtime.url', 'wss://pay.example.test/app')
         ->missing('shell.realtime.secret'));
 
     expect($response->getContent())->not->toContain('test-app-secret');
+});
+
+it('builds the socket address from configuration, not from the Host header', function () {
+    ($this->reverb)();
+    config()->set('app.url', 'https://pay.example.test');
+
+    $this->withSession(($this->session)())->get('http://evil.example/admin')
+        ->assertInertia(fn (AssertableInertia $page) => $page->where('shell.realtime.url', 'wss://pay.example.test/app'));
+
+    config()->set('ventpay.realtime.public_url', 'ws://127.0.0.1:8093/app/');
+    $this->withSession(($this->session)())->get('/admin')
+        ->assertInertia(fn (AssertableInertia $page) => $page->where('shell.realtime.url', 'ws://127.0.0.1:8093/app'));
+
+    // Neither configured: no guess from the request, so no socket (the bell polls).
+    config()->set('ventpay.realtime.public_url', '');
+    config()->set('app.url', '');
+    $this->withSession(($this->session)())->get('/admin')
+        ->assertInertia(fn (AssertableInertia $page) => $page->where('shell.realtime', null));
 });
 
 it('offers no socket while Reverb has no key', function () {

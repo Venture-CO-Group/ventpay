@@ -25,7 +25,11 @@ export type RealtimeOptions = {
   key: string
   /** The private channel, with its `private-` prefix. */
   channel: string
-  /** The server signs; null is a refusal (not signed in, wrong channel, Reverb off). */
+  /**
+   * The server signs. Throw `SignRefused` for a PERMANENT no (not signed in, wrong channel, Reverb
+   * off: 401, 403, 404). Anything else — a 419, a 429, a 5xx, the network, an empty answer — is
+   * a hiccup, and goes to backoff.
+   */
   sign: (socketId: string, channel: string) => Promise<string | null>
   onEvent: (event: string, data: unknown) => void
   onState?: (connected: boolean) => void
@@ -35,6 +39,9 @@ export type RealtimeOptions = {
   clearTimer?: (handle: unknown) => void
   random?: () => number
 }
+
+/** The server's permanent refusal of a subscription: do not try again. */
+export class SignRefused extends Error {}
 
 export const RECONNECT_MIN_MS = 1_000
 export const RECONNECT_MAX_MS = 60_000
@@ -93,16 +100,17 @@ export function connectRealtime(options: RealtimeOptions): { close: () => void }
 
     try {
       signature = await options.sign(socketId, options.channel)
-    } catch {
+    } catch (error) {
+      // A refusal is an answer, not an outage: no retry storm against a server that said
+      // no. The bell goes on polling. Every other failure is a hiccup: the socket closes
+      // and the ordinary backoff brings it back.
+      if (error instanceof SignRefused) refused = true
       signature = null
     }
 
     if (closed || socket !== current) return
 
     if (signature === null) {
-      // A refusal is an answer, not an outage: no retry storm against a
-      // server that said no. The bell goes on polling.
-      refused = true
       current.close()
 
       return
