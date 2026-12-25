@@ -19,9 +19,35 @@ use Symfony\Component\Finder\Finder;
  */
 const COUNTRY_GIVING_MANDATE_CALLERS = [];
 
-it('acceptMandate() országot csak indokolt, szerveroldali forrásból kap', function () {
+/**
+ * The `acceptMandate()` calls in a piece of code that hand it a country: a fourth
+ * positional argument, a `countryCode:` named argument, or a spread (`...$args`,
+ * whose content cannot be told apart from a country). Plain AND nullsafe
+ * (`?->acceptMandate`) calls both count (M7.3 security review).
+ *
+ * @return list<int> the lines of the offending calls
+ */
+function mandateCallsGivingACountry(string $code): array
+{
     $parser = (new ParserFactory)->createForHostVersion();
-    $finder = new NodeFinder;
+    $lines = [];
+
+    $calls = (new NodeFinder)->find($parser->parse($code) ?? [], fn (Node $n): bool => ($n instanceof Node\Expr\MethodCall || $n instanceof Node\Expr\NullsafeMethodCall)
+        && $n->name instanceof Node\Identifier && $n->name->toString() === 'acceptMandate');
+
+    foreach ($calls as $call) {
+        $named = array_filter($call->args, fn ($a): bool => $a instanceof Node\Arg && $a->name?->toString() === 'countryCode');
+        $spread = array_filter($call->args, fn ($a): bool => $a instanceof Node\Arg && $a->unpack);
+
+        if (count($call->args) > 3 || $named !== [] || $spread !== []) {
+            $lines[] = $call->getStartLine();
+        }
+    }
+
+    return $lines;
+}
+
+it('acceptMandate() országot csak indokolt, szerveroldali forrásból kap', function () {
     $offenders = [];
 
     foreach ((new Finder)->files()->in(app_path())->name('*.php') as $file) {
@@ -31,18 +57,26 @@ it('acceptMandate() országot csak indokolt, szerveroldali forrásból kap', fun
             continue;
         }
 
-        foreach ($finder->find($parser->parse($code) ?? [], fn (Node $n): bool => $n instanceof Node\Expr\MethodCall
-            && $n->name instanceof Node\Identifier && $n->name->toString() === 'acceptMandate') as $call) {
-            $named = array_filter($call->args, fn ($a): bool => $a instanceof Node\Arg && $a->name?->toString() === 'countryCode');
-            $where = str_replace(base_path().'/', '', $file->getPathname()).':'.$call->getStartLine();
+        foreach (mandateCallsGivingACountry($code) as $line) {
+            $where = str_replace(base_path().'/', '', $file->getPathname()).':'.$line;
 
-            if ((count($call->args) > 3 || $named !== []) && ! in_array($where, COUNTRY_GIVING_MANDATE_CALLERS, true)) {
+            if (! in_array($where, COUNTRY_GIVING_MANDATE_CALLERS, true)) {
                 $offenders[] = $where;
             }
         }
     }
 
     expect($offenders)->toBe([]);
+});
+
+it('az őr a szétterített (spread) és a nullsafe hívást is elkapja', function () {
+    expect(mandateCallsGivingACountry('<?php $a->acceptMandate($x, $y, $z);'))->toBe([])
+        ->and(mandateCallsGivingACountry('<?php $a->acceptMandate($x, $y, $z, "HU");'))->toBe([1])
+        ->and(mandateCallsGivingACountry('<?php $a->acceptMandate(countryCode: "HU", x: 1);'))->toBe([1])
+        ->and(mandateCallsGivingACountry('<?php $a->acceptMandate(...$args);'))->toBe([1])
+        ->and(mandateCallsGivingACountry('<?php $a?->acceptMandate($x, $y, $z, "HU");'))->toBe([1])
+        ->and(mandateCallsGivingACountry('<?php $a?->acceptMandate(...$args);'))->toBe([1])
+        ->and(mandateCallsGivingACountry('<?php $a?->acceptMandate(countryCode: "HU");'))->toBe([1]);
 });
 
 it('az őr valódi hívót lát — nem nulla fájlt', function () {

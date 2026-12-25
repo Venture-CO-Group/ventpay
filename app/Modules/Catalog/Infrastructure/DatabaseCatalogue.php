@@ -15,6 +15,7 @@ use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\Pricing\Tier;
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -141,6 +142,7 @@ final class DatabaseCatalogue implements Catalogue
         ?Money $amount = null,
         ?PriceDefinition $definition = null,
         int $intervalCount = 1,
+        TaxBehavior $taxBehavior = TaxBehavior::Exclusive,
     ): PriceRef {
         $this->assertDraft($planVersionId);
 
@@ -161,7 +163,7 @@ final class DatabaseCatalogue implements Catalogue
         // with no tiers — would publish happily and then fail every lookup,
         // and the freeze means it could never be repaired.
         $this->database->connection()->transaction(function () use (
-            $id, $planVersionId, $currency, $interval, $intervalCount, $model, $amount, $definition, $now
+            $id, $planVersionId, $currency, $interval, $intervalCount, $model, $amount, $definition, $now, $taxBehavior
         ): void {
             $this->table('prices')->insert([
                 'id' => $id,
@@ -176,6 +178,7 @@ final class DatabaseCatalogue implements Catalogue
                 'amount_minor' => $model->isTiered() ? null : $definition->amount?->amountMinor,
                 'package_size' => $definition->packageSize,
                 'meter_key' => $definition->meterKey,
+                'tax_behavior' => $taxBehavior->value,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -206,11 +209,12 @@ final class DatabaseCatalogue implements Catalogue
                     'model' => $model->value,
                     'amount_minor' => $amount?->amountMinor,
                     'tiers' => count($definition->tiers),
+                    'tax_behavior' => $taxBehavior->value,
                 ],
             );
         });
 
-        return new PriceRef($id, $planVersionId, $currency->code, $interval, $intervalCount, $definition, $amount);
+        return new PriceRef($id, $planVersionId, $currency->code, $interval, $intervalCount, $definition, $amount, $taxBehavior);
     }
 
     public function setFeature(string $planVersionId, string $featureKey, ?int $limit): void
@@ -522,6 +526,7 @@ final class DatabaseCatalogue implements Catalogue
             intervalCount: (int) $row->interval_count,
             definition: $definition,
             amount: $row->amount_minor === null ? null : Money::of((int) $row->amount_minor, $currency),
+            taxBehavior: TaxBehavior::from((string) ($row->tax_behavior ?? 'exclusive')),
         );
     }
 

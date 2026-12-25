@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Proration;
 
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
@@ -47,6 +48,11 @@ final class ProrationCalculator
         // from the whole period: a customer who left early does not pay more
         // per day for the days they had.
         ?Carbon $servedEnd = null,
+        // Whether each side's amount is a GROSS price (M7.4). The credit carries
+        // the old plan's, the charge the new plan's: a change from a net price
+        // to a gross one has one of each, and the document taxes each its way.
+        TaxBehavior $oldBehavior = TaxBehavior::Exclusive,
+        TaxBehavior $newBehavior = TaxBehavior::Exclusive,
     ): ProrationResult {
         if (! $oldAmount->currency->is($newAmount->currency)) {
             throw new InvalidArgumentException('A plan change cannot cross currencies.');
@@ -67,6 +73,7 @@ final class ProrationCalculator
             return $this->withinServedWindow(
                 $period, $changeAt, $servedEnd, $oldAmount, $newAmount, $timezone,
                 $total, $remaining, $oldPlanVersionId, $newPlanVersionId, $oldQuantity, $newQuantity,
+                $oldBehavior, $newBehavior,
             );
         }
 
@@ -100,6 +107,7 @@ final class ProrationCalculator
                 periodEnd: $period->end,
                 quantity: $oldQuantity,
                 planVersionId: $oldPlanVersionId,
+                taxBehavior: $oldBehavior,
             ),
             new ProrationLine(
                 kind: ProrationLineKind::Debit,
@@ -111,6 +119,7 @@ final class ProrationCalculator
                 periodEnd: $period->end,
                 quantity: $newQuantity,
                 planVersionId: $newPlanVersionId,
+                taxBehavior: $newBehavior,
             ),
         ], $oldAmount->currency);
     }
@@ -141,6 +150,8 @@ final class ProrationCalculator
         ?string $newPlanVersionId,
         int $oldQuantity,
         int $newQuantity,
+        TaxBehavior $oldBehavior,
+        TaxBehavior $newBehavior,
     ): ProrationResult {
         if ($servedEnd->lessThan($changeAt) || $servedEnd->greaterThan($period->end)) {
             // A served end before the change would credit days nobody had; one
@@ -170,6 +181,7 @@ final class ProrationCalculator
                 periodEnd: $servedEnd,
                 quantity: $oldQuantity,
                 planVersionId: $oldPlanVersionId,
+                taxBehavior: $oldBehavior,
             ),
             new ProrationLine(
                 kind: ProrationLineKind::Debit,
@@ -181,6 +193,7 @@ final class ProrationCalculator
                 periodEnd: $servedEnd,
                 quantity: $newQuantity,
                 planVersionId: $newPlanVersionId,
+                taxBehavior: $newBehavior,
             ),
         ], $oldAmount->currency);
     }

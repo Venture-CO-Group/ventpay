@@ -1,0 +1,36 @@
+{
+  "name": "Bruttó árazású (inclusive) bizonylatok: a kiírt összeg a végösszeg, az adó EGY kerekítéssel kivonva",
+  "source": "M7.4, ADR 0008 2., spec 6.3. Minden szám kézzel: adó = kerekít(bruttó × kulcs / (10 000 + kulcs)) fél felfelé, nettó = bruttó − adó. A kulcsot az adókulcs-tábla adja (itt a teszt tölti be), a fixture nem tartalmaz kódba égetett kulcsot a kód számára. Külön review-ra vár; a kódhoz igazítani tilos.",
+  "cases": [
+    {
+      "label": "HUF 10 000 × 1 @ 27%: 10 000 × 2 700 / 12 700 = 2 125,98 → 2 126",
+      "country": "HU", "currency": "HUF", "rate_bps": 2700,
+      "unit_gross_minor": 10000, "quantity": 1,
+      "expected": {"subtotal_minor": 7874, "tax_minor": 2126, "total_minor": 10000, "line": {"quantity": 1, "unit_amount_minor": 7874, "amount_minor": 7874, "tax_amount_minor": 2126, "gross_amount_minor": 10000}}
+    },
+    {
+      "label": "HUF 3 333 × 3 @ 27%: a bruttó egésze 9 999, 9 999 × 2 700 / 12 700 = 2 125,77 → 2 126",
+      "country": "HU", "currency": "HUF", "rate_bps": 2700,
+      "unit_gross_minor": 3333, "quantity": 3,
+      "expected": {"subtotal_minor": 7873, "tax_minor": 2126, "total_minor": 9999, "line": {"quantity": 1, "unit_amount_minor": 7873, "amount_minor": 7873, "tax_amount_minor": 2126, "gross_amount_minor": 9999}}
+    },
+    {
+      "label": "EUR 29,00 × 3 @ 19%: 8 700 × 1 900 / 11 900 = 1 389,07 → 1 389",
+      "country": "DE", "currency": "EUR", "rate_bps": 1900,
+      "unit_gross_minor": 2900, "quantity": 3,
+      "expected": {"subtotal_minor": 7311, "tax_minor": 1389, "total_minor": 8700, "line": {"quantity": 1, "unit_amount_minor": 7311, "amount_minor": 7311, "tax_amount_minor": 1389, "gross_amount_minor": 8700}}
+    },
+    {
+      "label": "EUR 9,99 × 7 @ 19%: 6 993 × 1 900 / 11 900 = 1 116,53 → 1 117",
+      "country": "DE", "currency": "EUR", "rate_bps": 1900,
+      "unit_gross_minor": 999, "quantity": 7,
+      "expected": {"subtotal_minor": 5876, "tax_minor": 1117, "total_minor": 6993, "line": {"quantity": 1, "unit_amount_minor": 5876, "amount_minor": 5876, "tax_amount_minor": 1117, "gross_amount_minor": 6993}}
+    },
+    {
+      "label": "EUR 0,05 × 1 @ 19%: 5 × 1 900 / 11 900 = 0,80 → 1 (a legkisebb tétel is egyetlen kerekítés)",
+      "country": "DE", "currency": "EUR", "rate_bps": 1900,
+      "unit_gross_minor": 5, "quantity": 1,
+      "expected": {"subtotal_minor": 4, "tax_minor": 1, "total_minor": 5, "line": {"quantity": 1, "unit_amount_minor": 4, "amount_minor": 4, "tax_amount_minor": 1, "gross_amount_minor": 5}}
+    }
+  ]
+}

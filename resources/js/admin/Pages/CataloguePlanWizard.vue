@@ -18,10 +18,16 @@ type Price = {
   model: string
   // Formatted by the backend.
   amount: string | null
+  // Gross or net (M7.4); the breakdown is worked out and formatted by the backend.
+  taxBehavior: 'exclusive' | 'inclusive'
+  taxBreakdown: BreakdownRow[]
   packageSize: number | null
   meterKey: string | null
   tiers: Tier[]
 }
+
+// One country's figures for one price; every field is text from the backend.
+type BreakdownRow = { country: string; rate: string | null; net: string | null; tax: string | null; gross: string | null }
 
 // A country's own amount for one price; the amount is formatted by the backend.
 type Override = { priceId: string; country: string; amount: string }
@@ -57,6 +63,7 @@ const price = reactive({
   interval: 'month',
   intervalCount: '1',
   model: 'flat',
+  taxBehavior: 'exclusive',
   amount: '',
   packageSize: '',
   meterKey: '',
@@ -152,6 +159,22 @@ const removeOverride = (row: OverrideRow): void => {
 const currencyOptions = computed<VtSelectOption[]>(() => props.currencies.map((c) => ({ value: c.code, label: c.code })))
 const intervalOptions = computed<VtSelectOption[]>(() => props.intervals.map((i) => ({ value: i, label: t(`interval.${i}`, 1) })))
 const modelOptions = computed<VtSelectOption[]>(() => props.models.map((m) => ({ value: m, label: t(`pricingModel.${m}`) })))
+const taxBehaviorOptions = computed<VtSelectOption[]>(() => [
+  { value: 'exclusive', label: t('catalogWizard.plan.taxBehaviorExclusive') },
+  { value: 'inclusive', label: t('catalogWizard.plan.taxBehaviorInclusive') },
+])
+
+// Only a fixed-amount price has a breakdown; the backend leaves the others empty.
+const breakdownPrices = computed(() => props.prices.filter((p) => p.taxBreakdown.length > 0))
+type BreakdownTableRow = BreakdownRow & { id: string }
+const breakdownColumns = computed<VtColumn<BreakdownTableRow>[]>(() => [
+  { key: 'country', label: t('catalogWizard.plan.breakdownCountry'), mono: true },
+  { key: 'rate', label: t('catalogWizard.plan.breakdownRate'), align: 'right', mono: true },
+  { key: 'net', label: t('catalogWizard.plan.breakdownNet'), align: 'right', mono: true },
+  { key: 'tax', label: t('catalogWizard.plan.breakdownTax'), align: 'right', mono: true },
+  { key: 'gross', label: t('catalogWizard.plan.breakdownGross'), align: 'right', mono: true },
+])
+const breakdownRows = (p: Price): BreakdownTableRow[] => p.taxBreakdown.map((r) => ({ ...r, id: `${p.id}:${r.country}` }))
 
 // A convenience only — the server validates every step.
 const canAdvance = (index: number): boolean => {
@@ -186,7 +209,7 @@ const removeTier = (index: number): void => {
 }
 
 const addPrice = (): void => {
-  const common = { currency: price.currency, interval: price.interval, interval_count: price.intervalCount || null, model: price.model }
+  const common = { currency: price.currency, interval: price.interval, interval_count: price.intervalCount || null, model: price.model, tax_behavior: price.taxBehavior }
   const body = isTiered.value
     ? { ...common, tiers: price.tiers.map((x) => ({ up_to: x.upTo || null, unit_amount: x.unitAmount, flat_amount: x.flatAmount || null })) }
     : {
@@ -210,6 +233,7 @@ const columns = computed<VtColumn<Price>[]>(() => [
   { key: 'currency', label: t('catalogWizard.plan.currency'), mono: true },
   { key: 'interval', label: t('catalogWizard.plan.interval') },
   { key: 'model', label: t('catalogWizard.plan.model') },
+  { key: 'taxBehavior', label: t('catalogWizard.plan.taxBehavior') },
   { key: 'amount', label: t('catalogWizard.plan.amount'), align: 'right', mono: true },
 ])
 
@@ -279,6 +303,7 @@ const tierError = (index: number, field: string): string | undefined =>
                 <template #cell="{ row, column, value }">
                   <template v-if="column.key === 'interval'">{{ t(`interval.${row.interval}`, row.intervalCount) }}</template>
                   <template v-else-if="column.key === 'model'">{{ t(`pricingModel.${row.model}`) }}</template>
+                  <template v-else-if="column.key === 'taxBehavior'">{{ t(`catalogWizard.plan.taxBehavior${row.taxBehavior === 'inclusive' ? 'Inclusive' : 'Exclusive'}`) }}</template>
                   <template v-else-if="column.key === 'amount'">
                     <template v-if="row.tiers.length">
                       <span v-for="(tier, i) in row.tiers" :key="i" class="cw__tier">
@@ -309,6 +334,10 @@ const tierError = (index: number, field: string): string | undefined =>
               </VtField>
               <VtField :label="t('catalogWizard.plan.model')" :error="errorText(priceStep.errors.value.model)">
                 <VtSelect v-model="price.model" :options="modelOptions" />
+              </VtField>
+
+              <VtField :label="t('catalogWizard.plan.taxBehavior')" :hint="t('catalogWizard.plan.taxBehaviorHint')" :error="errorText(priceStep.errors.value.tax_behavior)">
+                <VtSelect v-model="price.taxBehavior" :options="taxBehaviorOptions" />
               </VtField>
 
               <VtField v-if="hasAmount" :label="t('catalogWizard.plan.amount')" :hint="t('catalogWizard.plan.amountHint', { n: exponent })" :error="errorText(priceStep.errors.value.amount)" required>
@@ -343,6 +372,19 @@ const tierError = (index: number, field: string): string | undefined =>
 
               <VtButton type="button" variant="secondary" :loading="priceStep.busy.value" @click="addPrice">{{ t('catalogWizard.plan.addPrice') }}</VtButton>
             </div>
+
+            <section v-if="breakdownPrices.length" class="cw__fields cw__fields--wide" :aria-label="t('catalogWizard.plan.breakdownTitle')">
+              <h2 class="cw__heading">{{ t('catalogWizard.plan.breakdownTitle') }}</h2>
+              <p class="cw__meta">{{ t('catalogWizard.plan.breakdownHint') }}</p>
+              <div v-for="p in breakdownPrices" :key="p.id" class="cw__scroll">
+                <VtTable :columns="breakdownColumns" :rows="breakdownRows(p)" :caption="`${priceLabel(p)} — ${t(`catalogWizard.plan.taxBehavior${p.taxBehavior === 'inclusive' ? 'Inclusive' : 'Exclusive'}`)}`">
+                  <template #cell="{ value }">
+                    <template v-if="value === null">{{ t('catalogWizard.plan.breakdownNoRate') }}</template>
+                    <template v-else>{{ value }}</template>
+                  </template>
+                </VtTable>
+              </div>
+            </section>
 
             <section v-if="overridablePrices.length" class="cw__fields cw__fields--wide" :aria-label="t('catalogWizard.plan.overridesTitle')">
               <h2 class="cw__heading">{{ t('catalogWizard.plan.overridesTitle') }}</h2>
@@ -387,6 +429,7 @@ const tierError = (index: number, field: string): string | undefined =>
                 <template #cell="{ row, column, value }">
                   <template v-if="column.key === 'interval'">{{ t(`interval.${row.interval}`, row.intervalCount) }}</template>
                   <template v-else-if="column.key === 'model'">{{ t(`pricingModel.${row.model}`) }}</template>
+                  <template v-else-if="column.key === 'taxBehavior'">{{ t(`catalogWizard.plan.taxBehavior${row.taxBehavior === 'inclusive' ? 'Inclusive' : 'Exclusive'}`) }}</template>
                   <template v-else-if="column.key === 'amount'">
                     <template v-if="row.tiers.length">
                       <span v-for="(tier, i) in row.tiers" :key="i" class="cw__tier">

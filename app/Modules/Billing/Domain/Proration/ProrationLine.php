@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Proration;
 
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 
@@ -37,5 +38,7 @@ final readonly class ProrationLine
         public Carbon $periodEnd,
         public int $quantity = 1,
         public ?string $planVersionId = null,
+        /** Whether `amount` is a GROSS price (M7.4): the tax is extracted from it on the document, not added. */
+        public TaxBehavior $taxBehavior = TaxBehavior::Exclusive,
     ) {}
 }

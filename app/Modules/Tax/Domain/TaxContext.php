@@ -74,7 +74,14 @@ final readonly class TaxContext
          * decision tree is the same one: only the source of the answer moves.
          */
         public bool $withoutNetwork = false,
+        // The part of the document priced GROSS (tax-inclusive, M7.4), beside `amount`,
+        // which stays the part priced net. Null = nothing is priced gross.
+        public ?Money $grossAmount = null,
     ) {
+        if ($grossAmount !== null && ! $grossAmount->currency->is($amount->currency)) {
+            throw new InvalidArgumentException('The gross part is in a different currency than the net part.');
+        }
+
         // Against the standard, not against a shape. A two-letter check passes
         // SP, UK and XI, none of which is a member state — so each one lands on
         // the outside-scope branch at zero per cent, with self-consistent

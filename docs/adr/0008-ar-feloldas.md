@@ -1,6 +1,6 @@
 # ADR 0008 — Ár-feloldás: bruttó/nettó ár és ország-felülírás
 
-**Állapot:** Elfogadva (2026-10-14) — az ország-felülírás (3.–7. pont) megvalósítva az M7.3-ban (`v1.40.0`, 2026-12-25; eltérések: lásd „M7.3 megvalósítás”); a `tax_behavior` (1.–2. pont) az M7.4-re vár. Adótanácsadói megerősítés: D9, HUMAN-QUEUE #131 ✅
+**Állapot:** Elfogadva (2026-10-14) — az ország-felülírás (3.–7. pont) megvalósítva az M7.3-ban (`v1.40.0`, 2026-12-25; eltérések: lásd „M7.3 megvalósítás”); a `tax_behavior` (1.–2. pont) megvalósítva az M7.4-ben (`v1.41.0`, 2026-12-25; eltérések és döntések: lásd „M7.4 megvalósítás”). Adótanácsadói megerősítés: D9, HUMAN-QUEUE #131 ✅
 **Kapcsolódó:** `docs/plans/ui-v2.md` D9, U7; prompt §2.2, §2.6; spec 7.4, 11.2; ADR 0001 (pénz kerekítése), ADR 0002 (fix devizás katalógus), ADR 0004
 **Érinti:** Catalog, Tax, Fx, Subscriptions, Billing, Invoicing
 
@@ -133,3 +133,33 @@ hívja, mint a valós számlázás.
 - **`PriceResolver::resolve(planVersionId, currency, interval, intervalCount, ?country)`** a ténylegesen megvalósult
   szignatúra (a számlázás intervallum szerint is keres), `ResolvedPrice` = ár (a felülírt összeggel) + forrás +
   felülírás-azonosító + ország.
+
+## M7.4 megvalósítás (2026-12-25) — eltérések az ADR szövegétől, és a két nyitott kérdés
+
+Az adótanácsadói megerősítés (D9, HUMAN-QUEUE #131) megvan; a tulajdonos 2026-12-25-én is megerősítette.
+
+- **Migráció egy lépésben, backfill nélkül.** `prices.tax_behavior text NOT NULL DEFAULT 'exclusive'` — PG 11+ alatt
+  metaadat-művelet, nincs újraírás és nincs backfill (a nem-superuser tulajdonos FORCE RLS alatt üres táblát látna, a
+  backfillje csendben nem csinálna semmit). A CHECK `NOT VALID` marad (a minta: `subscription_phases.price_country`).
+  A megjelentetett verzió ára a meglévő triggerrel együtt befagy. Új: `billing_document_lines.gross_amount_minor`
+  (nullable; csak a bruttó árazású soron), CHECK: `amount + tax = gross`.
+- **Egy kalkulátor.** A `TaxEngine` a `TaxContext`-ben kap egy nettó részt (`amount`) és egy bruttó részt
+  (`grossAmount`): a nettóra ráteszi az adót, a bruttóból kivonja (`InclusiveTax::within`), **mindegyiket egy-egy
+  kerekítéssel** (fél felfelé, egész számokon, bázisponttal; hitelesítő soron a nullától elfelé, tükörszerűen).
+  A `DocumentTax` a két csoport adóját külön-külön, largest remainder módszerrel osztja a soraikra. Tisztán nettó
+  bizonylaton ez bitre a régi számítás; tisztán bruttón: `nettó = bruttó − adó` kivonással, nem második kerekítéssel.
+  Ugyanezen megy át a számlázó futás (előre és utólag), az arányosítás, a váltás-előnézet, a `previewNext` és a
+  függő (adó nélküli) bizonylat későbbi értékelése.
+- **Vegyes bizonylat** (nettó árú csomagról bruttóra váltás: a jóváírás és a terhelés más viselkedésű): a bizonylat nettója
+  `N + G − T_g`, adója `T_n + T_g`, végösszege `N + G + T_n` (N: a nettó sorok összege, G: a bruttó soroké; `T_n` a nettóra
+  ráadott, `T_g` a bruttóból kivont adó). Minden összegnek egy kerekítése van.
+- **A sor a bizonylaton a NETTÓT mondja**, a bruttó mellette (`gross_amount_minor`): egy bruttó soron az adó eldöntése után
+  `quantity = 1`, `unit = amount = nettó` (az `amount = unit × quantity` CHECK miatt; a darabszám a hivatkozott
+  csomagváltás-sorokhoz hasonlóan elvész a bizonylaton, a megrendelés a fázison megvan). A bizonylat fejléce
+  mindig nettó + adó = végösszeg; az előnézet sora is a nettót és az adót mutatja.
+- **Az 1. nyitott kérdés (fordított adózás, OSS bruttó árnál):** a konzervatív olvasat — a vevő soha nem fizet többet a kiírt
+  összegnél. Nulla kulcsnál (fordított adózás, tárgyi hatályon kívüli) az adó 0, a nettó = a bruttó, a vevő a kiírt összeget fizeti.
+  A másik olvasat (az ár a nettóra csökken) NINCS megépítve; tulajdonosi döntés (HUMAN-QUEUE #179 (c)).
+- **A 2. nyitott kérdés (kerekítési szint):** bizonylat-szint, ahogy a meglévő nettó út (`LineTax`): egy kerekítés a
+  csoport egészén, a sorok largest remainder szerinti osztása. A Számlázz.hu a fejléc nettó/adó/bruttó hármasát kapja.
+- **Nem épült:** token-csomag bruttó ára (a csomag ára mindig nettó), merchant-szintű (Connect) bruttó ár.

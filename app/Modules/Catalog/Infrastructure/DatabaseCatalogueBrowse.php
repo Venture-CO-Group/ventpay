@@ -189,7 +189,7 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
         }
 
         $prices = $this->table('prices')
-            ->select(['id', 'plan_version_id', 'currency', 'billing_interval', 'interval_count', 'model', 'amount_minor', 'package_size', 'meter_key'])
+            ->select(['id', 'plan_version_id', 'currency', 'billing_interval', 'interval_count', 'model', 'amount_minor', 'package_size', 'meter_key', 'tax_behavior'])
             ->whereIn('plan_version_id', $versionIds)
             ->orderBy('currency')
             ->orderBy('billing_interval')
@@ -226,6 +226,7 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
                     flatAmount: Money::of((int) $t->flat_amount_minor, $currency),
                 ), $tiers[(string) $p->id] ?? []),
                 id: (string) $p->id,
+                taxBehavior: (string) ($p->tax_behavior ?? 'exclusive'),
             );
         }
 

@@ -18,5 +18,7 @@ final readonly class NextInvoiceLine
         public Money $amount,
         public Carbon $periodStart,
         public Carbon $periodEnd,
+        /** The tax inside this line (M7.4: a gross-priced line states its net in `amount` and the tax here); null when not computed. */
+        public ?Money $tax = null,
     ) {}
 }

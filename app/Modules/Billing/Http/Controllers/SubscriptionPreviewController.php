@@ -216,6 +216,9 @@ final class SubscriptionPreviewController
      */
     private function toArray(ProrationResult $result, string $subscriptionId): array
     {
+        // The TAX-FREE net, whatever the lines' price behaviour (M7.4).
+        [$net, $determined] = $this->planner->periodNet($subscriptionId, $result);
+
         return [
             // Specifikáció 10.3: the discount is its own document line, not a
             // changed unit price, so these amounts are list price and the
@@ -243,13 +246,19 @@ final class SubscriptionPreviewController
                 'period_end' => $line->periodEnd->toIso8601String(),
                 'quantity' => $line->quantity,
                 'plan_version_id' => $line->planVersionId,
+                // Additive (M7.4): `exclusive` — `amount` is the net, the tax is added; `inclusive` —
+                // `amount` is the gross the customer pays, the tax is inside it (`period_net` has it taken out).
+                'tax_behavior' => $line->taxBehavior->value,
             ], $result->lines),
             // The whole period's proration, not this change's price. A
             // second change in the same period adds two more lines and moves
             // this number, so a consumer that prints it as "we will deduct
             // this now" is wrong from the second change onwards. The name says
             // which of the two it is, because /v1 freezes.
-            'period_net' => $result->net()->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'period_net' => $net->toArrayLocalized(MoneyDisplay::requestLocale()),
+            // Additive (M7.4): false only when a gross line's tax cannot be decided yet (no billing
+            // address); `period_net` is then the lines as listed.
+            'period_net_determined' => $determined,
         ];
     }
 }

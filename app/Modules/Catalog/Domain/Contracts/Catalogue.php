@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\PlanVersionRef;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 
@@ -38,6 +39,7 @@ interface Catalogue
         ?Money $amount = null,
         ?PriceDefinition $definition = null,
         int $intervalCount = 1,
+        TaxBehavior $taxBehavior = TaxBehavior::Exclusive,
     ): PriceRef;
 
     /**

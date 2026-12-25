@@ -49,6 +49,9 @@ final readonly class TaxDecision
          * treatment that names no place at all.
          */
         public ?DecisionGrounds $grounds = null,
+        // The part of `taxAmount` that was extracted from a gross-priced amount
+        // (M7.4); null when nothing was priced gross. The rest was added on a net.
+        public ?Money $inclusiveTax = null,
     ) {
         // Only OSS, because only OSS can be reached under an outage: domestic
         // never asks the service, and the other treatments are not what the
