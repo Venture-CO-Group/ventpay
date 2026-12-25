@@ -29,5 +29,9 @@ final readonly class CustomerInvoice
         public ?Money $total,
         public Carbon $issuedAt,
         public bool $pdfAvailable,
+        /** The issuer as the invoice named it when it went out; null for a row from before it was kept. */
+        public ?string $issuerName = null,
+        /** The payment due date the invoice itself carried; null where none was kept. */
+        public ?Carbon $dueOn = null,
     ) {}
 }

@@ -109,7 +109,7 @@ function dl_document(string $tenantId, string $externalRef, string $status = 'op
     return $id;
 }
 
-function dl_fiscal(string $tenantId, string $account, string $documentId, string $kind, string $state, ?string $issuedAt, ?string $number = null, ?int $gross = null, bool $pdf = false): string
+function dl_fiscal(string $tenantId, string $account, string $documentId, string $kind, string $state, ?string $issuedAt, ?string $number = null, ?int $gross = null, bool $pdf = false, ?string $issuer = 'Venture CO Group Kft.', ?string $dueOn = '2026-03-09'): string
 {
     $id = (string) Str::uuid();
     $reference = $pdf ? 'ventvault-pending/'.$tenantId.'/'.$id.'.pdf' : null;
@@ -124,6 +124,9 @@ function dl_fiscal(string $tenantId, string $account, string $documentId, string
         'issued_at' => $issuedAt === null ? null : Carbon::parse($issuedAt),
         'expected_gross_minor' => $gross, 'amount_currency' => $gross === null ? null : 'HUF',
         'pdf_reference' => $reference,
+        // The issue-time snapshot (what the fiscal PDF says), not today's config.
+        'issuer_name' => $state === 'issued' ? $issuer : null,
+        'due_on' => $state === 'issued' ? $dueOn : null,
         'created_at' => now(), 'updated_at' => now(),
     ]);
 
@@ -415,6 +418,93 @@ it('a rate limit tokenenként él, és nyers IP sehol nem tárolódik', function
     }
 });
 
+// ---------------------------------------------------------------- issuer and due date are the document's own
+
+it('a kiállító és a fizetési határidő a kiállításkor rögzített — a mai konfiguráció nem írja át, és nem mond ellent a PDF-nek', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $document = dl_document($this->alpha->id, 'vemoa:biz_5');
+    dl_fiscal($this->alpha->id, $this->account, $document, 'invoice', 'issued', '2026-03-09T10:00:00Z', 'VEM-2026-5', 12_700, true, 'Régi Kibocsátó Zrt.', '2026-03-24');
+    $url = (string) app(DocumentLinks::class)->issue($document, DocumentLinkOrigin::Admin)->url;
+    $this->context->forget();
+    $token = substr($url, strrpos($url, '/') + 1);
+
+    // The invoicer's term and the default issuer changed AFTER the invoice went out.
+    config()->set('ventpay.invoicing.szamlazz.payment_terms_days', 45);
+
+    $html = (string) $this->get('/p/invoice/'.$token, ['Accept-Language' => 'hu'])->assertOk()->getContent();
+
+    expect($html)->toContain('Régi Kibocsátó Zrt.')
+        ->toContain(Carbon::parse('2026-03-24')->locale('hu')->isoFormat('L'))
+        ->not->toContain(Carbon::parse('2026-04-23')->locale('hu')->isoFormat('L'))
+        ->not->toContain('Venture CO Group Kft.');
+});
+
+it('a kibocsátó és a határidő nélküli (régi) sorról az oldal egyiket sem mutatja — a mai értéket soha', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $document = dl_document($this->alpha->id, 'vemoa:biz_6');
+    dl_fiscal($this->alpha->id, $this->account, $document, 'invoice', 'issued', '2026-03-09T10:00:00Z', 'VEM-2026-6', 12_700, true, null, null);
+    $url = (string) app(DocumentLinks::class)->issue($document, DocumentLinkOrigin::Admin)->url;
+    $this->context->forget();
+    $token = substr($url, strrpos($url, '/') + 1);
+    config()->set('ventpay.invoicing.szamlazz.payment_terms_days', 8);
+
+    $response = $this->get('/p/invoice/'.$token, ['Accept-Language' => 'en'])->assertOk();
+    $html = (string) $response->getContent();
+
+    expect($html)->toContain('VEM-2026-6')
+        ->not->toContain('Venture CO Group Kft.')
+        ->not->toContain('Due')
+        ->not->toContain('<h1');
+});
+
+// ---------------------------------------------------------------- defence in depth, per-address limit, retention
+
+it('elfelejtett ügyfél bizonylatára a szolgáltatás maga sem ad linket (409), a hívó láthatósági ellenőrzésétől függetlenül', function () {
+    $this->context->bind($this->alpha->id, Mode::Test);
+    DB::table('customers')->where('id', $this->customer)->update(['forgotten_at' => now()]);
+
+    expect(fn () => app(DocumentLinks::class)->issue($this->document, DocumentLinkOrigin::Admin))->toThrow(DocumentLinkUnavailable::class);
+    expect(DB::table('document_links')->count())->toBe(0);
+});
+
+it('a rate limit címenként is él: egy címről sok különböző token 429, és a gyorsítótár kulcsában nincs nyers IP', function () {
+    config()->set('ventpay.documents.rate_limit_per_minute', 2);
+    $this->context->bind($this->alpha->id, Mode::Test);
+    $tokens = [];
+
+    foreach (range(1, 5) as $i) {
+        $document = dl_document($this->alpha->id, 'vemoa:biz_a'.$i);
+        dl_fiscal($this->alpha->id, $this->account, $document, 'invoice', 'issued', '2026-03-09T10:00:00Z', 'VEM-A'.$i, 12_700, true);
+        $url = (string) app(DocumentLinks::class)->issue($document, DocumentLinkOrigin::Admin)->url;
+        $tokens[] = substr($url, strrpos($url, '/') + 1);
+    }
+    $this->context->forget();
+
+    // The address bucket is twice the token one: 4 pass, the fifth token is refused.
+    foreach (array_slice($tokens, 0, 4) as $token) {
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])->get('/p/invoice/'.$token)->assertOk();
+    }
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])->get('/p/invoice/'.$tokens[4])->assertStatus(429);
+
+    // Another address is not punished for it.
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.10'])->get('/p/invoice/'.$tokens[4])->assertOk();
+
+    $store = Cache::getStore();
+    $keys = (new ReflectionProperty($store, 'storage'))->getValue($store);
+    $dump = json_encode(array_keys($keys));
+
+    // The limiter stores md5(key); the key itself is an HMAC of the address.
+    // Neither the raw address nor an unkeyed hash of it may be what is stored.
+    $stored = array_map(fn (string $key): string => explode(':', $key)[0], array_keys($keys));
+    $unkeyed = array_map(fn (string $ip): string => md5('document-page-address:'.$ip), ['198.51.100.9', '198.51.100.10']);
+
+    expect($stored)->not->toBeEmpty()
+        ->and(array_intersect($stored, $unkeyed))->toBe([])
+        ->and($dump)->not->toContain('198.51.100.9')
+        ->and($dump)->not->toContain('198.51.100.10')
+        ->and($dump)->not->toContain($tokens[4]);
+});
+
 // ---------------------------------------------------------------- the state and the PDF
 
 it('a PDF a számlázó saját, archivált fájlja, letöltésként, gyorsítótár nélkül', function () {
@@ -444,7 +534,12 @@ it('ha a bizonylat még nincs kiállítva, az oldal ezt mondja (állapot, nem 50
         ->not->toContain('/pdf')
         ->not->toContain('VEM-');
 
-    $this->get('/p/invoice/'.$token.'/pdf')->assertStatus(409);
+    $pdf = $this->get('/p/invoice/'.$token.'/pdf', ['Accept-Language' => 'en']);
+
+    expect($pdf->status())->toBe(409)
+        ->and($pdf->headers->get('Content-Type'))->not->toContain('application/pdf')
+        ->and($pdf->headers->get('Cache-Control'))->toContain('no-store')
+        ->and((string) $pdf->getContent())->toContain('not available yet');
 });
 
 it('kiállított, de még nem archivált PDF: az oldal mutatja a számot, a letöltés 409 — nem 500', function () {
@@ -459,7 +554,11 @@ it('kiállított, de még nem archivált PDF: az oldal mutatja a számot, a let�
 
     expect($html)->toContain('VEM-2026-9')->not->toContain('/pdf');
 
-    $this->get('/p/invoice/'.$token.'/pdf')->assertStatus(409);
+    $pdf = $this->get('/p/invoice/'.$token.'/pdf', ['Accept-Language' => 'en']);
+
+    expect($pdf->status())->toBe(409)
+        ->and($pdf->headers->get('Content-Type'))->not->toContain('application/pdf')
+        ->and((string) $pdf->getContent())->toContain('not available yet');
 });
 
 it('a bizonylat állapota: fizetve, érvénytelenítve és a többi — kiírva, nem találgatva', function () {

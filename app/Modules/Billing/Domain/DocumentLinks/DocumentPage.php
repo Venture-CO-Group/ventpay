@@ -23,7 +23,7 @@ final readonly class DocumentPage
      * @param  list<DocumentPageLine>  $lines
      */
     public function __construct(
-        public string $issuerName,
+        public ?string $issuerName,
         public ?string $number,
         public ?Carbon $issuedOn,
         public ?Carbon $dueOn,

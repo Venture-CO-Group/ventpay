@@ -38,6 +38,13 @@ PDF on the page are the invoicer's.
 
 ### Changed
 - `CustomerInvoices::invoiceOf()` (Invoicing, Domain): the issued invoice of a billing document.
+- **Review round (#182):** the page reads the issuer's name and the due date from the issued invoice itself — two new
+  nullable `fiscal_documents` columns (`issuer_name`, `due_on`, one additive migration) written by the issuance — never
+  from today's config; a row from before them shows neither. `DocumentLinks::issue()` refuses a forgotten customer
+  itself (409), independent of the caller's visibility check. New daily `ventpay:prune-document-links` (30 days after a
+  link expired or was revoked; `ventpay.retention.document_link_days`; the route index keeps a hash and ids only and is
+  not pruned). Tests: per-address rate limit and no raw address in the cache keys, the 409 PDF tests also check status,
+  headers and body. `AdminSessionTest`'s admin route count went 99 → 100 (the new revoke route).
 - `OpenAPI` + `sdk/ventpay-v1.ts` (`createDocumentLink`, `DocumentLink`).
 - Test: `CustomerNotificationsScreenTest` counts two notifications (the catalogue grew by one).
 - Decisions and open questions: HUMAN-QUEUE #177.

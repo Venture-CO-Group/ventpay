@@ -276,6 +276,11 @@ Schedule::command('ventpay:prune-invoice-previews')
     ->dailyAt('03:40')
     ->name('ventpay:prune-invoice-previews');
 
+// M7.7: a dead public document link (expired or revoked) goes 30 days later.
+Schedule::command('ventpay:prune-document-links')
+    ->dailyAt('03:45')
+    ->name('ventpay:prune-document-links');
+
 // ADR 0003, owner decision 2026-10-01: an abandoned wizard setup's free-text
 // reason does not live forever either. On the APPLICATION connection — see
 // the command's own docblock for why this one differs from its siblings

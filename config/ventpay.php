@@ -1667,6 +1667,9 @@ return [
         // The Null invoicer's previews: pseudonymous test-mode data, not a
         // fiscal record (ventpay:prune-invoice-previews).
         'invoice_preview_days' => 90,
+        // A dead public document link (expired or revoked) goes this many days
+        // after it died (ventpay:prune-document-links).
+        'document_link_days' => 30,
         // Step-up challenges (ADR 0005): who proved a second factor for which
         // request. The fact stays in the audit; the row ends here.
         'step_up_days' => 90,

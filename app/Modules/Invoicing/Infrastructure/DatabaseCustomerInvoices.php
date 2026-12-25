@@ -160,7 +160,7 @@ final readonly class DatabaseCustomerInvoices implements CustomerInvoices
             ->where('state', 'issued')
             ->select([
                 'id', 'billing_document_id', 'kind', 'number', 'is_fiscal', 'issued_at',
-                'expected_gross_minor', 'amount_currency', 'pdf_reference',
+                'expected_gross_minor', 'amount_currency', 'pdf_reference', 'issuer_name', 'due_on',
             ]);
     }
 
@@ -178,6 +178,8 @@ final readonly class DatabaseCustomerInvoices implements CustomerInvoices
             total: $this->total($row, $kind),
             issuedAt: Carbon::parse((string) $row->issued_at),
             pdfAvailable: is_string($row->pdf_reference) && $row->pdf_reference !== '',
+            issuerName: is_string($row->issuer_name) && $row->issuer_name !== '' ? $row->issuer_name : null,
+            dueOn: is_string($row->due_on) ? Carbon::parse($row->due_on)->startOfDay() : null,
         );
     }
 

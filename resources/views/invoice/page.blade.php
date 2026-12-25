@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<title>{{ __('invoice.title', ['issuer' => $issuer], $locale) }}</title>
+<title>{{ $issuer !== null ? __('invoice.title', ['issuer' => $issuer], $locale) : __('invoice.heading', [], $locale) }}</title>
 @vite(['resources/css/pay.css'])
 </head>
 <body>
@@ -14,7 +14,9 @@
 <p class="pay__banner" role="note">{{ __('invoice.test_mode', [], $locale) }}</p>
 @endif
 <section class="pay__card">
+@if ($issuer !== null)
 <h1 class="pay__merchant">{{ $issuer }}</h1>
+@endif
 <h2 class="pay__subheading">{{ __('invoice.heading', [], $locale) }}</h2>
 <dl class="pay__facts">
 @if ($number !== null)

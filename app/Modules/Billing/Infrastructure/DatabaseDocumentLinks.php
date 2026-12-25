@@ -16,8 +16,8 @@ use App\Modules\Billing\Domain\DocumentLinks\DocumentPdf;
 use App\Modules\Billing\Domain\DocumentLinks\DocumentPdfUnavailable;
 use App\Modules\Billing\Domain\DocumentLinks\IssuedDocumentLink;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Domain\Contracts\CustomerInvoices;
-use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\InvoicePdfNotReady;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -48,7 +48,7 @@ final readonly class DatabaseDocumentLinks implements DocumentLinks
         private Tenants $tenant,
         private BillingDocumentBrowse $documents,
         private CustomerInvoices $invoices,
-        private Issuers $issuers,
+        private Customers $customers,
         private PublicLinkRoutes $routes,
         private AuditLog $audit,
         private CurrentActor $actors,
@@ -86,6 +86,12 @@ final readonly class DatabaseDocumentLinks implements DocumentLinks
                 $document = $this->documents->detail($billingDocumentId);
 
                 if ($document === null || $document->status === DocumentStatus::Draft) {
+                    throw DocumentLinkUnavailable::make();
+                }
+
+                // Defence in depth: whoever calls, a forgotten customer gets
+                // no new address — not left to the caller's visibility check.
+                if ($this->customers->isForgotten($document->customerId)) {
                     throw DocumentLinkUnavailable::make();
                 }
 
@@ -258,12 +264,13 @@ final readonly class DatabaseDocumentLinks implements DocumentLinks
         $issuedOn = $issued?->copy()->setTimezone($timezone)->startOfDay();
 
         return new DocumentPage(
-            issuerName: $this->issuers->current()->name,
+            // Both from the issued invoice itself — never today's config, so
+            // the page cannot contradict the fiscal PDF. None while it is not
+            // issued, or for a row from before they were kept.
+            issuerName: $invoice?->issuerName,
             number: $invoice?->number,
             issuedOn: $issuedOn,
-            // The invoicer's payment term, the one the invoice itself was
-            // asked to print (collection is automatic, so zero days by default).
-            dueOn: $invoice === null ? null : $issuedOn?->copy()->addDays(max(0, (int) $this->config->get('ventpay.invoicing.szamlazz.payment_terms_days', 0))),
+            dueOn: $invoice?->dueOn,
             status: $document->status,
             lines: $lines,
             net: $document->total->minus($document->tax),

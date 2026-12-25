@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
@@ -83,6 +84,26 @@ it('a sikeres kiállítás sorszámmal és NAV-státusszal rögzül', function (
         ->and($row->external_id)->toBe('2026-A-1')
         // Amit a szolgáltató mondott, szó szerint. ventPay nem hív NAV-ot.
         ->and($row->nav_status)->toBe('reported');
+});
+
+it('a kiállítás rögzíti a kibocsátó nevét és a fizetési határidőt — a számla saját adata, nem a mai konfiguráció', function () {
+    config()->set('ventpay.invoicing.szamlazz.payment_terms_days', 14);
+    $request = null;
+    invoicer_that(function (IssueInvoiceRequest $given) use (&$request) {
+        $request = $given;
+
+        return issued_result();
+    });
+
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+    $id = $this->issuance->issueFor($documentId);
+
+    config()->set('ventpay.invoicing.szamlazz.payment_terms_days', 99);
+
+    $row = DB::table('fiscal_documents')->where('id', $id)->first();
+
+    expect($row->issuer_name)->toBe(app(Issuers::class)->current()->name)
+        ->and($row->due_on)->toBe($request->dueDate);
 });
 
 it('MINDEN kísérlet sort hagy — a sikeres is', function () {

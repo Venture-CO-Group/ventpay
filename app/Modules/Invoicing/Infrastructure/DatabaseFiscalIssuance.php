@@ -15,6 +15,7 @@ use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
@@ -101,6 +102,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private Outbox $outbox,
         private TokenPackageDocuments $tokenDocuments,
         private TokenPackages $tokenPackages,
+        private Issuers $issuers,
     ) {}
 
     public function retainBuyer(string $customerId): void
@@ -514,7 +516,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             throw $e;
         }
 
-        $this->recordIssued($id, $attempt, $digest, $result);
+        $this->recordIssued($id, $attempt, $digest, $result, $request);
 
         // After the document is recorded, and unable to unmake it. See
         // archivePdf(): by this point the invoice exists at the provider and
@@ -1419,11 +1421,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         ]);
     }
 
-    private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
+    private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result, IssueInvoiceRequest|CorrectionRequest|StornoRequest $request): void
     {
         $now = Date::now();
 
-        $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now): void {
+        $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now, $request): void {
             $recorded = $this->documents()
                 ->where('id', $id)
                 // Still the row we claimed. If something else issued this
@@ -1442,6 +1444,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     // reader takes for a real invoice.
                     'is_fiscal' => $result->isFiscal,
                     'issued_at' => $now,
+                    // Snapshot for the public document page (M7.7): what the
+                    // invoice said when it went out, not today's config.
+                    'issuer_name' => $this->issuers->current()->name,
+                    'due_on' => $request instanceof IssueInvoiceRequest ? $request->dueDate : null,
                     'attempts' => $attempt,
                     'last_error_code' => null,
                     // What the invoicer says it printed, when it said anything
