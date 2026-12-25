@@ -329,18 +329,144 @@ it('az adatbázis is őrzi: a fizetés saját bizonylata egy — számla ÉS há
         ->and(fn () => DB::table('merchant_fiscal_documents')->where('id', $own)->update(['parent_document_id' => null]))->toThrow(QueryException::class);
 });
 
-it('tulajdonság: tetszőleges hátralék- és visszatérítés-sorozatra a végszámla és helyesbítői bitre foglaló + hátralékok − visszatérítések; minden bizonylaton nettó + áfa = bruttó', function () {
-    mt_srand(202612251);
+/** What the tax authority has of the final invoice: its gross and its ISSUED corrections (a storno: zero). */
+function sd_fiscal_total(string $final): int
+{
+    $total = (int) sd_doc($final)->gross_minor;
 
-    foreach (range(1, 6) as $case) {
+    foreach (sd_children($final) as $child) {
+        if ($child->state !== 'issued') {
+            continue;
+        }
+
+        if ($child->kind === 'storno') {
+            return 0;
+        }
+
+        $total += $child->merchant_refund_id === null ? (int) $child->gross_minor : -(int) $child->gross_minor;
+    }
+
+    return $total;
+}
+
+function sd_fail(string $id, string $state = 'abandoned', string $code = 'invoicer_unavailable'): void
+{
+    app(TenantContext::class)->runFor(test()->tenant->id, fn () => DB::table('merchant_fiscal_documents')->where('id', $id)
+        ->update(['state' => $state, 'last_error_code' => $code, 'claimed_at' => null, 'next_attempt_at' => null]), Mode::Test);
+}
+
+it('BLOCKING (#181 review): elbukott növelő után a hátralék visszatérítésének nincs mit csökkentenie — a végszámla soha nem megy nulla alá; a növelő kiállása után a csökkentő is jön', function () {
+    // The reviewer's case: deposit 10 000, final 10 000, a balance of 50 000 whose increase is abandoned.
+    [$deposit, , $final] = sd_settled(10_000, 'vemoa:abandoned');
+    $balance = sd_payment(MerchantPaymentPurpose::Balance, 50_000, 'vemoa:abandoned');
+    $increase = sd_issuance()->openForPayment($balance);
+    sd_fail($increase);
+
+    $balanceRefund = sd_refund($balance, 50_000);
+
+    expect(sd_issuance()->openForRefund($balanceRefund))->toBeNull()
+        ->and(collect(sd_children($final))->where('merchant_refund_id', $balanceRefund)->all())->toBe([])
+        ->and(DB::table('audit_logs')->where('action', 'merchant_fiscal_document.refund_without_invoice')->where('resource_id', $balance)->exists())->toBeTrue();
+
+    // The deposit's full refund meanwhile: a correction (the final invoice has a correction row), measured on what stands.
+    $depositDoc = sd_issuance()->openForRefund(sd_refund($deposit, 10_000));
+    sd_issuance()->issue($depositDoc);
+
+    expect(sd_doc($depositDoc)->kind)->toBe('correction')
+        ->and(sd_doc($depositDoc)->state)->toBe('issued')
+        ->and(sd_fiscal_total($final))->toBe(0);
+
+    // A person puts the increase back: it issues, and the balance's refund follows it — never before.
+    sd_issuance()->reopen($increase, 'a számlázó újra elérhető', 'ops');
+    sd_issuance()->issue($increase);
+    $decrease = collect(sd_children($final))->firstWhere('merchant_refund_id', $balanceRefund);
+
+    expect(sd_doc($increase)->state)->toBe('issued')
+        ->and($decrease)->not->toBeNull()
+        ->and($decrease->state)->toBe('issued')
+        ->and((int) $decrease->gross_minor)->toBe(50_000)
+        ->and(sd_fiscal_total($final))->toBe(0);
+});
+
+it('BLOCKING (#181 review): a még függő növelőt a hátralék csökkentője nem előzheti meg — vár (kísérlet nélkül), és ha a növelő elbukik, örökli', function () {
+    [, , $final] = sd_settled(10_000, 'vemoa:pending-inc');
+    $balance = sd_payment(MerchantPaymentPurpose::Balance, 5_000, 'vemoa:pending-inc');
+    $increase = sd_issuance()->openForPayment($balance);
+
+    $decrease = sd_issuance()->openForRefund(sd_refund($balance, 5_000));
+    sd_issuance()->issue($decrease);
+
+    expect(sd_doc($decrease)->kind)->toBe('correction')
+        ->and(sd_doc($decrease)->state)->toBe('pending')
+        ->and((int) sd_doc($decrease)->attempts)->toBe(0)
+        ->and($this->invoicer->correctCalls)->toBe(0)
+        ->and(sd_fiscal_total($final))->toBe(10_000);
+
+    // The increase is refused: the decrease inherits its cause (an outage would keep it waiting instead).
+    sd_fail($increase, 'failed', 'invoicer_rejected');
+    DB::table('merchant_fiscal_documents')->where('id', $decrease)->update(['next_attempt_at' => null]);
+    sd_issuance()->issue($decrease);
+
+    expect(sd_doc($decrease)->state)->toBe('failed')
+        ->and((bool) sd_doc($decrease)->inherited_failure)->toBeTrue()
+        ->and(sd_fiscal_total($final))->toBe(10_000);
+
+    // Fixed: the increase issues first, then the decrease is put back and follows.
+    sd_issuance()->reopen($increase, 'javítva', 'ops');
+    sd_issuance()->issue($increase);
+
+    expect(sd_doc($increase)->state)->toBe('issued')
+        ->and(sd_doc($decrease)->state)->toBe('issued')
+        ->and($this->invoicer->correctCalls)->toBe(2)
+        ->and($this->invoicer->lastCorrection->increases)->toBeFalse()
+        ->and(sd_fiscal_total($final))->toBe(10_000);
+});
+
+it('a csökkentő kiállításának utolsó őre: ha a végszámla kiállított összege alá menne, nem küldi (vár)', function () {
+    [$deposit, , $final] = sd_settled(10_000, 'vemoa:floor');
+    $decrease = sd_issuance()->openForRefund(sd_refund($deposit, 4_000));
+    // An earlier decrease issued behind ventPay's back (or a row fixed by hand): only 3 000 stands.
+    $row = (array) sd_doc($decrease);
+    DB::transaction(fn () => DB::table('merchant_fiscal_documents')->insert(array_merge($row, [
+        'id' => (string) Str::uuid(), 'merchant_refund_id' => sd_refund($deposit, 6_000), 'gross_minor' => 7_000, 'state' => 'issued',
+        'number' => 'ANNA-X', 'external_id' => 'ext-x', 'issued_at' => now(), 'net_minor' => 5_512, 'vat_minor' => 1_488,
+        'rate_bps' => 2700, 'tax_rate_id' => sd_doc($final)->tax_rate_id, 'created_at' => now()->subMinute(),
+    ])));
+
+    sd_issuance()->issue($decrease);
+
+    expect(sd_doc($decrease)->state)->toBe('pending')
+        ->and($this->invoicer->correctCalls)->toBe(0)
+        ->and(sd_fiscal_total($final))->toBe(3_000);
+});
+
+it('SHOULD (#181 review): csak az élő (függő vagy kiállt) sztornó zárja ki a végszámlát — egy elbukott sztornó után a hátralék a végszámlát növeli', function () {
+    [$deposit, , $final] = sd_settled(3_000, 'vemoa:failed-storno');
+    $storno = sd_issuance()->openForRefund(sd_refund($deposit, 3_000));
+    sd_fail($storno, 'failed');
+
+    $balance = sd_payment(MerchantPaymentPurpose::Balance, 2_000, 'vemoa:failed-storno');
+    $doc = sd_issuance()->openForPayment($balance);
+
+    expect(sd_doc($storno)->kind)->toBe('storno')
+        ->and(sd_doc($doc)->kind)->toBe('correction')
+        ->and(sd_doc($doc)->parent_document_id)->toBe($final);
+});
+
+it('tulajdonság: tetszőleges hátralék- és visszatérítés-sorozatra, elbukó növelőkkel is, a végszámla kiállított összege soha nem negatív, és a javítások után bitre foglaló + hátralékok − visszatérítések; minden bizonylaton nettó + áfa = bruttó', function () {
+    mt_srand(202612252);
+
+    foreach (range(1, 10) as $case) {
         $currency = $case % 2 === 0 ? 'EUR' : 'HUF';
         $booking = 'vemoa:prop-'.$case;
         $depositAmount = mt_rand(1_000, 2_000_000);
         [$deposit, , $final] = sd_settled($depositAmount, $booking, $currency);
         $refundable = [$deposit => $depositAmount];
         $expected = $depositAmount;
+        $failed = [];
+        $stornoed = false;
 
-        foreach (range(1, mt_rand(2, 5)) as $step) {
+        foreach (range(1, mt_rand(2, 6)) as $step) {
             $open = array_filter($refundable, fn (int $left): bool => $left > 0);
 
             if ($open !== [] && mt_rand(0, 1) === 1) {
@@ -355,33 +481,47 @@ it('tulajdonság: tetszőleges hátralék- és visszatérítés-sorozatra a vég
                 $doc = sd_issuance()->openForPayment($payment);
                 $refundable[$payment] = $amount;
                 $expected += $amount;
+
+                if (mt_rand(0, 3) === 0) {
+                    // The provider gives up on this increase: refunds of it must wait for it.
+                    sd_fail($doc);
+                    $failed[] = $doc;
+                    $doc = null;
+                }
             }
 
-            sd_issuance()->issue($doc);
+            if ($doc !== null) {
+                sd_issuance()->issue($doc);
+                $stornoed = $stornoed || sd_doc($doc)->kind === 'storno';
+            }
 
-            if (sd_doc($doc)->kind === 'storno') {
-                $expected = 0;
+            expect(sd_fiscal_total($final))->toBeGreaterThanOrEqual(0);
 
+            foreach ($failed as $increase) {
+                // A balance whose increase never issued has nothing on the final invoice to take off.
+                expect(collect(sd_children($final))->where('merchant_payment_id', sd_doc($increase)->merchant_payment_id)
+                    ->whereNotNull('merchant_refund_id')->where('state', 'issued')->all())->toBe([]);
+            }
+
+            if ($stornoed) {
                 break;
             }
         }
 
-        $children = sd_children($final);
-        $total = (int) sd_doc($final)->gross_minor;
+        // A person fixes every abandoned increase: each issues, its refunds follow.
+        foreach ($failed as $increase) {
+            sd_issuance()->reopen($increase, 'javítva', 'ops');
+            sd_issuance()->issue($increase);
+            expect(sd_fiscal_total($final))->toBeGreaterThanOrEqual(0);
+        }
 
-        foreach ($children as $child) {
+        foreach (sd_children($final) as $child) {
             expect($child->state)->toBe('issued')
                 ->and($child->currency)->toBe($currency)
                 ->and((int) $child->net_minor + (int) $child->vat_minor)->toBe((int) $child->gross_minor)
                 ->and((int) $child->vat_minor)->toBeGreaterThanOrEqual(0);
-
-            $total += match (true) {
-                $child->kind === 'storno' => -$total,
-                $child->merchant_refund_id === null => (int) $child->gross_minor,
-                default => -(int) $child->gross_minor,
-            };
         }
 
-        expect($total)->toBe($expected);
+        expect(sd_fiscal_total($final))->toBe($stornoed ? 0 : $expected);
     }
 });

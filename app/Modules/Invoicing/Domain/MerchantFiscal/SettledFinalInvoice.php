@@ -19,7 +19,11 @@ use InvalidArgumentException;
  *
  * Every figure is a gross the documents state (no arithmetic beyond adding
  * stated amounts, so no rounding): what the final invoice states, plus what its
- * increasing corrections state, minus what its decreasing ones state.
+ * increasing corrections state, minus what its decreasing ones state. Which
+ * corrections count is the caller's (only what has issued or will issue
+ * without overtaking an increase — #181 review); `hasCorrections` says a
+ * correction exists at all, so a storno never cancels a document a failed
+ * correction may still be issued against.
  */
 final readonly class SettledFinalInvoice
 {
@@ -27,6 +31,8 @@ final readonly class SettledFinalInvoice
         public Money $stated,
         public Money $increased,
         public Money $decreased,
+        /** A correction row exists in any state — a failed one may still issue, so no storno over it. */
+        public bool $hasCorrections = false,
     ) {
         if ($increased->currency->code !== $stated->currency->code || $decreased->currency->code !== $stated->currency->code) {
             throw new InvalidArgumentException('A final invoice and its corrections are in one currency.');
@@ -48,7 +54,7 @@ final readonly class SettledFinalInvoice
 
     public function corrected(): bool
     {
-        return ! $this->increased->isZero() || ! $this->decreased->isZero();
+        return $this->hasCorrections || ! $this->increased->isZero() || ! $this->decreased->isZero();
     }
 
     /** Full → storno, partial → correction, and a correction once the invoice has been corrected. */

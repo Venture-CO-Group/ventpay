@@ -22,7 +22,8 @@ uses(RefreshesSchema::class);
 
 /*
  * Connect V7b: a merchant saját fiókjából kiállított bizonylatok kérés-törzse —
- * előlegszámla, végszámla, alanyi adómentes számla, az előleg helyesbítője —
+ * előlegszámla, végszámla, alanyi adómentes számla, az előleg helyesbítője, a
+ * lezáró végszámla NÖVELŐ helyesbítője (v1.38.1, pozitív tétel) —
  * BITRE (aranyminta a `tests/Golden/szamlazz/merchant-*.xml` alatt: 14. tiltás,
  * külön review nélkül nem igazítható a kódhoz) ÉS érvényesen a szolgáltató
  * sémája szerint. A fiók a merchanté: `forMerchantKey()`, nem az üzembe állított kulcs.

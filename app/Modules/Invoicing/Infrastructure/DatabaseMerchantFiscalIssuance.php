@@ -180,8 +180,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         }
 
         $payment = $this->payments->find($refund->paymentId);
+        // A balance added to a settling final invoice: its increase is a dependency too (#181 review).
+        $increase = $parent !== null && (bool) ($parent->settles_deposit ?? false) ? $this->increaseOf($refund->paymentId, $parent) : null;
 
-        if ($parent === null || $payment === null || ! in_array((string) $parent->state, ['pending', 'issued'], true)) {
+        if ($parent === null || $payment === null || ! in_array((string) $parent->state, ['pending', 'issued'], true)
+            || ($increase !== null && ! in_array((string) $increase->state, ['pending', 'issued'], true))) {
             // No invoice stands to be corrected: never issued, or it failed
             // and nothing was ever reported to the tax authority.
             $this->audit->record(
@@ -285,16 +288,20 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
      */
     private function openWaitingReversals(object $doc): void
     {
-        if (! in_array((string) $doc->kind, self::PRIMARY, true)) {
+        $isIncrease = (string) $doc->kind === MerchantFiscalKind::Correction->value && $doc->merchant_refund_id === null;
+
+        if (! in_array((string) $doc->kind, self::PRIMARY, true) && ! $isIncrease) {
             return;
         }
 
+        // An increase issued (#181 review): the refunds of its balance — waiting, or failed only
+        // because it had — follow it now.
         $payments = [(string) $doc->merchant_payment_id];
 
         if ((bool) ($doc->settles_deposit ?? false)) {
             // A settling final invoice issued (v1.38.1): the balances added to it that failed only
             // because it had go back and are tried now; then the refunds of the deposit and of
-            // those balances that had nothing to correct get their documents.
+            // the deposit (each increase opens its own balance's refunds when it issues) get their documents.
             $increases = $this->documents()->where('parent_document_id', $doc->id)->where('kind', MerchantFiscalKind::Correction->value)
                 ->whereNull('merchant_refund_id')->orderBy('created_at')->get()->all();
 
@@ -303,8 +310,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                     $this->putBack((string) $increase->id, 'merchant_fiscal_document.requeued', []);
                 }
 
+                // Its own issuing opens the refunds of its balance (above).
                 $this->issue((string) $increase->id);
-                $payments[] = (string) $increase->merchant_payment_id;
             }
         }
 
@@ -711,23 +718,51 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
      * or correction and a balance's increase on the same final invoice are decided one after
      * the other, each seeing the other's row (READ COMMITTED: the statements after the lock
      * read what committed before it was granted).
+     *
+     * What counts (#181 review) is only what can never take the document below zero: an
+     * increase once it has ISSUED; a decrease while it is pending or issued — and a balance's
+     * decrease only once that balance's increase has issued (until then it cannot issue
+     * either: `prepare()` makes the increase its dependency). Any correction row, in any
+     * state, still rules out a storno.
      */
     private function lockedSettlement(object $final): SettledFinalInvoice
     {
         $this->documents()->where('id', $final->id)->lockForUpdate()->value('id');
 
         $currency = $this->currencies->get((string) $final->currency);
-        $sum = fn (bool $increasing): Money => Money::of((int) $this->documents()->where('parent_document_id', $final->id)
-            ->where('kind', MerchantFiscalKind::Correction->value)
-            ->when($increasing, fn (Builder $q) => $q->whereNull('merchant_refund_id'), fn (Builder $q) => $q->whereNotNull('merchant_refund_id'))
-            ->sum('gross_minor'), $currency);
+        $corrections = fn (): Builder => $this->documents()->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Correction->value);
 
-        return new SettledFinalInvoice(Money::of((int) $final->gross_minor, $currency), $sum(true), $sum(false));
+        $increased = (int) $corrections()->whereNull('merchant_refund_id')->where('state', 'issued')->sum('gross_minor');
+        $decreased = (int) $corrections()->whereNotNull('merchant_refund_id')->whereIn('state', ['pending', 'issued'])
+            ->where(fn (Builder $q) => $q->where('merchant_payment_id', $final->merchant_payment_id)
+                ->orWhereIn('merchant_payment_id', $corrections()->whereNull('merchant_refund_id')->where('state', 'issued')->select('merchant_payment_id')))
+            ->sum('gross_minor');
+
+        return new SettledFinalInvoice(
+            Money::of((int) $final->gross_minor, $currency),
+            Money::of($increased, $currency),
+            Money::of($decreased, $currency),
+            $corrections()->exists(),
+        );
+    }
+
+    /**
+     * The increasing correction a balance payment added to a settling final invoice (v1.38.1);
+     * null for any other payment. A refund of that balance builds on it (#181 review).
+     */
+    private function increaseOf(string $paymentId, object $final): ?object
+    {
+        if ((string) $final->merchant_payment_id === $paymentId) {
+            return null;
+        }
+
+        return $this->documents()->where('merchant_payment_id', $paymentId)->where('parent_document_id', $final->id)
+            ->where('kind', MerchantFiscalKind::Correction->value)->whereNull('merchant_refund_id')->first();
     }
 
     /**
      * The final invoices that settled a deposit of this booking (same merchant, guest, external
-     * reference and currency) and still stand — not cancelled by a storno — row-locked. The
+     * reference and currency) and still stand — not cancelled by a pending or issued storno — row-locked. The
      * storno check runs after the lock, as its own statement: a storno committed while this
      * waited is seen.
      *
@@ -752,7 +787,9 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             ->whereIn('merchant_payment_id', $deposits)->orderBy('created_at')->lockForUpdate()->get()->all();
 
         return array_values(array_filter($finals, fn (object $final): bool => ! $this->documents()
-            ->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Storno->value)->exists()));
+            ->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Storno->value)
+            // Only a storno that stands or will (#181 review): a failed one cancelled nothing.
+            ->whereIn('state', ['pending', 'issued'])->exists()));
     }
 
     /** A balance paid after the settlement: the correction that adds it to the final invoice. */
@@ -778,9 +815,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
     private function insertReversal(string $refundId, Money $refunded, MerchantPaymentView $payment, object $parent): string
     {
         if ((bool) ($parent->settles_deposit ?? false)) {
-            // Full → storno, partial → correction, never a storno once corrected — measured on the
-            // final invoice as it stands (its stated gross and its corrections), not on one payment.
-            $kind = $this->lockedSettlement($parent)->kindForRefund($refunded);
+            $settlement = $this->lockedSettlement($parent);
+            // A balance's refund: the final invoice carries that balance's increase, so it is
+            // corrected by definition — never stornoed. The deposit's refund: full → storno,
+            // partial → correction, never a storno once corrected — measured on what stands.
+            $kind = $this->increaseOf($payment->id, $parent) !== null ? MerchantFiscalKind::Correction : $settlement->kindForRefund($refunded);
         } else {
             $alreadyCorrected = $this->documents()->where('parent_document_id', $parent->id)->where('kind', 'correction')->exists();
             $kind = MerchantFiscalKind::forRefund($payment->amount, $refunded, $alreadyCorrected);
@@ -849,10 +888,19 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $parent = $doc->parent_document_id === null ? null : $this->documents()->where('id', $doc->parent_document_id)->first();
         $advance = $doc->advance_document_id === null ? null : $this->documents()->where('id', $doc->advance_document_id)->first();
 
-        foreach ([$parent, $advance] as $dependency) {
+        // A refund of a balance added to a settling final invoice builds on that balance's increase
+        // as well (#181 review): it never goes out before the increase did.
+        $increase = $kind === MerchantFiscalKind::Correction && $doc->merchant_refund_id !== null && $parent !== null && (bool) ($parent->settles_deposit ?? false)
+            ? $this->increaseOf((string) $doc->merchant_payment_id, $parent) : null;
+
+        foreach ([$parent, $advance, $increase] as $dependency) {
             if ($dependency !== null) {
                 $this->assertDependencyIssued($doc, $dependency);
             }
+        }
+
+        if ($kind === MerchantFiscalKind::Correction && $doc->merchant_refund_id !== null && $parent !== null && (bool) ($parent->settles_deposit ?? false)) {
+            $this->assertFloorHolds($doc, $parent);
         }
 
         $settings = (array) json_decode((string) $account->settings, true);
@@ -949,6 +997,29 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         } catch (InvoicingMerchantNotLive) {
             // The switch is a human decision; the document waits for it as an outage.
             throw new MerchantIssuanceRefused(MerchantFiscalFailure::Unavailable, 'INVOICING_MERCHANT_LIVE is off');
+        }
+    }
+
+    /**
+     * The last word before a decrease of a settling final invoice is sent: what the tax authority
+     * has of the final invoice (its gross and its ISSUED corrections) must not go below zero.
+     * If it would, the document waits — as for a dependency, no attempt consumed — and a person
+     * sees it pending.
+     */
+    private function assertFloorHolds(object $doc, object $final): void
+    {
+        $issued = fn (): Builder => $this->documents()->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Correction->value)->where('state', 'issued');
+        $standing = (int) $final->gross_minor
+            + (int) $issued()->whereNull('merchant_refund_id')->sum('gross_minor')
+            - (int) $issued()->whereNotNull('merchant_refund_id')->sum('gross_minor');
+
+        if ($standing - (int) $doc->gross_minor < 0) {
+            Log::warning('A decreasing correction would take a settling final invoice below zero; it waits.', [
+                'merchant_fiscal_document_id' => (string) $doc->id,
+                'final_invoice_id' => (string) $final->id,
+            ]);
+
+            throw new MerchantIssuanceRefused(MerchantFiscalFailure::Unavailable, 'the final invoice would go below zero');
         }
     }
 

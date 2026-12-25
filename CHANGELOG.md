@@ -34,6 +34,23 @@ calls no tax authority.
   `ventpay:prune-merchant-fiscal` it runs on the owner connection, whose password reaches only the `ops` container — a
   monthly run from the scheduler would fail every month. Run by hand from `ops` (`docs/elesitesi-lepesek.md` 6.).
 
+### Review round (PR #181)
+- **A balance's refund waits for that balance's increase** (security + venture-reviewer BLOCKING): the increasing
+  correction is a dependency of the balance refund's decreasing correction, both when it is opened (pending/issued
+  gate; otherwise `refund_without_invoice`, opened once the increase issues) and when it is sent (`prepare()`: waits
+  while the increase is pending, inherits its failure). An issued increase opens its balance's waiting refunds and
+  puts back the inherited ones.
+- `lockedSettlement` counts only what cannot take the final invoice below zero: ISSUED increases; pending/issued
+  decreases of the deposit, and a balance's decreases only once its increase has issued. Any correction row, in any
+  state, still rules out a storno; a balance's refund is always a correction.
+- A last floor before a decrease of a settling final invoice is sent: the final invoice's gross plus its ISSUED
+  corrections must stay ≥ 0 after it — otherwise it waits (no attempt consumed) and logs a warning.
+- Only a pending or issued storno excludes a final invoice from taking a balance's increase (a failed storno cancelled
+  nothing).
+- Tests: failed / pending increase then refund, the floor, the failed storno, the property test with failing increases
+  (the issued total is never negative at any step), and a real two-process race (`CommitsToDatabase`, `pcntl_fork`):
+  a full deposit refund and a balance against one final invoice never leave both a storno and an increase.
+
 ### Security
 - **Link-valued mail variables go to ventMail as `t:<name>`** (ventMail review; HUMAN-QUEUE #176, a prerequisite of
   `VENTMAIL_ENABLED`): every `*_url` variable — today the dunning notice's `card_update_url` — is sent as a `t:` field,
