@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Application;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
+use App\Modules\Billing\Domain\Contracts\DocumentLinks;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
@@ -43,6 +44,7 @@ final readonly class ForgetCustomer
         private Payments $payments,
         private MerchantPaymentLinks $paymentLinks,
         private CardUpdateLinks $cardUpdateLinks,
+        private DocumentLinks $documentLinks,
         private FiscalRecords $fiscalRecords,
         private FiscalIssuance $fiscal,
         private MerchantBillingDetails $merchantBilling,
@@ -114,6 +116,9 @@ final readonly class ForgetCustomer
             // ADR 0007 (GDPR): the customer's live card update links answer
             // as unknown from now on.
             $this->cardUpdateLinks->revokeForCustomer($customerId, 'customer_forgotten');
+
+            // M7.7 (ADR 0007, GDPR): the same for the public document link.
+            $this->documentLinks->revokeForCustomer($customerId, 'customer_forgotten');
 
             // The details kept for the merchants' future invoices; the issued documents'
             // own snapshots stay (retention).

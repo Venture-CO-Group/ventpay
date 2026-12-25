@@ -175,3 +175,52 @@ a.pay__button {
 .pay__link {
   color: var(--vt-text-primary);
 }
+
+/* The public document page (/p/invoice, M7.7, ADR 0007). Tokens only. The
+   facts and the amounts are definition lists, one pair per row — no table, so
+   the page reads on the narrow measure above. */
+.pay__facts,
+.pay__amounts {
+  margin: var(--vt-space-4) 0 0;
+}
+
+.pay__fact,
+.pay__amounts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-1) 0;
+}
+
+.pay__fact dt,
+.pay__amounts dt {
+  color: var(--vt-text-secondary);
+}
+
+.pay__fact dd,
+.pay__amounts dd {
+  margin: 0;
+  text-align: right;
+}
+
+.pay__lines {
+  margin: var(--vt-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pay__line {
+  padding: var(--vt-space-3) 0;
+  border-top: 1px solid var(--vt-border-subtle);
+}
+
+.pay__line-title {
+  margin: 0;
+  font: var(--vt-type-body-m-medium);
+}
+
+.pay__amounts--total {
+  padding-top: var(--vt-space-3);
+  border-top: 1px solid var(--vt-border-strong);
+  font: var(--vt-type-body-m-medium);
+}

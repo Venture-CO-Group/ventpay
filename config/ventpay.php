@@ -196,6 +196,8 @@ return [
             'cancellation_requests',
             // M7.6 (ADR 0007): the hosted card update links.
             'card_update_links',
+            // M7.7 (ADR 0007): the public document links.
+            'document_links',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -254,6 +256,7 @@ return [
             'merchant_fiscal_buyers',
             'cancellation_requests',
             'card_update_links',
+            'document_links',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -1034,6 +1037,16 @@ return [
             'v1' => env('VENTPAY_USAGE_REFERENCE_SECRET', ''),
             'v2' => env('VENTPAY_USAGE_REFERENCE_SECRET_V2', ''),
         ],
+    ],
+
+    // M7.7 (ADR 0007, owner decision D13): the public document page,
+    // /p/invoice/{token}. A link lives this many days from its issue — after
+    // that it answers 404, like a revoked one, and a new link can be asked
+    // for. Throttled per token and per address (HMAC-keyed, never a raw
+    // address).
+    'documents' => [
+        'link_days' => 90,
+        'rate_limit_per_minute' => 30,
     ],
 
     'invoicing' => [

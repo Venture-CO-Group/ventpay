@@ -45,7 +45,7 @@ it('a mátrix listázza az eseményt, a sablonkulcsot és hogy be van-e kapcsolv
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
             ->component('CustomerNotifications')
-            ->has('notifications', 1)
+            ->has('notifications', 2)
             ->where('notifications.0.event', 'dunning.customer_action_required')
             ->where('notifications.0.audience', 'customer')
             ->where('notifications.0.template', 'ventpay.dunning.customer_action_required')

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Billing\Http\Controllers\CancellationController;
 use App\Modules\Billing\Http\Controllers\CardUpdateLinkController;
 use App\Modules\Billing\Http\Controllers\CheckoutSessionController;
+use App\Modules\Billing\Http\Controllers\DocumentLinkController;
 use App\Modules\Billing\Http\Controllers\SubscriptionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
 use App\Modules\Billing\Http\Controllers\TokenOrderController;
@@ -198,6 +199,13 @@ Route::prefix('v1')
         Route::prefix('invoices')->middleware('scope:invoices.read')->group(function (): void {
             Route::get('/', [InvoiceController::class, 'index']);
             Route::get('{invoice}/pdf', [InvoiceController::class, 'pdf']);
+        });
+
+        // M7.7 (ADR 0007): ventPay's public document page for an issued
+        // invoice. `invoices.write` (a link hands out the document); `no-store`
+        // because the answer carries the token, once.
+        Route::prefix('invoices')->middleware(['scope:invoices.write', 'idempotency:no-store'])->group(function (): void {
+            Route::post('{invoice}/document-links', [DocumentLinkController::class, 'store']);
         });
 
         // Specifikáció 16: tokens.

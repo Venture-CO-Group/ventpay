@@ -3,6 +3,45 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.39.0] — unreleased — M7.7: the public document page `/p/invoice/{token}`
+
+Every live switch stays `false`; `/v1` is extended, nothing changed; one expand-only migration; the ledger and the
+golden fixtures are not touched. ventPay still generates no fiscal number and calls no tax authority: the number and the
+PDF on the page are the invoicer's.
+
+### Added
+- **The page** (ADR 0007, `kind = document`): `GET /p/invoice/{token}` and `GET /p/invoice/{token}/pdf` on the pay origin.
+  Blade, no JavaScript, CSP `default-src 'none'` with `form-action 'none'`, `Cache-Control: no-store`, `X-Robots-Tag`
+  and meta `noindex`, `Referrer-Policy: no-referrer`, no cookie. It shows the minimum: the issuer, the invoicer's number,
+  issue and due dates, the lines net / VAT / gross, the status, and the issuer's own PDF — **not** the buyer's name,
+  e-mail, address or payment method (those are in the PDF). Money and dates are formatted by the backend. Strings in
+  hu / en / de / fr / it / es / ru (`lang/*/invoice.php`). A "TEST" banner in the test world.
+- **The link** (`document_links`, one per document, `Billing` module): 256-bit token, only its SHA-256 stored (and in
+  `public_link_routes`); **90 days** from its issue (owner decision D13, `ventpay.documents.link_days`); revocable; a
+  new link revokes the live one, and that is also how a link is asked for again after the 90 days. Unknown, revoked and
+  expired links answer the same 404. A document not issued yet shows its state ("being issued"), and the PDF answers
+  409 — never 500 — until the invoicer's file is archived. Idempotent, audited (`document_link.created` / `.revoked`),
+  the open is a counter, not an audit entry.
+- **`POST /v1/invoices/{invoice}/document-links`** (new scope `invoices.write`, `Idempotency-Key`, additive): issues the
+  link for an issued invoice the calling app may see; `url` only in the first answer; optional `locale` and `notify`.
+- **Revocation:** `POST /admin/documents/{document}/public-link/revoke` (finance, Idempotency-Key, audited with the
+  admin as actor); forget-customer and tenant offboarding revoke the live links too (`customer_forgotten`,
+  `tenant_offboarded`).
+- **Notification:** `invoice.document_ready` (ventMail template `ventpay.invoice.document_ready`; variables
+  `billing_document_id`, `document_number`, `document_url`). `document_url` ends in `_url`, so ventMail gets it as a `t:`
+  field (v1.38.1) and ventPay drops it from `mail_dispatches` once settled. Sent only on `notify: true`, to a known
+  address, if the tenant's notification switch is on; `log + TODO: ventMail` until ventMail is live. New entry in
+  `docs/integration/ventmail-templates.json`.
+- **Edge:** web-tier Caddy log redaction for `/p/invoice/…` (every spelling, the `/pdf` sub-path too) in
+  `docker/prod/caddy/Caddyfile.web` and `deploy/tests/deploy_test.sh`; the trust-box edge mirrors it.
+- Rate limit per token and per address (HMAC-keyed, `ventpay.documents.rate_limit_per_minute`); no raw address anywhere.
+
+### Changed
+- `CustomerInvoices::invoiceOf()` (Invoicing, Domain): the issued invoice of a billing document.
+- `OpenAPI` + `sdk/ventpay-v1.ts` (`createDocumentLink`, `DocumentLink`).
+- Test: `CustomerNotificationsScreenTest` counts two notifications (the catalogue grew by one).
+- Decisions and open questions: HUMAN-QUEUE #177.
+
 ## [1.38.1] — unreleased — corrections of a settling final invoice, prune-fiscal unscheduled, link variables as ventMail `t:` fields
 
 Every live switch stays `false`; `/v1` unchanged; one expand-only migration; the ledger and the existing golden fixtures

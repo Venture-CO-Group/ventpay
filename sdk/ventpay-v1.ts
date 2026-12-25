@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: ed6c2936be57343790ef9f452afa73a80d17ff00552db1c09c592e653dd76f92
+// Source: a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4
 
-export const VENTPAY_OPENAPI_SHA256 = 'ed6c2936be57343790ef9f452afa73a80d17ff00552db1c09c592e653dd76f92'
+export const VENTPAY_OPENAPI_SHA256 = 'a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -417,6 +417,20 @@ export interface Invoice {
   issued_at: string
   /** `false`: a PDF még nincs archiválva — a letöltés addig 409. */
   pdf_available: boolean
+}
+
+/** M7.7 (ADR 0007) — egy publikus bizonylatoldal-link. Szolgáltatói mező nincs benne. */
+export interface DocumentLink {
+  id: string
+  invoice_id: string
+  billing_document_id: string
+  status: 'active' | 'expired' | 'revoked'
+  /** `https://…/p/invoice/{token}` — CSAK az első válaszban; ugyanazzal a kulccsal ismételve null. Titokként kezelendő: aki birtokolja, látja a bizonylat minimális adatait és letöltheti a PDF-et. E-mailben csak a törzsbe, a tárgyba soha. */
+  url: string | null
+  /** A ventPay elküldte-e a linket az ügyfélnek (`notify: true`, ismert cím és bekapcsolt értesítés mellett). */
+  notified: boolean
+  expires_at: string
+  created_at: string
 }
 
 export interface SubscriptionChangeResult {
@@ -843,6 +857,25 @@ export type ListInvoicesResponse = {
 /** Path and query parameters of `getInvoicePdf`. */
 export interface GetInvoicePdfParams {
   invoice: string
+}
+
+/** Path and query parameters of `createDocumentLink`. */
+export interface CreateDocumentLinkParams {
+  /** A kiállított bizonylat azonosítója (`GET /invoices`). */
+  invoice: string
+}
+
+/** Request body of `createDocumentLink`. */
+export type CreateDocumentLinkRequest = {
+  /** Az oldal nyelve; hiányában az `Accept-Language`. */
+  locale?: 'en' | 'hu' | 'de' | 'fr' | 'it' | 'es' | 'ru'
+  /** A ventPay e-mailben is elküldi a linket az ügyfélnek. */
+  notify?: boolean
+}
+
+/** Successful response body of `createDocumentLink`. */
+export type CreateDocumentLinkResponse = {
+  data: DocumentLink
 }
 
 /** Request body of `recordUsage`. */
@@ -1509,6 +1542,7 @@ export const operations = {
   acceptSaveOffer: { method: 'POST', path: '/subscriptions/{subscription}/save-offer/accept' },
   listInvoices: { method: 'GET', path: '/invoices' },
   getInvoicePdf: { method: 'GET', path: '/invoices/{invoice}/pdf' },
+  createDocumentLink: { method: 'POST', path: '/invoices/{invoice}/document-links' },
   recordUsage: { method: 'POST', path: '/usage' },
   listPlans: { method: 'GET', path: '/catalog/plans' },
   createPlan: { method: 'POST', path: '/catalog/plans' },

@@ -1024,6 +1024,80 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /invoices/{invoice}/document-links:
+    post:
+      summary: Publikus bizonylatoldal-link kérése
+      description: >
+        M7.7 (ADR 0007), additív. A ventPay saját, bejelentkezés nélküli
+        bizonylatoldala (`/p/invoice/{token}`) egy kiállított számlához: a
+        kiállító, a számlázó sorszáma, a dátumok, a tételek nettó / adó / bruttó
+        bontásban, az állapot és a számlázó saját PDF-jének letöltése — a vevő
+        adatai nem (azok a PDF-ben vannak). A link a kérés pillanatától 90 napig
+        él (tulajdonosi döntés, D13), visszavonható (admin), és bizonylatonként
+        egy élő link van: egy új a régit visszavonja — ez az út a 90 nap utáni
+        újrakéréshez is. A lejárt és a visszavont link ugyanúgy 404. A `url` CSAK
+        az első válaszban jön; ugyanazzal a kulccsal ismételt kérés ugyanazt a
+        linket adja `url: null`-lal. `notify: true` esetén a ventPay maga küldi
+        el a linket az ügyfélnek a ventMailen át (a `document_url` változó, a
+        levél törzsében); a küldés a bérlő értesítés-kapcsolójától függ, és a
+        válasz `notified` mezője mondja ki, megtörtént-e.
+      operationId: createDocumentLink
+      security:
+        - serviceToken: [invoices.write]
+      parameters:
+        - name: invoice
+          in: path
+          required: true
+          description: A kiállított bizonylat azonosítója (`GET /invoices`).
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                locale:
+                  type: string
+                  enum: [en, hu, de, fr, it, es, ru]
+                  description: Az oldal nyelve; hiányában az `Accept-Language`.
+                notify:
+                  type: boolean
+                  default: false
+                  description: A ventPay e-mailben is elküldi a linket az ügyfélnek.
+      responses:
+        '201':
+          description: A link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DocumentLink'
+        '404':
+          description: Nincs ilyen, a hívó számára látható kiállított bizonylat.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A bizonylat még piszkozat, vagy a bérlő kivezetve — `document-link-unavailable`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            Hibás bemenet, vagy a kulcsot más kérés már használta
+            (`idempotency-key-reused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /usage:
     post:
       summary: Fogyasztás jelentése
@@ -4131,6 +4205,40 @@ components:
         pdf_available:
           type: boolean
           description: '`false`: a PDF még nincs archiválva — a letöltés addig 409.'
+    DocumentLink:
+      type: object
+      description: M7.7 (ADR 0007) — egy publikus bizonylatoldal-link. Szolgáltatói mező nincs benne.
+      required: [id, invoice_id, billing_document_id, status, url, notified, expires_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_id:
+          type: string
+          format: uuid
+        billing_document_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [active, expired, revoked]
+        url:
+          type: [string, 'null']
+          format: uri
+          description: >
+            `https://…/p/invoice/{token}` — CSAK az első válaszban; ugyanazzal a
+            kulccsal ismételve null. Titokként kezelendő: aki birtokolja, látja a
+            bizonylat minimális adatait és letöltheti a PDF-et. E-mailben csak a
+            törzsbe, a tárgyba soha.
+        notified:
+          type: boolean
+          description: 'A ventPay elküldte-e a linket az ügyfélnek (`notify: true`, ismert cím és bekapcsolt értesítés mellett).'
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
     SubscriptionChangeResult:
       type: object
       required: [id, plan_version_id, state, current_period_end, proration]

@@ -84,6 +84,12 @@ $allowlist = [
     'app/Modules/Payments/Infrastructure/DatabaseCardUpdateLinks.php' => [
         "changes: ['reason' => \$reason]," => 1,
     ],
+    // A document link's withdrawal (M7.7): a fixed code — 'superseded',
+    // 'revoked_by_admin', 'customer_forgotten', 'tenant_offboarded' — the column
+    // `revoke_reason` is varchar(32). CODED.
+    'app/Modules/Billing/Infrastructure/DatabaseDocumentLinks.php' => [
+        "changes: ['reason' => \$reason]," => 1,
+    ],
     // `ventpay:reopen-period` (accounting_periods.reopen_reason): OPERATOR
     // RECORD, the precedent the config file itself documents.
     'app/Modules/Ledger/Infrastructure/DatabaseReconciliation.php' => [

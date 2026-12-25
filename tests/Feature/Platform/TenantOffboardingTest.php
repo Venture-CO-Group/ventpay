@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\DocumentLinks;
+use App\Modules\Billing\Domain\DocumentLinks\DocumentLinkOrigin;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -127,6 +129,40 @@ it('a kivezetés a bérlő minden élő kártyafrissítő linkjét visszavonja (
 
     expect($link->revoked_at)->not->toBeNull()
         ->and($link->revoke_reason)->toBe('tenant_offboarded');
+});
+
+it('a kivezetés a bérlő minden élő bizonylatlinkjét visszavonja (M7.7, ADR 0007)', function () {
+    $customer = app(Customers::class)->create('Kilépő Ügyfél')->id;
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($version->id);
+    $subscription = app(Subscriptions::class)->create($customer, $version->id, 'HUF')->id;
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Active, 'fizetve');
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Canceled, 'lemondta');
+
+    $now = now();
+    $document = (string) Str::uuid();
+    DB::table('billing_documents')->insert([
+        'id' => $document, 'tenant_id' => $this->tenant->id, 'subscription_id' => $subscription,
+        'customer_id' => $customer, 'status' => 'paid', 'currency' => 'HUF',
+        'period_start' => $now, 'period_end' => $now->copy()->addMonth(), 'finalized_at' => $now,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+    $url = (string) app(DocumentLinks::class)->issue($document, DocumentLinkOrigin::Api)->url;
+
+    $this->artisan('ventpay:offboard-tenant', ['tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    $link = DB::table('document_links')->first();
+
+    expect($link->revoked_at)->not->toBeNull()
+        ->and($link->revoke_reason)->toBe('tenant_offboarded');
+
+    app(TenantContext::class)->forget();
+    $this->withoutVite()->get('/p/invoice/'.substr($url, strrpos($url, '/') + 1))->assertNotFound();
 });
 
 it('másodszor futtatva sikeres, és nem ír újra semmit', function () {

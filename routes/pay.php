@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Http\Controllers\DocumentPageController;
 use App\Modules\Payments\Http\Controllers\CardUpdatePageController;
 use App\Modules\Payments\Http\Controllers\HostedOnboardingPageController;
 use App\Modules\Payments\Http\Controllers\PaymentLinkPageController;
@@ -48,4 +49,13 @@ Route::middleware('throttle:ventpay-card-update')->group(function (): void {
     Route::get('/p/card/canceled', [CardUpdatePageController::class, 'canceled'])->name('card.canceled');
     Route::get('/p/card/{token}', [CardUpdatePageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('card.page');
     Route::post('/p/card/{token}', [CardUpdatePageController::class, 'open'])->where('token', '[A-Za-z0-9_-]{43}')->name('card.open');
+});
+
+// M7.7 (ADR 0007, D13): the public document page and its PDF, the same way —
+// no group, no session, no cookie, no CSRF token; the token is the whole
+// credential. Read-only: two GETs. Throttled per token and per address, both
+// HMAC-keyed.
+Route::middleware('throttle:ventpay-document-page')->group(function (): void {
+    Route::get('/p/invoice/{token}', [DocumentPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('invoice.page');
+    Route::get('/p/invoice/{token}/pdf', [DocumentPageController::class, 'pdf'])->where('token', '[A-Za-z0-9_-]{43}')->name('invoice.pdf');
 });

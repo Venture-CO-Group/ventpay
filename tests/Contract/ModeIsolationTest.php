@@ -308,6 +308,8 @@ const WORLD_FREE_KEYS = [
     // Egy 256 bites véletlen token hash-e (M7.6, ADR 0007): globálisan egyedi,
     // világtól függetlenül — két világban azonos token nem lehet.
     'card_update_links_token_hash_unique',
+    // The same for the document links (M7.7, ADR 0007).
+    'document_links_token_hash_unique',
     // Globális sorszám vagy azonosító.
     'billing_documents_id_currency_unique', 'journal_entries_sequence_unique', 'outbox_events_sequence_unique',
     'payment_methods_sequence_unique', 'subscription_events_sequence_unique', 'subscription_phases_ordinal_unique',

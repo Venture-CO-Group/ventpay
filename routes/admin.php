@@ -23,6 +23,7 @@ use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
 use App\Modules\Admin\Http\Controllers\DeveloperLogController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
+use App\Modules\Admin\Http\Controllers\DocumentLinkController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
 use App\Modules\Admin\Http\Controllers\DunningOverrideController;
@@ -187,6 +188,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
+                // M7.7 (ADR 0007): withdraws a document's public link. Like a
+                // stop, it only ever ends something.
+                Route::post('/documents/{document}/public-link/revoke', [DocumentLinkController::class, 'revoke'])->whereUuid('document')->name('documents.public-link.revoke');
             });
             // The export of each list (U5): a POST with an Idempotency-Key — it
             // may queue a job and it audits who asked for what.

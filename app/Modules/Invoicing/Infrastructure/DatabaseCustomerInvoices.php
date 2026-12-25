@@ -106,6 +106,26 @@ final readonly class DatabaseCustomerInvoices implements CustomerInvoices
         return $this->toInvoice($row, $this->billingDocuments->find((string) $row->billing_document_id)->customerId);
     }
 
+    public function invoiceOf(string $billingDocumentId): ?CustomerInvoice
+    {
+        if (! Str::isUuid($billingDocumentId)) {
+            return null;
+        }
+
+        $row = $this->issued()
+            ->where('billing_document_id', $billingDocumentId)
+            ->where('kind', FiscalDocumentKind::Invoice->value)
+            ->orderByDesc('issued_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($row === null) {
+            return null;
+        }
+
+        return $this->toInvoice($row, $this->billingDocuments->find($billingDocumentId)->customerId);
+    }
+
     public function pdf(string $fiscalDocumentId): PdfResult
     {
         $reference = $this->issued()->where('id', $fiscalDocumentId)->first()?->pdf_reference;
