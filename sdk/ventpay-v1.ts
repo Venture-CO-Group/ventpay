@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 55ec7a2e8bc5c91f42c4b4d114aef39b5207b1e55095206c104176f71448016a
+// Source: 0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2
 
-export const VENTPAY_OPENAPI_SHA256 = '55ec7a2e8bc5c91f42c4b4d114aef39b5207b1e55095206c104176f71448016a'
+export const VENTPAY_OPENAPI_SHA256 = '0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -457,10 +457,10 @@ export interface ProrationResult {
   /** Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a `period_net` NEM a fizetendő összeg — a kedvezménysort a számlázási futás számolja. Szándékosan logikai érték, nem darabszám: a helyes összeg kiszámításához ma nincs végpont, és egy szám arra bátorítaná a klienst, hogy maga próbálja meg. */
   discounts_apply: boolean
   lines: ProrationLine[]
-  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár. */
+  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár. Ez az arányosítás SAJÁT nettója: vegyes (nettó + bruttó soros) bizonylatnál ±1 minor egységgel eltérhet a végleges bizonylat nettójától, mert a bizonylat a bruttó csoportot az összes során egyben kerekíti, a következő előre számlázott díjat is beleértve. Ugyanez igaz, ha az adódöntés VIES nélkül született (előnézet). */
   period_net: Money
   /** Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt összege, nem adó nélküli érték. Nettó soroknál mindig igaz. */
-  period_net_determined?: boolean
+  period_net_determined: boolean
 }
 
 export interface ProrationLine {

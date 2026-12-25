@@ -4278,7 +4278,7 @@ components:
           $ref: '#/components/schemas/ProrationResult'
     ProrationResult:
       type: object
-      required: [lines, period_net, amount_basis, discounts_apply]
+      required: [lines, period_net, period_net_determined, amount_basis, discounts_apply]
       properties:
         amount_basis:
           type: string
@@ -4309,6 +4309,11 @@ components:
             Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk
             belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat
             használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár.
+            Ez az arányosítás SAJÁT nettója: vegyes (nettó + bruttó soros) bizonylatnál
+            ±1 minor egységgel eltérhet a végleges bizonylat nettójától, mert a
+            bizonylat a bruttó csoportot az összes során egyben kerekíti, a következő
+            előre számlázott díjat is beleértve. Ugyanez igaz, ha az adódöntés VIES
+            nélkül született (előnézet).
         period_net_determined:
           type: boolean
           description: >
