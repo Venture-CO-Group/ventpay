@@ -53,7 +53,7 @@ services:
     <<: *php
     command: ["worker"]
     environment:
-      HORIZON_SUPERVISORS: ventpay-default,ventpay-webhooks-out,ventpay-mail
+      HORIZON_SUPERVISORS: ventpay-default,ventpay-webhooks-out,ventpay-mail,ventpay-search
     volumes:
       - archive:/app/storage/app/private
     stop_signal: SIGTERM

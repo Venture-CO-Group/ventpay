@@ -1,4 +1,5 @@
-# ventPay state that outlives a release: Redis (sessions, cache, queues, Horizon).
+# ventPay state that outlives a release: Redis (sessions, cache, queues, Horizon) and,
+# only when the owner turns it on, Meilisearch (the customer search index, M7.1).
 # One instance, shared by the blue and green colours, so a colour switch logs
 # nobody out and loses no queued job. Never part of a colour; never removed by
 # deploy.sh. (The invoice-archive volume both colours mount, ventpay-archive,
@@ -32,6 +33,35 @@ services:
     mem_limit: 256m
     cpus: 0.25
 
+  # The customer search index (M7.1, ADR 0013). OFF unless the `search` profile
+  # is on: deploy.sh adds it when .env says SEARCH_DRIVER=meilisearch, so a
+  # deployment that never opts in never starts it, never needs a key and
+  # answers every search from Postgres. The index is derived data (rebuilt by
+  # `ventpay:reindex-search`), so a lost volume is a reindex, not a loss; it
+  # still has a volume so a restart does not mean a rebuild.
+  #
+  # The master key comes from .env only (set-secret.sh MEILISEARCH_KEY). Empty,
+  # `MEILI_ENV=production` refuses to start — fail closed. Reached by the
+  # serving containers as meilisearch:7700 over `data`; nothing is published.
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    profiles: ["search"]
+    restart: unless-stopped
+    environment:
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:-}
+    volumes:
+      - meili:/meili_data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:7700/health | grep -q available"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 512m
+    cpus: 0.5
+
 networks:
   data:
     name: ventpay-data
@@ -39,3 +69,5 @@ networks:
 volumes:
   redis:
     name: ventpay-redis
+  meili:
+    name: ventpay-meili

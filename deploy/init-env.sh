@@ -170,6 +170,13 @@ VENTMAIL_WORKSPACE=
 # Where the operator alerts go (alarms, failed scheduled jobs). Empty: log only.
 VENTPAY_ALERT_EMAIL=
 
+# The customer search (M7.1, ADR 0013): Postgres until the owner opts in. To switch on, in
+# this order: set-secret.sh MEILISEARCH_KEY; SEARCH_DRIVER=meilisearch here; deploy.sh (it
+# starts the meilisearch service); ventpay:reindex-search in the ops container.
+SEARCH_DRIVER=postgres
+MEILISEARCH_HOST=http://meilisearch:7700
+MEILISEARCH_KEY=
+
 VENTPAY_WEBHOOK_SIGNING_SECRET=$(openssl rand -hex 32)
 VENTPAY_USAGE_REFERENCE_KEY_ID=v1
 VENTPAY_USAGE_REFERENCE_SECRET=$(openssl rand -hex 32)

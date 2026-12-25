@@ -13,7 +13,9 @@ use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -32,6 +34,7 @@ final class DatabaseCustomers implements Customers
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
         private readonly ServiceClients $serviceClients,
+        private readonly Outbox $outbox,
     ) {}
 
     public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
@@ -63,6 +66,9 @@ final class DatabaseCustomers implements Customers
             // eight-year audit trail; the reference is enough to find them.
             changes: ['external_ref' => $externalRef],
         );
+
+        // For the search index (M7.1) and whoever listens next: the id only.
+        $this->outbox->record(new OutboxEvent('customer.created', ['customer_id' => $id]));
 
         return new CustomerRef($id, $name, $externalRef);
     }
@@ -475,6 +481,9 @@ final class DatabaseCustomers implements Customers
                 actor: $this->actors->actor(),
                 changes: ['addresses_deleted' => $addresses, 'tax_identities_deleted' => $identities],
             );
+
+            // The search index drops the customer (M7.1); the id, nothing of what was there.
+            $this->outbox->record(new OutboxEvent('customer.forgotten', ['customer_id' => $customerId]));
         });
     }
 

@@ -272,7 +272,7 @@ rögzítettek, a packetek teljes értékűek.
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ⬜ |
+| M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ✅ `v1.42.0` (2026-12-25; ADR 0013; bekapcsolás: HUMAN-QUEUE #180) |
 | M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
 | M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
 | M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |

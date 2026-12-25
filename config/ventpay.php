@@ -81,6 +81,31 @@ return [
         'ventsso_issuer' => env('VENTSSO_ISSUER'),
     ],
 
+    /*
+     * The admin search (ADR 0010, ADR 0013).
+     *
+     * `driver` picks who answers the customer part of the palette: `postgres`
+     * (the default, row level security does the scoping) or `meilisearch`.
+     * It is a driver choice, not a live switch: with Meilisearch unset, down
+     * or unreachable the Postgres search answers, so the whole suite and a
+     * deployment run on zero credentials. Never changed from code.
+     */
+    'search' => [
+        'driver' => env('SEARCH_DRIVER', 'postgres'),
+
+        'meilisearch' => [
+            'host' => env('MEILISEARCH_HOST'),
+            // The master key. Only from the environment (set-secret.sh on the server).
+            'key' => env('MEILISEARCH_KEY'),
+            // Seconds. The palette waits for this, then falls back to Postgres.
+            'timeout' => (float) env('MEILISEARCH_TIMEOUT', 1.5),
+            // Index uids are `<prefix>-customers-<tenant uuid>-<test|live>`.
+            'index_prefix' => env('MEILISEARCH_INDEX_PREFIX', 'ventpay'),
+            // Documents per request when (re)indexing.
+            'batch' => 200,
+        ],
+    ],
+
     'tenancy' => [
         // Every table with a tenant_id belongs here; a contract test fails if
         // one is missing, because a table outside this list has no policy.

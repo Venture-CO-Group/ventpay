@@ -24,6 +24,9 @@
 #                            the ventSSO organization id of the operator team (digits; not a secret, set here because
 #                            this is the sanctioned writer of .env)
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
+#   MEILISEARCH_KEY          the Meilisearch master key (M7.1; at least 16 characters; the search stays on Postgres
+#                            until SEARCH_DRIVER=meilisearch is set by hand). Generate it in the pipe, never in argv:
+#                            openssl rand -hex 24 | ./set-secret.sh MEILISEARCH_KEY
 #   VENTMAIL_API_KEY         ventMail's API key (`messages:send`, transactional channel; HUMAN-QUEUE #99 (a))
 #   ELAVON_MERCHANT_ALIAS          the Elavon SANDBOX "Merchant Alias" (NovoPayment's name; Basic auth user)
 #   ELAVON_SECRET_KEY              the Elavon SANDBOX "Private Key" (NovoPayment's name), sk_…
@@ -87,11 +90,11 @@ fi
 
 case "$key" in
     STRIPE_CONNECT_WEBHOOK_SECRET | STRIPE_LIVE_CONNECT_WEBHOOK_SECRET | STRIPE_PUBLISHABLE_KEY | STRIPE_LIVE_PUBLISHABLE_KEY) ;;
-    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | VENTSSO_MEMBERS_CLIENT_ID | VENTSSO_MEMBERS_CLIENT_SECRET | VENTSSO_MEMBERS_ORGANIZATION_ID | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY) ;;
+    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | VENTSSO_MEMBERS_CLIENT_ID | VENTSSO_MEMBERS_CLIENT_SECRET | VENTSSO_MEMBERS_ORGANIZATION_ID | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY | MEILISEARCH_KEY) ;;
     ELAVON_MERCHANT_ALIAS | ELAVON_SECRET_KEY | ELAVON_WEBHOOK_SIGNER_ID | ELAVON_WEBHOOK_SECRET) ;;
     ELAVON_LIVE_MERCHANT_ALIAS | ELAVON_LIVE_SECRET_KEY | ELAVON_LIVE_WEBHOOK_SIGNER_ID | ELAVON_LIVE_WEBHOOK_SECRET) ;;
     VENTPAY_MERCHANT_SECRETS_KEY | VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|VENTSSO_MEMBERS_CLIENT_ID|VENTSSO_MEMBERS_CLIENT_SECRET|VENTSSO_MEMBERS_ORGANIZATION_ID|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS>" >&2; exit 2 ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|VENTSSO_MEMBERS_CLIENT_ID|VENTSSO_MEMBERS_CLIENT_SECRET|VENTSSO_MEMBERS_ORGANIZATION_ID|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|MEILISEARCH_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then
@@ -113,6 +116,10 @@ case "$key" in
     # A base64 shared secret: + / = are its alphabet, nothing else is.
     ELAVON_WEBHOOK_SECRET | ELAVON_LIVE_WEBHOOK_SECRET)
         [[ "$value" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "not a base64 shared secret; nothing changed" >&2; exit 1; } ;;
+    # Meilisearch refuses a master key shorter than 16 bytes at start-up; refuse it here, where it can be fixed.
+    MEILISEARCH_KEY)
+        [[ "${#value}" -ge 16 ]] || { echo "a Meilisearch master key is at least 16 characters; nothing changed" >&2; exit 1; }
+        [[ "$value" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; } ;;
     # base64: + exactly 32 bytes (44 base64 characters, one '=').
     VENTPAY_MERCHANT_SECRETS_KEY)
         [[ "$value" =~ ^base64:[A-Za-z0-9+/]{43}=$ ]] || { echo "not base64: followed by 32 bytes; nothing changed" >&2; exit 1; } ;;
