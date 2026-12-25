@@ -333,15 +333,15 @@ it('a teszt világ őre áll: deklarálatlan kulccsal a valódi számlázó nem 
     Http::assertNothingSent();
 });
 
-it('a lezárt foglalás későbbi hátralék-fizetése sima számlát kap — második végszámla nem lesz', function () {
+it('a lezárt foglalás későbbi hátralék-fizetése a végszámla helyesbítője (v1.38.1, #155 (6)) — második végszámla nem lesz', function () {
     [$deposit] = fa_deposit(3_000, true, 'vemoa:late');
-    fa_final($deposit)->assertCreated();
+    $final = fa_final($deposit)->assertCreated()->json('data.id');
 
     $balance = fa_payment(MerchantPaymentPurpose::Balance, 2_000, 'vemoa:late');
     $this->context->bind($this->tenant->id, Mode::Test);
     $doc = app(MerchantFiscalIssuance::class)->openForPayment($balance);
 
-    expect(fa_doc($doc)->kind)->toBe('invoice')->and(fa_count())->toBe(1);
+    expect(fa_doc($doc)->kind)->toBe('correction')->and(fa_doc($doc)->parent_document_id)->toBe($final)->and(fa_count())->toBe(1);
 });
 
 it('az adatbázis is őrzi: egy foglalóhoz egy lezáró végszámla (settlement_unique) — egy MÁSIK előleggel sem', function () {

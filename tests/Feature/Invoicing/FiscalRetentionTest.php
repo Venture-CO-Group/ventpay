@@ -8,6 +8,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Fiscal\FiscalArchiveLock;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -404,4 +405,10 @@ it('SHOULD #3: egy már ÁTHELYEZETT (nem pending) sor a KONFIGURÁLT archívumo
 
     expect($fake->discardedWith)->toBe('ventvault/mar-athelyezve.pdf')
         ->and(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]');
+});
+
+it('v1.38.1: NINCS ütemezve — az ütemező konténerben nincs owner-jelszó; kézi ops-futás (HUMAN-QUEUE #174, tulajdonosi döntés 2026-12-25)', function () {
+    $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'ventpay:prune-fiscal'));
+
+    expect($event)->toBeNull();
 });

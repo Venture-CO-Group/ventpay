@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Domain\Invoicing;
 
-/** A partial refund or a data fix — never a full reversal (spec 13.3). */
+/** A partial refund or a data fix — never a full reversal (spec 13.3); or, for a merchant, a balance added to a settling final invoice (`$increases`). */
 final readonly class CorrectionRequest
 {
     public function __construct(
@@ -53,5 +53,12 @@ final readonly class CorrectionRequest
         public bool $outsideHungarianVat = false,
         /** The merchant's own number-series prefix (Connect V7b). */
         public ?string $numberPrefix = null,
+        /**
+         * The one correction that ADDS to the document it corrects (v1.38.1,
+         * owner decision 2026-12-25): a balance paid after a final invoice
+         * settled the deposit. The amounts stay positive either way; this flag
+         * is the only thing that tells the adapter not to negate them.
+         */
+        public bool $increases = false,
     ) {}
 }

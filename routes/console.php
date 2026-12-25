@@ -292,21 +292,15 @@ Schedule::command('ventpay:compact-tokens')
     ->onOneServer()
     ->withoutOverlapping(120);
 
-// M6.6b: the eight-year horizon — audit rows and archived invoice PDFs past
-// the fiscal retention (HUMAN-QUEUE #10, #12, #50). Monthly: the line moves
-// once a year, and a month late is still inside the law.
-Schedule::command('ventpay:prune-fiscal', ['--force'])
-    ->monthlyOn(2, '03:40')
-    ->name('ventpay:prune-fiscal')
-    ->onOneServer()
-    ->withoutOverlapping(120);
-
-// v1.36.0: `ventpay:prune-merchant-fiscal` (the merchant fiscal documents' end of
-// life) is deliberately NOT scheduled: it runs on the owner connection, and the
-// schema owner's password (owner.env) reaches only the `ops` container, never the
-// scheduler — a monthly entry here would fail every month. Run by hand from `ops`
-// (docs/elesitesi-lepesek.md 6., HUMAN-QUEUE #174 (a)). `ventpay:prune-fiscal`
-// above has the same problem; #174 holds that decision.
+// M6.6b: `ventpay:prune-fiscal` — the eight-year horizon for audit rows and
+// archived invoice PDFs past the fiscal retention (HUMAN-QUEUE #10, #12, #50) —
+// and v1.36.0's `ventpay:prune-merchant-fiscal` (the merchant fiscal documents'
+// end of life) are deliberately NOT scheduled: both run on the owner connection,
+// and the schema owner's password (owner.env) reaches only the `ops` container,
+// never the scheduler — a monthly entry here would fail every month. Owner
+// decision 2026-12-25 (HUMAN-QUEUE #174 (a)): run by hand from `ops`, monthly once
+// the first retention lapses (docs/elesitesi-lepesek.md 6.). A narrow prune role
+// for the scheduler is #174 (b), before 2035.
 
 // The reporting copy of the balances. Fifteen minutes is a deliberate choice:
 // the authoritative answer is always a sum over the journal (Ledger::balance),

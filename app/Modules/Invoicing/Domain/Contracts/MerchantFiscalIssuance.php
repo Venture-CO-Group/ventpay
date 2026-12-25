@@ -25,7 +25,9 @@ interface MerchantFiscalIssuance
     /**
      * Opens what a succeeded payment calls for: an advance invoice for a
      * deposit, a final invoice for a balance that has an advance, one invoice
-     * otherwise.
+     * otherwise — and for a balance of a booking a final invoice already
+     * settled (`settles_deposit`), the correction that increases that final
+     * invoice (v1.38.1, HUMAN-QUEUE #155 (6)).
      *
      * @return string|null the document's id; null when the payment is not one a document follows
      */
@@ -62,7 +64,10 @@ interface MerchantFiscalIssuance
 
     /**
      * Opens the storno (full refund) or correction (partial) a refund calls
-     * for, on the document its payment was invoiced by.
+     * for, on the document its payment was invoiced by — or, for the deposit a
+     * final invoice settled and for a balance added to it, on that final
+     * invoice (v1.38.1): full → storno, partial → correction, never a storno
+     * once it has been corrected.
      *
      * @return string|null null when there is nothing to correct (no document, or it never issued)
      */

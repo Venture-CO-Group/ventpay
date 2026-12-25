@@ -121,7 +121,12 @@ final class SendVentMailMessage implements ShouldQueue
                     continue;
                 }
 
-                $fields['v:'.$key] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+                // A link-valued variable (`*_url`, the `withoutLinks()` / ApiLogRedaction key rule) is
+                // a bearer capability — the card update link (M7.6). ventMail stores `v:*` in plaintext
+                // and echoes it into its events, log API and webhooks; a `t:*` field it keeps
+                // encrypted, wipes after the send and never echoes (v1.38.1, HUMAN-QUEUE #176).
+                $prefix = self::isLink((string) $key) ? 't:' : 'v:';
+                $fields[$prefix.$key] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
             }
 
             try {
@@ -230,6 +235,11 @@ final class SendVentMailMessage implements ShouldQueue
      * for the record and the retention that already governs it. The same
      * key rule as `ApiLogRedaction` (keys ending in `url`).
      */
+    private static function isLink(string $key): bool
+    {
+        return str_ends_with(strtolower($key), '_url');
+    }
+
     private static function withoutLinks(string $json): string
     {
         $data = json_decode($json, true);
@@ -239,7 +249,7 @@ final class SendVentMailMessage implements ShouldQueue
         }
 
         foreach (array_keys($data) as $key) {
-            if (is_string($key) && str_ends_with(strtolower($key), '_url')) {
+            if (is_string($key) && self::isLink($key)) {
                 unset($data[$key]);
             }
         }

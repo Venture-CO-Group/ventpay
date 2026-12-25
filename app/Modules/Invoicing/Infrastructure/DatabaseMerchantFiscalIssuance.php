@@ -25,6 +25,7 @@ use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalFailure;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalKind;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantIssuanceRefused;
 use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantTaxTreatment;
+use App\Modules\Invoicing\Domain\MerchantFiscal\SettledFinalInvoice;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicingMerchantNotLive;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantKeyNotForTestWorld;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
@@ -130,10 +131,22 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
     private function primaryIdOf(string $merchantPaymentId): ?string
     {
-        // The payment's own document — never a final invoice that settles a deposit and only names it.
-        $id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->whereIn('kind', self::PRIMARY)->where('settles_deposit', false)->value('id');
+        $id = $this->documents()->where('merchant_payment_id', $merchantPaymentId)->where(fn (Builder $q) => $this->ownDocument($q))->value('id');
 
         return $id === null ? null : (string) $id;
+    }
+
+    /**
+     * The document a payment itself is answered by (one per payment, `payment_own_unique`): its
+     * primary document — never a final invoice that settles a deposit and only names it — or,
+     * for a balance paid after such a settlement, the correction that adds it to the final
+     * invoice (v1.38.1, owner decision 2026-12-25).
+     */
+    private function ownDocument(Builder $query): Builder
+    {
+        return $query
+            ->where(fn (Builder $p) => $p->whereIn('kind', self::PRIMARY)->where('settles_deposit', false))
+            ->orWhere(fn (Builder $c) => $c->where('kind', MerchantFiscalKind::Correction->value)->whereNull('merchant_refund_id'));
     }
 
     public function openForRefund(string $merchantRefundId): ?string
@@ -150,9 +163,11 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             return $found;
         }
 
-        // A refund of a deposit corrects its advance invoice, also after a final invoice settled the
-        // booking (HUMAN-QUEUE #155: an accountant may narrow this).
-        $primary = fn (): ?object => $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->where('settles_deposit', false)->first();
+        // A refund corrects the document its payment was invoiced by — except after a final invoice
+        // settled the deposit (owner decision 2026-12-25, HUMAN-QUEUE #155 (6)): then a refund of
+        // the deposit, or of a balance added to that final invoice, corrects the FINAL invoice.
+        $primary = fn (): ?object => $this->settledParentFor($refund->paymentId)
+            ?? $this->documents()->where('merchant_payment_id', $refund->paymentId)->whereIn('kind', self::PRIMARY)->where('settles_deposit', false)->first();
         $parent = $primary();
 
         if ($parent === null) {
@@ -270,11 +285,30 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
      */
     private function openWaitingReversals(object $doc): void
     {
-        if (! in_array((string) $doc->kind, self::PRIMARY, true) || (bool) ($doc->settles_deposit ?? false)) {
+        if (! in_array((string) $doc->kind, self::PRIMARY, true)) {
             return;
         }
 
-        $refunds = $this->payments->refundsOf((string) $doc->merchant_payment_id);
+        $payments = [(string) $doc->merchant_payment_id];
+
+        if ((bool) ($doc->settles_deposit ?? false)) {
+            // A settling final invoice issued (v1.38.1): the balances added to it that failed only
+            // because it had go back and are tried now; then the refunds of the deposit and of
+            // those balances that had nothing to correct get their documents.
+            $increases = $this->documents()->where('parent_document_id', $doc->id)->where('kind', MerchantFiscalKind::Correction->value)
+                ->whereNull('merchant_refund_id')->orderBy('created_at')->get()->all();
+
+            foreach ($increases as $increase) {
+                if ((bool) $increase->inherited_failure && in_array((string) $increase->state, ['failed', 'abandoned'], true)) {
+                    $this->putBack((string) $increase->id, 'merchant_fiscal_document.requeued', []);
+                }
+
+                $this->issue((string) $increase->id);
+                $payments[] = (string) $increase->merchant_payment_id;
+            }
+        }
+
+        $refunds = array_merge(...array_map(fn (string $payment): array => $this->payments->refundsOf($payment), $payments));
         usort($refunds, fn ($a, $b): int => $a->createdAt <=> $b->createdAt);
 
         foreach ($refunds as $refund) {
@@ -397,8 +431,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             $ids = array_map(fn (MerchantPaymentView $payment): string => $payment->id, $page->payments);
             $scanned += count($ids);
 
-            $invoiced = $ids === [] ? [] : $this->documents()->whereIn('merchant_payment_id', $ids)->whereIn('kind', self::PRIMARY)
-                ->where('settles_deposit', false)->pluck('merchant_payment_id')->map(fn (mixed $id): string => (string) $id)->all();
+            $invoiced = $ids === [] ? [] : $this->documents()->whereIn('merchant_payment_id', $ids)->where(fn (Builder $q) => $this->ownDocument($q))
+                ->pluck('merchant_payment_id')->map(fn (mixed $id): string => (string) $id)->all();
 
             foreach (array_values(array_diff($ids, $invoiced)) as $paymentId) {
                 if (count($opened) >= $limit) {
@@ -566,9 +600,19 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $ambiguous = false;
 
         if ($purpose === 'balance' && $payment->externalRef !== null) {
+            // Locked first, then the advances: the same order everywhere a balance is decided.
+            $settled = $this->settlingFinals($payment);
             [$open, $partial] = $this->openAdvances($payment);
-            $ambiguous = count($open) > 1 || $partial;
-            $advance = count($open) === 1 && ! $partial ? $open[0] : null;
+
+            if (count($settled) === 1 && $open === []) {
+                // The booking was settled "after the appointment": this balance adds to the final
+                // invoice (owner decision 2026-12-25, HUMAN-QUEUE #155 (6)). The advance is
+                // deducted already, so how much of it was given back does not matter here.
+                return $this->insertIncrease($payment, $settled[0]);
+            }
+
+            $ambiguous = count($open) + count($settled) > 1 || ($settled === [] && $partial);
+            $advance = count($open) === 1 && ! $ambiguous ? $open[0] : null;
         }
 
         $kind = MerchantFiscalKind::forPurpose($purpose, $advance !== null || $ambiguous);
@@ -644,10 +688,104 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         return [$open, $partial];
     }
 
+    /**
+     * The settling final invoice a refund of this payment corrects, if the payment is the deposit
+     * it settled, or a balance added to it by a correction (v1.38.1); null otherwise.
+     */
+    private function settledParentFor(string $paymentId): ?object
+    {
+        $settling = $this->documents()->where('merchant_payment_id', $paymentId)->where('settles_deposit', true)->first();
+
+        if ($settling !== null) {
+            return $settling;
+        }
+
+        $parentId = $this->documents()->where('merchant_payment_id', $paymentId)->where('kind', MerchantFiscalKind::Correction->value)
+            ->whereNull('merchant_refund_id')->value('parent_document_id');
+
+        return $parentId === null ? null : $this->documents()->where('id', $parentId)->first();
+    }
+
+    /**
+     * The settling final invoice with its corrections, read under its row lock: a refund's storno
+     * or correction and a balance's increase on the same final invoice are decided one after
+     * the other, each seeing the other's row (READ COMMITTED: the statements after the lock
+     * read what committed before it was granted).
+     */
+    private function lockedSettlement(object $final): SettledFinalInvoice
+    {
+        $this->documents()->where('id', $final->id)->lockForUpdate()->value('id');
+
+        $currency = $this->currencies->get((string) $final->currency);
+        $sum = fn (bool $increasing): Money => Money::of((int) $this->documents()->where('parent_document_id', $final->id)
+            ->where('kind', MerchantFiscalKind::Correction->value)
+            ->when($increasing, fn (Builder $q) => $q->whereNull('merchant_refund_id'), fn (Builder $q) => $q->whereNotNull('merchant_refund_id'))
+            ->sum('gross_minor'), $currency);
+
+        return new SettledFinalInvoice(Money::of((int) $final->gross_minor, $currency), $sum(true), $sum(false));
+    }
+
+    /**
+     * The final invoices that settled a deposit of this booking (same merchant, guest, external
+     * reference and currency) and still stand — not cancelled by a storno — row-locked. The
+     * storno check runs after the lock, as its own statement: a storno committed while this
+     * waited is seen.
+     *
+     * @return list<object>
+     */
+    private function settlingFinals(MerchantPaymentView $balance): array
+    {
+        $deposits = [];
+
+        foreach ($this->payments->page($balance->merchantId, $balance->externalRef, $balance->customerId, null, 200)->payments as $candidate) {
+            if ($candidate->purpose === MerchantPaymentPurpose::Deposit && $candidate->amount->currency->code === $balance->amount->currency->code
+                && in_array($candidate->status, self::SETTLED, true)) {
+                $deposits[] = $candidate->id;
+            }
+        }
+
+        if ($deposits === []) {
+            return [];
+        }
+
+        $finals = $this->documents()->where('kind', MerchantFiscalKind::FinalInvoice->value)->where('settles_deposit', true)
+            ->whereIn('merchant_payment_id', $deposits)->orderBy('created_at')->lockForUpdate()->get()->all();
+
+        return array_values(array_filter($finals, fn (object $final): bool => ! $this->documents()
+            ->where('parent_document_id', $final->id)->where('kind', MerchantFiscalKind::Storno->value)->exists()));
+    }
+
+    /** A balance paid after the settlement: the correction that adds it to the final invoice. */
+    private function insertIncrease(MerchantPaymentView $payment, object $final): string
+    {
+        $descriptions = (array) Config::get('ventpay.invoicing.merchant.line_descriptions', []);
+
+        return $this->insert([
+            'merchant_id' => $payment->merchantId,
+            'merchant_payment_id' => $payment->id,
+            'customer_id' => $payment->customerId,
+            'kind' => MerchantFiscalKind::Correction->value,
+            'state' => 'pending',
+            'parent_document_id' => (string) $final->id,
+            'currency' => $payment->amount->currency->code,
+            // The payment's gross, as paid: no arithmetic, the one rounding is its own net/VAT split.
+            'gross_minor' => $payment->amount->amountMinor,
+            'line_description' => (string) ($descriptions['balance'] ?? 'Szolgáltatás'),
+            'fulfilment_date' => $this->day($payment->succeededAt),
+        ]);
+    }
+
     private function insertReversal(string $refundId, Money $refunded, MerchantPaymentView $payment, object $parent): string
     {
-        $alreadyCorrected = $this->documents()->where('parent_document_id', $parent->id)->where('kind', 'correction')->exists();
-        $kind = MerchantFiscalKind::forRefund($payment->amount, $refunded, $alreadyCorrected);
+        if ((bool) ($parent->settles_deposit ?? false)) {
+            // Full → storno, partial → correction, never a storno once corrected — measured on the
+            // final invoice as it stands (its stated gross and its corrections), not on one payment.
+            $kind = $this->lockedSettlement($parent)->kindForRefund($refunded);
+        } else {
+            $alreadyCorrected = $this->documents()->where('parent_document_id', $parent->id)->where('kind', 'correction')->exists();
+            $kind = MerchantFiscalKind::forRefund($payment->amount, $refunded, $alreadyCorrected);
+        }
+
         $gross = $kind === MerchantFiscalKind::Storno ? Money::of((int) $parent->gross_minor, $refunded->currency) : $refunded;
         $reason = (string) Config::get('ventpay.invoicing.merchant.reversal_reason', 'Visszatérítés a vendég részére');
 
@@ -756,6 +894,8 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 number: (string) $parent->number, reason: (string) $doc->line_description, amounts: $amounts, buyer: $party,
                 fulfilmentDate: $date, dueDate: $date, paymentMethod: $method, language: $language,
                 documentReference: $reference, idempotencyKey: $reference, taxReference: $note, numberPrefix: $prefix,
+                // A correction that answers a payment, not a refund, adds (v1.38.1).
+                increases: $doc->merchant_refund_id === null,
             );
 
             return [$invoicer, fn () => $invoicer->correct($request), fn () => $invoicer->findByReference($reference)];
