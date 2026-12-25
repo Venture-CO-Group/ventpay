@@ -199,7 +199,7 @@ final readonly class DocumentTax
             return AssessedTax::decided($decision, LineTax::split($decision->taxAmount->amountMinor, $amounts), $amounts);
         }
 
-        $extracted = $decision->inclusiveTax?->amountMinor ?? 0;
+        $extracted = $decision->inclusiveTax->amountMinor ?? 0;
         $added = $decision->taxAmount->amountMinor - $extracted;
         $netLines = array_values(array_diff(array_keys($lines), $grossLines));
 
