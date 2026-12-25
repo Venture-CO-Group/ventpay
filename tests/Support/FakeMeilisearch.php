@@ -25,7 +25,18 @@ final class FakeMeilisearch
 {
     public const HOST = 'http://meili.test:7700';
 
-    public const KEY = 'test-master-key-not-a-secret';
+    /** The restricted key the application holds. */
+    public const KEY = 'test-scoped-key-not-a-secret';
+
+    /** The master key: only the one-off key command ever sends it. */
+    public const MASTER = 'test-master-key-not-a-secret';
+
+    /** @var list<array<string, mixed>> keys the server holds, as GET /keys lists them */
+    public array $keys = [];
+
+    private ?\Closure $afterAdd = null;
+
+    private ?\Throwable $transportFailure = null;
 
     /** @var array<string, array<string, array<string, mixed>>> index uid => id => document */
     public array $indexes = [];
@@ -52,6 +63,25 @@ final class FakeMeilisearch
     public function leakAcrossIndexes(): self
     {
         $this->leak = true;
+
+        return $this;
+    }
+
+    /**
+     * Runs once, right after the first documents write: a customer forgotten
+     * WHILE a reindex is in flight.
+     */
+    public function afterTheFirstWrite(\Closure $then): self
+    {
+        $this->afterAdd = $then;
+
+        return $this;
+    }
+
+    /** The transport itself fails: a refused connection, a timeout. */
+    public function failTransport(\Throwable $e): self
+    {
+        $this->transportFailure = $e;
 
         return $this;
     }
@@ -91,15 +121,27 @@ final class FakeMeilisearch
             'auth' => $request->header('Authorization')[0] ?? '',
         ];
 
+        if ($this->transportFailure !== null) {
+            throw $this->transportFailure;
+        }
+
         if ($this->down) {
             return Http::response(['message' => 'unavailable'], 503);
         }
 
-        if (($request->header('Authorization')[0] ?? '') !== 'Bearer '.self::KEY) {
-            return Http::response(['code' => 'invalid_api_key'], 403);
+        $segments = array_values(array_filter(explode('/', $path), fn (string $s): bool => $s !== ''));
+        $bearer = $request->header('Authorization')[0] ?? '';
+
+        // Key management is the master key's alone: the application's scoped key is refused there.
+        if (($segments[0] ?? '') === 'keys') {
+            return $bearer === 'Bearer '.self::MASTER ? $this->keyManagement($request, $segments, $body) : Http::response(['code' => 'invalid_api_key'], 403);
         }
 
-        $segments = array_values(array_filter(explode('/', $path), fn (string $s): bool => $s !== ''));
+        // Everything else is the scoped key's. The master key is not accepted: a
+        // deployment that handed the master key to the app would fail here.
+        if ($bearer !== 'Bearer '.self::KEY) {
+            return Http::response(['code' => 'invalid_api_key'], 403);
+        }
 
         if ($segments === ['indexes'] && $request->method() === 'POST') {
             $this->indexes[(string) $body['uid']] ??= [];
@@ -119,6 +161,12 @@ final class FakeMeilisearch
         if ($rest === ['documents'] && $request->method() === 'POST') {
             foreach ((array) $body as $document) {
                 $this->indexes[$uid][(string) $document['id']] = $document;
+            }
+
+            if ($this->afterAdd !== null) {
+                $hook = $this->afterAdd;
+                $this->afterAdd = null;
+                $hook();
             }
 
             return Http::response(['taskUid' => 3], 202);
@@ -151,6 +199,32 @@ final class FakeMeilisearch
         }
 
         return Http::response(['code' => 'unhandled_by_the_fake', 'path' => $path], 500);
+    }
+
+    /**
+     * @param  list<string>  $segments
+     * @param  array<string, mixed>  $body
+     */
+    private function keyManagement(Request $request, array $segments, array $body): mixed
+    {
+        if ($request->method() === 'GET') {
+            return Http::response(['results' => $this->keys, 'total' => count($this->keys)]);
+        }
+
+        if ($request->method() === 'POST') {
+            $key = $body + ['uid' => 'uid-'.(count($this->keys) + 1), 'key' => 'generated-scoped-key-'.(count($this->keys) + 1)];
+            $this->keys[] = $key;
+
+            return Http::response($key, 201);
+        }
+
+        if ($request->method() === 'DELETE') {
+            $this->keys = array_values(array_filter($this->keys, fn (array $k): bool => $k['uid'] !== ($segments[1] ?? '')));
+
+            return Http::response(null, 204);
+        }
+
+        return Http::response(['code' => 'unhandled_by_the_fake'], 500);
     }
 
     /**

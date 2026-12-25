@@ -40,17 +40,20 @@ services:
   # `ventpay:reindex-search`), so a lost volume is a reindex, not a loss; it
   # still has a volume so a restart does not mean a rebuild.
   #
-  # The master key comes from .env only (set-secret.sh MEILISEARCH_KEY). Empty,
-  # `MEILI_ENV=production` refuses to start — fail closed. Reached by the
-  # serving containers as meilisearch:7700 over `data`; nothing is published.
+  # The MASTER key is in meili.env (mode 600, `set-secret.sh MEILISEARCH_MASTER_KEY`), read by this
+  # container and by the one-off `ops` container (for `ventpay:create-search-key`) and by NO app
+  # container: the application runs on a restricted key (MEILISEARCH_KEY) that cannot create keys,
+  # delete indexes or read anything but `ventpay-customers-*`. With no master key,
+  # `MEILI_ENV=production` refuses to start — fail closed. Reached by the serving containers as
+  # meilisearch:7700 over `data`; nothing is published.
   meilisearch:
     image: getmeili/meilisearch:v1.11
     profiles: ["search"]
     restart: unless-stopped
+    env_file: [meili.env]
     environment:
       MEILI_ENV: production
       MEILI_NO_ANALYTICS: "true"
-      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:-}
     volumes:
       - meili:/meili_data
     networks: [data]

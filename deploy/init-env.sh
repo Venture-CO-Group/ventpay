@@ -171,8 +171,10 @@ VENTMAIL_WORKSPACE=
 VENTPAY_ALERT_EMAIL=
 
 # The customer search (M7.1, ADR 0013): Postgres until the owner opts in. To switch on, in
-# this order: set-secret.sh MEILISEARCH_KEY; SEARCH_DRIVER=meilisearch here; deploy.sh (it
-# starts the meilisearch service); ventpay:reindex-search in the ops container.
+# this order: set-secret.sh MEILISEARCH_MASTER_KEY (meili.env); SEARCH_DRIVER=meilisearch here;
+# deploy.sh (it starts the meilisearch service); the ops container's ventpay:create-search-key piped
+# into set-secret.sh MEILISEARCH_KEY (the restricted application key); deploy.sh again;
+# ventpay:reindex-search in the ops container.
 SEARCH_DRIVER=postgres
 MEILISEARCH_HOST=http://meilisearch:7700
 MEILISEARCH_KEY=
@@ -207,6 +209,10 @@ ENV
 } >"$tmp"
 printf 'DB_OWNER_USERNAME=%s\nDB_OWNER_PASSWORD=%s\n' "$owner_user" "$owner_pw" >"$tmp_owner"
 chmod 600 "$tmp" "$tmp_owner"
+# The Meilisearch MASTER key's file (M7.1): empty until `set-secret.sh MEILISEARCH_MASTER_KEY`; read by
+# the meilisearch and ops containers only, never by an app container.
+[ -f meili.env ] || : >meili.env
+chmod 600 meili.env
 mv "$tmp_owner" owner.env
 mv "$tmp" .env
 trap - EXIT

@@ -83,8 +83,13 @@ colour() { # colour <name> <tag> <compose args...>
 }
 # Meilisearch (M7.1) is an opt-in profile of the data stack: it runs only when the
 # owner has put SEARCH_DRIVER=meilisearch in .env. Anything else leaves it stopped.
+# meili.env holds the MASTER key (ops and the meilisearch container only); it must
+# exist for compose to read, empty until set-secret.sh MEILISEARCH_MASTER_KEY fills it.
+[ -f meili.env ] || (umask 077 && : >meili.env)
+chmod 600 meili.env
+search_driver="$(sed -n 's/^SEARCH_DRIVER=//p' .env | tail -1 | tr -d "\"'\r")"
 data_profiles=()
-if [ "$(sed -n 's/^SEARCH_DRIVER=//p' .env | tail -1)" = meilisearch ]; then data_profiles=(--profile search); fi
+if [ "$search_driver" = meilisearch ]; then data_profiles=(--profile search); fi
 data() { docker compose -p ventpay-data -f compose.data.yml ${data_profiles[@]+"${data_profiles[@]}"} "$@"; }
 ops() { colour ops "$tag" --profile ops run --rm --no-deps -T ops artisan "$@"; }
 

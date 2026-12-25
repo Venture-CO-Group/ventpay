@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Application;
 
 use App\Modules\Customers\Domain\Contracts\CustomerSearchIndex;
+use App\Modules\Platform\Domain\Alerts\OperatorAlert;
+use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Bus\Queueable;
@@ -78,5 +80,15 @@ final class SyncCustomerSearchDocument implements ShouldQueue
             'customer_id' => $this->customerId,
             'exception' => $e::class,
         ]);
+
+        // Out of attempts: a forgotten customer may still be in the index (GDPR),
+        // and a person has to look. Identifiers only; the alert never throws.
+        app(OperatorAlerts::class)->raise(new OperatorAlert(
+            OperatorAlert::OUTBOX_ALARM,
+            'search.sync_failed',
+            $this->customerId,
+            $this->tenantId,
+            $this->mode->value,
+        ));
     }
 }

@@ -95,8 +95,13 @@ return [
 
         'meilisearch' => [
             'host' => env('MEILISEARCH_HOST'),
-            // The master key. Only from the environment (set-secret.sh on the server).
+            // The application's key: RESTRICTED to `<prefix>-customers-*` and to search, documents
+            // add/get/delete, indexes.create and settings.update (`ventpay:create-search-key`). Only from
+            // the environment (set-secret.sh on the server).
             'key' => env('MEILISEARCH_KEY'),
+            // The MASTER key. Present only in the ops container (meili.env), read by the one-off
+            // `ventpay:create-search-key` and nothing else: it never reaches an app container.
+            'master_key' => env('MEILISEARCH_MASTER_KEY'),
             // Seconds. The palette waits for this, then falls back to Postgres.
             'timeout' => (float) env('MEILISEARCH_TIMEOUT', 1.5),
             // Index uids are `<prefix>-customers-<tenant uuid>-<test|live>`.
@@ -2230,6 +2235,8 @@ return [
             // Token sales go live (owner decision D8, 2026-10-28): money in,
             // no tokens out is a customer waiting — mailed too (#88).
             'token_order.paid_not_credited',
+            // The search index's sync job gave up (M7.1): a forgotten customer may still be in the index.
+            'search.sync_failed',
             // The Elavon capture watchdog (owner decision 2026-11-05, option A):
             // a renewal on the books as paid whose money may never come.
             'payment.mit_uncaptured',

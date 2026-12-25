@@ -24,9 +24,14 @@
 #                            the ventSSO organization id of the operator team (digits; not a secret, set here because
 #                            this is the sanctioned writer of .env)
 #   SZAMLAZZ_AGENT_KEY       the Számlázz.hu agent key
-#   MEILISEARCH_KEY          the Meilisearch master key (M7.1; at least 16 characters; the search stays on Postgres
-#                            until SEARCH_DRIVER=meilisearch is set by hand). Generate it in the pipe, never in argv:
-#                            openssl rand -hex 24 | ./set-secret.sh MEILISEARCH_KEY
+#   MEILISEARCH_MASTER_KEY   the Meilisearch MASTER key (M7.1; at least 32 characters). Goes to meili.env, NOT .env: only
+#                            the meilisearch and ops containers read it, never an app container. Generate it in the pipe:
+#                            openssl rand -hex 32 | ./set-secret.sh MEILISEARCH_MASTER_KEY
+#   MEILISEARCH_KEY          the application's RESTRICTED Meilisearch key (customer indexes only; cannot create keys).
+#                            Created with the master key, in the ops container, and piped in — it is never typed:
+#                            VENTPAY_TAG=$(cat .deployed-tag) VENTPAY_COLOR=ops docker compose -p ventpay-ops -f compose.prod.yml \
+#                              --profile ops run --rm --no-deps -T ops artisan ventpay:create-search-key | ./set-secret.sh MEILISEARCH_KEY
+#                            The search stays on Postgres until SEARCH_DRIVER=meilisearch is set by hand.
 #   VENTMAIL_API_KEY         ventMail's API key (`messages:send`, transactional channel; HUMAN-QUEUE #99 (a))
 #   ELAVON_MERCHANT_ALIAS          the Elavon SANDBOX "Merchant Alias" (NovoPayment's name; Basic auth user)
 #   ELAVON_SECRET_KEY              the Elavon SANDBOX "Private Key" (NovoPayment's name), sk_…
@@ -65,6 +70,8 @@ fi
 key="${1:-}"
 cd "$APP_DIR"
 [ -f .env ] || { echo ".env missing (init-env.sh)" >&2; exit 1; }
+# compose.prod.yml's ops container reads meili.env; it has to exist for any one-off run below.
+[ -f meili.env ] || (umask 077 && : >meili.env)
 
 # The one value that may be emptied, and only when nothing needs it any more.
 if [ "$clear" = true ]; then
@@ -90,11 +97,11 @@ fi
 
 case "$key" in
     STRIPE_CONNECT_WEBHOOK_SECRET | STRIPE_LIVE_CONNECT_WEBHOOK_SECRET | STRIPE_PUBLISHABLE_KEY | STRIPE_LIVE_PUBLISHABLE_KEY) ;;
-    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | VENTSSO_MEMBERS_CLIENT_ID | VENTSSO_MEMBERS_CLIENT_SECRET | VENTSSO_MEMBERS_ORGANIZATION_ID | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY | MEILISEARCH_KEY) ;;
+    STRIPE_SECRET | STRIPE_WEBHOOK_SECRET | STRIPE_LIVE_SECRET | STRIPE_LIVE_WEBHOOK_SECRET | VENTSSO_CLIENT_ID | VENTSSO_CLIENT_SECRET | VENTSSO_MEMBERS_CLIENT_ID | VENTSSO_MEMBERS_CLIENT_SECRET | VENTSSO_MEMBERS_ORGANIZATION_ID | SZAMLAZZ_AGENT_KEY | SZAMLAZZ_TEST_AGENT_KEY | VENTMAIL_API_KEY | MEILISEARCH_KEY | MEILISEARCH_MASTER_KEY) ;;
     ELAVON_MERCHANT_ALIAS | ELAVON_SECRET_KEY | ELAVON_WEBHOOK_SIGNER_ID | ELAVON_WEBHOOK_SECRET) ;;
     ELAVON_LIVE_MERCHANT_ALIAS | ELAVON_LIVE_SECRET_KEY | ELAVON_LIVE_WEBHOOK_SIGNER_ID | ELAVON_LIVE_WEBHOOK_SECRET) ;;
     VENTPAY_MERCHANT_SECRETS_KEY | VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS) ;;
-    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|VENTSSO_MEMBERS_CLIENT_ID|VENTSSO_MEMBERS_CLIENT_SECRET|VENTSSO_MEMBERS_ORGANIZATION_ID|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|MEILISEARCH_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS>" >&2; exit 2 ;;
+    *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|VENTSSO_MEMBERS_CLIENT_ID|VENTSSO_MEMBERS_CLIENT_SECRET|VENTSSO_MEMBERS_ORGANIZATION_ID|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|MEILISEARCH_KEY|MEILISEARCH_MASTER_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS>" >&2; exit 2 ;;
 esac
 
 if [ -t 0 ]; then
@@ -117,8 +124,8 @@ case "$key" in
     ELAVON_WEBHOOK_SECRET | ELAVON_LIVE_WEBHOOK_SECRET)
         [[ "$value" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "not a base64 shared secret; nothing changed" >&2; exit 1; } ;;
     # Meilisearch refuses a master key shorter than 16 bytes at start-up; refuse it here, where it can be fixed.
-    MEILISEARCH_KEY)
-        [[ "${#value}" -ge 16 ]] || { echo "a Meilisearch master key is at least 16 characters; nothing changed" >&2; exit 1; }
+    MEILISEARCH_KEY | MEILISEARCH_MASTER_KEY)
+        [[ "${#value}" -ge 32 ]] || { echo "a Meilisearch key is at least 32 characters; nothing changed" >&2; exit 1; }
         [[ "$value" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; } ;;
     # base64: + exactly 32 bytes (44 base64 characters, one '=').
     VENTPAY_MERCHANT_SECRETS_KEY)
@@ -200,6 +207,12 @@ case "$key" in
 esac
 
 umask 077
+# The master key has a file of its own (see above); everything else is .env.
+target=.env
+if [ "$key" = MEILISEARCH_MASTER_KEY ]; then
+    target=meili.env
+    [ -f meili.env ] || : >meili.env
+fi
 tmp="$(mktemp .env.XXXXXX)"
 trap 'rm -f "$tmp" "$tmp.2"' EXIT
 # The value travels in the environment of awk, never in its argv (ps).
@@ -208,7 +221,13 @@ upsert() { # upsert <key> <value-env-name> <in> <out>
         index($0, k "=") == 1 { print k "=" v; done = 1; next } { print }
         END { if (!done) print k "=" v }' "$3" >"$4"
 }
-upsert "$key" value .env "$tmp"
+upsert "$key" value "$target" "$tmp"
+# The Meilisearch container reads the master key under its own name.
+if [ "$key" = MEILISEARCH_MASTER_KEY ]; then
+    upsert MEILI_MASTER_KEY value "$tmp" "$tmp.2"
+    mv "$tmp.2" "$tmp"
+    echo "Changing the master key invalidates the restricted key: run ventpay:create-search-key --replace and set MEILISEARCH_KEY again." >&2
+fi
 # A Stripe test key is what switches the gateway from the Null driver to Stripe
 # in test mode; the live switch itself is never touched here.
 if [ "$key" = STRIPE_SECRET ]; then
@@ -219,7 +238,7 @@ if [ "$key" = STRIPE_SECRET ]; then
     echo "PAYMENTS_DRIVER=stripe" >&2
 fi
 chmod 600 "$tmp"
-mv "$tmp" .env
+mv "$tmp" "$target"
 trap - EXIT
 unset value
-echo "$key set in .env (value not shown). Redeploy for it to take effect." >&2
+echo "$key set in $target (value not shown). Redeploy for it to take effect." >&2

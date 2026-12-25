@@ -11,4 +11,4 @@ use RuntimeException;
  * falls back to Postgres; the indexing job retries. The message never carries
  * the query or a document.
  */
-final class SearchIndexUnavailable extends RuntimeException {}
+class SearchIndexUnavailable extends RuntimeException {}

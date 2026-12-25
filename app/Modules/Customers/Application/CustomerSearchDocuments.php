@@ -72,6 +72,28 @@ final readonly class CustomerSearchDocuments
         }
     }
 
+    /**
+     * Of these ids, the ones that are customers now and not forgotten — read
+     * from Postgres at THIS moment. A reindex sweeps with it AFTER its writes,
+     * so a customer forgotten while the writes were in flight is not kept by a
+     * list taken before them.
+     *
+     * @param  list<string>  $ids
+     * @return list<string>
+     */
+    public function stillLive(array $ids): array
+    {
+        $live = [];
+
+        foreach (array_chunk($ids, 500) as $chunk) {
+            foreach ($this->database->connection()->table('customers')->whereIn('id', $chunk)->whereNull('forgotten_at')->pluck('id') as $id) {
+                $live[] = (string) $id;
+            }
+        }
+
+        return $live;
+    }
+
     private function document(object $row): CustomerSearchDocument
     {
         $cards = [];

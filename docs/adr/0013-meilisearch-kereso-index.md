@@ -49,8 +49,14 @@ menne, a token kötelező — de akkor a kulcs is más ADR.
 A külön index költsége kevés index (tenantok × 2), amit a Meilisearch bír, és a lemondás is olcsó: egy
 index törlése.
 
-A kulcs a master key: kizárólag az `env`-ből, a szerveren `set-secret.sh MEILISEARCH_KEY` (terminálból olvas,
-argv-ben és logban nincs). Repóban nincs.
+**Kulcsok (legkisebb jogosultság).** A master key mindent tud (minden tenant indexét olvassa, kulcsot hoz létre,
+indexet töröl), ezért csak a `meilisearch` és az `ops` konténer kapja, a `meili.env` fájlból (600-as mód,
+`set-secret.sh MEILISEARCH_MASTER_KEY`); app-konténer soha. Az alkalmazás **szűkített kulccsal** fut
+(`MEILISEARCH_KEY`), amelyet egyszer, az ops konténerben a `ventpay:create-search-key` hoz létre a master kulccsal:
+csak a `<prefix>-customers-*` indexekre, és csak `search`, `documents.add/get/delete`, `indexes.create`,
+`settings.update` műveletre. Ezzel egy kiszivárgott app-kulcs sem kulcs-kezelés, sem indextörlés, sem más index
+olvasása. A parancs kimenete kizárólag a kulcs, ami csővezetéken át megy a `set-secret.sh`-nak (argv-ben, fájlban,
+logban nincs). Forgatás: `--replace`. Repóban egyik sincs.
 
 ### Indexelés: outbox → saját sor
 
@@ -58,6 +64,11 @@ argv-ben és logban nincs). Repóban nincs.
 `customer.forgotten`, `payment_method.stored`, `payment_method.detached`. A `CustomersServiceProvider`
 listenere — csak ha az index `enabled()` — a `SyncCustomerSearchDocument` jobot sorba állítja a **`search`**
 soron (soha nem a `payments`-en; saját `ventpay-search` supervisor, a `worker-io`-ban).
+
+A végleg elbukó job (6 kísérlet után) `search.sync_failed` operátori riasztást küld (azonosítókkal, ügyfél-adat
+nélkül; a `mail_alarms` listán). A hálót a **napi `ventpay:reindex-search`** adja (03:40, csak meilisearch driver
+mellett, az alkalmazás-kapcsolaton RLS alatt — nem az owner kapcsolaton, tehát az ütemező-szerződés tesztje szerint
+szabályos): egy kihagyott esemény vagy visszaállított index reggelre rendbe jön.
 
 A job **nem az eseményt olvassa, hanem az ügyfél mai állapotát**: ezért az ismétlés, a késés és a
 sorrendcsere ugyanarra a dokumentumra fut ki, és a „törölt" ugyanaz az út, mint a „módosult": nincs
@@ -71,7 +82,8 @@ A `CustomerSearchDocument` az egyetlen hely, és az alakja a védelem: `id`, `te
 PAN-nak, lejáratnak, tokennek vagy kártyaországnak; a négyjegyű értéket a konstruktor pontosan négy
 számjegyre ellenőrzi. A kártyára csak a négy számjegy kereshető, és szűrőként (`card_last_fours = "4242"`),
 nem szövegként. Egy Luhn-érvényes, 13–19 jegyű beírt kifejezés **el sem hagyja a rendszert**: üres találatot kap.
-A `q` nem kerül logba és kivételüzenetbe.
+A `q` nem kerül logba és kivételüzenetbe. A védelem a szövegben bárhol álló érvényes kártyaszámra is kiterjed
+(`LuhnCardNumber::maskValid`).
 
 ### Törlés (GDPR)
 
@@ -83,8 +95,9 @@ A `ForgetCustomer` → `customer.forgotten` → a job eltávolítja a dokumentum
 ### Újraindexelés
 
 `ventpay:reindex-search [--tenant=ID] [--mode=test|live]`: tenantonként és módonként upsertel mindent
-Postgresből, majd törli, ami az indexben van és Postgresben nincs. Idempotens, az indexet soha nem üríti ki
-előbb, az alkalmazás-kapcsolaton (RLS alatt) fut. Az első feltöltés és a helyreállítás eszköze.
+Postgresből, majd törli, ami az indexben van és Postgresben nincs. A takarítás az írások UTÁN, friss Postgres-olvasással
+dönt: ami az indexben van és most nem élő ügyfél (törölt, nem létező), kikerül — így az újraindexelés közben
+elfelejtett ügyfél nem támad fel. Idempotens, az indexet soha nem üríti ki előbb, az alkalmazás-kapcsolaton (RLS alatt) fut. Az első feltöltés és a helyreállítás eszköze.
 
 ### Mentés és helyreállítás
 
@@ -95,18 +108,24 @@ kötet (`ventpay-meili`) csak azt szolgálja, hogy egy újraindítás ne jelents
 ### Deploy
 
 A `meilisearch` szolgáltatás a `deploy/compose.data.yml`-ben, a `search` profil mögött él, így alapból nem
-indul. A `deploy.sh` csak akkor adja hozzá a profilt, ha a `.env`-ben `SEARCH_DRIVER=meilisearch`. Üres
-master key mellett (`MEILI_ENV=production`) a szolgáltatás nem indul el — zárt hibával. Nem publikál portot, 512 MB
+indul. A `deploy.sh` csak akkor adja hozzá a profilt, ha a `.env`-ben `SEARCH_DRIVER=meilisearch`. Master key
+nélkül (`MEILI_ENV=production`) a szolgáltatás nem indul el — zárt hibával. Nem publikál portot, 512 MB
 memóriakorlát, a `data` hálón `meilisearch:7700`.
 
-Bekapcsolás sorrendje (tulajdonosi lépés): szerver-átméretezés (D8, #115) → `set-secret.sh MEILISEARCH_KEY` →
-`SEARCH_DRIVER=meilisearch` a `.env`-ben → `deploy.sh` → `ventpay:reindex-search` az ops konténerben.
+Bekapcsolás és **visszaút** (a kötet törlésével, GDPR) lépésről lépésre: HUMAN-QUEUE #180. A kötet személyes adatot
+tartalmaz: a visszaút nem a driver visszaállítása, hanem a szolgáltatás leállítása és a `ventpay-meili` kötet törlése.
+A docker-image-ek ebben a repóban címkével vannak rögzítve (nem digesttel), a `meilisearch` is így.
 
 ## Következmények
 
 - Alapból semmi nem változik: Postgres-kereső, nincs kimenő hívás, nincs új szolgáltatás.
 - A Meilisearch kiesése nem a keresés kiesése: a kereső Postgresre esik vissza (figyelmeztetés a logban, a
-  kifejezés nélkül).
+  kifejezés nélkül). A hiányzó index (404) sem üres lista, hanem ugyanez a visszaesés — de az egy tenant állapota,
+  nem a szolgáltatásé, ezért nem nyitja a megszakítót.
+- **Időtúllépés és megszakító.** Megszakadt kapcsolatnál vagy időtúllépésnél a legrosszabb eset egy kérés
+  ~1,5 s (`MEILISEARCH_TIMEOUT`) várakozása, majd Postgres. Egy kis, cache-alapú megszakító (30 s) ezt egyszeri
+  költségre szűkíti: hiba után 30 másodpercig a kereső nem is kérdezi az indexet, így nem fizet minden
+  billentyű 1,5 s-ot. A megszakító a cache-en át közös a worker-ek között.
 - A Meilisearch-találatok a Postgresétől eltérhetnek: elgépelés-tűrés a névre, előtag-keresés szavanként.
   Az e-mailre és a külső azonosítóra a tűrés ki van kapcsolva.
 - Az indexelés két új outbox-eseményt és két kis írást jelent az ügyfél-/kártyaműveleteknél, a kapcsolótól függetlenül.

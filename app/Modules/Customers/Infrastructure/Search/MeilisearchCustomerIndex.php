@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Infrastructure\Search;
 
 use App\Modules\Customers\Domain\Contracts\CustomerSearchIndex;
 use App\Modules\Customers\Domain\Search\CustomerSearchCandidate;
+use App\Modules\Customers\Domain\Search\SearchIndexMissing;
 use App\Modules\Customers\Domain\Search\SearchIndexUnavailable;
 use App\Modules\Platform\Domain\Search\SearchTerm;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -114,7 +115,9 @@ final class MeilisearchCustomerIndex implements CustomerSearchIndex
         ], tolerate: [404]);
 
         if ($response->status() === 404) {
-            return [];
+            // No index yet (a tenant nothing was indexed for, or a lost index): not "no
+            // customers". Postgres answers; it is not a sign the service is down.
+            throw new SearchIndexMissing('The search index does not exist yet.');
         }
 
         $candidates = [];

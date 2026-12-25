@@ -32,26 +32,31 @@ final readonly class ReindexCustomerSearch
     public function handle(string $tenantId, Mode $mode): array
     {
         return $this->tenants->runFor($tenantId, function () use ($tenantId, $mode): array {
-            $live = [];
+            $indexed = 0;
 
             foreach ($this->documents->all((int) Config::get('ventpay.search.meilisearch.batch', 200)) as $page) {
                 $this->index->put($tenantId, $mode, $page);
-
-                foreach ($page as $document) {
-                    $live[$document->id] = true;
-                }
+                $indexed += count($page);
             }
 
+            // The sweep reads Postgres AFTER the writes, not before: a customer
+            // forgotten while the pages were going out was in the list taken at
+            // the start, and a sweep against that list would keep the document
+            // the forget had just asked to remove. Whatever the index holds that
+            // is not a live customer NOW — forgotten, deleted, or never ours —
+            // goes.
+            $held = $this->index->indexedIds($tenantId, $mode);
+            $live = array_flip($this->documents->stillLive($held));
             $removed = 0;
 
-            foreach ($this->index->indexedIds($tenantId, $mode) as $id) {
+            foreach ($held as $id) {
                 if (! isset($live[$id])) {
                     $this->index->remove($tenantId, $mode, $id);
                     $removed++;
                 }
             }
 
-            return ['indexed' => count($live), 'removed' => $removed];
+            return ['indexed' => $indexed, 'removed' => $removed];
         }, $mode);
     }
 }

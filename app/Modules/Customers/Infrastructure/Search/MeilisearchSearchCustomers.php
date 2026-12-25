@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Infrastructure\Search;
 
 use App\Modules\Customers\Domain\Contracts\CustomerSearchIndex;
 use App\Modules\Customers\Domain\Contracts\SearchCustomers;
+use App\Modules\Customers\Domain\Search\SearchIndexMissing;
 use App\Modules\Customers\Domain\Search\SearchIndexUnavailable;
 use App\Modules\Customers\Infrastructure\DatabaseSearchCustomers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -13,6 +14,7 @@ use App\Modules\Platform\Domain\Search\SearchHit;
 use App\Modules\Platform\Domain\Search\SearchTerm;
 use App\Support\Security\LuhnCardNumber;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -31,6 +33,11 @@ use Illuminate\Support\Facades\Log;
  */
 final readonly class MeilisearchSearchCustomers implements SearchCustomers
 {
+    /** Open for this long after a failure. Shared through the cache, so every worker backs off together. */
+    private const BREAKER = 'search.breaker.meilisearch';
+
+    private const BREAKER_SECONDS = 30;
+
     public function __construct(
         private CustomerSearchIndex $index,
         private DatabaseSearchCustomers $fallback,
@@ -42,11 +49,14 @@ final readonly class MeilisearchSearchCustomers implements SearchCustomers
     {
         // A card number typed into the palette does not leave the system —
         // not to Meilisearch, and it finds nothing in Postgres either.
-        if (LuhnCardNumber::isValid($term->raw)) {
+        // Anywhere in the text, not only as the whole of it.
+        if (LuhnCardNumber::isValid($term->raw) || LuhnCardNumber::maskValid($term->raw) !== $term->raw) {
             return [];
         }
 
-        if ($term->is(SearchTerm::KIND_UUID) || ! $this->tenants->has()) {
+        // After a failure the index is not asked again for a while: every
+        // keystroke would otherwise wait out the timeout before Postgres answers.
+        if ($term->is(SearchTerm::KIND_UUID) || ! $this->tenants->has() || Cache::has(self::BREAKER)) {
             return $this->fallback->search($term, $limit);
         }
 
@@ -55,6 +65,12 @@ final readonly class MeilisearchSearchCustomers implements SearchCustomers
         } catch (SearchIndexUnavailable $e) {
             // The class and nothing else: never the query.
             Log::warning('The search index did not answer; the Postgres search answers instead.', ['exception' => $e::class]);
+
+            // A missing index is one tenant's state, not the service's: it must not
+            // send every other tenant to Postgres.
+            if (! $e instanceof SearchIndexMissing) {
+                Cache::put(self::BREAKER, true, self::BREAKER_SECONDS);
+            }
 
             return $this->fallback->search($term, $limit);
         }

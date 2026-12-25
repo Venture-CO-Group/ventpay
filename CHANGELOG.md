@@ -35,6 +35,14 @@ the ledger and the golden fixtures are not touched. With nothing configured the 
 - **ADR 0013** — the isolation choice (index per tenant and world, not tenant tokens), the indexing, GDPR removal, backup
   (derived data: reindex), deploy. ADR 0010's Meilisearch conditions are met by it.
 
+- **Review round (PR #185):** the reindex sweeps against a fresh Postgres read AFTER its writes (a customer forgotten
+  mid-reindex does not come back); the application runs on a RESTRICTED Meilisearch key created by
+  `ventpay:create-search-key` with the master key (`meili.env`, ops and the meilisearch container only; `set-secret.sh
+  MEILISEARCH_MASTER_KEY`); a missing index (404) falls back to Postgres with a warning, not an empty list; a cache
+  circuit breaker (30 s) after a failure; the sync job's final failure raises `search.sync_failed`; a daily
+  `ventpay:reindex-search` (03:40, only with the driver on, application connection); the Luhn guard covers a card number
+  anywhere in the text. HUMAN-QUEUE #180 now carries the key steps and the rollback with the volume's removal.
+
 ### Changed
 - `DatabaseCustomers` records `customer.created` / `customer.forgotten`, `DatabasePayments` `payment_method.stored` /
   `payment_method.detached` in the outbox (customer id only). The relay publishes them like any event; nothing but the
