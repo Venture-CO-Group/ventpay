@@ -12,14 +12,17 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\CustomerCredits;
+use App\Modules\Billing\Domain\Contracts\DocumentLinks;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Contracts\SearchDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\DocumentLinks\DocumentCustomerNotice;
 use App\Modules\Billing\Infrastructure\DatabaseBillingCycleDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocumentBrowse;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingRun;
 use App\Modules\Billing\Infrastructure\DatabaseCustomerCredits;
+use App\Modules\Billing\Infrastructure\DatabaseDocumentLinks;
 use App\Modules\Billing\Infrastructure\DatabaseSearchDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseTokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
@@ -28,9 +31,13 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
@@ -52,12 +59,35 @@ final class BillingServiceProvider extends ModuleServiceProvider
             TokenPackageDocuments::class => DatabaseTokenPackageDocuments::class,
             BillingCycleDocuments::class => DatabaseBillingCycleDocuments::class,
             CustomerCredits::class => DatabaseCustomerCredits::class,
+            DocumentLinks::class => DatabaseDocumentLinks::class,
         ];
+    }
+
+    public function register(): void
+    {
+        parent::register();
+
+        // Its customer notification goes into Platform's catalogue (U10).
+        $this->app->singleton(DocumentCustomerNotice::class);
+        $this->app->tag([DocumentCustomerNotice::class], 'ventpay.notifications');
     }
 
     public function boot(): void
     {
         parent::boot();
+
+        // M7.7 (ADR 0007): the public document page — per token and per
+        // address, both keyed by an HMAC, never the raw values (12th prohibition).
+        RateLimiter::for('ventpay-document-page', function (Request $request): array {
+            $secret = hash_hmac('sha256', 'document-page-throttle', (string) Config::get('app.key'));
+            $perMinute = (int) Config::get('ventpay.documents.rate_limit_per_minute', 30);
+            $token = $request->route('token');
+
+            return array_values(array_filter([
+                is_string($token) ? Limit::perMinute($perMinute)->by('document-page:'.hash_hmac('sha256', $token, $secret)) : null,
+                Limit::perMinute($perMinute * 2)->by('document-page-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
+            ]));
+        });
 
         $this->creditPaidTokenOrders();
         $this->takeBackTokensOfLostDisputes();

@@ -67,6 +67,11 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/dunning/{process}/reschedule' => 'guarded',
         'POST admin/dunning/{process}/stop' => 'unguarded',
 
+        // M7.7 (ADR 0007): the withdrawal of a document's public link only
+        // ever ends something, like a stop — unguarded, and reachable on an
+        // offboarded tenant.
+        'POST admin/documents/{document}/public-link/revoke' => 'unguarded',
+
         // A connector-írások (HUMAN-QUEUE #71): a leállítás csak megállít —
         // unguarded; a visszaengedés és a számlázófiók-aktiválás mindkettő
         // ÚJ pénzmozgást vagy ÚJ fiskális sorszámtartományt nyit — guarded.

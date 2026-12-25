@@ -35,6 +35,14 @@ interface CustomerInvoices
     public function find(string $fiscalDocumentId): ?CustomerInvoice;
 
     /**
+     * The issued invoice (not a correction, storno, receipt or proforma) of
+     * one billing document — the newest, if the invoicer ever issued two — or
+     * null while there is none: the public document page (M7.7) shows the
+     * state then, and no number that does not exist yet.
+     */
+    public function invoiceOf(string $billingDocumentId): ?CustomerInvoice;
+
+    /**
      * @throws InvoicePdfNotReady when the document is issued but its file
      *                            has not been archived (yet)
      */

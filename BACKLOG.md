@@ -278,7 +278,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
 | M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | ✅ `v1.37.0` (2026-12-24; szöveg: Claude, #129; döntések: #175) |
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ✅ `v1.38.0` (2026-12-25; döntések: #176) |
-| M7.7 | P5 publikus bizonylatoldal | `feat/m7-public-invoice` | ⬜ |
+| M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
 | M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | ⬜ a `@venture-co-group/kms` elkészítése jóváhagyva (2026-12-12) |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |

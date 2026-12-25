@@ -54,7 +54,7 @@ dönt az állapotról.
   (`webhook_deliveries`) nem kerül; a `/v1` válasz additív mezőként tartalmazhatja.
 
 **Bizonylatoldal** (`/p/invoice/{token}`):
-- alapból nem jár le, de visszavonható;
+- 90 napig érvényes a link kiadásától (D13, a nyitott kérdések 1. pontja), visszavonható; a lejárt link 404, mint a visszavont;
 - minimális adat: kiállító, bizonylatszám, kiállítás és esedékesség dátuma, tételek nettó /
   adó / bruttó bontásban, státusz, és a fiskális PDF letöltése;
 - e-mail-cím, fizetési mód és cím nem jelenik meg az oldalon (ami a jogi bizonylaton
@@ -96,8 +96,11 @@ dönt az állapotról.
     (egy sor érintett = nyertél);
   - részleges unique az aktív linkre: `(subscription_id) where used_at is null and revoked_at is null`;
   - összetett FK `(tenant_id, livemode, …)` az ADR 0004 szerint.
-- **`document_links`** (mód-scoped): `billing_document_id`, `token_hash`, `expires_at`
-  (nullable), `revoked_at`, `revoked_by_sub`, `created_at`, `last_opened_at`.
+- **`document_links`** (mód-scoped): `billing_document_id`, `customer_id` (a GDPR-visszavonáshoz),
+  `token_hash`, `expires_at` (**nem** nullable: 90 nap a link kiadásától, D13), `revoked_at`, `revoked_by_sub`,
+  `revoke_reason` (kód, nem szabad szöveg), `open_count`, `last_opened_at`; részleges unique a nem visszavont linkre
+  `(billing_document_id) where revoked_at is null` (az új kiadás a régit — a lejártat is — visszavonja).
+  *(M7.7, `v1.39.0`: megépült; a 90 napot a link kiadásától számoljuk — HUMAN-QUEUE #177.)*
 
 ## Integrációk
 

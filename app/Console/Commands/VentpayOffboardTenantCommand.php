@@ -142,6 +142,12 @@ final class VentpayOffboardTenantCommand extends Command
                     ->whereNull('used_at')->whereNull('revoked_at')
                     ->update(['revoked_at' => $now, 'revoke_reason' => 'tenant_offboarded', 'revoked_by_sub' => $this->actors->actor()->type.':'.($this->actors->actor()->id ?? ''), 'updated_at' => $now]);
 
+                // M7.7 (ADR 0007, GDPR): the same for every live public
+                // document link — the page and its PDF answer 404 from now on.
+                $documentLinks = $owner->table('document_links')->where('tenant_id', $tenantId)
+                    ->whereNull('revoked_at')
+                    ->update(['revoked_at' => $now, 'revoke_reason' => 'tenant_offboarded', 'revoked_by_sub' => $this->actors->actor()->type.':'.($this->actors->actor()->id ?? ''), 'updated_at' => $now]);
+
                 $owner->table('tenants')->where('id', $tenantId)->whereNull('offboarded_at')
                     ->update(['offboarded_at' => $now, 'updated_at' => $now]);
 
@@ -151,6 +157,7 @@ final class VentpayOffboardTenantCommand extends Command
                     'workspace_members_removed' => $members,
                     'reasons_removed' => $reasons,
                     'card_update_links_revoked' => $links,
+                    'document_links_revoked' => $documentLinks,
                 ];
 
                 $this->maintenance->record(
@@ -166,6 +173,7 @@ final class VentpayOffboardTenantCommand extends Command
                         'workspace_members_removed' => $members,
                         'reasons_removed' => $reasons,
                         'card_update_links_revoked' => $links,
+                        'document_links_revoked' => $documentLinks,
                     ],
                 );
 

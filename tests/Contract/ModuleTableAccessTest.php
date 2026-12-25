@@ -22,7 +22,9 @@ $ownership = [
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events',
         // M7.5 (ADR 0009): the save offers and the cancellation requests.
         'save_offers', 'cancellation_requests'],
-    'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items', 'customer_credits', 'billing_document_recoveries'],
+    'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items', 'customer_credits', 'billing_document_recoveries',
+        // M7.7 (ADR 0007): the public document links.
+        'document_links'],
     'Ledger' => [
         'ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot',
         // A rekonciliáció tételei emberi szabad szöveget és SSO-alanyt

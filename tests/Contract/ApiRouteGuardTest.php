@@ -285,6 +285,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET p/card/canceled',
         'GET p/card/done',
         'GET p/card/{token}',
+        // M7.7 (ADR 0007): the public document page and its PDF, the same way —
+        // the token is the whole credential; no session, cookie or CSRF;
+        // throttled per token and per address (HMAC-keyed). Read-only.
+        'GET p/invoice/{token}',
+        'GET p/invoice/{token}/pdf',
         // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
         // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
         'GET r/{token}',
@@ -331,6 +336,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/developer/deliveries/{delivery}/replay',
         'POST admin/documents/export',
         'POST admin/documents/{document}/credit',
+        'POST admin/documents/{document}/public-link/revoke',
         'POST admin/dunning/export',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\DocumentLinks;
+use App\Modules\Billing\Domain\DocumentLinks\DocumentLinkOrigin;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -180,6 +182,29 @@ it('a törölt ügyfél élő kártyafrissítő linkjeit visszavonja (M7.6, ADR 
 
     app(TenantContext::class)->forget();
     $this->withoutVite()->get('/p/card/'.substr($url, strrpos($url, '/') + 1))->assertNotFound();
+});
+
+it('a törölt ügyfél élő bizonylatlinkjét visszavonja (M7.7, ADR 0007)', function () {
+    $now = now();
+    $document = (string) Str::uuid();
+    DB::table('billing_documents')->insert([
+        'id' => $document, 'tenant_id' => $this->tenant->id, 'subscription_id' => $this->subscription,
+        'customer_id' => $this->customer, 'status' => 'paid', 'currency' => 'HUF',
+        'period_start' => $now, 'period_end' => $now->copy()->addMonth(), 'finalized_at' => $now,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+    $url = (string) app(DocumentLinks::class)->issue($document, DocumentLinkOrigin::Api)->url;
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    $link = DB::table('document_links')->first();
+
+    expect($link->revoked_at)->not->toBeNull()
+        ->and($link->revoke_reason)->toBe('customer_forgotten');
+
+    app(TenantContext::class)->forget();
+    $this->withoutVite()->get('/p/invoice/'.substr($url, strrpos($url, '/') + 1))->assertNotFound();
 });
 
 it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {

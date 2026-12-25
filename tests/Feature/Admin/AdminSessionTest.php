@@ -385,7 +385,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + Connect V6a: four merchant GETs, two exports and the merchant refund.
     // + the operator team (HUMAN-QUEUE #126): one GET and four writes.
     // + M7.5 retention (ADR 0009): one GET and two writes.
-    expect($routes)->toHaveCount(99);
+    // + M7.7 (ADR 0007): the withdrawal of a document's public link.
+    expect($routes)->toHaveCount(100);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

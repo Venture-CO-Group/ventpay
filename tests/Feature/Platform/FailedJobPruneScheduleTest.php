@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Console\Commands\VentpayRunOwnerMaintenanceCommand;
 use Illuminate\Console\Scheduling\Schedule;
 
 /**
@@ -17,19 +18,12 @@ use Illuminate\Console\Scheduling\Schedule;
  * `failed_jobs`. `VentpayPruneFailedJobsCommandTest` covers the command
  * itself; this covers only that it is actually scheduled.
  */
-function prune_failed_jobs_event(): object
-{
-    foreach (app(Schedule::class)->events() as $event) {
-        if (str_contains($event->command ?? '', 'ventpay:prune-failed-jobs')) {
-            return $event;
-        }
-    }
+it('a ventpay:prune-failed-jobs az owner-karbantartás lépése, és NINCS az ütemezőben (az owner-jelszó csak az ops konténerben van, HUMAN-QUEUE #174)', function () {
+    $scheduled = collect(app(Schedule::class)->events())
+        ->filter(fn ($event): bool => str_contains($event->command ?? '', 'ventpay:prune-failed-jobs'));
 
-    throw new RuntimeException('A ventpay:prune-failed-jobs nincs ütemezve.');
-}
-
-it('a ventpay:prune-failed-jobs ütemezve van', function () {
-    expect(prune_failed_jobs_event())->not->toBeNull();
+    expect(VentpayRunOwnerMaintenanceCommand::DAILY)->toContain('ventpay:prune-failed-jobs')
+        ->and($scheduled)->toHaveCount(0);
 });
 
 it('a megőrzési idő konfigurálható, alapértéke 30 nap', function () {
