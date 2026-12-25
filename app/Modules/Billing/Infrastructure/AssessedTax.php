@@ -21,19 +21,47 @@ final readonly class AssessedTax
         public ?string $reviewReason,
         public Money $tax,
         public array $lineTaxes,
+        /** @var list<int> each line's NET; empty while no decision was taken (the lines stay as listed) */
+        public array $lineNets = [],
     ) {}
 
     /**
      * @param  list<int>  $lineTaxes
+     * @param  list<int>  $lineNets  the lines' amounts net of the tax inside them (M7.4); a line priced net is its own net
      */
-    public static function decided(TaxDecision $decision, array $lineTaxes): self
+    public static function decided(TaxDecision $decision, array $lineTaxes, array $lineNets): self
     {
-        return new self($decision, null, $decision->taxAmount, $lineTaxes);
+        return new self($decision, null, $decision->taxAmount, $lineTaxes, $lineNets);
     }
 
     public static function review(string $reason, Money $subtotal): self
     {
         return new self(null, $reason, Money::zero($subtotal->currency), []);
+    }
+
+    /**
+     * The line's net: what the document states for it. Without a decision the
+     * line is left as it was listed — for a gross-priced line that is its gross,
+     * parked with the document until the tax is decided.
+     */
+    public function lineNet(int $index, Money $listed): Money
+    {
+        if ($this->decision === null) {
+            return $listed;
+        }
+
+        return Money::of($this->lineNets[$index] ?? throw new \LogicException("No net was computed for line {$index}."), $listed->currency);
+    }
+
+    /**
+     * The document's net: the sum of its lines' nets; `$listed` (the sum of the
+     * lines as listed) while the tax is undecided.
+     */
+    public function subtotal(Money $listed): Money
+    {
+        return $this->decision === null
+            ? $listed
+            : Money::of(array_sum($this->lineNets), $listed->currency);
     }
 
     public function lineTax(int $index): int

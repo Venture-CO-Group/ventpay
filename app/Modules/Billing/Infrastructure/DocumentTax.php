@@ -14,6 +14,7 @@ use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\TaxContext;
+use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
 use App\Modules\Tax\Domain\VatNumber;
@@ -49,7 +50,9 @@ final readonly class DocumentTax
     ) {}
 
     /**
-     * @param  list<array{amount: Money, tax_point_at: Carbon}>  $lines
+     * @param  list<array{amount: Money, tax_point_at: Carbon, inclusive?: bool}>  $lines  `inclusive`: the amount is a
+     *                                                                                     GROSS price (M7.4); the tax is
+     *                                                                                     extracted from it, not added
      * @param  Carbon  $periodEnd  the end of the window served; the day of
      *                             supply the fiscal document will state is
      *                             derived from it (`SupplyDate`)
@@ -118,13 +121,23 @@ final readonly class DocumentTax
         $suppliedOn = SupplyDate::of($periodEnd, $this->tenants->timezone(), $raisedAt);
         $dates = $this->supplyDates($lines, $suppliedOn);
 
+        $grossLines = array_keys(array_filter($lines, fn (array $line): bool => (bool) ($line['inclusive'] ?? false)));
+        $grossPart = array_reduce(
+            $grossLines,
+            fn (Money $carry, int $index): Money => $carry->plus($lines[$index]['amount']),
+            Money::zero($subtotal->currency),
+        );
+
         try {
             $decision = $this->engine->determine(new TaxContext(
                 customerCountry: $country,
                 isBusiness: $identity !== null,
                 vatNumber: $vatNumber,
                 evidence: $evidence,
-                amount: $subtotal,
+                // The part priced net; the gross part rides beside it. With no
+                // gross line this is exactly the old call.
+                amount: $subtotal->minus($grossPart),
+                grossAmount: $grossLines === [] ? null : $grossPart,
                 suppliedOn: $suppliedOn,
                 rateKind: $rateKind,
                 businessIdentityVerified: $businessIdentityVerified,
@@ -163,13 +176,54 @@ final readonly class DocumentTax
             }
         }
 
-        return AssessedTax::decided(
-            $decision,
-            LineTax::split(
-                $decision->taxAmount->amountMinor,
-                array_map(fn (array $line): int => $line['amount']->amountMinor, $lines),
-            ),
-        );
+        return $this->decided($decision, $lines, $grossLines);
+    }
+
+    /**
+     * The decision's tax split over the lines, and each line's net.
+     *
+     * Two groups, each with its own ONE rounding (the engine's): the tax ADDED
+     * on the net lines is shared out across them, the tax EXTRACTED from the
+     * gross lines across theirs — largest remainder both times, so every group's
+     * parts sum bit for bit to its whole. A gross line's net is its gross minus
+     * its share, a subtraction. With no gross line this is the old single split.
+     *
+     * @param  list<array{amount: Money, tax_point_at: Carbon, inclusive?: bool}>  $lines
+     * @param  list<int>  $grossLines  the indexes of the gross-priced lines
+     */
+    private function decided(TaxDecision $decision, array $lines, array $grossLines): AssessedTax
+    {
+        $amounts = array_map(fn (array $line): int => $line['amount']->amountMinor, $lines);
+
+        if ($grossLines === []) {
+            return AssessedTax::decided($decision, LineTax::split($decision->taxAmount->amountMinor, $amounts), $amounts);
+        }
+
+        $extracted = $decision->inclusiveTax?->amountMinor ?? 0;
+        $added = $decision->taxAmount->amountMinor - $extracted;
+        $netLines = array_values(array_diff(array_keys($lines), $grossLines));
+
+        $shares = [];
+
+        foreach ([[$netLines, $added], [$grossLines, $extracted]] as [$group, $tax]) {
+            if ($group === []) {
+                continue;
+            }
+
+            foreach (LineTax::split($tax, array_map(fn (int $i): int => $amounts[$i], $group)) as $position => $share) {
+                $shares[$group[$position]] = $share;
+            }
+        }
+
+        ksort($shares);
+
+        $nets = [];
+
+        foreach ($amounts as $index => $amount) {
+            $nets[$index] = in_array($index, $grossLines, true) ? $amount - $shares[$index] : $amount;
+        }
+
+        return AssessedTax::decided($decision, array_values($shares), $nets);
     }
 
     /**

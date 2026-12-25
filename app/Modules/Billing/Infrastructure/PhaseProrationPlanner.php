@@ -14,6 +14,7 @@ use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
@@ -135,7 +136,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
         //
         // This was taken out once on the measurement that removing it failed
         // no test, and that measurement was wrong about what it meant:
-        // amountOf() only sees a pair the loop reaches, and the loop leaves
+        // priceOf() only sees a pair the loop reaches, and the loop leaves
         // early on a phase that does not prorate — every trial — and at a
         // boundary. So during a trial the preview answered 200 with an empty
         // line list, which reads as "this change is free", while /change
@@ -384,17 +385,22 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 continue;
             }
 
+            [$oldAmount, $oldBehavior] = $this->priceOf($previous, $subscription);
+            [$newAmount, $newBehavior] = $this->priceOf($current, $subscription);
+
             $result = $this->calculator->planChange(
                 period: $period,
                 changeAt: $current->startedAt,
-                oldAmount: $this->amountOf($previous, $subscription),
-                newAmount: $this->amountOf($current, $subscription),
+                oldAmount: $oldAmount,
+                newAmount: $newAmount,
                 timezone: $timezone,
                 oldPlanVersionId: $previous->planVersionId,
                 newPlanVersionId: $current->planVersionId,
                 oldQuantity: $previous->quantity,
                 newQuantity: $current->quantity,
                 servedEnd: $servedEnd,
+                oldBehavior: $oldBehavior,
+                newBehavior: $newBehavior,
             );
 
             $lines = [...$lines, ...$result->lines];
@@ -419,7 +425,10 @@ final class PhaseProrationPlanner implements ProrationPlanner
      * then multiplied would round once instead of once per whole, and the
      * customer would be a few forint out in one direction every time.
      */
-    private function amountOf(SubscriptionPhaseRef $phase, SubscriptionRef $subscription): Money
+    /**
+     * @return array{0: Money, 1: TaxBehavior} the amount, and whether it already contains the tax (M7.4)
+     */
+    private function priceOf(SubscriptionPhaseRef $phase, SubscriptionRef $subscription): array
     {
         // At the country the PHASE was pinned to, not the subscription's
         // latest: each stretch is priced as it was sold (ADR 0008 6.).
@@ -446,6 +455,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 
-        return $price->amount->times($phase->quantity);
+        return [$price->amount->times($phase->quantity), $price->taxBehavior];
     }
 }

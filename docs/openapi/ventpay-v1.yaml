@@ -1371,6 +1371,14 @@ paths:
                 interval: { type: string, enum: [day, week, month, year] }
                 interval_count: { type: integer, minimum: 1, maximum: 365, default: 1 }
                 model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+                tax_behavior:
+                  type: string
+                  enum: [exclusive, inclusive]
+                  default: exclusive
+                  description: >
+                    Additív (M7.4). `exclusive`: az összeg nettó, az adó rákerül. `inclusive`: az összeg bruttó —
+                    amit a vevő fizet —, az adót ebből vonjuk ki, egy kerekítéssel. A kulcs az adókulcs-táblából
+                    jön. A megjelentetett verzióval együtt megváltoztathatatlan.
                 amount_minor:
                   type: integer
                   format: int64
@@ -4333,6 +4341,13 @@ components:
           type: string
           format: uuid
           nullable: true
+        tax_behavior:
+          type: string
+          enum: [exclusive, inclusive]
+          description: >
+            Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó, az adó
+            benne van — a `period_net` ilyenkor a sorok összege, nem adó nélküli érték, ezért tekintsd a sor
+            `tax_behavior`-ját is. A számla mindig nettót, adót és bruttót mutat.
     PlanVersionBody:
       type: object
       required: [id, plan_id, version, published]
@@ -4358,6 +4373,11 @@ components:
         interval: { type: string, enum: [day, week, month, year] }
         interval_count: { type: integer, minimum: 1 }
         model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+        tax_behavior:
+          type: string
+          enum: [exclusive, inclusive]
+          description: >
+            Additív (M7.4). `inclusive` árnál az `amount` bruttó (az adót tartalmazza), `exclusive` árnál nettó.
         amount_minor:
           type: integer
           format: int64

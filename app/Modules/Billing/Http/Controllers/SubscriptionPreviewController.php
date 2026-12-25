@@ -243,6 +243,9 @@ final class SubscriptionPreviewController
                 'period_end' => $line->periodEnd->toIso8601String(),
                 'quantity' => $line->quantity,
                 'plan_version_id' => $line->planVersionId,
+                // Additive (M7.4): `exclusive` — `amount` is the net, the tax is added; `inclusive` —
+                // `amount` is the gross the customer pays, the tax is inside it.
+                'tax_behavior' => $line->taxBehavior->value,
             ], $result->lines),
             // The whole period's proration, not this change's price. A
             // second change in the same period adds two more lines and moves

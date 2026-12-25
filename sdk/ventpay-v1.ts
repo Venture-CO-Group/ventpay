@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4
+// Source: 9a6f3931853d10c8fced0cc5f93dd09d117ed49b6ebcabc76054af6caa066e93
 
-export const VENTPAY_OPENAPI_SHA256 = 'a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4'
+export const VENTPAY_OPENAPI_SHA256 = '9a6f3931853d10c8fced0cc5f93dd09d117ed49b6ebcabc76054af6caa066e93'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -474,6 +474,8 @@ export interface ProrationLine {
   period_end: string
   quantity: number
   plan_version_id?: string | null
+  /** Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó, az adó benne van — a `period_net` ilyenkor a sorok összege, nem adó nélküli érték, ezért tekintsd a sor `tax_behavior`-ját is. A számla mindig nettót, adót és bruttót mutat. */
+  tax_behavior?: 'exclusive' | 'inclusive'
 }
 
 export interface PlanVersionBody {
@@ -494,6 +496,8 @@ export interface Price {
   interval: 'day' | 'week' | 'month' | 'year'
   interval_count: number
   model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Additív (M7.4). `inclusive` árnál az `amount` bruttó (az adót tartalmazza), `exclusive` árnál nettó. */
+  tax_behavior?: 'exclusive' | 'inclusive'
   /** Null a sávos modelleknél — ott az összegek a sávokon vannak. */
   amount_minor?: number | null
   amount?: Money | null
@@ -969,6 +973,8 @@ export type AddPriceRequest = {
   interval: 'day' | 'week' | 'month' | 'year'
   interval_count?: number
   model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Additív (M7.4). `exclusive`: az összeg nettó, az adó rákerül. `inclusive`: az összeg bruttó — amit a vevő fizet —, az adót ebből vonjuk ki, egy kerekítéssel. A kulcs az adókulcs-táblából jön. A megjelentetett verzióval együtt megváltoztathatatlan. */
+  tax_behavior?: 'exclusive' | 'inclusive'
   /** Kötelező `flat`, `per_unit`, `package` és `metered` modellnél. Sávosnál az összegek a sávokon vannak. */
   amount_minor?: number
   package_size?: number

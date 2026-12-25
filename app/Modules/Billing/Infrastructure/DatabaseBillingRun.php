@@ -243,7 +243,7 @@ final class DatabaseBillingRun implements BillingRun
      * in the period does not take it back — that is a refund, and a refund is
      * a person's decision (ÁSZF), not the run's.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>
      */
     private function advanceFeeLines(SubscriptionRef $subscription, Period $period): array
     {
@@ -280,6 +280,7 @@ final class DatabaseBillingRun implements BillingRun
             // period, and the rate in force when it began applies.
             'tax_point_at' => $period->start,
             'plan_version_id' => $opening->planVersionId,
+            'inclusive' => $price->taxBehavior->isInclusive(),
         ]];
     }
 
@@ -294,7 +295,7 @@ final class DatabaseBillingRun implements BillingRun
      * exactly once whichever way the period was billed — including across a
      * switch between the two modes.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>
      */
     private function carriedProrationLines(SubscriptionRef $subscription, ?Period $previous = null): array
     {
@@ -772,7 +773,7 @@ final class DatabaseBillingRun implements BillingRun
      * preview an operator reads — a second calculation is how the two would
      * come to disagree by a forint.
      *
-     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>  $lines
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>  $lines
      * @return array{0: Money, 1: AssessedTax, 2: Money}
      */
     private function priced(SubscriptionRef $subscription, array $lines, Period $closing, mixed $currency, Carbon $raisedAt, bool $preview = false): array
@@ -797,7 +798,13 @@ final class DatabaseBillingRun implements BillingRun
         $assessed = $this->tax->assess(
             $subscription->customerId,
             $subtotal,
-            array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
+            array_map(fn (array $line): array => [
+                'amount' => $line['amount'],
+                'tax_point_at' => $line['tax_point_at'],
+                // A gross-priced line (M7.4) has its tax extracted, not added;
+                // the same call for every line, whichever the price says.
+                'inclusive' => $line['inclusive'] ?? false,
+            ], $lines),
             $closing->end,
             // The row's own `created_at`: in advance, the day of supply.
             $raisedAt,
@@ -805,9 +812,14 @@ final class DatabaseBillingRun implements BillingRun
             // already on file instead of asking the service from a page load.
             withoutNetwork: $preview,
         );
-        $total = $subtotal->plus($assessed->tax);
 
-        return [$subtotal, $assessed, $total];
+        // The document's NET: the lines' nets once the tax is decided (a gross
+        // line gives its tax up), the lines as listed while it is not. Net plus
+        // the document's tax is what the customer pays, for a gross price too.
+        $net = $assessed->subtotal($subtotal);
+        $total = $net->plus($assessed->tax);
+
+        return [$net, $assessed, $total];
     }
 
     /**
@@ -815,7 +827,7 @@ final class DatabaseBillingRun implements BillingRun
      * the metered usage) of the closing window, plus the proration of changes
      * no document carries yet.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>
      */
     private function periodEndLines(SubscriptionRef $subscription, Period $closing, mixed $currency): array
     {
@@ -830,7 +842,7 @@ final class DatabaseBillingRun implements BillingRun
      * advance: the whole period's fee, plus the proration carried from the
      * period before.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>
      */
     private function advanceLines(SubscriptionRef $subscription, Period $period, ?Period $previous = null): array
     {
@@ -907,7 +919,7 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
-     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>  $lines
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>  $lines
      */
     private function previewOf(SubscriptionRef $subscription, Period $period, array $lines, mixed $currency, bool $inAdvance, Carbon $raisedAt): ?NextInvoicePreview
     {
@@ -927,18 +939,20 @@ final class DatabaseBillingRun implements BillingRun
             tax: $assessed->tax,
             total: $total,
             taxReviewReason: $assessed->reviewReason,
-            lines: array_map(fn (array $line): NextInvoiceLine => new NextInvoiceLine(
+            // Each line as the document will state it: its NET, and the tax in it.
+            lines: array_map(fn (array $line, int $number): NextInvoiceLine => new NextInvoiceLine(
                 kind: $line['kind'],
                 quantity: $line['quantity'],
-                amount: $line['amount'],
+                amount: $assessed->lineNet($number, $line['amount']),
                 periodStart: $line['period_start'],
                 periodEnd: $line['period_end'],
-            ), $lines),
+                tax: Money::of($assessed->lineTax($number), $line['amount']->currency),
+            ), $lines, array_keys($lines)),
         );
     }
 
     /**
-     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>|null  $lines  null: the closing period's own lines
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool, meter_key?: string, usage_record_ids?: list<string>}>|null  $lines  null: the closing period's own lines
      */
     private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing, ?array $lines = null, bool $inAdvance = false): ?string
     {
@@ -1010,15 +1024,24 @@ final class DatabaseBillingRun implements BillingRun
         }
 
         foreach ($lines as $number => $line) {
+            $net = $assessed->lineNet($number, $line['amount']);
+            // A gross-priced line (M7.4) keeps its listed gross beside the net;
+            // once the tax is decided its net is no longer unit x quantity, so
+            // it is stated as one unit at the net (the table refuses otherwise).
+            // A parked line (no decision yet) is still its gross, which IS unit x quantity.
+            $grossPriced = (bool) ($line['inclusive'] ?? false);
+            $restated = $grossPriced && $assessed->decision !== null;
+
             $this->table('billing_document_lines')->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
                 'billing_document_id' => $id,
                 'line_number' => $number + 1,
                 'kind' => $line['kind']->value,
-                'quantity' => $line['quantity'],
-                'unit_amount_minor' => $line['unit']->amountMinor,
-                'amount_minor' => $line['amount']->amountMinor,
+                'quantity' => $restated ? 1 : $line['quantity'],
+                'unit_amount_minor' => $restated ? $net->amountMinor : $line['unit']->amountMinor,
+                'amount_minor' => $net->amountMinor,
+                'gross_amount_minor' => $grossPriced ? $line['amount']->amountMinor : null,
                 'currency' => $currency->code,
                 'tax_rate_id' => $assessed->decision?->taxRateId,
                 'tax_amount_minor' => $assessed->lineTax($number),
@@ -1086,7 +1109,7 @@ final class DatabaseBillingRun implements BillingRun
     /**
      * The usage rows this document's lines were made of.
      *
-     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>  $lines
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool, meter_key?: string, usage_record_ids?: list<string>}>  $lines
      * @return list<string>
      */
     private function billedUsageIdsOf(array $lines): array
@@ -1178,7 +1201,7 @@ final class DatabaseBillingRun implements BillingRun
      * an outage, the batch was late — and a range query would bill it twice or
      * never depending on which end somebody wrote.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool, meter_key?: string, usage_record_ids?: list<string>}>
      */
     private function usageLines(SubscriptionRef $subscription, PriceRef $price, Period $closing): array
     {
@@ -1221,6 +1244,7 @@ final class DatabaseBillingRun implements BillingRun
             // itself and takes the rate in force when it began.
             'tax_point_at' => $closing->end,
             'plan_version_id' => null,
+            'inclusive' => $price->taxBehavior->isInclusive(),
             // The exact rows this line was made of, carried so the mark can
             // name them. Marking by predicate instead would also catch
             // whatever committed between the read and the mark — rows stamped
@@ -1245,7 +1269,7 @@ final class DatabaseBillingRun implements BillingRun
      * taking the recurring line from today's plan instead would count every
      * change twice.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool, meter_key?: string, usage_record_ids?: list<string>}>
      */
     private function linesFor(SubscriptionRef $subscription, Period $closing, mixed $currency): array
     {
@@ -1296,6 +1320,7 @@ final class DatabaseBillingRun implements BillingRun
                     // the rate that applies is the one in force when it began.
                     'tax_point_at' => $closing->start,
                     'plan_version_id' => $opening->planVersionId,
+                    'inclusive' => $price->taxBehavior->isInclusive(),
                 ];
             }
         }
@@ -1320,7 +1345,7 @@ final class DatabaseBillingRun implements BillingRun
      * Proration lines as document rows.
      *
      * @param  list<ProrationLine>  $lines
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, inclusive?: bool}>
      */
     private function prorationRows(array $lines): array
     {
@@ -1344,6 +1369,7 @@ final class DatabaseBillingRun implements BillingRun
             // the day of the change, and that difference is the point.
             'tax_point_at' => $line->taxPointAt,
             'plan_version_id' => $line->planVersionId,
+            'inclusive' => $line->taxBehavior->isInclusive(),
         ], $lines);
     }
 

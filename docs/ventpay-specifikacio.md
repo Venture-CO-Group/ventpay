@@ -293,6 +293,9 @@ ellenőrizendő a hatályos Stripe dokumentációban.
   osztásra, az összeg megmarad.
 - **Adókerekítés:** soronként számolunk, dokumentum szinten összegzünk. A kerekítési irány
   konfigurált (`half_up`), és a bizonylaton látszik.
+- **Bruttó (inclusive) ár** (M7.4, ADR 0008): az adó a bruttóból vonódik ki, `adó = kerekít(bruttó × kulcs / (1 + kulcs))`,
+  egész aritmetikával, egyetlen kerekítéssel; `nettó = bruttó − adó` kivonással, nem második kerekítéssel. A sorok adója largest
+  remainder módszerrel osztódik, a részek összege bitre az egész. A bizonylaton mindig mind a három érték áll: nettó, adó, bruttó.
 - **Tilos:** kerekíteni köztes lépésben, majd újra kerekíteni. Egy összeg életében egy kerekítés van.
 
 ---
@@ -574,6 +577,9 @@ frissebb; egyébként a bizonylat B2C-ként vagy emberi elbírálásra megy.
 `tax_rates`: `country`, `kind` (standard / reduced / zero / exempt), `rate_bps` (bázispont, int),
 `valid_from`, `valid_to`, `source`. Kulcsváltozás = új sor, soha nem UPDATE. A bizonylat a
 konkrét `tax_rate_id`-t tárolja, nem a százalékot — így visszamenőleg is rekonstruálható.
+
+A kulcs a bruttó (inclusive) áraknál is innen jön (M7.4): a `prices.tax_behavior` csak azt mondja meg, hogy az összeg
+tartalmazza-e az adót, a kulcsot soha nem.
 
 ---
 

@@ -275,7 +275,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ⬜ |
 | M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
 | M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
-| M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
+| M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ✅ `v1.41.0` (2026-12-25; döntések és nyitott kérdések: #179) |
 | M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | ✅ `v1.37.0` (2026-12-24; szöveg: Claude, #129; döntések: #175) |
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ✅ `v1.38.0` (2026-12-25; döntések: #176) |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
@@ -371,6 +371,11 @@ TILOS:
 ### M7.4 — P6 `tax_behavior` (bruttó/nettó)
 
 **Ág:** `feat/m7-tax-behavior`
+
+**Állapot:** ✅ `v1.41.0` (2026-12-25). Nyitva (M7.4-utó, HUMAN-QUEUE #179):
+- ⬜ Fordított adózásnál a másik olvasat (az ár a nettóra csökken), ha a tulajdonos kéri (#179 (c)).
+- ⬜ Token-csomag és merchant-szintű (Connect) bruttó ár — ma mindkettő nettó.
+- ⬜ A riportok (MRR, bevétel) bruttó árú előfizetésnél a bruttót olvassák (`pricesByIds`), nem a nettót.
 
 ```
 Olvasd el: ADR 0008, spec 6.3, 11. Előfeltétel: adótanácsadói megerősítés (D9); M7.3-mal együtt tervezendő.
