@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\AdminCreditController;
 use App\Modules\Admin\Http\Controllers\AdminMerchantRefundController;
 use App\Modules\Admin\Http\Controllers\AdminRefundController;
 use App\Modules\Admin\Http\Controllers\AuditController;
+use App\Modules\Admin\Http\Controllers\BroadcastingAuthController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanWizardController;
@@ -129,6 +130,10 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // whoever is looking. The two writes are bound to the session's
             // tenant and world and carry an Idempotency-Key.
             Route::get('/notifications', [NotificationsController::class, 'index'])->name('notifications');
+            // M7.2: signs the shell socket's subscription to ITS channel (this
+            // session's tenant and world). A read of the session, no write: no
+            // key. 404 while Reverb is off; the bell polls either way.
+            Route::post('/broadcasting/auth', BroadcastingAuthController::class)->name('broadcasting.auth');
             // Saved views and exports of the lists (U5). A view is the signed-in
             // administrator's own; the role of the list is checked inside, per list.
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {

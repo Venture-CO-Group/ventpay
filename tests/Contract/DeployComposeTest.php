@@ -84,3 +84,65 @@ it('a szűrt Horizon-konfiguráció minden környezetben csak létező superviso
         ->and($process->isSuccessful())->toBeTrue()
         ->and(explode(',', trim($process->getOutput())))->toEqualCanonicalizing(['ventpay-default', 'ventpay-mail']);
 });
+
+/**
+ * M7.2: Reverb in production is OPTIONAL. It is a profile-gated service: a
+ * plain `docker compose up` (which is what deploy.sh runs) starts no Reverb,
+ * and the owner turns it on with COMPOSE_PROFILES=realtime in the box's .env
+ * (D8, server capacity). Off, the bell polls.
+ */
+it('a Reverb opcionális: profilhoz kötött, korlátozott, nem publikál portot, és nincs rajta titok', function () {
+    $reverb = prod_compose()['services']['reverb'] ?? null;
+
+    expect($reverb)->not->toBeNull()
+        ->and($reverb['profiles'])->toBe(['realtime'])
+        ->and($reverb['mem_limit'])->toBe('256m')
+        ->and($reverb['command'])->toBe(['reverb'])
+        ->and($reverb)->not->toHaveKey('ports')
+        // Not the schema owner's, and no database: Reverb only relays.
+        ->and((array) ($reverb['env_file'] ?? []))->not->toContain('owner.env')
+        ->and($reverb['networks'])->not->toContain('trust-db');
+
+    // No other service is gated by the realtime profile, and none REQUIRES reverb.
+    foreach (prod_compose()['services'] as $name => $service) {
+        expect($service['depends_on']['reverb'] ?? null)->toBeNull("{$name} depends on reverb");
+    }
+});
+
+it('a web réteg csak a /app útvonalat adja át a Reverbnek, a többit nem érinti', function () {
+    $caddyfile = (string) file_get_contents(base_path('docker/prod/caddy/Caddyfile.web'));
+
+    expect($caddyfile)->toContain('@reverb path /app /app/*')
+        ->and($caddyfile)->toContain('reverse_proxy reverb:8080');
+});
+
+it('a Reverb-szerep az entrypointban és az egészségellenőrzésben is szerepel', function () {
+    expect((string) file_get_contents(base_path('docker/prod/entrypoint.sh')))->toContain('reverb:start')
+        ->and((string) file_get_contents(base_path('docker/prod/healthcheck.sh')))->toContain('reverb)');
+});
+
+it('a production.env.example és az init-env.sh ugyanazt a Reverb-kulcskészletet nevezi, titok nélkül', function () {
+    $keys = ['BROADCAST_CONNECTION', 'REVERB_APP_ID', 'REVERB_APP_KEY', 'REVERB_APP_SECRET', 'REVERB_HOST', 'REVERB_PORT', 'REVERB_SCHEME'];
+    $example = (string) file_get_contents(base_path('deploy/production.env.example'));
+    $init = (string) file_get_contents(base_path('deploy/init-env.sh'));
+
+    foreach ($keys as $key) {
+        expect($example)->toMatch("/^{$key}=$/m")
+            ->and($init)->toContain("\n{$key}=");
+    }
+
+    // The app id, key and secret start EMPTY: set-secret.sh writes them, init-env.sh generates nothing.
+    foreach (['REVERB_APP_ID', 'REVERB_APP_KEY', 'REVERB_APP_SECRET'] as $key) {
+        expect($init)->toMatch("/^{$key}=$/m");
+    }
+
+    // Off by default.
+    expect($init)->toMatch('/^BROADCAST_CONNECTION=null$/m')
+        ->and((string) file_get_contents(base_path('deploy/set-secret.sh')))->toContain('REVERB_APP_SECRET');
+});
+
+it('a Reverb és a közvetítés nem kerül az élő kapcsolók közé', function () {
+    expect(array_keys(config('ventpay.live')))->not->toContain('realtime')
+        ->and(array_keys(config('ventpay.live')))->not->toContain('reverb')
+        ->and(config('broadcasting.default'))->toBe('null');
+});

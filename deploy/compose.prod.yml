@@ -90,6 +90,24 @@ services:
     mem_limit: 128m
     cpus: 0.25
 
+  # OPTIONAL realtime (M7.2): Reverb, for the notification centre's live toasts
+  # and counter. A profile-gated service, so the `docker compose up` that
+  # deploy.sh runs starts it ONLY when the box's .env says COMPOSE_PROFILES=realtime
+  # (the owner's decision, D8: server capacity) — and the application only
+  # publishes to it with BROADCAST_CONNECTION=reverb. Off, the bell polls.
+  # Reached by browsers through the web tier's `/app` route, never directly:
+  # no host port. It relays and holds no database credential; the app key and
+  # secret come from .env (set-secret.sh REVERB_APP_KEY / REVERB_APP_SECRET).
+  reverb:
+    <<: *php
+    profiles: ["realtime"]
+    command: ["reverb"]
+    networks: [default, data]
+    stop_signal: SIGTERM
+    stop_grace_period: 20s
+    mem_limit: 256m
+    cpus: 0.25
+
   # One-off maintenance container (caches preflight, migrate, verify, seeding).
   # The only service that gets the schema owner's credentials.
   ops:

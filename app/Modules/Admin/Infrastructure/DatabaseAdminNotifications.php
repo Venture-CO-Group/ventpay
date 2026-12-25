@@ -24,9 +24,10 @@ final readonly class DatabaseAdminNotifications implements AdminNotifications
         private TenantContext $tenants,
     ) {}
 
-    public function raise(string $kind, ?string $sourceId): bool
+    public function raise(string $kind, ?string $sourceId): ?string
     {
         $now = Date::now();
+        $id = (string) Str::uuid();
 
         // ON CONFLICT DO NOTHING against the partial unique index: a repeat
         // delivery is not an error, and in Postgres an error would poison
@@ -35,10 +36,10 @@ final readonly class DatabaseAdminNotifications implements AdminNotifications
             'insert into admin_notifications (id, tenant_id, kind, source_id, created_at, updated_at)
              values (?, ?, ?, ?, ?, ?)
              on conflict (tenant_id, livemode, kind, source_id) where source_id is not null do nothing',
-            [(string) Str::uuid(), $this->tenants->id(), $kind, $sourceId, $now, $now],
+            [$id, $this->tenants->id(), $kind, $sourceId, $now, $now],
         );
 
-        return $written === 1;
+        return $written === 1 ? $id : null;
     }
 
     public function recent(int $limit): array

@@ -3,6 +3,50 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
+
+Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default
+`null`), not a money switch. `/v1` is untouched; one admin route is added; no migration. The whole suite and a bare install
+need no credential, and without Reverb the notification centre polls exactly as before.
+
+### Added
+- **A private channel per tenant AND per world** (`Admin\Domain\Realtime\AdminChannel`): `private-ventpay.admin.{tenant}.{test|live}`.
+  An alarm raised in the test world is announced on the test channel only, and the other way round; the parser accepts
+  exactly the shape it writes (no wildcard, no public or presence name, no trailing newline).
+- **`POST /admin/broadcasting/auth`** (`admin.session:readonly`): signs the shell socket's subscription — and only to the channel
+  of THIS session's tenant and world. Another tenant's channel, the other world of the same tenant, a public/presence/
+  malformed name: 403. Signed out: the admin session middleware's own 401; a role below `readonly`: 403; Reverb off: 404.
+  The authorisation is the existing ventSSO admin session; there is no session or token handling of its own.
+- **`NotificationBroadcast`** (`notification.raised`): an id, the alarm's kind (a name from the fixed alarm list) and a time —
+  never the underlying event's payload, an amount, an address or a card. After commit, queued on `default`, and wrapped
+  in its own guard: a dead Reverb costs the live update, never the alarm.
+- **Shell**: `shell.realtime` (`key`, `url`, `channel`, `authEndpoint`) — `null` while Reverb is off, so the bell polls. The key is
+  public by the Pusher protocol; the secret never leaves the server. `ventpay.realtime.public_url` overrides the same-origin
+  `ws(s)://host/app` for a browser that must connect elsewhere (development: `ws://127.0.0.1:8093/app`).
+- **Frontend** (`@venture-co-group/ui` only): the shared `VtToast` queue shows a raised alarm; the bell refreshes list and
+  unread counter at once; the dashboard re-reads its dunning and FX figures (a partial reload) and shows the live unread-alarm
+  banner. A small Pusher-protocol client (`realtimeSocket.ts`, no new dependency) reconnects with a capped, jittered backoff and
+  gives up for good only on a refusal. While the socket is up the poll slows from 30 s to 5 min as a safety net; the moment it
+  drops the poll is back at 30 s.
+- **Production, optional** (`deploy/compose.prod.yml`): a `reverb` service behind the `realtime` compose profile (256 MB, no host
+  port, no database credential), a `reverb` role in the image entrypoint and health check, and a `/app` route in the web tier's
+  Caddyfile (a WebSocket upgrade passes through the edge unchanged). `init-env.sh` writes `BROADCAST_CONNECTION=null` and an
+  empty `REVERB_*` triplet; `set-secret.sh` accepts `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`.
+  `config/broadcasting.php` and `config/reverb.php` (allowed origin = `APP_URL`'s host).
+
+### Changed
+- `AdminNotifications::raise()` returns the new notification's id (or `null` for a repeat) instead of a bool.
+- The web tier's draining answer for `/up` is now a `handle` block, so the new catch-all `handle` cannot swallow it.
+
+### Tests
+- `tests/Unit/Admin/AdminChannelTest.php`, `tests/Feature/Admin/RealtimeNotificationsTest.php` (channel isolation by tenant and
+  by world, signed-out / role / malformed refusals, payload content, failure isolation, shell prop, polling without Reverb),
+  `tests/js/realtimeSocket.test.ts` (the socket client with a fake socket), deploy contract and `deploy/tests/deploy_test.sh`.
+
+### Not changed, on purpose
+- No new live switch, nothing flipped from code. Enabling Reverb in production is the owner's server-capacity decision (D8,
+  HUMAN-QUEUE #181).
+
 ## [1.41.0] — unreleased — M7.4: price `tax_behavior` (gross / net)
 
 Every live switch stays `false`; `/v1` is only extended (a new optional field); one expand-only migration; the ledger is

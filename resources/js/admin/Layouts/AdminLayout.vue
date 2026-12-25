@@ -10,13 +10,15 @@
 // EVERY VALUE IS A TOKEN, or a calc() of tokens. Not one colour, spacing step
 // or font is written here as a literal, and a contract test fails the build
 // if one appears.
-import { Link, usePage } from '@inertiajs/vue3'
-import { computed, nextTick, ref } from 'vue'
+import { Link, router, usePage } from '@inertiajs/vue3'
+import { computed, nextTick, provide, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VtAppShell, VtAvatar, VtBadge, VtDropdown, VtDropdownItem, VtIcon, VtModeBanner, VtNavGroup, VtNavItem, VtSidebar, VtTopbar, type VtIconName } from '@venture-co-group/ui'
+import { VtAppShell, VtAvatar, VtBadge, VtDropdown, VtDropdownItem, VtIcon, VtModeBanner, VtNavGroup, VtNavItem, VtSidebar, VtToast, VtTopbar, useToast, type VtIconName } from '@venture-co-group/ui'
 import ShellCommandPalette from '../Components/Shell/ShellCommandPalette.vue'
 import ShellNotificationBell from '../Components/Shell/ShellNotificationBell.vue'
-import { useNotifications } from '../Composables/useNotifications'
+import { notificationText } from '../Composables/notificationText'
+import { UNREAD_ALARMS } from '../Composables/unreadAlarms'
+import { useNotifications, type RaisedNotification, type RealtimeConfig } from '../Composables/useNotifications'
 
 type Identity = { name?: string | null; email?: string | null; isOwner?: boolean; isAdmin?: boolean } | null
 type Shell = {
@@ -26,9 +28,11 @@ type Shell = {
   tenant: { id: string; slug: string } | null
   tenants: { id: string; slug: string; offboarded: boolean }[]
   palette: { go: { key: string; href: string }[]; actions: { key: string }[] }
+  // M7.2: where the bell may open a socket; null while Reverb is off (the bell polls).
+  realtime: RealtimeConfig | null
 } | null
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const page = usePage()
 
 const identity = computed(() => page.props.identity as Identity)
@@ -113,9 +117,28 @@ const role = computed(() => {
 const paletteOpen = ref(false)
 const modeForm = ref<HTMLFormElement | null>(null)
 const modeTarget = ref<'test' | 'live'>('live')
-const { notifications, refresh: refreshNotifications, markRead, markAllRead } = useNotifications(
+const { toast } = useToast()
+
+// A notification that arrives by socket (M7.2): one toast in the shared queue
+// (the words from our own catalogue — the broadcast carries only the kind),
+// and, on the dashboard, a partial reload of the figures an alarm can move.
+// The bell's list and counter refresh in the composable. Nothing here
+// calculates anything: every figure is read again from the server.
+function onRaised(raised: RaisedNotification): void {
+  const text = notificationText(raised.kind, t, te)
+  toast({ title: text.title, description: text.body, variant: 'warning', duration: 8000 })
+
+  if (current.value === '/admin') {
+    router.reload({ only: ['dunning', 'fx'] })
+  }
+}
+
+const { notifications, unread, refresh: refreshNotifications, markRead, markAllRead } = useNotifications(
   () => shell.value !== null,
+  { realtime: () => shell.value?.realtime ?? null, onRaised },
 )
+
+provide(UNREAD_ALARMS, unread)
 
 function onPaletteAction(key: string): void {
   if (key === 'markAllRead') {
@@ -341,6 +364,9 @@ const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${
       </template>
     </VtModeBanner>
     <div v-else-if="shell?.mode === 'live' && shell.paymentsLive" class="livebar" aria-hidden="true" data-testid="live-bar"></div>
+
+    <!-- The shared toast queue: live alarms (M7.2) land here. -->
+    <VtToast v-if="shell" position="bottom-right" :close-label="t('notifications.closeToast')" data-testid="toast-queue" />
 
     <ShellCommandPalette v-if="shell" v-model:open="paletteOpen" :palette="shell.palette" :mode="shell.mode" @action="onPaletteAction" />
 

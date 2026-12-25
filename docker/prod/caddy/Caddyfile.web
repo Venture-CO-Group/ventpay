@@ -24,14 +24,33 @@ import snippets/security-headers.caddy
 			try_files /ventpay-draining
 		}
 	}
-	respond @draining "draining" 503
+	# A `handle`, like the routes below: `handle` blocks run before a bare
+	# `respond`, so the catch-all `handle` would otherwise swallow /up.
+	handle @draining {
+		respond "draining" 503
+	}
 
 	root * /app/public
 	encode zstd gzip
 	import security_headers
 
-	php_fastcgi unix//run/php/fpm.sock
-	file_server
+	# M7.2, OPTIONAL: the realtime socket. Reverb's Pusher-protocol endpoint is
+	# /app/{key}; the WebSocket upgrade passes through the edge and this tier
+	# untouched. With the `realtime` profile off there is no `reverb` host and
+	# this answers 502 — which the bell reads as "no socket" and keeps polling.
+	# The path is the application's own: nothing under /app is a Laravel route.
+	@reverb path /app /app/*
+	handle @reverb {
+		reverse_proxy reverb:8080 {
+			# Never trust what a client says about who it is behind.
+			header_up -X-Forwarded-Prefix
+		}
+	}
+
+	handle {
+		php_fastcgi unix//run/php/fpm.sock
+		file_server
+	}
 
 	# ADR 0007 / V4c review: a token in a path is a credential — the payment
 	# link page (/m/pay/{token}), the provider redirect (/r/{token}) and the

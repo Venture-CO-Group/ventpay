@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Application\PaletteMenu;
+use App\Modules\Admin\Application\Realtime\RealtimeSettings;
 use App\Modules\Admin\Domain\AdminRole;
 use Closure;
 use Illuminate\Http\Request;
@@ -107,6 +108,9 @@ final class ShareAdminContext extends Middleware
             // already shows them; version and mode are what /health says.
             'shell' => $identity !== null && AdminRole::named('readonly')->satisfiedBy($identity)
                 ? fn (): array => $this->shell() + [
+                    // M7.2: where the bell may open a socket — null while Reverb
+                    // is off, and the bell polls.
+                    'realtime' => app(RealtimeSettings::class)->forShell($request),
                     // ADR 0010: the palette's "Go to" and "Actions", cut by
                     // role on the server.
                     'palette' => PaletteMenu::for($identity, Config::get('ventpay.live.wizard') === true),

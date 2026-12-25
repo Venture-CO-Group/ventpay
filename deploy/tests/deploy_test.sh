@@ -184,6 +184,7 @@ expect "provider keys start empty (set-secret.sh)" 'grep -qx "STRIPE_SECRET=" "$
 expect "generates the webhook, usage and Redis secrets" 'hex64 VENTPAY_WEBHOOK_SIGNING_SECRET "$APP_DIR/.env" && hex64 VENTPAY_USAGE_REFERENCE_SECRET "$APP_DIR/.env" && hex64 REDIS_PASSWORD "$APP_DIR/.env"'
 expect "generates the merchant secrets key: base64: + 32 bytes, not the APP_KEY (V7a)" 'grep -Eqx "VENTPAY_MERCHANT_SECRETS_KEY=base64:[A-Za-z0-9+/]{43}=" "$APP_DIR/.env" && [ "$(sed -n "s/^VENTPAY_MERCHANT_SECRETS_KEY=//p" "$APP_DIR/.env")" != "$(sed -n "s/^APP_KEY=//p" "$APP_DIR/.env")" ]'
 expect "the merchant invoicing switch starts false, its driver null (V7a)" 'grep -qx "INVOICING_MERCHANT_LIVE=false" "$APP_DIR/.env" && grep -qx "INVOICING_MERCHANT_DRIVER=null" "$APP_DIR/.env"'
+expect "realtime is off by default, its triplet empty for set-secret.sh (M7.2)" 'grep -qx "BROADCAST_CONNECTION=null" "$APP_DIR/.env" && grep -qx "REVERB_APP_SECRET=" "$APP_DIR/.env" && grep -qx "REVERB_HOST=reverb" "$APP_DIR/.env" && ! grep -q "^COMPOSE_PROFILES" "$APP_DIR/.env"'
 expect "trusts only the edge proxy address" 'grep -qx "TRUSTED_PROXIES=172.30.0.2/32" "$APP_DIR/.env"'
 before="$(cat "$APP_DIR/.env")"
 "$INIT" v1.0.0 >/dev/null 2>&1
@@ -216,6 +217,11 @@ printf '%s\n' "$AGENT_VALUE" | "$SET" SZAMLAZZ_TEST_AGENT_KEY >/dev/null 2>&1
 expect "stores the Számlázz.hu test account key" 'grep -qx "SZAMLAZZ_TEST_AGENT_KEY=$AGENT_VALUE" "$APP_DIR/.env"'
 rc=0; printf 'pk_test_abc\n' | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?
 expect "refuses a publishable key as the secret" '[ "$rc" -ne 0 ]'
+REVERB_VALUE="probe$(openssl rand -hex 8)"
+printf '%s\n' "$REVERB_VALUE" | "$SET" REVERB_APP_SECRET >/dev/null 2>&1
+expect "stores the optional realtime server's app secret (M7.2)" 'grep -qx "REVERB_APP_SECRET=$REVERB_VALUE" "$APP_DIR/.env"'
+rc=0; printf 'on\n' | "$SET" BROADCAST_CONNECTION >/dev/null 2>&1 || rc=$?
+expect "cannot set the broadcast connection or the compose profile: that is the owner's edit" '[ "$rc" -ne 0 ] && ! grep -q "^BROADCAST_CONNECTION=on" "$APP_DIR/.env"'
 rc=0; printf 'whsec_abc\n' | "$SET" PAYMENTS_LIVE >/dev/null 2>&1 || rc=$?
 expect "cannot set a live switch" '[ "$rc" -ne 0 ] && grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env"'
 rc=0; printf 'a b;c\n' | "$SET" VENTSSO_CLIENT_SECRET >/dev/null 2>&1 || rc=$?
