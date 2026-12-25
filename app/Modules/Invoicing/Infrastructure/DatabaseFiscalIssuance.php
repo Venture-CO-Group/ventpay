@@ -380,6 +380,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         $digest = $this->digest($request);
 
+        // Resolved BEFORE the claim and the provider call: a configuration
+        // error here must never leave a document issued at the provider that
+        // this side could not record. It throws like any other unbuildable
+        // request — nothing was sent, the row is still retryable.
+        $issuerName = $this->issuers->current()->name;
+
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
             // Somebody else took this attempt. Two callers reaching here at
             // once is the ordinary case — a duplicated event, a hand-started
@@ -516,7 +522,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             throw $e;
         }
 
-        $this->recordIssued($id, $attempt, $digest, $result, $request);
+        $this->recordIssued($id, $attempt, $digest, $result, $request, $issuerName);
 
         // After the document is recorded, and unable to unmake it. See
         // archivePdf(): by this point the invoice exists at the provider and
@@ -1421,11 +1427,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         ]);
     }
 
-    private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result, IssueInvoiceRequest|CorrectionRequest|StornoRequest $request): void
+    private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result, IssueInvoiceRequest|CorrectionRequest|StornoRequest $request, string $issuerName): void
     {
         $now = Date::now();
 
-        $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now, $request): void {
+        $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now, $request, $issuerName): void {
             $recorded = $this->documents()
                 ->where('id', $id)
                 // Still the row we claimed. If something else issued this
@@ -1446,7 +1452,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     'issued_at' => $now,
                     // Snapshot for the public document page (M7.7): what the
                     // invoice said when it went out, not today's config.
-                    'issuer_name' => $this->issuers->current()->name,
+                    'issuer_name' => $issuerName,
                     'due_on' => $request instanceof IssueInvoiceRequest ? $request->dueDate : null,
                     'attempts' => $attempt,
                     'last_error_code' => null,

@@ -217,12 +217,6 @@ Schedule::command('ventpay:reconcile-merchant-payments')
     ->name('ventpay:reconcile-merchant-payments')
     ->withoutOverlapping(60);
 
-// The raw provider events have a retention period too, and the application
-// role cannot enforce it — no DELETE grant, deliberately.
-Schedule::command('ventpay:prune-gateway-events')
-    ->weeklyOn(1, '03:40')
-    ->name('ventpay:prune-gateway-events');
-
 // Elavon's pull feed (owner decision, 2026-11-01): the primary notification
 // channel — a push endpoint disables itself after four failed deliveries.
 // Into the same pipeline as a pushed webhook; a no-op while no tenant has an
@@ -239,47 +233,16 @@ Schedule::command('ventpay:process-held-live-events')
     ->name('ventpay:process-held-live-events')
     ->withoutOverlapping(30);
 
-// The kernel's working data has a retention period, and this is what ends it.
-// On the owner connection: the application role has no DELETE on these tables,
-// and it should not get one just to enable a prune.
-Schedule::command('ventpay:prune-kernel')->dailyAt('03:20')->name('ventpay:prune-kernel');
-
-// HUMAN-QUEUE #81 (a): `failed_jobs` has a retention period too, and nothing
-// scheduled a pruning command for it — an unscheduled prune is a table that
-// grows forever. Laravel's own `queue:prune-failed` was scheduled here first
-// (PR #91 review S4) and cannot run on this database: it resolves the
-// connection from `config('queue.failed.database')`, the application role,
-// which has no DELETE on `failed_jobs` — the same reason `ventpay:prune-
-// kernel` runs on the owner connection rather than granting one.
-// `ventpay:prune-failed-jobs` is that command's own equivalent for this one
-// table.
-Schedule::command('ventpay:prune-failed-jobs')
-    ->dailyAt('03:30')
-    ->name('ventpay:prune-failed-jobs');
-
-// M6 ventMail activation review: `mail_dispatches` has a retention period
-// too, and it is personal data by construction — the recipient address and
-// the template's own variables — unlike this command's siblings above. On
-// the owner connection for the same reason: no DELETE grant, deliberately.
-Schedule::command('ventpay:prune-mail-dispatches')
-    ->dailyAt('03:35')
-    ->name('ventpay:prune-mail-dispatches');
-
-// Connect V5a: a hosted onboarding's return address, emptied once the link
-// and its page nonce can no longer use it (GDPR).
-Schedule::command('ventpay:prune-onboarding-return-urls')
-    ->hourlyAt(25)
-    ->name('ventpay:prune-onboarding-return-urls');
-
-// The Null invoicer's previews (deploy-test-mode): pseudonymous, 90 days.
-Schedule::command('ventpay:prune-invoice-previews')
-    ->dailyAt('03:40')
-    ->name('ventpay:prune-invoice-previews');
-
-// M7.7: a dead public document link (expired or revoked) goes 30 days later.
-Schedule::command('ventpay:prune-document-links')
-    ->dailyAt('03:45')
-    ->name('ventpay:prune-document-links');
+// OWNER-CONNECTION MAINTENANCE IS NOT SCHEDULED HERE (HUMAN-QUEUE #174).
+// The routine prunes — `prune-kernel`, `prune-gateway-events`,
+// `prune-failed-jobs`, `prune-mail-dispatches`, `prune-onboarding-return-urls`,
+// `prune-invoice-previews`, `prune-document-links` — and the monthly
+// `compact-tokens` run on `pgsql_owner`, and the schema owner's password
+// (owner.env) reaches only the `ops` container, never this scheduler: a
+// scheduled entry fails with a connection error every time. They run as one
+// command, `ventpay:run-owner-maintenance`, from the host's cron through `ops`
+// (deploy/owner-maintenance.sh). The contract test
+// NoScheduledCommandUsesTheOwnerConnectionTest keeps it that way.
 
 // ADR 0003, owner decision 2026-10-01: an abandoned wizard setup's free-text
 // reason does not live forever either. On the APPLICATION connection — see
@@ -288,14 +251,6 @@ Schedule::command('ventpay:prune-document-links')
 Schedule::command('ventpay:prune-integration-abandon-reasons')
     ->dailyAt('03:37')
     ->name('ventpay:prune-integration-abandon-reasons');
-
-// M6.6d: token movements that net to zero, folded into an opening row
-// (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
-Schedule::command('ventpay:compact-tokens')
-    ->monthlyOn(3, '03:50')
-    ->name('ventpay:compact-tokens')
-    ->onOneServer()
-    ->withoutOverlapping(120);
 
 // M6.6b: `ventpay:prune-fiscal` — the eight-year horizon for audit rows and
 // archived invoice PDFs past the fiscal retention (HUMAN-QUEUE #10, #12, #50) —

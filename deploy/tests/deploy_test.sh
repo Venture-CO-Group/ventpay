@@ -465,6 +465,30 @@ rc=0; "$PORTAL" >/dev/null 2>&1 || rc=$?
 expect "refuses a live key in test mode, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 teardown
 
+echo "owner-maintenance.sh"
+OWNER_MAINT="$HERE/../owner-maintenance.sh"
+
+setup
+rc=0; "$OWNER_MAINT" >/dev/null 2>&1 || rc=$?
+expect "owner-maintenance: refuses without a deployed release, and runs nothing" '[ "$rc" -ne 0 ] && ! called "ventpay:run-owner-maintenance"'
+echo v1.39.0 >"$APP_DIR/.deployed-tag"
+rc=0; "$OWNER_MAINT" >/dev/null 2>&1 || rc=$?
+expect "owner-maintenance: runs the command in the DEPLOYED release's ops container, the documented way" '[ "$rc" -eq 0 ] && called "VENTPAY_TAG=v1.39.0 VENTPAY_COLOR=ops compose -p ventpay-ops -f compose.prod.yml --profile ops run --rm --no-deps -T ops artisan ventpay:run-owner-maintenance"'
+expect "owner-maintenance: leaves no lock behind" '[ ! -d "$APP_DIR/.owner-maintenance.lock" ]'
+: >"$CALLS"
+rc=0; "$OWNER_MAINT" --dry-run >/dev/null 2>&1 || rc=$?
+expect "owner-maintenance: passes its arguments on (--dry-run)" '[ "$rc" -eq 0 ] && called "ventpay:run-owner-maintenance --dry-run"'
+: >"$CALLS"
+export FAKE_FAIL="run-owner-maintenance"
+rc=0; "$OWNER_MAINT" >/dev/null 2>&1 || rc=$?
+expect "owner-maintenance: a failed step makes the script fail (cron mails it), and the lock is released" '[ "$rc" -ne 0 ] && [ ! -d "$APP_DIR/.owner-maintenance.lock" ]'
+unset FAKE_FAIL
+mkdir "$APP_DIR/.owner-maintenance.lock"
+: >"$CALLS"
+rc=0; "$OWNER_MAINT" >/dev/null 2>&1 || rc=$?
+expect "owner-maintenance: a run already in progress is not started twice" '[ "$rc" -ne 0 ] && ! called "ventpay:run-owner-maintenance"'
+teardown
+
 echo "update-scripts.sh"
 UPDATE="$HERE/../update-scripts.sh"
 
@@ -495,7 +519,7 @@ rc=0; "$UPDATE" latest >/dev/null 2>&1 || rc=$?
 expect "refuses anything but a version tag or a full SHA" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 "$UPDATE" v1.19.0 >/dev/null 2>&1
 expect "pins the tag to its commit (annotated tag dereferenced)" 'called "git/ref/tags/v1.19.0" && called "git/tags/1111111111111111111111111111111111111111" && [ "$(cat "$APP_DIR/.scripts-sha")" = abcdefabcdefabcdefabcdefabcdefabcdefabcd ]'
-expect "fetches every deploy file at that one commit" 'for f in deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh update-scripts.sh compose.prod.yml compose.data.yml pay.caddy onboard.caddy; do called "contents/deploy/$f\\?ref=abcdefabcdefabcdefabcdefabcdefabcdefabcd" || exit 1; done'
+expect "fetches every deploy file at that one commit" 'for f in deploy.sh init-env.sh set-secret.sh stripe-webhook-endpoint.sh stripe-portal-configuration.sh update-scripts.sh owner-maintenance.sh compose.prod.yml compose.data.yml pay.caddy onboard.caddy; do called "contents/deploy/$f\\?ref=abcdefabcdefabcdefabcdefabcdefabcdefabcd" || exit 1; done'
 expect "replaces the scripts and keeps them executable" 'grep -q "set-secret.sh from the release" "$APP_DIR/set-secret.sh" && [ -x "$APP_DIR/stripe-portal-configuration.sh" ] && [ -x "$APP_DIR/deploy.sh" ]'
 expect "records which release the scripts are from, and leaves .env alone" '[ "$(cat "$APP_DIR/.scripts-tag")" = v1.19.0 ] && grep -qx "SECRET_STAYS=1" "$APP_DIR/.env"'
 teardown

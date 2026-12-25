@@ -38,12 +38,27 @@ PDF on the page are the invoicer's.
 
 ### Changed
 - `CustomerInvoices::invoiceOf()` (Invoicing, Domain): the issued invoice of a billing document.
+- **Owner-connection maintenance leaves the in-app scheduler (HUMAN-QUEUE #174, found in prod).** The scheduler container
+  has no `owner.env`, so every scheduled command on `pgsql_owner` failed with a connection error — hourly
+  `prune-onboarding-return-urls` already does. `prune-kernel`, `prune-gateway-events`, `prune-failed-jobs`,
+  `prune-mail-dispatches`, `prune-onboarding-return-urls`, `prune-invoice-previews`, `prune-document-links` and
+  `compact-tokens` are removed from `routes/console.php`. New `ventpay:run-owner-maintenance` runs them in sequence, each
+  step isolated (a failure is logged, alarmed by class name, and does not stop the others; non-zero exit if any failed;
+  `compact-tokens` only on the 3rd of the month, as before). New `deploy/owner-maintenance.sh` runs it in the `ops`
+  container from the host's cron, daily 03:20 UTC (`update-scripts.sh` now ships it; tested in `deploy_test.sh`).
+  A contract test (`NoScheduledCommandUsesTheOwnerConnectionTest`) fails if a scheduled command is on the owner
+  connection. A hosted onboarding's return address now lives up to ~25.5 h after expiry instead of ~1.5 h (the address is
+  unusable by then). `prune-fiscal` and `prune-merchant-fiscal` stay manual. **Deploy: `update-scripts.sh v1.39.0`, then
+  the crontab line in `docs/elesitesi-lepesek.md`.** The scheduled-prune tests (`MailDispatchPruneScheduleTest`,
+  `FailedJobPruneScheduleTest`) now assert the command is a step of the owner maintenance and NOT scheduled.
+- The issuer name is resolved before the invoicer is called (a configuration error can no longer leave a document
+  issued at the provider but unrecorded here).
 - **Review round (#182):** the page reads the issuer's name and the due date from the issued invoice itself — two new
   nullable `fiscal_documents` columns (`issuer_name`, `due_on`, one additive migration) written by the issuance — never
   from today's config; a row from before them shows neither. `DocumentLinks::issue()` refuses a forgotten customer
   itself (409), independent of the caller's visibility check. New daily `ventpay:prune-document-links` (30 days after a
   link expired or was revoked; `ventpay.retention.document_link_days`; the route index keeps a hash and ids only and is
-  not pruned). Tests: per-address rate limit and no raw address in the cache keys, the 409 PDF tests also check status,
+  not pruned; it runs inside `ventpay:run-owner-maintenance`, see below). Tests: per-address rate limit and no raw address in the cache keys, the 409 PDF tests also check status,
   headers and body. `AdminSessionTest`'s admin route count went 99 → 100 (the new revoke route).
 - `OpenAPI` + `sdk/ventpay-v1.ts` (`createDocumentLink`, `DocumentLink`).
 - Test: `CustomerNotificationsScreenTest` counts two notifications (the catalogue grew by one).

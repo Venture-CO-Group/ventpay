@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Domain\Issuing\Issuer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -84,6 +85,44 @@ it('a sikeres kiállítás sorszámmal és NAV-státusszal rögzül', function (
         ->and($row->external_id)->toBe('2026-A-1')
         // Amit a szolgáltató mondott, szó szerint. ventPay nem hív NAV-ot.
         ->and($row->nav_status)->toBe('reported');
+});
+
+it('a kibocsátó feloldása a szolgáltatói hívás ELŐTT történik: konfigurációs hiba után nem marad kiállított, de itt rögzítetlen bizonylat', function () {
+    $calls = 0;
+    invoicer_that(function () use (&$calls) {
+        $calls++;
+
+        return issued_result();
+    });
+
+    // The issuer cannot be resolved (a configuration error).
+    app()->instance(Issuers::class, new class implements Issuers
+    {
+        public function forTenant(string $tenantId): Issuer
+        {
+            throw new InvalidArgumentException('No issuer is configured.');
+        }
+
+        public function current(): Issuer
+        {
+            throw new InvalidArgumentException('No issuer is configured.');
+        }
+    });
+    app()->forgetInstance(FiscalIssuance::class);
+    $this->issuance = app(FiscalIssuance::class);
+
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+
+    expect(fn () => $this->issuance->issueFor($documentId))->toThrow(InvalidArgumentException::class);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->first();
+
+    // The provider was never asked, so no number exists there that is not
+    // recorded here; the row is still retryable (not issued, not claimed).
+    expect($calls)->toBe(0)
+        ->and($row->state)->not->toBe('issued')
+        ->and($row->number)->toBeNull()
+        ->and($row->claimed_at)->toBeNull();
 });
 
 it('a kiállítás rögzíti a kibocsátó nevét és a fizetési határidőt — a számla saját adata, nem a mai konfiguráció', function () {

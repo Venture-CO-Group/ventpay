@@ -1333,7 +1333,7 @@ adatkezelési tájékoztatóba is át kell vinni — HUMAN-QUEUE tétel.
 | webhook kézbesítési napló | 90 nap |
 | audit log | 8 év |
 | entitlement snapshot | 24 hónap |
-| nyilvános bizonylatlink (`document_links`, lejárt vagy visszavont) | a lejárat / visszavonás után 30 nap (`ventpay:prune-document-links`, naponta) |
+| nyilvános bizonylatlink (`document_links`, lejárt vagy visszavont) | a lejárat / visszavonás után 30 nap (`ventpay:prune-document-links`, a napi owner-karbantartás része, `ventpay:run-owner-maintenance`) |
 
 ---
 
