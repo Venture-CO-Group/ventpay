@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Http\Controllers\CardUpdatePageController;
 use App\Modules\Payments\Http\Controllers\HostedOnboardingPageController;
 use App\Modules\Payments\Http\Controllers\PaymentLinkPageController;
 use App\Modules\Subscriptions\Http\Controllers\CancellationPageController;
@@ -36,4 +37,15 @@ Route::middleware('throttle:ventpay-hosted-onboarding')->group(function (): void
 Route::middleware('throttle:ventpay-cancel-page')->group(function (): void {
     Route::get('/p/cancel/{token}', [CancellationPageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('cancel.page');
     Route::post('/p/cancel/{token}', [CancellationPageController::class, 'submit'])->where('token', '[A-Za-z0-9_-]{43}')->name('cancel.submit');
+});
+
+// M7.6 (ADR 0007): the hosted card update link, the same way — no group, no
+// session, no cookie, no CSRF token; the token is the whole credential. The
+// return pages carry no token at all and come first, so neither is ever read
+// as one. Throttled per token and per address, both HMAC-keyed.
+Route::middleware('throttle:ventpay-card-update')->group(function (): void {
+    Route::get('/p/card/done', [CardUpdatePageController::class, 'done'])->name('card.done');
+    Route::get('/p/card/canceled', [CardUpdatePageController::class, 'canceled'])->name('card.canceled');
+    Route::get('/p/card/{token}', [CardUpdatePageController::class, 'show'])->where('token', '[A-Za-z0-9_-]{43}')->name('card.page');
+    Route::post('/p/card/{token}', [CardUpdatePageController::class, 'open'])->where('token', '[A-Za-z0-9_-]{43}')->name('card.open');
 });

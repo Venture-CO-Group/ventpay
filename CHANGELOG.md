@@ -3,6 +3,58 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.38.0] — unreleased — M7.6: the hosted card update link
+
+Every live switch stays `false`; `/v1` extended only (one new path; SDK types regenerated); one expand-only migration;
+the ledger and the golden fixtures are not touched. No card data reaches ventPay (SAQ-A unchanged).
+
+### Added
+- **The hosted card update link** (ADR 0007, spec 15.1, 20.13, 21.1): `POST /v1/subscriptions/{id}/card-update-links`
+  (`subscriptions.write`, `Idempotency-Key`, `no-store`) answers ventPay's own `/p/card/{token}` once — a 43-character
+  token (256 random bits) kept only as its SHA-256 in `card_update_links` and `public_link_routes` (`kind =
+  card_update`), bound to the customer and the subscription, valid 72 hours, spent by the first confirmed card; one live
+  link per subscription (a partial unique index), a new one revokes the old. A replay under the same key answers the
+  same link with `url: null`; another body under it is 422. Not for a subscription still waiting for its first card
+  (409 `card-update-unavailable`). No provider field in the answer.
+- **The page** (Blade, token CSS, no JavaScript, no provider script): the merchant's name, the plan and — for a dunning
+  link — the amount due, formatted by the backend; one button that opens the provider's setup-mode Checkout through the
+  existing hosted-checkout capability and ventPay's `/r/{token}` address (a 303). The checkout's idempotency key comes
+  from the link (`card_update_link:{id}:{n}`), its return pages `/p/card/done` and `/p/card/canceled` carry no token,
+  and at most `max_checkouts` (10) provider pages per link. Headers: `no-store`, `noindex`, `no-referrer`, a CSP without
+  scripts whose `form-action` names only the page and the provider's page; throttled per token and per address
+  (HMAC-keyed). Unknown, revoked, another tenant's route, or a live link while `PAYMENTS_LIVE` is off → 404; used or
+  expired → 410.
+- **Bound to the page:** the link stores the checkout it opened last (`setup_session_id`) and the provider customer it
+  was opened for; `checkout_sessions` now records the provider customer at start and the one the read-back named at
+  completion (`confirmed_customer_reference`). On the internal `checkout.completed`, the link is used only if the
+  checkout is its own latest, of its customer, in its world, and the read-back's customer is the link's — atomically
+  (`… where used_at is null`). Otherwise the card is still the checkout's and is saved, and the link stays.
+- **Dunning:** the "action needed" notice (`ventpay.dunning.customer_action_required`) carries a new template variable,
+  `card_update_url` — a link issued per ask, keyed by the mail's own key, so a replay never revokes the mailed one; in
+  the body only, never the subject, the published `dunning.customer_action_required` event or a log line (sending is
+  still `log + TODO: ventMail` until ventMail lives). A used link writes the internal outbox event
+  `card_update_link.used`; Dunning then resumes the subscription's processes waiting on the customer (and pulls an
+  active one forward) to today's next pass on the tenant's charging days — `DunningProcesses::resumeAfterCardUpdate()`,
+  audited `dunning.resumed_after_card_update`.
+- **GDPR:** `ventpay:forget-customer` revokes the customer's live links; `ventpay:offboard-tenant` revokes every live
+  link of the tenant in both worlds. Created, revoked and used are audited; opening is a counter.
+- Texts in `lang/{hu,en,de,fr,it,es,ru}/card.php` (written by Claude). Caddy log redaction for `/p/card/{token}` (plain
+  and percent-encoded; `deploy/tests/deploy_test.sh`) — the trust-box edge needs the same rule.
+
+### Review round (PR #180)
+- Two quick presses whose provider answers arrive in reverse order: only the link's latest page binds (a conditional
+  write on `checkout_count`); the overtaken press shows the card page again and hands out no provider address.
+- A settled `mail_dispatches` row (sent, refused, suppressed) loses its link-valued variables (keys ending in `_url`):
+  the card update link lives in ventPay's mail table only until the send.
+- Tests: the dunning resume lands on today's pass exactly (and on Monday from a Saturday), skips a process a pass is
+  claiming and one already due; the retry after a card update charges the new card. The lock order
+  `dunning_processes → subscriptions → card_update_links` is documented.
+
+### Decisions (HUMAN-QUEUE #176)
+- A `/v1` endpoint for the consumer apps (ADR 0007 open question 2), each page press opens a fresh provider page bound
+  to the link (the provider's URL is never stored), the link outlives no tenant and serves no live world while live
+  payments are off, and no admin screen for issuing or revoking links yet.
+
 ## [1.37.0] — unreleased — M7.5: the cancellation flow with a save offer
 
 Every live switch stays `false`; `/v1` extended only (three new paths, two optional fields on `/cancel`; SDK types

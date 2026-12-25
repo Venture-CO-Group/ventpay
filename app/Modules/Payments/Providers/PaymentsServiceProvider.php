@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Providers;
 
 use App\Modules\Payments\Domain\Contracts\ActionLinks;
+use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\DisputeLosses;
@@ -37,6 +38,7 @@ use App\Modules\Payments\Domain\Contracts\SearchPayments;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
 use App\Modules\Payments\Infrastructure\DatabaseActionLinks;
+use App\Modules\Payments\Infrastructure\DatabaseCardUpdateLinks;
 use App\Modules\Payments\Infrastructure\DatabaseCheckouts;
 use App\Modules\Payments\Infrastructure\DatabaseDisputeLosses;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
@@ -69,11 +71,14 @@ use App\Modules\Payments\Infrastructure\GatewayMerchantRefunds;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 
@@ -111,6 +116,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(GatewayObjectOwners::class, DatabaseGatewayObjectOwners::class);
         $this->app->scoped(PaymentMethodDirectory::class, DatabasePaymentMethodDirectory::class);
         $this->app->scoped(Checkouts::class, DatabaseCheckouts::class);
+        // M7.6 (ADR 0007): the hosted card update link, on the checkout above.
+        $this->app->scoped(CardUpdateLinks::class, DatabaseCardUpdateLinks::class);
         $this->app->scoped(PaymentBrowse::class, DatabasePaymentBrowse::class);
         $this->app->scoped(PaymentDetails::class, DatabasePaymentDetails::class);
         $this->app->scoped(SearchPayments::class, DatabaseSearchPayments::class);
@@ -172,6 +179,21 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
             ]));
         });
 
+        // M7.6 (ADR 0007): the hosted card update page — per token and per
+        // address, both keyed by an HMAC, never the raw values (12th prohibition).
+        RateLimiter::for('ventpay-card-update', function (Request $request): array {
+            $secret = hash_hmac('sha256', 'card-update-throttle', (string) Config::get('app.key'));
+            $perMinute = (int) Config::get('ventpay.payments.card_update.rate_limit_per_minute', 30);
+            $token = $request->route('token');
+
+            return array_values(array_filter([
+                is_string($token) ? Limit::perMinute($perMinute)->by('card-update:'.hash_hmac('sha256', $token, $secret)) : null,
+                Limit::perMinute($perMinute * 2)->by('card-update-address:'.hash_hmac('sha256', (string) $request->ip(), $secret)),
+            ]));
+        });
+
+        $this->useCardUpdateLinks();
+
         // Test mode never boots with live provider credentials
         // (deploy-test-mode, rule 1): the deploy preflight fails instead.
         // A bare container (the provider's own unit test) has no configuration
@@ -195,6 +217,35 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         if ($this->app['config']->get('ventpay.live.connect') === true && ! $live) {
             throw new RuntimeException(self::CONNECT_WITHOUT_PAYMENTS);
         }
+    }
+
+    /**
+     * M7.6: a checkout a card update link opened has completed — the
+     * read-back done, the card and mandate stored. The link decides whether
+     * it is the one bound to it. Synchronous, like the subscription's
+     * activation (Billing): a database-only step, idempotent, and a throw
+     * leaves the event for the relay to retry.
+     */
+    private function useCardUpdateLinks(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'checkout.completed' || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            $checkoutId = $event->payload['checkout_id'] ?? null;
+            $clientReference = $event->payload['client_reference'] ?? null;
+
+            if (! is_string($checkoutId) || ! is_string($clientReference) || ! str_starts_with($clientReference, CardUpdateLinks::CLIENT_REFERENCE_PREFIX)) {
+                return;
+            }
+
+            $this->app->make(TenantContext::class)->runFor(
+                $event->tenantId,
+                fn () => $this->app->make(CardUpdateLinks::class)->complete($checkoutId, $clientReference),
+                $event->mode ?? $this->app->make(TenantContext::class)->mode(),
+            );
+        });
     }
 
     public const CONNECT_WITHOUT_PAYMENTS = 'CONNECT_LIVE is on while PAYMENTS_LIVE is off: Connect uses the platform\'s live key, which only PAYMENTS_LIVE allows. Turn CONNECT_LIVE off, or both on (HUMAN-QUEUE #151).';

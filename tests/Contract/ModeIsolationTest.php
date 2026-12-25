@@ -305,6 +305,9 @@ const WORLD_FREE_KEYS = [
     // A szolgáltató azonosítója, ami világonként eleve más (cs_test_ / cs_live_, pm_, dp_).
     'checkout_sessions_provider_gateway_reference_unique', 'disputes_tenant_id_gateway_reference_unique',
     'payment_methods_tenant_id_provider_gateway_token_unique',
+    // Egy 256 bites véletlen token hash-e (M7.6, ADR 0007): globálisan egyedi,
+    // világtól függetlenül — két világban azonos token nem lehet.
+    'card_update_links_token_hash_unique',
     // Globális sorszám vagy azonosító.
     'billing_documents_id_currency_unique', 'journal_entries_sequence_unique', 'outbox_events_sequence_unique',
     'payment_methods_sequence_unique', 'subscription_events_sequence_unique', 'subscription_phases_ordinal_unique',

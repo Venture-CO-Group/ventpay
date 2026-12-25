@@ -279,6 +279,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // the whole credential; no session, cookie or CSRF; throttled per token
         // and per address (HMAC-keyed). The GET only shows, the POST decides.
         'GET p/cancel/{token}',
+        // M7.6 (ADR 0007): the hosted card update page, the same way; its two
+        // return pages carry no token. The GET only shows, the POST opens the
+        // provider's hosted card page (no card field here, SAQ-A).
+        'GET p/card/canceled',
+        'GET p/card/done',
+        'GET p/card/{token}',
         // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
         // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
         'GET r/{token}',
@@ -403,6 +409,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST m/pay/{token}/card',
         // M7.5: the cancellation page's one form (see the GET above).
         'POST p/cancel/{token}',
+        // M7.6: the card update page's one button (see the GET above).
+        'POST p/card/{token}',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
         // ADR 0012 11. (Connect V3b): a Connect-végpont, saját titokkal, zárt listával.

@@ -84,6 +84,17 @@ interface DunningProcesses
     public function stopByAdmin(string $processId, string $reason): void;
 
     /**
+     * The customer saved a new card through the hosted card update link
+     * (M7.6): the subscription's processes waiting on the customer resume,
+     * and active ones are asked no later than today's next pass — on the
+     * tenant's charging days. A process with an attempt in flight is left
+     * alone. Audited per process.
+     *
+     * @return int how many processes were moved
+     */
+    public function resumeAfterCardUpdate(string $subscriptionId): int;
+
+    /**
      * Claim the process's due moment before the card is asked. Null when
      * another pass holds a live claim, or the process is no longer due at
      * that moment — the caller does nothing.

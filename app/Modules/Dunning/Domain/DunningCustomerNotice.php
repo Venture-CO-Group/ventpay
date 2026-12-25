@@ -36,11 +36,15 @@ final class DunningCustomerNotice implements NotificationSource
      *
      * @return array<string, scalar|null>
      */
-    public static function payload(string $billingDocumentId, ?string $failureCode): array
+    public static function payload(string $billingDocumentId, ?string $failureCode, ?string $cardUpdateUrl = null): array
     {
         return [
             'billing_document_id' => $billingDocumentId,
             'failure_code' => $failureCode,
+            // M7.6 (ADR 0007): the customer's hosted card update link — a
+            // bearer address, in the message body only: never the subject,
+            // never the published event, never a log line.
+            'card_update_url' => $cardUpdateUrl,
         ];
     }
 
@@ -50,12 +54,13 @@ final class DunningCustomerNotice implements NotificationSource
         ?string $failureCode,
         string $idempotencyKey,
         string $subjectRef,
+        ?string $cardUpdateUrl = null,
     ): MailMessage {
         return new MailMessage(
             to: $to,
             subject: null,
             template: self::TEMPLATE,
-            data: self::payload($billingDocumentId, $failureCode),
+            data: self::payload($billingDocumentId, $failureCode, $cardUpdateUrl),
             idempotencyKey: $idempotencyKey,
             subjectRef: $subjectRef,
         );
@@ -70,8 +75,9 @@ final class DunningCustomerNotice implements NotificationSource
             variables: [
                 new NotificationVariable('billing_document_id', 'string', false, '0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11'),
                 new NotificationVariable('failure_code', 'string', true, 'card_declined'),
+                new NotificationVariable('card_update_url', 'string', true, 'https://pay.example.test/p/card/example-link'),
             ],
-            sample: self::payload('0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11', 'card_declined'),
+            sample: self::payload('0f6c1a52-3b7e-4c1d-9a55-2d3e8f0b7a11', 'card_declined', 'https://pay.example.test/p/card/example-link'),
         )];
     }
 }

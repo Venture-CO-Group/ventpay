@@ -143,9 +143,12 @@ final readonly class DatabaseCheckouts implements Checkouts
             throw GatewayContradiction::differentCustomer($session->reference, $customerReference, $session->customerReference);
         }
 
-        $this->database->connection()->transaction(function () use ($id, $session, $terms, $shown, $provider): void {
+        $this->database->connection()->transaction(function () use ($id, $session, $terms, $shown, $provider, $customerReference): void {
             $this->table()->where('id', $id)->update([
                 'gateway_reference' => $session->reference,
+                // The provider customer the page was opened for (M7.6): a
+                // card update link binds to it.
+                'gateway_customer_reference' => $customerReference,
                 'expires_at' => $session->expiresAt,
                 // What the page showed — the mandate and the audit quote this,
                 // not whatever the settings say when the page completes.
@@ -320,6 +323,9 @@ final readonly class DatabaseCheckouts implements Checkouts
                 'status' => CheckoutStatus::Complete->value,
                 'completed_at' => Date::now(),
                 'payment_method_id' => $paymentMethodId,
+                // The customer the provider's READ-BACK named (M7.6): what a
+                // card update link is matched against, never the webhook.
+                'confirmed_customer_reference' => $session->customerReference,
                 'updated_at' => Date::now(),
             ]);
 

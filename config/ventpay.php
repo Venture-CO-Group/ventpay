@@ -194,6 +194,8 @@ return [
             // M7.5 (ADR 0009): the save-offer configuration and the cancellation requests.
             'save_offers',
             'cancellation_requests',
+            // M7.6 (ADR 0007): the hosted card update links.
+            'card_update_links',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -251,6 +253,7 @@ return [
             'merchant_fiscal_documents',
             'merchant_fiscal_buyers',
             'cancellation_requests',
+            'card_update_links',
             'customer_credits',
             'fx_lots',
             'billing_document_recoveries',
@@ -534,6 +537,17 @@ return [
         // provider's portal session is short-lived: the consumer redirects the
         // customer at once. To be re-checked against the sandbox (#150).
         'portal_link_minutes' => (int) env('PAYMENTS_PORTAL_LINK_MINUTES', 5),
+        // M7.6 (ADR 0007): the hosted card update link, /p/card/{token}.
+        // 72 hours and single use (ADR 0007); throttled per token and per
+        // address (HMAC-keyed); at most this many provider pages per link —
+        // past it, a new link. The page's form may lead only to itself and to
+        // the provider's hosted page (CSP `form-action` follows redirects).
+        'card_update' => [
+            'link_hours' => 72,
+            'rate_limit_per_minute' => 30,
+            'max_checkouts' => 10,
+            'form_action' => env('CONNECT_PAY_PAGE_FORM_ACTION', 'https://checkout.stripe.com'),
+        ],
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
         // The consent a card saved on the hosted checkout carries
