@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Documents\DocumentPage;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Listing\ListFilter;
+use Illuminate\Support\Carbon;
 
 /**
  * Billing documents for people who look at them — the admin list and detail.
@@ -48,6 +49,16 @@ interface BillingDocumentBrowse
      * @return list<string>
      */
     public function documentIdsFor(string $customerId): array;
+
+    /**
+     * This customer's ISSUED documents — finalized at or after `$since`,
+     * neither a draft nor voided — oldest first, in one query. What a
+     * customer was billed (ventHub's spend view): a draft is not billed yet,
+     * a voided document never was.
+     *
+     * @return list<DocumentRef>
+     */
+    public function issuedFor(string $customerId, Carbon $since): array;
 
     /**
      * The document's lines, in their printed order.

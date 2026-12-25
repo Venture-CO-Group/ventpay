@@ -2342,4 +2342,13 @@ return [
         ],
     ],
 
+    /*
+     * The public release notes ventHub reads (`GET /changelog.json`, the
+     * family's changelog-feed contract). Product content a person writes:
+     * the file lives in the repository and ships with the release.
+     */
+    'changelog' => [
+        'path' => resource_path('changelog.json'),
+    ],
+
 ];

@@ -75,6 +75,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->findByExternalRef($externalRef);
     }
 
+    public function qualifyExternalRef(string $reference): string
+    {
+        return $this->inner->qualifyExternalRef($reference);
+    }
+
     public function assertExternalRefAllowed(string $externalRef): void
     {
         $this->inner->assertExternalRefAllowed($externalRef);

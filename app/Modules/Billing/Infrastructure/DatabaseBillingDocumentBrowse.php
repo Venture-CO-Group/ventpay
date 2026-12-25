@@ -90,6 +90,21 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
             ->all();
     }
 
+    public function issuedFor(string $customerId, Carbon $since): array
+    {
+        return $this->database->connection()->table('billing_documents')
+            ->where('customer_id', $customerId)
+            ->whereNotNull('finalized_at')
+            ->where('finalized_at', '>=', $since)
+            ->whereNotIn('status', [DocumentStatus::Draft->value, DocumentStatus::Void->value])
+            ->orderBy('finalized_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (object $row): DocumentRef => $this->rows->toRef($row))
+            ->values()
+            ->all();
+    }
+
     public function unsettledCountFor(string $customerId): int
     {
         return $this->database->connection()->table('billing_documents')

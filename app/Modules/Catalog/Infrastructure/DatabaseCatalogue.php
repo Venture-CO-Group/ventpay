@@ -554,6 +554,30 @@ final class DatabaseCatalogue implements Catalogue
         }
     }
 
+    public function productKeysOf(array $planVersionIds): array
+    {
+        // Ids, not free text: a non-uuid would fail Postgres' cast with the
+        // value in the exception message.
+        $ids = array_values(array_unique(array_filter($planVersionIds, fn (string $id): bool => Str::isUuid($id))));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $keys = [];
+
+        foreach ($this->table('plan_versions')
+            ->join('plans', 'plans.id', '=', 'plan_versions.plan_id')
+            ->join('products', 'products.id', '=', 'plans.product_id')
+            ->whereIn('plan_versions.id', $ids)
+            ->select(['plan_versions.id', 'products.key'])
+            ->get() as $row) {
+            $keys[(string) $row->id] = (string) $row->key;
+        }
+
+        return $keys;
+    }
+
     private function versionRow(string $planVersionId): object
     {
         $row = $this->table('plan_versions')->where('id', $planVersionId)->first();

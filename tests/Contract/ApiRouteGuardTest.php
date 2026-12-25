@@ -263,6 +263,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET auth/login',
         // A ventSSO-kijelentkezés nélküli kilépés megállója: egy oldal, nincs adat mögötte.
         'GET auth/signed-out',
+        // A nyilvános kiadási jegyzék, amit a ventHub óránként olvas
+        // (changelog-feed szerződés, 2026-12-25). MI VÉDI: csak olvas, a repó
+        // saját fájlját; `throttle:120,1`; a `web` csoporton kívül — nincs
+        // munkamenet, nincs süti; jelölés nélküli szöveg, saját domainen kívüli
+        // link nem megy ki (`ChangelogFeed`).
+        'GET changelog.json',
         // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
         // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
         'GET health',

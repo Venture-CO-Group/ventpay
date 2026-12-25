@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2
+// Source: ae65371141bde203410dcc63eb3ccfe373bb50622f60b0e82461713ffb4b802c
 
-export const VENTPAY_OPENAPI_SHA256 = '0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2'
+export const VENTPAY_OPENAPI_SHA256 = 'ae65371141bde203410dcc63eb3ccfe373bb50622f60b0e82461713ffb4b802c'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -368,6 +368,20 @@ export type TokenPackageAdmin = TokenPackage & {
   published: boolean
   published_at: string | null
   active: boolean
+}
+
+export interface CustomerLicence {
+  /** A termék kulcsa (a ventHub katalóguskulcsa, pl. `ventdocs`). */
+  app: string
+  state: 'trialing' | 'active' | 'past_due'
+  /** Ma mindig null: a ventPay nem tudja, hány férőhely van használatban. */
+  seats_used: number | null
+  seats_total: number
+  /** Listaár egy hónapra, forintban, MNB-árfolyamon. */
+  monthly_huf: number | null
+  kind: 'paid' | 'included'
+  /** Az előfizetés saját devizája. */
+  currency: string
 }
 
 /** RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet. */
@@ -882,6 +896,36 @@ export type CreateDocumentLinkRequest = {
 /** Successful response body of `createDocumentLink`. */
 export type CreateDocumentLinkResponse = {
   data: DocumentLink
+}
+
+/** Path and query parameters of `listCustomerLicences`. */
+export interface ListCustomerLicencesParams {
+  /** A hívó saját ügyfél-hivatkozása: előtag nélküli azonosító (a ventSSO-szervezet azonosítója) a hívó előtagját kapja; teljes hivatkozás (`venthub:org_1`) változatlan. */
+  customer: string
+}
+
+/** Successful response body of `listCustomerLicences`. */
+export type ListCustomerLicencesResponse = {
+  data: CustomerLicence[]
+}
+
+/** Path and query parameters of `getCustomerSpend`. */
+export interface GetCustomerSpendParams {
+  /** A hívó saját ügyfél-hivatkozása: előtag nélküli azonosító (a ventSSO-szervezet azonosítója) a hívó előtagját kapja; teljes hivatkozás (`venthub:org_1`) változatlan. */
+  customer: string
+  months?: number
+}
+
+/** Successful response body of `getCustomerSpend`. */
+export type GetCustomerSpendResponse = {
+  currency: 'HUF'
+  /** Az árfolyamforrás: `mnb` élesben. */
+  fx_source: string
+  data: {
+    month: string
+    /** Forint (HUF kitevő 0). */
+    amount_huf: number
+  }[]
 }
 
 /** Request body of `recordUsage`. */
@@ -1551,6 +1595,8 @@ export const operations = {
   listInvoices: { method: 'GET', path: '/invoices' },
   getInvoicePdf: { method: 'GET', path: '/invoices/{invoice}/pdf' },
   createDocumentLink: { method: 'POST', path: '/invoices/{invoice}/document-links' },
+  listCustomerLicences: { method: 'GET', path: '/customers/{customer}/licences' },
+  getCustomerSpend: { method: 'GET', path: '/customers/{customer}/spend' },
   recordUsage: { method: 'POST', path: '/usage' },
   listPlans: { method: 'GET', path: '/catalog/plans' },
   createPlan: { method: 'POST', path: '/catalog/plans' },

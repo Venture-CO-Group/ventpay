@@ -17,9 +17,11 @@ use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Payments\Infrastructure\GatewayCustomerReferences;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -873,4 +875,60 @@ it('a kártyacsere-link a vevőhöz kötött, nem egy kitalált azonosítóhoz',
     checkout_request('/v1/billing-portal-sessions', ['customer_ref' => 'ventmail:ws_1', 'return_url' => 'https://ventmail.example.test/billing'], $this->tenant->id)->assertCreated();
 
     expect(DB::table('payment_action_links')->where('payment_id', $customerId)->count())->toBe(1);
+});
+
+/*
+ * ventHub (the customer hub, `https://ventureco.app`) starts a checkout for a
+ * ventSSO organisation: it names the customer by the bare organisation id, and
+ * its return addresses must be ones the tenant allowed.
+ */
+function checkout_allow_origins(string $tenantId, array $origins): void
+{
+    test()->context->bind($tenantId, Mode::Test);
+
+    app(TenantReturnOrigins::class)->add(array_map(fn (string $origin): ReturnOrigin => ReturnOrigin::parse($origin), $origins));
+
+    test()->context->forget();
+}
+
+it('a bérlő engedélyezett visszatérési originjei mellett a success_url és a cancel_url csak azokra mutathat', function (string $field, string $url) {
+    checkout_allow_origins($this->tenant->id, ['https://ventmail.example.test']);
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body([$field => $url]), $this->tenant->id)
+        ->assertStatus(422)
+        ->assertJsonValidationErrors([$field]);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(DB::table('subscriptions')->count())->toBe(0)
+        ->and(DB::table('customers')->count())->toBe(0);
+})->with([
+    'idegen host' => ['success_url', 'https://evil.example.test/ok'],
+    'aldomain nem ugyanaz az origin' => ['cancel_url', 'https://x.ventmail.example.test/billing'],
+    'más port' => ['success_url', 'https://ventmail.example.test:8443/ok'],
+    'userinfo' => ['success_url', 'https://ventmail.example.test@evil.example.test/ok'],
+]);
+
+it('engedélyezett originre a checkout elindul', function () {
+    checkout_allow_origins($this->tenant->id, ['https://ventmail.example.test']);
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+});
+
+it('a bérlő üres listája mellett a régi viselkedés: bármely https cím', function () {
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['success_url' => 'https://anything.example.test/ok']), $this->tenant->id)
+        ->assertCreated();
+});
+
+it('előtag nélküli customer_ref a hívó SAJÁT előtagját kapja — ventHub a ventSSO-szervezet azonosítóját küldi', function () {
+    checkout_provider();
+
+    $response = checkout_request('/v1/checkout-sessions', checkout_body(['customer_ref' => 'org_01HXYZ']), $this->tenant->id)
+        ->assertCreated();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    expect(app(Customers::class)->externalRefOf((string) $response->json('data.customer_id')))->toBe('ventmail:org_01HXYZ');
 });

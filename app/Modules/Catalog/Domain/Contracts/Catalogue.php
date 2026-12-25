@@ -91,6 +91,16 @@ interface Catalogue
     public function pricesByIds(array $priceIds): array;
 
     /**
+     * The product key of each plan version — the app a subscription is to
+     * (`ventdocs`), which is what a customer-facing reader names it by. One
+     * query; versions not in this tenant are simply absent.
+     *
+     * @param  list<string>  $planVersionIds
+     * @return array<string, string> plan version id => product key
+     */
+    public function productKeysOf(array $planVersionIds): array;
+
+    /**
      * @return array<string, int|null> feature key => limit, null meaning unlimited
      */
     public function featuresFor(string $planVersionId): array;
