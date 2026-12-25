@@ -21,6 +21,8 @@ final readonly class PriceRef
         public PriceDefinition $definition,
         /** Null for tiered prices, where the amounts live on the tiers. */
         public ?Money $amount = null,
+        /** Whether `amount` already contains the tax (M7.4); an override inherits it. */
+        public TaxBehavior $taxBehavior = TaxBehavior::Exclusive,
     ) {}
 
     /**

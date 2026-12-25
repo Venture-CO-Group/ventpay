@@ -3,6 +3,62 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.41.0] — unreleased — M7.4: price `tax_behavior` (gross / net)
+
+Every live switch stays `false`; `/v1` is only extended (a new optional field); one expand-only migration; the ledger is
+not touched; **no existing golden fixture is modified** — two new ones await their own review. The tax advisor's
+confirmation (D9, HUMAN-QUEUE #131) was re-stated by the owner on 2026-12-25 and is recorded in HUMAN-QUEUE #179.
+
+### Added
+- **`prices.tax_behavior`** (`exclusive` default | `inclusive`, ADR 0008 1.): `NOT NULL DEFAULT 'exclusive'` — one
+  metadata-only step on PostgreSQL 17, so there is no rewrite and no backfill (a backfill run by the non-superuser owner
+  under FORCE RLS would see empty tables and change nothing). The CHECK is `NOT VALID`, as for `price_country`. A published
+  version's price is frozen by the existing trigger, so the behaviour is frozen with it.
+- **One calculator, gross branch** (`Tax\Domain\InclusiveTax`, `TaxContext::$grossAmount`, `TaxDecision::$inclusiveTax`):
+  `tax = round(gross × rate / (1 + rate))` on integers in basis points, ONE rounding (half up; mirrored for a credit),
+  `net = gross − tax` by subtraction. The rate comes from the tax-rate table as ever — nothing is hardcoded. The billing run
+  (advance and arrears), the proration (`ProrationLine::$taxBehavior`), the change preview, `previewNext` and the
+  re-assessment of a parked draft all go through `DocumentTax`; the tax of the net lines and of the gross lines is each
+  rounded once and shared out over its own lines by largest remainder, so the parts sum bit for bit to the whole. A document
+  of net lines only is bit-identical to before.
+- **`billing_document_lines.gross_amount_minor`** (nullable; only on a gross-priced line): the listed gross beside the line's
+  net. CHECK `amount + tax = gross`. A line waiting for its tax decision is still its gross with tax 0; the decision turns it
+  into `quantity 1, unit = amount = net` and writes the tax in the same statement.
+- **An override inherits its base price's behaviour** (`PriceRef::withAmount` keeps every field): a gross base price with a
+  country override stays gross, and the tax is never added twice.
+- **Plan wizard:** a gross / net choice per price (`tax_behavior`, validated on the server, default net) and, per price, a
+  net / tax / gross table for the home country and every country with its own amount, at the standard rate in force today
+  (`Tax\Domain\TaxBreakdown`); a country with no rate on file shows no figures. Worked out and formatted by the backend;
+  only `@venture-co-group/ui` and tokens; hu / en strings.
+- **`/v1` (additive):** `tax_behavior` on the price (`POST /v1/plan-versions/{id}/prices` accepts it, optional, default
+  `exclusive`; the price answers and the version read show it) and on every proration line of `/preview` and `/change`.
+  OpenAPI and `sdk/ventpay-v1.ts` regenerated. No provider field.
+- **Golden fixtures (new, separate review):** `tests/Golden/fixtures/39-gross-priced-document.json` (ledger) and
+  `tests/Golden/billing/gross-priced-document.json` + `tests/Golden/GrossPricedDocumentTest.php` (the document), all numbers by hand.
+
+### Changed
+- **`period_net` on `/v1` stays the tax-free net** (review of the contract guard): on `/preview` and `/change` the tax inside
+  gross proration lines is taken out of it with the document's own one-rounding calculator (`ProrationPlanner::periodNet`),
+  so an exclusive-only preview is bit-identical to before. Additive `period_net_determined` (false only while a gross
+  line's tax cannot be decided, e.g. no billing address; the net is then the lines as listed). `ExclusiveTax` is shared by
+  the engine and the wizard's breakdown.
+- A parked gross line is re-assessed from `gross_amount_minor`; a gross line whose amount differs from it throws a `LogicException`
+  (no second extraction).
+- `AssessedTax` carries the lines' nets (`lineNet()`, `subtotal()`); `NextInvoiceLine` has an optional `tax`.
+- `MandateCountryIsServerSideTest` also catches spread arguments (`acceptMandate(...$args)`) and nullsafe calls
+  (`?->acceptMandate`), with a test of the guard itself (M7.3 security review).
+
+### Tests
+- Property: net + tax = gross bit for bit and equal to an independent rational oracle (HUF exponent 0, EUR exponent 2);
+  the shares across lines sum to the one rounded tax; preview ≡ invoice for gross prices (HUF, EUR; advance and arrears);
+  proration preview ≡ applied change, and the document closes on the gross parts; a mixed net/gross document; an
+  inclusive base price with an override stays inclusive and is taxed once; a parked document is re-assessed from its gross.
+
+### Not changed, on purpose
+- A token package's price and the merchant (Connect) side stay net; the reports still read the listed price (BACKLOG).
+- **Known gap:** the MRR and revenue reports read the listed price, so for gross-priced subscriptions they count the VAT
+  inside it as revenue until the reporting follow-up (BACKLOG, M7.4-utó).
+
 ## [1.40.0] — unreleased — M7.3: country-level price overrides
 
 Every live switch stays `false`; `/v1` is untouched (no public endpoint in this packet); two expand-only migrations; the

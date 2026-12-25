@@ -1,0 +1,24 @@
+{
+  "name": "Vegyes (nettó + bruttó) bizonylat, több soros largest remainder szétosztással",
+  "source": "M7.4 review. HU, 27%, HUF, március (31 nap). A nettó A csomag (30 000), a bruttó B (61 000) és C (92 000): A→B március 17-én 00:00-kor (15 nap hátra), B→C március 24-én 00:00-kor (8 nap hátra). Kézzel: a nap-arányos részek largest remainder szerint (A: 30 000 × 15/31 = 14 516; B: 61 000 × 15/31 = 29 516 és × 8/31 = 15 742; C: 92 000 × 8/31 = 23 742). Nettó csoport N = 30 000 − 14 516 = 15 484, T_n = kerekít(15 484 × 27%) = 4 181, soronként 8 101 és −3 920 (maradék: az első sor 9 600 > 5 884). Bruttó csoport G = 29 516 − 15 742 + 23 742 = 37 516, T_g = kerekít(37 516 × 2 700 / 12 700) = 7 976, soronként 6 275, −3 347, 5 048 (maradék: a harmadik sor 22 940 a legnagyobb). Fejléc: nettó N + G − T_g = 45 024, adó 12 157, végösszeg N + G + T_n = 57 181. Külön review-ra vár; a kódhoz igazítani tilos.",
+  "country": "HU", "currency": "HUF", "rate_bps": 2700,
+  "plans": [
+    {"amount_minor": 30000, "tax_behavior": "exclusive"},
+    {"amount_minor": 61000, "tax_behavior": "inclusive"},
+    {"amount_minor": 92000, "tax_behavior": "inclusive"}
+  ],
+  "changes": [
+    {"at": "2026-03-17T00:00:00", "to_plan": 1},
+    {"at": "2026-03-24T00:00:00", "to_plan": 2}
+  ],
+  "expected": {
+    "subtotal_minor": 45024, "tax_minor": 12157, "total_minor": 57181,
+    "lines": [
+      {"kind": "subscription", "quantity": 1, "unit_amount_minor": 30000, "amount_minor": 30000, "tax_amount_minor": 8101, "gross_amount_minor": null},
+      {"kind": "proration_credit", "quantity": 1, "unit_amount_minor": -14516, "amount_minor": -14516, "tax_amount_minor": -3920, "gross_amount_minor": null},
+      {"kind": "proration_debit", "quantity": 1, "unit_amount_minor": 23241, "amount_minor": 23241, "tax_amount_minor": 6275, "gross_amount_minor": 29516},
+      {"kind": "proration_credit", "quantity": 1, "unit_amount_minor": -12395, "amount_minor": -12395, "tax_amount_minor": -3347, "gross_amount_minor": -15742},
+      {"kind": "proration_debit", "quantity": 1, "unit_amount_minor": 18694, "amount_minor": 18694, "tax_amount_minor": 5048, "gross_amount_minor": 23742}
+    ]
+  }
+}

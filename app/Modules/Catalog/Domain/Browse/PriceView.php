@@ -24,5 +24,7 @@ final readonly class PriceView
         public array $tiers,
         /** The price row's id, for a screen that addresses it (a country override). */
         public ?string $id = null,
+        /** `exclusive` or `inclusive` (M7.4). */
+        public string $taxBehavior = 'exclusive',
     ) {}
 }

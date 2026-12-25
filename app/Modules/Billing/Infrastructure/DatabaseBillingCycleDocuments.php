@@ -74,8 +74,15 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             (string) $row->customer_id,
             Money::of((int) $row->subtotal_minor, $currency),
             $lines->map(fn (object $line): array => [
-                'amount' => Money::of((int) $line->amount_minor, $currency),
+                // A gross line's amount is its LISTED GROSS, read from the column
+                // that holds it — and an undecided gross line carries the gross in
+                // `amount_minor` too; if they differ the tax was already taken out
+                // once, and extracting it again would be a second rounding.
+                'amount' => Money::of($this->listedAmount($line), $currency),
                 'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
+                // A gross-priced line (M7.4) waits here as its gross, with no tax
+                // on it yet; the tax is extracted from it now.
+                'inclusive' => $line->gross_amount_minor !== null,
             ])->all(),
             Carbon::parse((string) $row->period_end),
             $row->created_at === null
@@ -127,19 +134,35 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             }
 
             foreach ($lines as $index => $line) {
+                $net = $assessed->lineNet($index, Money::of($this->listedAmount($line), $currency));
+
                 $this->table('billing_document_lines')->where('id', $line->id)->update([
                     'tax_rate_id' => $assessed->decision->taxRateId,
+                    // A gross-priced line becomes its net (one unit at the net,
+                    // as the run states it) and its tax in the same write: the
+                    // table holds `amount + tax = gross` and `amount = unit x
+                    // quantity` at every moment.
+                    ...($line->gross_amount_minor === null ? [] : [
+                        'quantity' => 1,
+                        'unit_amount_minor' => $net->amountMinor,
+                        'amount_minor' => $net->amountMinor,
+                    ]),
                     'tax_amount_minor' => $assessed->lineTax($index),
                     'updated_at' => $now,
                 ]);
             }
 
+            // The net of a document with gross lines is not the subtotal it was
+            // parked with; the tax base is the net the lines now state.
+            $subtotal = $assessed->subtotal(Money::of((int) $locked->subtotal_minor, $currency))->amountMinor;
+
             // The tax base is the subtotal — the run writes no header discount
             // (`discount_minor` is always 0 today). The day one is written, the
             // base has to become subtotal + discount, or the discount is taxed.
-            $total = (int) $locked->subtotal_minor + (int) $locked->discount_minor + $assessed->tax->amountMinor;
+            $total = $subtotal + (int) $locked->discount_minor + $assessed->tax->amountMinor;
 
             $this->table('billing_documents')->where('id', $documentId)->update([
+                'subtotal_minor' => $subtotal,
                 'tax_minor' => $assessed->tax->amountMinor,
                 'total_minor' => $total,
                 'tax_review_reason' => null,
@@ -158,8 +181,10 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
                 actor: $this->actors->actor(),
                 changes: [
                     'previous_review_reason' => $locked->tax_review_reason === null ? null : (string) $locked->tax_review_reason,
+                    'previous_subtotal_minor' => (int) $locked->subtotal_minor,
                     'previous_tax_minor' => (int) $locked->tax_minor,
                     'previous_total_minor' => (int) $locked->total_minor,
+                    'subtotal_minor' => $subtotal,
                     'tax_minor' => $assessed->tax->amountMinor,
                     'total_minor' => $total,
                     'currency' => $currency->code,
@@ -280,8 +305,24 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         return $this->table('billing_document_lines')
             ->where('billing_document_id', $documentId)
             ->orderBy('line_number')
-            ->get(['id', 'amount_minor', 'tax_point_at'])
+            ->get(['id', 'amount_minor', 'gross_amount_minor', 'tax_point_at'])
             ->values();
+    }
+
+    /**
+     * @throws \LogicException on an undecided gross line whose amount is not its gross
+     */
+    private function listedAmount(object $line): int
+    {
+        if ($line->gross_amount_minor === null) {
+            return (int) $line->amount_minor;
+        }
+
+        if ((int) $line->amount_minor !== (int) $line->gross_amount_minor) {
+            throw new \LogicException("Line {$line->id} is a gross line whose amount is not its gross: the tax was already extracted.");
+        }
+
+        return (int) $line->gross_amount_minor;
     }
 
     /**

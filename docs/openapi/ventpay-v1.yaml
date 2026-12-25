@@ -1371,6 +1371,14 @@ paths:
                 interval: { type: string, enum: [day, week, month, year] }
                 interval_count: { type: integer, minimum: 1, maximum: 365, default: 1 }
                 model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+                tax_behavior:
+                  type: string
+                  enum: [exclusive, inclusive]
+                  default: exclusive
+                  description: >
+                    Additív (M7.4). `exclusive`: az összeg nettó, az adó rákerül. `inclusive`: az összeg bruttó —
+                    amit a vevő fizet —, az adót ebből vonjuk ki, egy kerekítéssel. A kulcs az adókulcs-táblából
+                    jön. A megjelentetett verzióval együtt megváltoztathatatlan.
                 amount_minor:
                   type: integer
                   format: int64
@@ -4270,7 +4278,7 @@ components:
           $ref: '#/components/schemas/ProrationResult'
     ProrationResult:
       type: object
-      required: [lines, period_net, amount_basis, discounts_apply]
+      required: [lines, period_net, period_net_determined, amount_basis, discounts_apply]
       properties:
         amount_basis:
           type: string
@@ -4298,6 +4306,20 @@ components:
           description: >
             A periódus teljes arányosítási nettója, nem ennek a váltásnak az
             ára. Egy periódusban a második váltás ezt a számot elmozdítja.
+            Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk
+            belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat
+            használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár.
+            Ez az arányosítás SAJÁT nettója: vegyes (nettó + bruttó soros) bizonylatnál
+            ±1 minor egységgel eltérhet a végleges bizonylat nettójától, mert a
+            bizonylat a bruttó csoportot az összes során egyben kerekíti, a következő
+            előre számlázott díjat is beleértve. Ugyanez igaz, ha az adódöntés VIES
+            nélkül született (előnézet).
+        period_net_determined:
+          type: boolean
+          description: >
+            Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el
+            (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt
+            összege, nem adó nélküli érték. Nettó soroknál mindig igaz.
     ProrationLine:
       type: object
       required:
@@ -4333,6 +4355,12 @@ components:
           type: string
           format: uuid
           nullable: true
+        tax_behavior:
+          type: string
+          enum: [exclusive, inclusive]
+          description: >
+            Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó (a kiírt ár),
+            az adó benne van. A `period_net` mindkét esetben adó nélküli. A számla mindig nettót, adót és bruttót mutat.
     PlanVersionBody:
       type: object
       required: [id, plan_id, version, published]
@@ -4358,6 +4386,11 @@ components:
         interval: { type: string, enum: [day, week, month, year] }
         interval_count: { type: integer, minimum: 1 }
         model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+        tax_behavior:
+          type: string
+          enum: [exclusive, inclusive]
+          description: >
+            Additív (M7.4). `inclusive` árnál az `amount` bruttó (az adót tartalmazza), `exclusive` árnál nettó.
         amount_minor:
           type: integer
           format: int64

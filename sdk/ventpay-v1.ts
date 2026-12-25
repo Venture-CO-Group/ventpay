@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4
+// Source: 0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2
 
-export const VENTPAY_OPENAPI_SHA256 = 'a00bb797a28a396e3b64f88a5fa8f4bf9130277191361d33c30b670ccd15fec4'
+export const VENTPAY_OPENAPI_SHA256 = '0962609b0a6f18f52cb8df24ca189a11f11ee43360525bb16e8ff907334c52f2'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -457,8 +457,10 @@ export interface ProrationResult {
   /** Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a `period_net` NEM a fizetendő összeg — a kedvezménysort a számlázási futás számolja. Szándékosan logikai érték, nem darabszám: a helyes összeg kiszámításához ma nincs végpont, és egy szám arra bátorítaná a klienst, hogy maga próbálja meg. */
   discounts_apply: boolean
   lines: ProrationLine[]
-  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. */
+  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár. Ez az arányosítás SAJÁT nettója: vegyes (nettó + bruttó soros) bizonylatnál ±1 minor egységgel eltérhet a végleges bizonylat nettójától, mert a bizonylat a bruttó csoportot az összes során egyben kerekíti, a következő előre számlázott díjat is beleértve. Ugyanez igaz, ha az adódöntés VIES nélkül született (előnézet). */
   period_net: Money
+  /** Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt összege, nem adó nélküli érték. Nettó soroknál mindig igaz. */
+  period_net_determined: boolean
 }
 
 export interface ProrationLine {
@@ -474,6 +476,8 @@ export interface ProrationLine {
   period_end: string
   quantity: number
   plan_version_id?: string | null
+  /** Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó (a kiírt ár), az adó benne van. A `period_net` mindkét esetben adó nélküli. A számla mindig nettót, adót és bruttót mutat. */
+  tax_behavior?: 'exclusive' | 'inclusive'
 }
 
 export interface PlanVersionBody {
@@ -494,6 +498,8 @@ export interface Price {
   interval: 'day' | 'week' | 'month' | 'year'
   interval_count: number
   model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Additív (M7.4). `inclusive` árnál az `amount` bruttó (az adót tartalmazza), `exclusive` árnál nettó. */
+  tax_behavior?: 'exclusive' | 'inclusive'
   /** Null a sávos modelleknél — ott az összegek a sávokon vannak. */
   amount_minor?: number | null
   amount?: Money | null
@@ -969,6 +975,8 @@ export type AddPriceRequest = {
   interval: 'day' | 'week' | 'month' | 'year'
   interval_count?: number
   model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Additív (M7.4). `exclusive`: az összeg nettó, az adó rákerül. `inclusive`: az összeg bruttó — amit a vevő fizet —, az adót ebből vonjuk ki, egy kerekítéssel. A kulcs az adókulcs-táblából jön. A megjelentetett verzióval együtt megváltoztathatatlan. */
+  tax_behavior?: 'exclusive' | 'inclusive'
   /** Kötelező `flat`, `per_unit`, `package` és `metered` modellnél. Sávosnál az összegek a sávokon vannak. */
   amount_minor?: number
   package_size?: number

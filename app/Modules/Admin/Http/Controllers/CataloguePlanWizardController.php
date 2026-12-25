@@ -16,19 +16,25 @@ use App\Modules\Catalog\Domain\Contracts\PriceOverrides;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Catalog\Domain\PlanVersionNotPublishable;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
+use App\Modules\Catalog\Domain\PriceOverrideRef;
 use App\Modules\Catalog\Domain\PriceOverrideRefused;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\Pricing\Tier;
+use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
+use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\CountryCode;
+use App\Modules\Tax\Domain\TaxBreakdown;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -54,6 +60,7 @@ final class CataloguePlanWizardController
         private readonly Catalogue $catalogue,
         private readonly CatalogueBrowse $browse,
         private readonly PriceOverrides $overrides,
+        private readonly TaxRates $rates,
         private readonly Currencies $currencies,
         private readonly AdminScope $scope,
     ) {}
@@ -109,6 +116,7 @@ final class CataloguePlanWizardController
         }
 
         $locale = MoneyDisplay::requestLocale();
+        $overrides = $this->overrides->forVersion($view->id);
 
         return Inertia::render('CataloguePlanWizard', $this->options() + [
             'plan' => CatalogueController::summary($detail->plan),
@@ -124,6 +132,10 @@ final class CataloguePlanWizardController
                 'intervalCount' => $p->intervalCount,
                 'model' => $p->model->value,
                 'amount' => $p->amount?->displayIn($locale),
+                // Gross or net (M7.4), and what the price comes to per country:
+                // worked out and formatted here, never on the screen.
+                'taxBehavior' => $p->taxBehavior,
+                'taxBreakdown' => $this->breakdownOf($p, $overrides, $locale),
                 'packageSize' => $p->packageSize,
                 'meterKey' => $p->meterKey,
                 'tiers' => array_map(fn (TierView $t): array => [
@@ -132,7 +144,7 @@ final class CataloguePlanWizardController
                     'flatAmount' => $t->flatAmount->isZero() ? null : $t->flatAmount->displayIn($locale),
                 ], $p->tiers),
             ], $view->prices),
-            'overrides' => $this->overridesOf($view, $locale),
+            'overrides' => $this->overridesOf($overrides, $locale),
         ]);
     }
 
@@ -150,6 +162,8 @@ final class CataloguePlanWizardController
             'interval' => ['required', Rule::in(self::INTERVALS)],
             'interval_count' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:365'],
             'model' => ['required', Rule::enum(PricingModel::class)],
+            // Gross or net (M7.4); omitted means net, as every price was before.
+            'tax_behavior' => ['sometimes', 'nullable', Rule::enum(TaxBehavior::class)],
             'amount' => [Rule::requiredIf($needsAmount), 'nullable', 'string', $amountRule],
             'package_size' => ['required_if:model,package', 'prohibited_unless:model,package', 'nullable', 'integer', 'min:1'],
             'meter_key' => ['required_if:model,metered', 'prohibited_unless:model,metered', 'nullable', 'string', 'max:64'],
@@ -188,6 +202,7 @@ final class CataloguePlanWizardController
                 amount: $amount,
                 definition: $definition,
                 intervalCount: (int) ($data['interval_count'] ?? 1),
+                taxBehavior: TaxBehavior::tryFrom((string) ($data['tax_behavior'] ?? '')) ?? TaxBehavior::Exclusive,
             );
         } catch (PlanVersionPublished) {
             return back()->withErrors(['wizard' => 'published'], 'price');
@@ -337,15 +352,77 @@ final class CataloguePlanWizardController
     }
 
     /**
+     * What one fixed-amount price comes to in the home country and in each
+     * country it has an own amount for: net, tax and gross at that country's
+     * standard rate in force today (M7.4). A country with no rate on file gets
+     * the row with no figures — never a guessed rate. Tiered and metered prices
+     * have no single amount, so no breakdown.
+     *
+     * @param  list<PriceOverrideRef>  $overrides
+     * @return list<array{country: string, rate: ?string, net: ?string, tax: ?string, gross: ?string}>
+     */
+    private function breakdownOf(PriceView $price, array $overrides, string $locale): array
+    {
+        if ($price->amount === null || $price->id === null) {
+            return [];
+        }
+
+        $home = strtoupper((string) Config::get('ventpay.tax.home_country'));
+        $amounts = $home === '' ? [] : [$home => $price->amount];
+
+        foreach ($overrides as $override) {
+            if ($override->priceId === $price->id) {
+                $amounts[$override->country] = $override->amount;
+            }
+        }
+
+        $today = Date::now()->toDateString();
+        $inclusive = $price->taxBehavior === TaxBehavior::Inclusive->value;
+        $rows = [];
+
+        foreach ($amounts as $country => $amount) {
+            $rate = $this->rates->inForce($country, 'standard', $today);
+
+            if ($rate === null) {
+                $rows[] = ['country' => $country, 'rate' => null, 'net' => null, 'tax' => null, 'gross' => null];
+
+                continue;
+            }
+
+            $parts = TaxBreakdown::of($amount, $inclusive, $rate->rateBps);
+
+            $rows[] = [
+                'country' => $country,
+                'rate' => self::percent($rate->rateBps),
+                'net' => $parts->net->displayIn($locale),
+                'tax' => $parts->tax->displayIn($locale),
+                'gross' => $parts->gross->displayIn($locale),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /** Basis points as a percentage in text, on integers: 2700 -> "27", 550 -> "5.5". */
+    private static function percent(int $bps): string
+    {
+        $whole = intdiv($bps, 100);
+        $fraction = $bps % 100;
+
+        return $fraction === 0 ? (string) $whole : $whole.'.'.rtrim(str_pad((string) $fraction, 2, '0', STR_PAD_LEFT), '0');
+    }
+
+    /**
+     * @param  list<PriceOverrideRef>  $overrides
      * @return list<array{priceId: string, country: string, amount: string}>
      */
-    private function overridesOf(PlanVersionView $view, string $locale): array
+    private function overridesOf(array $overrides, string $locale): array
     {
         return array_map(fn ($override): array => [
             'priceId' => $override->priceId,
             'country' => $override->country,
             'amount' => $override->amount->displayIn($locale),
-        ], $this->overrides->forVersion($view->id));
+        ], $overrides);
     }
 
     private function currencyOf(mixed $code): ?Currency
