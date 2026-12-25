@@ -64,11 +64,12 @@ final readonly class MeilisearchSearchCustomers implements SearchCustomers
             $candidates = $this->index->search($this->tenants->id(), $this->tenants->mode(), $term, $limit);
         } catch (SearchIndexUnavailable $e) {
             // The class and nothing else: never the query.
-            Log::warning('The search index did not answer; the Postgres search answers instead.', ['exception' => $e::class]);
-
-            // A missing index is one tenant's state, not the service's: it must not
-            // send every other tenant to Postgres.
-            if (! $e instanceof SearchIndexMissing) {
+            if ($e instanceof SearchIndexMissing) {
+                // A tenant with no customers has no index: a state, not a fault. It must not
+                // send every other tenant to Postgres, and it is not a warning.
+                Log::debug('The tenant has no search index yet; the Postgres search answers instead.', ['exception' => $e::class]);
+            } else {
+                Log::warning('The search index did not answer; the Postgres search answers instead.', ['exception' => $e::class]);
                 Cache::put(self::BREAKER, true, self::BREAKER_SECONDS);
             }
 

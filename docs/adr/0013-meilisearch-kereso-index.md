@@ -54,7 +54,7 @@ indexet töröl), ezért csak a `meilisearch` és az `ops` konténer kapja, a `m
 `set-secret.sh MEILISEARCH_MASTER_KEY`); app-konténer soha. Az alkalmazás **szűkített kulccsal** fut
 (`MEILISEARCH_KEY`), amelyet egyszer, az ops konténerben a `ventpay:create-search-key` hoz létre a master kulccsal:
 csak a `<prefix>-customers-*` indexekre, és csak `search`, `documents.add/get/delete`, `indexes.create`,
-`settings.update` műveletre. Ezzel egy kiszivárgott app-kulcs sem kulcs-kezelés, sem indextörlés, sem más index
+`settings.update`, `tasks.get` műveletre (utóbbi az újraindexelés task-várásához kell, lásd lent). Ezzel egy kiszivárgott app-kulcs sem kulcs-kezelés, sem indextörlés, sem más index
 olvasása. A parancs kimenete kizárólag a kulcs, ami csővezetéken át megy a `set-secret.sh`-nak (argv-ben, fájlban,
 logban nincs). Forgatás: `--replace`. Repóban egyik sincs.
 
@@ -97,7 +97,14 @@ A `ForgetCustomer` → `customer.forgotten` → a job eltávolítja a dokumentum
 `ventpay:reindex-search [--tenant=ID] [--mode=test|live]`: tenantonként és módonként upsertel mindent
 Postgresből, majd törli, ami az indexben van és Postgresben nincs. A takarítás az írások UTÁN, friss Postgres-olvasással
 dönt: ami az indexben van és most nem élő ügyfél (törölt, nem létező), kikerül — így az újraindexelés közben
-elfelejtett ügyfél nem támad fel. Idempotens, az indexet soha nem üríti ki előbb, az alkalmazás-kapcsolaton (RLS alatt) fut. Az első feltöltés és a helyreállítás eszköze.
+elfelejtett ügyfél nem támad fel.
+
+**A Meilisearch aszinkron** (`v1.42.1`): az írás 202-t ad egy `taskUid`-dal, és a tartalom később érvényesül. A
+takarítás ezért az utolsó írás-taskot megvárja (`GET /tasks/{uid}`, korlátos időkereten belül, rövid alvásokkal:
+`ventpay.search.meilisearch.task_wait_seconds` 30, `task_poll_ms` 250). Elbukott, megszakadt vagy időtúllépő task
+**újraindexelési hiba**: a parancs naplózza (azonosítók és kivételosztály, ügyféladat nélkül), `search.reindex_failed`
+operátori riasztást küld (a `mail_alarms` listán), nem-nulla kilépési kóddal tér vissza, és az adott tenant-módra
+NEM takarít elavult nézet alapján — a többi tenant-mód lefut. Idempotens, az indexet soha nem üríti ki előbb, az alkalmazás-kapcsolaton (RLS alatt) fut. Az első feltöltés és a helyreállítás eszköze.
 
 ### Mentés és helyreállítás
 

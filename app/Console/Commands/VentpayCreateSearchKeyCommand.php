@@ -17,7 +17,8 @@ use Throwable;
  * container alone (`meili.env`), never in an app container. The application
  * gets this key instead: only indexes named `<prefix>-customers-*`, and only
  * `search`, `documents.add`, `documents.get`, `documents.delete`,
- * `indexes.create` and `settings.update`. It cannot create a key, delete an
+ * `indexes.create`, `settings.update` and `tasks.get` (the reindex waits for its own
+ * write task before it sweeps). It cannot create a key, delete an
  * index, read another application's index or touch the instance's settings.
  *
  * A one-time ops step, run in the ops container where the master key is:
@@ -67,7 +68,7 @@ final class VentpayCreateSearchKeyCommand extends Command
             $created = $client->post('/keys', [
                 'name' => self::NAME,
                 'description' => 'ventPay application: customer search indexes only',
-                'actions' => ['search', 'documents.add', 'documents.get', 'documents.delete', 'indexes.create', 'settings.update'],
+                'actions' => ['search', 'documents.add', 'documents.get', 'documents.delete', 'indexes.create', 'settings.update', 'tasks.get'],
                 'indexes' => ["{$prefix}-customers-*"],
                 'expiresAt' => null,
             ])->throw();

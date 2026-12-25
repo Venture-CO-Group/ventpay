@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Config;
  * Idempotent by construction: documents are upserted by id, and what the
  * index holds that Postgres does not (a customer forgotten while the index
  * was down, a document from an older shape) is removed. Run twice, the second
- * run changes nothing. The index is never emptied first, so a search during a
+ * run changes nothing. It waits for the index to apply its own writes before it
+ * sweeps, and fails (SearchIndexUnavailable) rather than sweep on a stale view. The index is never emptied first, so a search during a
  * reindex sees the old documents, not none.
  */
 final readonly class ReindexCustomerSearch
@@ -33,10 +34,20 @@ final readonly class ReindexCustomerSearch
     {
         return $this->tenants->runFor($tenantId, function () use ($tenantId, $mode): array {
             $indexed = 0;
+            $lastTask = null;
 
             foreach ($this->documents->all((int) Config::get('ventpay.search.meilisearch.batch', 200)) as $page) {
-                $this->index->put($tenantId, $mode, $page);
+                $lastTask = $this->index->put($tenantId, $mode, $page) ?? $lastTask;
                 $indexed += count($page);
+            }
+
+            // Meilisearch answers a write 202 and applies it later. A sweep that reads
+            // the index before the last put has landed sees a short list, and a document
+            // for a customer forgotten in between survives until the next reindex. So:
+            // wait for the last task; a task that failed or timed out throws, and nothing
+            // is swept on a stale view.
+            if ($lastTask !== null) {
+                $this->index->awaitTask($lastTask);
             }
 
             // The sweep reads Postgres AFTER the writes, not before: a customer
