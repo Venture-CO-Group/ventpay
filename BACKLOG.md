@@ -272,7 +272,7 @@ rögzítettek, a packetek teljes értékűek.
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ✅ `v1.42.0` (2026-12-25; ADR 0013; bekapcsolás: HUMAN-QUEUE #180) |
+| M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ✅ `v1.42.0` (2026-12-25; ADR 0013; bekapcsolás: HUMAN-QUEUE #180); `v1.42.1`: az újraindexelés megvárja az írás-taskokat |
 | M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
 | M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
 | M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ✅ `v1.41.0` (2026-12-25; döntések és nyitott kérdések: #179) |
@@ -1076,3 +1076,9 @@ legfeljebb `ventpay.identity.oidc.max_session_hours` (10) óráig él. Megoldás
 (`sub` → visszavonás ideje, TTL = `max_session_hours`), amit a `RequireAdminSession` a `SIGNED_IN_AT`-hoz mér; (2) alany →
 session-id index a bejelentkezéskor; (3) ventSSO-oldali back-channel logout / tokenvisszavonás. Az (1) a legolcsóbb, de a
 `RequireAdminSession`-t érinti (biztonsági reviewer kell), és a cache elvesztése nyitva hagyná az ablakot.
+
+## M7.1.1 — maradékok (`v1.42.1`)
+
+- ⬜ **Megtartott merchant-sztornó feloldása:** a `merchant_invoice.storno_held_over_correction` után ma nincs parancs
+  (a `ventpay:reopen-merchant-invoice` csak `failed`/`abandoned` sort vesz vissza): kell egy auditált, névvel és indokkal
+  járó „elvetés" vagy „feloldás" (runbook: `docs/elesitesi-lepesek.md` 2.1).

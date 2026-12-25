@@ -51,6 +51,18 @@ final class FakeMeilisearch
 
     private bool $down = false;
 
+    /** @var int|null polls a task needs before it is applied; null = writes apply at once (the default) */
+    private ?int $asyncPolls = null;
+
+    private bool $tasksFail = false;
+
+    private bool $tasksStall = false;
+
+    private int $lastTask = 0;
+
+    /** @var array<int, array{status: string, polls: int, apply: \Closure|null}> */
+    private array $tasks = [];
+
     public static function install(): self
     {
         $fake = new self;
@@ -84,6 +96,50 @@ final class FakeMeilisearch
         $this->transportFailure = $e;
 
         return $this;
+    }
+
+    /**
+     * The real server's way: a write is answered 202 with a task, and applies
+     * later — here, once the task has been polled `$afterPolls` times. Until
+     * then a read does not see it. Tasks apply in order, as on the server.
+     */
+    public function async(int $afterPolls = 1): self
+    {
+        $this->asyncPolls = $afterPolls;
+
+        return $this;
+    }
+
+    /** In async mode, a polled task ends as `failed` and its write never applies. */
+    public function failTasks(): self
+    {
+        $this->tasksFail = true;
+
+        return $this;
+    }
+
+    /** In async mode, a polled task never leaves `processing`: the wait has to give up. */
+    public function stallTasks(): self
+    {
+        $this->tasksStall = true;
+
+        return $this;
+    }
+
+    /** Applies every task still waiting, as the server eventually would. */
+    public function settle(): self
+    {
+        $this->applyUpTo(PHP_INT_MAX);
+
+        return $this;
+    }
+
+    /**
+     * @return list<array{method: string, path: string, body: array<string, mixed>, auth: string}>
+     */
+    public function taskPolls(): array
+    {
+        return array_values(array_filter($this->requests, fn (array $r): bool => str_starts_with($r['path'], '/tasks/')));
     }
 
     public function goDown(): self
@@ -143,10 +199,14 @@ final class FakeMeilisearch
             return Http::response(['code' => 'invalid_api_key'], 403);
         }
 
+        if (count($segments) === 2 && $segments[0] === 'tasks' && $request->method() === 'GET') {
+            return $this->pollTask((int) $segments[1]);
+        }
+
         if ($segments === ['indexes'] && $request->method() === 'POST') {
             $this->indexes[(string) $body['uid']] ??= [];
 
-            return Http::response(['taskUid' => 1], 202);
+            return $this->enqueue(null);
         }
 
         $uid = $segments[1] ?? '';
@@ -155,13 +215,17 @@ final class FakeMeilisearch
         if ($rest === ['settings'] && $request->method() === 'PATCH') {
             $this->settings[$uid] = is_array($body) ? $body : [];
 
-            return Http::response(['taskUid' => 2], 202);
+            return $this->enqueue(null);
         }
 
         if ($rest === ['documents'] && $request->method() === 'POST') {
-            foreach ((array) $body as $document) {
-                $this->indexes[$uid][(string) $document['id']] = $document;
-            }
+            $documents = (array) $body;
+            $this->indexes[$uid] ??= [];
+            $response = $this->enqueue(function () use ($uid, $documents): void {
+                foreach ($documents as $document) {
+                    $this->indexes[$uid][(string) $document['id']] = $document;
+                }
+            });
 
             if ($this->afterAdd !== null) {
                 $hook = $this->afterAdd;
@@ -169,7 +233,7 @@ final class FakeMeilisearch
                 $hook();
             }
 
-            return Http::response(['taskUid' => 3], 202);
+            return $response;
         }
 
         if ($rest === ['documents', 'fetch'] && $request->method() === 'POST') {
@@ -189,9 +253,11 @@ final class FakeMeilisearch
         }
 
         if (count($rest) === 2 && $rest[0] === 'documents' && $request->method() === 'DELETE') {
-            unset($this->indexes[$uid][$rest[1]]);
+            $id = $rest[1];
 
-            return Http::response(['taskUid' => 4], 202);
+            return $this->enqueue(function () use ($uid, $id): void {
+                unset($this->indexes[$uid][$id]);
+            });
         }
 
         if ($rest === ['search'] && $request->method() === 'POST') {
@@ -199,6 +265,61 @@ final class FakeMeilisearch
         }
 
         return Http::response(['code' => 'unhandled_by_the_fake', 'path' => $path], 500);
+    }
+
+    /**
+     * A write is a task: applied now, or queued when the server is `async()`.
+     */
+    private function enqueue(?\Closure $apply): mixed
+    {
+        $uid = ++$this->lastTask;
+
+        if ($apply === null || $this->asyncPolls === null) {
+            $apply?->__invoke();
+            $this->tasks[$uid] = ['status' => 'succeeded', 'polls' => 0, 'apply' => null];
+        } else {
+            $this->tasks[$uid] = ['status' => 'enqueued', 'polls' => 0, 'apply' => $apply];
+        }
+
+        return Http::response(['taskUid' => $uid, 'status' => 'enqueued', 'type' => 'documentAdditionOrUpdate'], 202);
+    }
+
+    private function pollTask(int $uid): mixed
+    {
+        if (! isset($this->tasks[$uid])) {
+            return Http::response(['code' => 'task_not_found'], 404);
+        }
+
+        $task = &$this->tasks[$uid];
+
+        if ($task['status'] === 'enqueued' || $task['status'] === 'processing') {
+            $task['polls']++;
+
+            if ($this->tasksStall) {
+                $task['status'] = 'processing';
+            } elseif ($task['polls'] >= ($this->asyncPolls ?? 1)) {
+                if ($this->tasksFail) {
+                    $task['status'] = 'failed';
+                    $task['apply'] = null;
+                } else {
+                    $this->applyUpTo($uid);
+                }
+            } else {
+                $task['status'] = 'processing';
+            }
+        }
+
+        return Http::response(['uid' => $uid, 'status' => $task['status']]);
+    }
+
+    private function applyUpTo(int $uid): void
+    {
+        foreach ($this->tasks as $id => $task) {
+            if ($id <= $uid && $task['apply'] !== null) {
+                $task['apply']();
+                $this->tasks[$id] = ['status' => 'succeeded', 'polls' => $task['polls'], 'apply' => null];
+            }
+        }
     }
 
     /**
