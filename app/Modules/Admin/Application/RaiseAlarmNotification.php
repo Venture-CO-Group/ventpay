@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Application;
 
 use App\Modules\Admin\Application\Realtime\NotificationBroadcast;
+use App\Modules\Admin\Application\Realtime\RealtimeSettings;
 use App\Modules\Admin\Domain\Contracts\AdminNotifications;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxAlarmRaised;
@@ -31,6 +32,7 @@ final readonly class RaiseAlarmNotification
         private AdminNotifications $notifications,
         private DatabaseManager $database,
         private TenantContext $tenants,
+        private RealtimeSettings $realtime,
     ) {}
 
     public function handle(OutboxAlarmRaised $alarm): void
@@ -49,7 +51,8 @@ final readonly class RaiseAlarmNotification
             return;
         }
 
-        if ($id === null) {
+        // Realtime off: nothing to announce, and no queue job for nobody.
+        if ($id === null || ! $this->realtime->enabled()) {
             return;
         }
 

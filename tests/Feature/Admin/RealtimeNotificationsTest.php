@@ -16,6 +16,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\RefreshesSchema;
@@ -122,6 +123,7 @@ it('answers 404 when realtime is off, and 422 for a malformed socket id', functi
 });
 
 it('broadcasts a raised alarm to its own tenant and world only', function () {
+    ($this->reverb)();
     Event::fake([NotificationBroadcast::class]);
 
     ($this->alarm)();
@@ -143,6 +145,7 @@ it('broadcasts a raised alarm to its own tenant and world only', function () {
 });
 
 it('broadcasts once per source event and never for an ordinary event', function () {
+    ($this->reverb)();
     Event::fake([NotificationBroadcast::class]);
 
     $event = new OutboxEvent('payment.outcome_unknown', ['payment_id' => 'x']);
@@ -160,6 +163,7 @@ it('waits for the commit of the change it announces', function () {
 });
 
 it('carries an id, a kind and a time, and nothing from the event payload', function () {
+    ($this->reverb)();
     Event::fake([NotificationBroadcast::class]);
 
     ($this->alarm)('payment.outcome_unknown', [
@@ -201,10 +205,20 @@ it('names the event for the client and keeps the queue light', function () {
 });
 
 it('never lets a broadcast failure undo the alarm', function () {
+    ($this->reverb)();
     Event::listen(NotificationBroadcast::class, fn () => throw new RuntimeException('reverb is down'));
 
     ($this->alarm)();
 
+    expect(DB::table('admin_notifications')->count())->toBe(1);
+});
+
+it('queues nothing at all while Reverb is off', function () {
+    Queue::fake();
+
+    ($this->alarm)();
+
+    Queue::assertNothingPushed();
     expect(DB::table('admin_notifications')->count())->toBe(1);
 });
 
