@@ -348,6 +348,29 @@ return [
             'nice' => 0,
         ],
 
+        /*
+         * The Meilisearch customer index (M7.1, ADR 0013), on its own worker.
+         *
+         * Never the `payments` queue and never behind one: a slow or absent
+         * index must not delay a settlement, and a settlement burst must not
+         * leave a forgotten customer in the index. One process is plenty — a
+         * document sync is one read and one HTTP call. The job's own tries
+         * and backoff win; with `SEARCH_DRIVER=postgres` nothing is queued.
+         */
+        'ventpay-search' => [
+            'connection' => 'redis',
+            'queue' => ['search'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 6,
+            'timeout' => 30,
+            'nice' => 0,
+        ],
+
         'ventpay-default' => [
             'connection' => 'redis',
             'queue' => ['default'],
