@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 9a6f3931853d10c8fced0cc5f93dd09d117ed49b6ebcabc76054af6caa066e93
+// Source: 55ec7a2e8bc5c91f42c4b4d114aef39b5207b1e55095206c104176f71448016a
 
-export const VENTPAY_OPENAPI_SHA256 = '9a6f3931853d10c8fced0cc5f93dd09d117ed49b6ebcabc76054af6caa066e93'
+export const VENTPAY_OPENAPI_SHA256 = '55ec7a2e8bc5c91f42c4b4d114aef39b5207b1e55095206c104176f71448016a'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -457,8 +457,10 @@ export interface ProrationResult {
   /** Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a `period_net` NEM a fizetendő összeg — a kedvezménysort a számlázási futás számolja. Szándékosan logikai érték, nem darabszám: a helyes összeg kiszámításához ma nincs végpont, és egy szám arra bátorítaná a klienst, hogy maga próbálja meg. */
   discounts_apply: boolean
   lines: ProrationLine[]
-  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. */
+  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár. */
   period_net: Money
+  /** Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt összege, nem adó nélküli érték. Nettó soroknál mindig igaz. */
+  period_net_determined?: boolean
 }
 
 export interface ProrationLine {
@@ -474,7 +476,7 @@ export interface ProrationLine {
   period_end: string
   quantity: number
   plan_version_id?: string | null
-  /** Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó, az adó benne van — a `period_net` ilyenkor a sorok összege, nem adó nélküli érték, ezért tekintsd a sor `tax_behavior`-ját is. A számla mindig nettót, adót és bruttót mutat. */
+  /** Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó (a kiírt ár), az adó benne van. A `period_net` mindkét esetben adó nélküli. A számla mindig nettót, adót és bruttót mutat. */
   tax_behavior?: 'exclusive' | 'inclusive'
 }
 

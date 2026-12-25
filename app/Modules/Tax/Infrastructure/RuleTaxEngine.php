@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Money\Money;
-use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Tax\Domain\Contracts\RemembersViesChecks;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
@@ -14,6 +13,7 @@ use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
+use App\Modules\Tax\Domain\ExclusiveTax;
 use App\Modules\Tax\Domain\InclusiveTax;
 use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
@@ -596,7 +596,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             // thousand. A net amount gets the tax added; a gross one (M7.4) has
             // it extracted — each rounded once, never one after the other.
             taxAmount: Money::of(
-                Rounding::halfUp($context->amount->amountMinor, $rate->rateBps, 10_000)
+                ExclusiveTax::on($context->amount->amountMinor, $rate->rateBps)
                     + ($inclusive ?? 0),
                 $context->amount->currency,
             ),

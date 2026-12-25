@@ -291,8 +291,10 @@ ellenőrizendő a hatályos Stripe dokumentációban.
 - **Allokáció:** kedvezmény, arányosítás és adó szétosztásánál a *largest remainder* módszer.
   A részek összege bitre egyenlő az egésszel. Property-based teszt őrzi: bármely összeg, bármely
   osztásra, az összeg megmarad.
-- **Adókerekítés:** soronként számolunk, dokumentum szinten összegzünk. A kerekítési irány
-  konfigurált (`half_up`), és a bizonylaton látszik.
+- **Adókerekítés:** DOKUMENTUM-szinten, egyszer: az adót a bizonylat nettóján (bruttó soroknál a bruttón) számoljuk egy
+  kerekítéssel, a soronkénti adó ennek largest remainder szerinti szétosztása — nem soronkénti kerekítés, amit utólag
+  összegzünk. A nettó (exclusive) út is mindig így működött (`LineTax`); a korábbi „soronként számolunk" mondat a kódra
+  sosem volt igaz, ezt javítja a mostani szöveg. A kerekítési irány konfigurált (`half_up`), és a bizonylaton látszik.
 - **Bruttó (inclusive) ár** (M7.4, ADR 0008): az adó a bruttóból vonódik ki, `adó = kerekít(bruttó × kulcs / (1 + kulcs))`,
   egész aritmetikával, egyetlen kerekítéssel; `nettó = bruttó − adó` kivonással, nem második kerekítéssel. A sorok adója largest
   remainder módszerrel osztódik, a részek összege bitre az egész. A bizonylaton mindig mind a három érték áll: nettó, adó, bruttó.

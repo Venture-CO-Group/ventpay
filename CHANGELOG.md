@@ -37,6 +37,13 @@ confirmation (D9, HUMAN-QUEUE #131) was re-stated by the owner on 2026-12-25 and
   `tests/Golden/billing/gross-priced-document.json` + `tests/Golden/GrossPricedDocumentTest.php` (the document), all numbers by hand.
 
 ### Changed
+- **`period_net` on `/v1` stays the tax-free net** (review of the contract guard): on `/preview` and `/change` the tax inside
+  gross proration lines is taken out of it with the document's own one-rounding calculator (`ProrationPlanner::periodNet`),
+  so an exclusive-only preview is bit-identical to before. Additive `period_net_determined` (false only while a gross
+  line's tax cannot be decided, e.g. no billing address; the net is then the lines as listed). `ExclusiveTax` is shared by
+  the engine and the wizard's breakdown.
+- A parked gross line is re-assessed from `gross_amount_minor`; a gross line whose amount differs from it throws a `LogicException`
+  (no second extraction).
 - `AssessedTax` carries the lines' nets (`lineNet()`, `subtotal()`); `NextInvoiceLine` has an optional `tax`.
 - `MandateCountryIsServerSideTest` also catches spread arguments (`acceptMandate(...$args)`) and nullsafe calls
   (`?->acceptMandate`), with a test of the guard itself (M7.3 security review).
@@ -49,6 +56,8 @@ confirmation (D9, HUMAN-QUEUE #131) was re-stated by the owner on 2026-12-25 and
 
 ### Not changed, on purpose
 - A token package's price and the merchant (Connect) side stay net; the reports still read the listed price (BACKLOG).
+- **Known gap:** the MRR and revenue reports read the listed price, so for gross-priced subscriptions they count the VAT
+  inside it as revenue until the reporting follow-up (BACKLOG, M7.4-utó).
 
 ## [1.40.0] — unreleased — M7.3: country-level price overrides
 

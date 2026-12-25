@@ -4306,6 +4306,15 @@ components:
           description: >
             A periódus teljes arányosítási nettója, nem ennek a váltásnak az
             ára. Egy periódusban a második váltás ezt a számot elmozdítja.
+            Mindig ADÓ NÉLKÜLI: `inclusive` (bruttó) soroknál a sor adóját kivonjuk
+            belőle ugyanazzal az egy kerekítéses számítással, amit a bizonylat
+            használ (M7.4) — a sor `amount`-ja ettől még a kiírt (bruttó) ár.
+        period_net_determined:
+          type: boolean
+          description: >
+            Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el
+            (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt
+            összege, nem adó nélküli érték. Nettó soroknál mindig igaz.
     ProrationLine:
       type: object
       required:
@@ -4345,9 +4354,8 @@ components:
           type: string
           enum: [exclusive, inclusive]
           description: >
-            Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó, az adó
-            benne van — a `period_net` ilyenkor a sorok összege, nem adó nélküli érték, ezért tekintsd a sor
-            `tax_behavior`-ját is. A számla mindig nettót, adót és bruttót mutat.
+            Additív (M7.4). `exclusive`: az `amount` nettó, az adó rákerül. `inclusive`: az `amount` bruttó (a kiírt ár),
+            az adó benne van. A `period_net` mindkét esetben adó nélküli. A számla mindig nettót, adót és bruttót mutat.
     PlanVersionBody:
       type: object
       required: [id, plan_id, version, published]

@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
@@ -92,3 +93,52 @@ it('a bruttó árazású bizonylat bitre egyezik az aranymintával', function (s
             'gross_amount_minor' => (int) $line->gross_amount_minor,
         ])->toBe($expected['line'], "{$label}: a sor eltér az aranymintától.");
 })->with(gross_priced_cases());
+
+it('a vegyes (nettó + bruttó) bizonylat bitre egyezik az aranymintával, több soros largest remainderrel', function () {
+    $case = json_decode((string) file_get_contents(__DIR__.'/billing/mixed-gross-net-document.json'), true, flags: JSON_THROW_ON_ERROR);
+    $this->loadTaxRate($case['country'], 'standard', $case['rate_bps']);
+
+    $catalogue = app(Catalogue::class);
+    $currency = new Currency($case['currency'], 0);
+    $planId = $catalogue->createPlan('ventstudio', 'mix', 'Plan')->id;
+    $versions = [];
+
+    foreach ($case['plans'] as $plan) {
+        $version = $catalogue->draftVersion($planId);
+        $catalogue->addPrice($version->id, $currency, 'month', PricingModel::Flat, Money::of($plan['amount_minor'], $currency), taxBehavior: TaxBehavior::from($plan['tax_behavior']));
+        $catalogue->publish($version->id);
+        $versions[] = $version->id;
+    }
+
+    $customers = app(Customers::class);
+    $customer = $customers->create('Aranyminta vevő')->id;
+    $address = $customers->setBillingAddress($customer, $case['country'], '1051', 'Város', 'Fő utca 1.');
+    $customers->setBillingProfile($customer, $case['currency'], $address, null);
+
+    $subscriptions = app(Subscriptions::class);
+    $subscription = $subscriptions->create($customer, $versions[0], $case['currency']);
+    $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    foreach ($case['changes'] as $change) {
+        Carbon::setTestNow(Carbon::parse($change['at'], 'Europe/Budapest'));
+        $subscriptions->changeNow($subscription->id, $versions[$change['to_plan']], ChangeReason::CustomerRequest);
+    }
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $document = DB::table('billing_documents')->where('subscription_id', $subscription->id)->first();
+    $lines = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->orderBy('line_number')->get()
+        ->map(fn (object $l): array => [
+            'kind' => (string) $l->kind,
+            'quantity' => (int) $l->quantity,
+            'unit_amount_minor' => (int) $l->unit_amount_minor,
+            'amount_minor' => (int) $l->amount_minor,
+            'tax_amount_minor' => (int) $l->tax_amount_minor,
+            'gross_amount_minor' => $l->gross_amount_minor === null ? null : (int) $l->gross_amount_minor,
+        ])->all();
+
+    expect([(int) $document->subtotal_minor, (int) $document->tax_minor, (int) $document->total_minor])
+        ->toBe([$case['expected']['subtotal_minor'], $case['expected']['tax_minor'], $case['expected']['total_minor']])
+        ->and($lines)->toBe($case['expected']['lines']);
+});

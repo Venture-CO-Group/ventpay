@@ -74,7 +74,11 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             (string) $row->customer_id,
             Money::of((int) $row->subtotal_minor, $currency),
             $lines->map(fn (object $line): array => [
-                'amount' => Money::of((int) $line->amount_minor, $currency),
+                // A gross line's amount is its LISTED GROSS, read from the column
+                // that holds it — and an undecided gross line carries the gross in
+                // `amount_minor` too; if they differ the tax was already taken out
+                // once, and extracting it again would be a second rounding.
+                'amount' => Money::of($this->listedAmount($line), $currency),
                 'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
                 // A gross-priced line (M7.4) waits here as its gross, with no tax
                 // on it yet; the tax is extracted from it now.
@@ -130,7 +134,7 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             }
 
             foreach ($lines as $index => $line) {
-                $net = $assessed->lineNet($index, Money::of((int) $line->amount_minor, $currency));
+                $net = $assessed->lineNet($index, Money::of($this->listedAmount($line), $currency));
 
                 $this->table('billing_document_lines')->where('id', $line->id)->update([
                     'tax_rate_id' => $assessed->decision->taxRateId,
@@ -303,6 +307,22 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             ->orderBy('line_number')
             ->get(['id', 'amount_minor', 'gross_amount_minor', 'tax_point_at'])
             ->values();
+    }
+
+    /**
+     * @throws \LogicException on an undecided gross line whose amount is not its gross
+     */
+    private function listedAmount(object $line): int
+    {
+        if ($line->gross_amount_minor === null) {
+            return (int) $line->amount_minor;
+        }
+
+        if ((int) $line->amount_minor !== (int) $line->gross_amount_minor) {
+            throw new \LogicException("Line {$line->id} is a gross line whose amount is not its gross: the tax was already extracted.");
+        }
+
+        return (int) $line->gross_amount_minor;
     }
 
     /**

@@ -7,9 +7,11 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\PriceOverrides;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\TaxBehavior;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -359,4 +361,91 @@ it('adó nélküli (függő) bizonylaton a bruttó áll, az utólagos értékel�
         ->and(incl_lines($after->id))->toBe([
             ['kind' => 'subscription', 'quantity' => 1, 'unit' => 7_874, 'amount' => 7_874, 'tax' => 2_126, 'gross' => 10_000],
         ]);
+});
+
+it('nulla kulcsnál a bruttó ár a kiírt összeg, adó 0 és nettó = bruttó (döntés c)', function () {
+    $this->loadTaxRate('AT', 'standard', 0);
+    [$version] = incl_version($this, $this->eur, 2_900, TaxBehavior::Inclusive);
+    $subscription = incl_subscribe($this, incl_customer('AT', 'EUR'), $version, 'EUR', 2);
+
+    incl_sweep('2026-04-01T00:05:00');
+
+    $document = incl_document($subscription);
+
+    expect([(int) $document->subtotal_minor, (int) $document->tax_minor, (int) $document->total_minor])->toBe([5_800, 0, 5_800])
+        ->and(incl_lines($document->id)[0])->toMatchArray(['amount' => 5_800, 'tax' => 0, 'gross' => 5_800]);
+});
+
+it('az Unión kívüli (hatályon kívüli) vevőnél a bruttó ár a kiírt összeg, adó 0', function () {
+    [$version] = incl_version($this, $this->huf, 10_000, TaxBehavior::Inclusive);
+    $customerId = $this->customers->create('Acme Inc.')->id;
+    $address = $this->customers->setBillingAddress($customerId, 'US', '10001', 'New York', '1 Main St');
+    $identityId = $this->customers->setTaxIdentity($customerId, 'ein', '12-3456789', 'US');
+    $this->customers->setBillingProfile($customerId, 'HUF', $address, $identityId);
+    DB::table('tax_identities')->where('id', $identityId)->update(['validated_at' => now()]);
+    $subscription = incl_subscribe($this, $customerId, $version, 'HUF');
+
+    incl_sweep('2026-04-01T00:05:00');
+
+    $document = incl_document($subscription);
+
+    expect($document->tax_review_reason)->toBeNull()
+        ->and([(int) $document->subtotal_minor, (int) $document->tax_minor, (int) $document->total_minor])->toBe([10_000, 0, 10_000]);
+});
+
+it('mért bruttó ár: a használat bruttója az adó kivonása után a nettó, a darabszám 1', function () {
+    $planId = $this->catalogue->createPlan('ventstudio', 'm'.Str::lower(Str::random(6)), 'Metered')->id;
+    $version = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Metered, definition: PriceDefinition::metered(Money::of(5, $this->huf), 'api_calls'), taxBehavior: TaxBehavior::Inclusive);
+    $this->catalogue->publish($version->id);
+    app(UsageRecords::class)->defineMeter('api_calls', unit: 'hívás');
+
+    $subscription = incl_subscribe($this, incl_customer('HU', 'HUF'), $version->id, 'HUF');
+    app(UsageRecords::class)->record($subscription, 'api_calls', 2_000, Carbon::parse('2026-03-10T12:00:00', 'Europe/Budapest'), 'batch-1');
+
+    incl_sweep('2026-04-01T00:05:00');
+
+    $document = incl_document($subscription);
+
+    // 2 000 calls × a gross 5 = 10 000 gross: tax 2 126, net 7 874.
+    expect([(int) $document->subtotal_minor, (int) $document->tax_minor, (int) $document->total_minor])->toBe([7_874, 2_126, 10_000])
+        ->and(incl_lines($document->id)[0])->toMatchArray(['kind' => 'usage', 'quantity' => 1, 'amount' => 7_874, 'tax' => 2_126, 'gross' => 10_000]);
+});
+
+it('ellentétes előjelű bruttó sorok: a régi bruttó csomag jóváírása és az új terhelése EGY kerekített adóban zárul', function () {
+    [$v1, $plan] = incl_version($this, $this->huf, 31_000, TaxBehavior::Inclusive);
+    [$v2] = incl_version($this, $this->huf, 62_000, TaxBehavior::Inclusive, planId: $plan);
+    $subscription = incl_subscribe($this, incl_customer('HU', 'HUF'), $v1, 'HUF');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-17T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($subscription, $v2, ChangeReason::CustomerRequest);
+
+    incl_sweep('2026-04-01T00:05:00');
+
+    $document = incl_document($subscription);
+    $lines = incl_lines($document->id);
+
+    // 15 of 31 days left: the fee 31 000, the credit -15 000, the charge +30 000: gross 46 000 in all.
+    $gross = 31_000 - 15_000 + 30_000;
+    $tax = incl_tax_within($gross, 2_700);
+
+    expect(array_column($lines, 'gross'))->toBe([31_000, -15_000, 30_000])
+        ->and((int) $document->total_minor)->toBe($gross)
+        ->and((int) $document->tax_minor)->toBe($tax)
+        ->and(array_sum(array_column($lines, 'tax')))->toBe($tax)
+        ->and(array_sum(array_column($lines, 'amount')))->toBe($gross - $tax);
+});
+
+it('a bruttó sor listázott összege a gross_amount_minor-ból jön, és LogicException, ha a sor összege eltér tőle (nincs kétszeri kivonás)', function () {
+    $documents = app(BillingCycleDocuments::class);
+    $listed = new ReflectionMethod($documents, 'listedAmount');
+
+    $net = (object) ['id' => 'l1', 'amount_minor' => 10_000, 'gross_amount_minor' => null];
+    $parked = (object) ['id' => 'l2', 'amount_minor' => 10_000, 'gross_amount_minor' => 10_000];
+    // The tax was already taken out of this line, and it is still treated as undecided.
+    $extracted = (object) ['id' => 'l3', 'amount_minor' => 7_874, 'gross_amount_minor' => 10_000];
+
+    expect($listed->invoke($documents, $net))->toBe(10_000)
+        ->and($listed->invoke($documents, $parked))->toBe(10_000)
+        ->and(fn () => $listed->invoke($documents, $extracted))->toThrow(LogicException::class);
 });

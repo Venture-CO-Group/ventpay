@@ -79,7 +79,7 @@ final class PlanVersionController
                     'interval' => (string) $price->billing_interval,
                     'interval_count' => (int) $price->interval_count,
                     'model' => (string) $price->model,
-                    'tax_behavior' => (string) ($price->tax_behavior ?? 'exclusive'),
+                    'tax_behavior' => (string) $price->tax_behavior,
                     'amount_minor' => $price->amount_minor === null ? null : (int) $price->amount_minor,
                     'tiers' => $tiers,
                 ];

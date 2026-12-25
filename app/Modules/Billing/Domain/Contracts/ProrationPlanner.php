@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Period;
 use Illuminate\Support\Carbon;
 
@@ -67,6 +68,16 @@ interface ProrationPlanner
      * structure the real answer needs.
      */
     public function discountsApply(string $subscriptionId): bool;
+
+    /**
+     * The result's TAX-FREE net (M7.4): the sum of the lines, less the tax inside
+     * the gross-priced ones, extracted by the document's own calculator (one
+     * rounding). Without a gross line it is the plain sum, no tax is asked for.
+     *
+     * @return array{0: Money, 1: bool} the net, and whether it is determined — false when the
+     *                                  tax of a gross line cannot be decided yet (no address): the net is then the lines as listed
+     */
+    public function periodNet(string $subscriptionId, ProrationResult $result): array;
 
     /**
      * The changes recorded in a period that was cut short — the service ended

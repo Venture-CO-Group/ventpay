@@ -54,6 +54,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
         private readonly Tenants $tenants,
         private readonly ProrationCalculator $calculator,
         private readonly Coupons $coupons,
+        private readonly DocumentTax $tax,
     ) {}
 
     public function discountsApply(string $subscriptionId): bool
@@ -67,6 +68,33 @@ final class PhaseProrationPlanner implements ProrationPlanner
         // invite the consumer to work the figure out itself, and nothing in
         // /v1 would let it do that correctly.
         return $this->coupons->grantsFor($subscriptionId) !== [];
+    }
+
+    public function periodNet(string $subscriptionId, ProrationResult $result): array
+    {
+        $listed = $result->net();
+
+        if (! array_filter($result->lines, fn ($line): bool => $line->taxBehavior->isInclusive())) {
+            return [$listed, true];
+        }
+
+        $periodEnd = array_reduce($result->lines, fn (?Carbon $latest, $line): Carbon => $latest === null || $line->periodEnd->greaterThan($latest) ? $line->periodEnd : $latest);
+
+        $assessed = $this->tax->assess(
+            $this->subscriptions->find($subscriptionId)->customerId,
+            $listed,
+            array_map(fn ($line): array => [
+                'amount' => $line->amount,
+                'tax_point_at' => $line->taxPointAt,
+                'inclusive' => $line->taxBehavior->isInclusive(),
+            ], $result->lines),
+            $periodEnd,
+            Date::now(),
+            // A preview never asks the VIES service from a page load.
+            withoutNetwork: true,
+        );
+
+        return [$assessed->subtotal($listed), $assessed->decision !== null];
     }
 
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult

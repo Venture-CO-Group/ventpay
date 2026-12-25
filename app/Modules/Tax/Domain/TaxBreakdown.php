@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Tax\Domain;
 
 use App\Modules\Platform\Domain\Money\Money;
-use App\Modules\Platform\Domain\Money\Rounding;
 
 /**
  * One amount shown three ways — net, tax, gross — at one rate (M7.4).
@@ -32,7 +31,7 @@ final readonly class TaxBreakdown
             return new self($amount->minus($tax), $tax, $amount);
         }
 
-        $tax = Money::of(Rounding::halfUp($amount->amountMinor, $rateBps, 10_000), $amount->currency);
+        $tax = Money::of(ExclusiveTax::on($amount->amountMinor, $rateBps), $amount->currency);
 
         return new self($amount, $tax, $amount->plus($tax));
     }
