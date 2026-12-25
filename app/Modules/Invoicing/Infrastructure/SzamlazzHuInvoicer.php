@@ -694,7 +694,8 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             idempotencyKey: $request->idempotencyKey,
             note: $request->taxReference,
             description: $this->oneLine($request->reason),
-            negate: true,
+            // Negated once, here — except the one correction that adds (v1.38.1).
+            negate: ! $request->increases,
             withoutHungarianVat: $request->outsideHungarianVat,
             corrects: $request->number,
             numberPrefix: $request->numberPrefix,

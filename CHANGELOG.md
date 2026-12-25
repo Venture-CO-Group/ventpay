@@ -3,6 +3,77 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.38.1] — unreleased — corrections of a settling final invoice, prune-fiscal unscheduled, link variables as ventMail `t:` fields
+
+Every live switch stays `false`; `/v1` unchanged; one expand-only migration; the ledger and the existing golden fixtures
+are not touched (one NEW Számlázz.hu golden body, for separate review). ventPay still generates no fiscal number and
+calls no tax authority.
+
+### Changed
+- **After a settling final invoice** (`settles_deposit`, v1.35.0) — owner decision 2026-12-25, HUMAN-QUEUE #155 (6):
+  - a later **balance payment** of the booking is a **correction (helyesbítő) of the final invoice that increases it**
+    — the balance's gross, at the final invoice's rate (one net/VAT split of that gross), a positive line on the
+    provider body (`CorrectionRequest::$increases`; the adapter negates every other correction as before). It is the
+    payment's own document (`openForPayment` is idempotent on it, the reconciliation sweep counts it);
+  - a **refund of the deposit**, or of such a balance, corrects the **final invoice** (no longer the advance invoice):
+    full → **storno**, partial → **correction**, never a storno once the final invoice has been corrected — the V7b rule,
+    measured on the final invoice as it stands (stated gross + increases − decreases, `SettledFinalInvoice`);
+  - a balance after the final invoice was stornoed gets a plain invoice (a stornoed document is not corrected); more
+    than one standing settlement or a settlement next to an open advance is `advance_invoice_ambiguous`, as before.
+  The documents follow the existing pipeline: the row is the outbox, a correction waits for (or inherits the failure
+  of) the final invoice, and when the final invoice issues its waiting increases are put back and tried, then the
+  refunds of the deposit and of those balances get their documents. Race safety: the final invoice's row lock
+  serializes a refund's storno/correction decision with a balance's increase (each reads the other's row after the
+  lock); a balance that raced the settlement still recomputes on the advance's unique index. The
+  `deposit-refund-exists` refusal (a refund BEFORE the settlement) is unchanged.
+- Migration `2026_12_28_100000`: `merchant_fiscal_documents_reversal_check` lets a correction answer a payment (a
+  parent, no refund); a storno still always answers a refund. `merchant_fiscal_documents_payment_own_unique` replaces
+  `…_primary_payment_unique`: one own document per payment — a primary document OR the increasing correction. The
+  `down()` refuses once such a correction exists.
+- **`ventpay:prune-fiscal` is no longer scheduled** (HUMAN-QUEUE #174 (a), owner decision 2026-12-25): like
+  `ventpay:prune-merchant-fiscal` it runs on the owner connection, whose password reaches only the `ops` container — a
+  monthly run from the scheduler would fail every month. Run by hand from `ops` (`docs/elesitesi-lepesek.md` 6.).
+
+### Review round (PR #181)
+- **A balance's refund waits for that balance's increase** (security + venture-reviewer BLOCKING): the increasing
+  correction is a dependency of the balance refund's decreasing correction, both when it is opened (pending/issued
+  gate; otherwise `refund_without_invoice`, opened once the increase issues) and when it is sent (`prepare()`: waits
+  while the increase is pending, inherits its failure). An issued increase opens its balance's waiting refunds and
+  puts back the inherited ones.
+- `lockedSettlement` counts only what cannot take the final invoice below zero: ISSUED increases; pending/issued
+  decreases of the deposit, and a balance's decreases only once its increase has issued. Any correction row, in any
+  state, still rules out a storno; a balance's refund is always a correction.
+- A last floor before a decrease of a settling final invoice is sent: the final invoice's gross plus its ISSUED
+  corrections must stay ≥ 0 after it — otherwise it waits (no attempt consumed) and logs a warning.
+- A storno row in ANY state excludes the final invoice from a balance's increase: a failed or abandoned storno is
+  put back by `requeue()` / `reopen()`, and a storno over a corrected invoice breaks V7b. A balance put on a plain
+  invoice behind a storno that has not issued raises an alarm. Defence in depth: a storno is never sent while its
+  parent carries a pending or issued correction — it waits, with an alarm.
+- Operator alarms (outbox alarms, mailed; once per thing they are about, ids only, not published):
+  `merchant_invoice.refund_blocked` (a balance's refund behind a failed / abandoned increase — the audit names the
+  increase), `merchant_invoice.correction_held_below_zero`, `merchant_invoice.storno_held_over_correction`,
+  `merchant_invoice.balance_behind_unissued_storno`.
+- Tests: failed / pending increase then refund, the floor, a failed storno that is requeued (never a storno and a
+  correction both issued), the held storno, the property test with failing increases
+  (the issued total is never negative at any step), and a real two-process race (`CommitsToDatabase`, `pcntl_fork`):
+  a full deposit refund and a balance against one final invoice never leave both a storno and an increase.
+
+### Security
+- **Link-valued mail variables go to ventMail as `t:<name>`** (ventMail review; HUMAN-QUEUE #176, a prerequisite of
+  `VENTMAIL_ENABLED`): every `*_url` variable — today the dunning notice's `card_update_url` — is sent as a `t:` field,
+  which ventMail keeps encrypted, wipes after the send and echoes into no event, log API or webhook; never as `v:`
+  (stored in plaintext and echoed). Recorded in `docs/integration/ventmail-templates.json` (notes).
+
+### Decisions (2026-12-25)
+- Hungary's 5% / 18% rates are not loaded now: `ventpay:load-tax-rates --hu-reduced` is not to be run (#45, #155).
+- The cancellation flow texts in every locale are approved by the owner (#175 (h), #129 closed).
+- A failed ventMail dispatch has its `*_url` variables cleared: a manual resend goes without the link, and the dunning
+  issues a fresh link on its next mail (#176).
+
+### Added
+- `tests/Golden/szamlazz/merchant-final-increase-correction.xml` — NEW golden body (the increasing correction of a final
+  invoice), hand-written; needs its separate review (14th prohibition). No existing fixture changed.
+
 ## [1.38.0] — unreleased — M7.6: the hosted card update link
 
 Every live switch stays `false`; `/v1` extended only (one new path; SDK types regenerated); one expand-only migration;

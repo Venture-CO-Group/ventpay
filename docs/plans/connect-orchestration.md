@@ -340,6 +340,9 @@ A #152 (a)–(f) döntései szerint (lásd HUMAN-QUEUE #152). Ami eltér a tervt
    visszatérített bruttót a szülő kulcsán; a szülő kiállására vár (kísérlet nélkül), ha az elbukott, a gyerek örökli a
    hibakódját. A végszámla sztornója a maradék visszatérítésekor: a szülő a fizetés saját bizonylata — pontosítás a
    szolgáltatói sandboxban (#3).
+   **`v1.38.1` (tulajdonosi döntés 2026-12-25, #155 (6)):** a lezáró (`settles_deposit`) végszámla után a hátralék-fizetés
+   a végszámla növelő helyesbítője (`merchant_refund_id` nélkül, pozitív tétel), a foglaló vagy az ilyen hátralék
+   visszatérítése a végszámla csökkentő helyesbítője, teljesnél (helyesbítő nélkül) a sztornója; az előlegszámlához nem nyúl.
 5. **Vevőadat:** `PUT …/customers/{id}/billing` (külön scope nélkül a `merchant_payments.write`), a bizonylat a
    kiállításkor pillanatképet vesz.
 6. **Kimaradt / nem a terv szerint:** az `reduced` kulcsfajta két magyar kulcsot jelent, a tábla országonként egyet

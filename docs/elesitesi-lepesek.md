@@ -238,8 +238,8 @@ Ezek a tételek nem blokkolnak kapcsolót. Akkor esedékesek, amikor az esemény
 | a `venture-sdk` következő kiadása | #74 |
 | egy idempotens kérés paramétereinek változása | #36 |
 | a kétszeres terhelés riasztásának olvasója | #30 |
-| a nyolc év lejárta (2036-01-01) | #79 |
-| az első merchant-bizonylat tíz éve lejár (`retain_until`, 2036-12-12-től) | `ops ventpay:prune-merchant-fiscal` (próbafutás: mit törölne) → `ops ventpay:prune-merchant-fiscal --force`, havonta kézzel. NINCS ütemezve: az owner-jelszó (`owner.env`) csak az `ops` konténerben van (HUMAN-QUEUE #174 (a)); a platform `prune-fiscal` ütemezése ugyanebbe ütközik (#174) |
+| a nyolc év lejárta (2036-01-01) | #79; `ops ventpay:prune-fiscal --dry-run` (mit törölne) → `ops ventpay:prune-fiscal --force`, havonta kézzel. NINCS ütemezve (`v1.38.1`, tulajdonosi döntés 2026-12-25, HUMAN-QUEUE #174 (a)): owner-kapcsolaton fut, és az owner-jelszó (`owner.env`) csak az `ops` konténerben van, az ütemezőben nem |
+| az első merchant-bizonylat tíz éve lejár (`retain_until`, 2036-12-12-től) | `ops ventpay:prune-merchant-fiscal` (próbafutás: mit törölne) → `ops ventpay:prune-merchant-fiscal --force`, havonta kézzel. NINCS ütemezve: az owner-jelszó (`owner.env`) csak az `ops` konténerben van (HUMAN-QUEUE #174 (a), tulajdonosi döntés 2026-12-25: kézi `ops`-futás; a platform `prune-fiscal` ütemezése is kivezetve, `v1.38.1`) |
 | a két magyar kedvezményes kulcs (`reduced_5`, `reduced_18`) betöltése — CSAK a `v1.36.0` deploy BEFEJEZÉSE UTÁN | `ops ventpay:load-tax-rates --force --hu-reduced`. Előtte nem: a blue/green váltás alatt a régi szín kódszűrő nélkül olvassa a `kind='reduced'` sorokat, és egy sima `reduced` hivatkozásra a véletlenül elsőként talált kódos sort adná. Ventpay-döntés a #45 szerint, nem adótanácsadói vélemény |
 | a `FACILITATOR_LIVE` bekapcsolása | a PCI-besorolás új értékelése (`docs/pci-saq-a-eljaras.md` 4.) |
 

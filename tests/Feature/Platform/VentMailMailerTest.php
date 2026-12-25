@@ -143,7 +143,11 @@ it('küldés után a link-értékű változók (`*_url`) kikerülnek a sorból �
         data: ['billing_document_id' => 'doc-1', 'failure_code' => 'card_unusable', 'card_update_url' => 'https://pay.example.test/p/card/example-link'],
     ));
 
-    Http::assertSent(fn (Request $request): bool => $request['v:card_update_url'] === 'https://pay.example.test/p/card/example-link');
+    // v1.38.1 (ventMail review): a link-valued variable goes as a `t:` field — ventMail keeps those
+    // encrypted, wipes them after the send and echoes them into no event, log API or webhook.
+    Http::assertSent(fn (Request $request): bool => $request['t:card_update_url'] === 'https://pay.example.test/p/card/example-link'
+        && ! array_key_exists('v:card_update_url', $request->data())
+        && $request['v:billing_document_id'] === 'doc-1');
 
     $row = DB::table('mail_dispatches')->first();
 

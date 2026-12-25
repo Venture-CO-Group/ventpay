@@ -22,7 +22,8 @@ uses(RefreshesSchema::class);
 
 /*
  * Connect V7b: a merchant saját fiókjából kiállított bizonylatok kérés-törzse —
- * előlegszámla, végszámla, alanyi adómentes számla, az előleg helyesbítője —
+ * előlegszámla, végszámla, alanyi adómentes számla, az előleg helyesbítője, a
+ * lezáró végszámla NÖVELŐ helyesbítője (v1.38.1, pozitív tétel) —
  * BITRE (aranyminta a `tests/Golden/szamlazz/merchant-*.xml` alatt: 14. tiltás,
  * külön review nélkül nem igazítható a kódhoz) ÉS érvényesen a szolgáltató
  * sémája szerint. A fiók a merchanté: `forMerchantKey()`, nem az üzembe állított kulcs.
@@ -210,3 +211,26 @@ it('v1.36.0: a két magyar kedvezményes kulcs az ÁFA-kulcs mezőben "5" és "1
     '5%' => [500, 10_500, '5', 10_000, 500],
     '18%' => [1_800, 11_800, '18', 10_000, 1_800],
 ]);
+
+it('v1.38.1: a lezáró végszámla NÖVELŐ helyesbítője (hátralék a lezárás után): pozitív tétel, a végszámla száma, az előtag — ÚJ aranyminta', function () {
+    mb_invoicer()->correct(new CorrectionRequest(
+        number: 'ANNA-2026-2',
+        reason: 'Szolgáltatás',
+        amounts: mb_amounts(2_000, 425, '27'),
+        buyer: new FiscalParty('Vendég Vera', '1114', 'Budapest', 'Bartók Béla út 1.', 'HU'),
+        fulfilmentDate: '2026-12-25',
+        dueDate: '2026-12-25',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
+        documentReference: 'mfd-5',
+        idempotencyKey: 'mfd-5',
+        numberPrefix: 'ANNA',
+        increases: true,
+    ));
+
+    $xml = mb_sent_xml();
+
+    expect($xml)->toBe(mb_golden('merchant-final-increase-correction'))
+        ->and($xml)->not->toContain('<bruttoErtek>-')
+        ->and(mb_valid($xml))->toBeTrue();
+});
