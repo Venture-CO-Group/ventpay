@@ -33,7 +33,26 @@ function rot_setup_merchant(string $tenantId, string $ref): string
     ])->assertCreated()->json('data.id');
 }
 
+/**
+ * The old rotation serves the rows still in the Encrypter's form (ADR 0014: one release). A write now goes to the
+ * KMS, so the row is put back into the old form, as the previous release wrote it.
+ */
 function rot_put(string $tenantId, string $merchantId, string $agentKey): void
+{
+    rot_put_to_kms($tenantId, $merchantId, $agentKey);
+
+    $context = app(TenantContext::class);
+    $context->bind($tenantId, Mode::Test);
+    $box = App\Modules\Invoicing\Infrastructure\MerchantSecretBox::fromConfig();
+    DB::table('merchant_invoicer_accounts')->where('merchant_id', $merchantId)->update([
+        'key_sealed' => null, 'key_kid' => null,
+        'key_ciphertext' => $box->seal(App\Modules\Invoicing\Infrastructure\MerchantSecretBinding::agentKey($tenantId, false, $merchantId), $agentKey),
+        'key_id' => $box->keyId(),
+    ]);
+    $context->forget();
+}
+
+function rot_put_to_kms(string $tenantId, string $merchantId, string $agentKey): void
 {
     test()->withHeaders(['Authorization' => 'Bearer dev.'.base64_encode((string) json_encode([
         'aud' => 'ventpay', 'azp' => 'vemoa', 'tenant_id' => $tenantId, 'scope' => 'merchants.write merchants.invoicer.write',
@@ -46,6 +65,8 @@ function rot_put(string $tenantId, string $merchantId, string $agentKey): void
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     config()->set('ventpay.payments.driver', 'null');
     config()->set('ventpay.invoicing.merchant.driver', 'null');
 

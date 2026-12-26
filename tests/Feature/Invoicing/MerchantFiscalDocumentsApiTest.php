@@ -49,6 +49,8 @@ const FD_SCOPES = 'merchants.read merchants.write merchants.invoicer.write merch
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     config()->set('ventpay.invoicing.merchant.secrets_key', 'base64:'.base64_encode(random_bytes(32)));
     config()->set('ventpay.invoicing.merchant.driver', 'null');
     $this->loadTaxRate('HU', 'standard', 2700);

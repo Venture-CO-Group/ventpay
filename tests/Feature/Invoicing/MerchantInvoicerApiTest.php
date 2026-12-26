@@ -36,6 +36,8 @@ const INV_KEY_2 = 'masik-agentkulcs-9876543210-zyxwvutsrqpo-QRST';
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     config()->set('ventpay.payments.driver', 'null');
     config()->set('ventpay.invoicing.merchant.driver', 'null');
     config()->set('ventpay.invoicing.merchant.secrets_key', 'base64:'.base64_encode(random_bytes(32)));
@@ -125,7 +127,8 @@ it('beállítja a kapcsolatot: configured, a kulcs csak utolsó négy karakterk�
         ->and($response->getContent())->not->toContain(INV_KEY);
 
     $row = inv_row($this->tenant->id, $id);
-    expect($row->key_ciphertext)->toStartWith('vpms1.')
+    // M7.8b (ADR 0014): the key is stored as a KMS SealedSecret, the old column stays empty.
+    expect($row->key_sealed)->toStartWith('mem.')->and($row->key_ciphertext)->toBeNull()
         ->and(json_encode($row))->not->toContain(INV_KEY)
         ->and($row->provider)->toBe('szamlazz')
         ->and($row->vat_status)->toBe('subject_exempt');
@@ -213,9 +216,9 @@ it('áfakörösnél a kulcskód a merchant országában hatályos sor a ventPay 
     expect(inv_row($this->tenant->id, $id)->default_vat_rate_code)->toBe('standard');
 });
 
-it('titkosító kulcs nélkül a kulcsot nem fogadja — 409, és semmi nem íródik', function () {
+it('használható kulcsgyűrű nélkül a kulcsot nem fogadja — 409, és semmi nem íródik', function () {
+    bind_in_memory_sealer(available: false);
     $id = inv_merchant($this->tenant->id);
-    config()->set('ventpay.invoicing.merchant.secrets_key', '');
 
     inv_put($this->tenant->id, $id, inv_body())->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/invoicer-key-storage-unavailable');
@@ -349,8 +352,8 @@ it('egy másik merchant sorába másolt rejtjelszöveg nem használható — fai
     inv_put($this->tenant->id, $b, inv_body(['api_key' => INV_KEY_2]))->assertOk();
 
     $this->context->bind($this->tenant->id, Mode::Test);
-    $stolen = DB::table('merchant_invoicer_accounts')->where('merchant_id', $a)->value('key_ciphertext');
-    DB::table('merchant_invoicer_accounts')->where('merchant_id', $b)->update(['key_ciphertext' => $stolen]);
+    $stolen = DB::table('merchant_invoicer_accounts')->where('merchant_id', $a)->first(['key_sealed', 'key_kid']);
+    DB::table('merchant_invoicer_accounts')->where('merchant_id', $b)->update(['key_sealed' => $stolen->key_sealed, 'key_kid' => $stolen->key_kid]);
     $this->context->forget();
 
     test()->withHeaders(inv_headers($this->tenant->id))->postJson("/v1/merchants/{$b}/invoicer/test")->assertOk()

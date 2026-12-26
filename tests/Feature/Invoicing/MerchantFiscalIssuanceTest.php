@@ -61,6 +61,8 @@ const MF_KEY = 'merchant-agent-kulcs-0123456789-abcdefghij';
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     config()->set('ventpay.invoicing.merchant.secrets_key', 'base64:'.base64_encode(random_bytes(32)));
     config()->set('ventpay.invoicing.merchant.previous_secrets_keys', '');
     config()->set('ventpay.invoicing.merchant.driver', 'null');
@@ -652,7 +654,8 @@ it('a nem a szolgáltatótól jövő hiba kísérletként számít, a feladat ú
 });
 
 it('a nem nyitható kulcs (más kötésű rejtjelszöveg) olyan, mintha nem lenne fiók: invoicer_not_configured', function () {
-    DB::table('merchant_invoicer_accounts')->where('merchant_id', $this->merchant)->update(['key_ciphertext' => 'vpms1.nincs.nem-nyithato']);
+    // The old form that cannot open (the one release the reader keeps it) and a KMS form that cannot open both read as "no account".
+    DB::table('merchant_invoicer_accounts')->where('merchant_id', $this->merchant)->update(['key_sealed' => null, 'key_kid' => null, 'key_ciphertext' => 'vpms1.nincs.nem-nyithato', 'key_id' => App\Modules\Invoicing\Infrastructure\MerchantSecretBox::fromConfig()?->keyId() ?? 'v0']);
 
     $key = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700));
 
