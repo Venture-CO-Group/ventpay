@@ -41,6 +41,16 @@ interface Customers
     public function findByExternalRef(string $externalRef): ?CustomerRef;
 
     /**
+     * The caller's reference in full: a bare opaque id (no `prefix:`) gets the
+     * CURRENT caller's own `customer_ref_prefix` — ventHub names a customer by
+     * its ventSSO organisation id, and `venthub:` is the only namespace that id
+     * could belong to for that caller. Anything with a colon is returned as it
+     * is, as is everything from a caller with no prefix of its own: nothing is
+     * widened, the prefix guards still decide what the result may touch.
+     */
+    public function qualifyExternalRef(string $reference): string;
+
+    /**
      * The caller's prefix rule for `$externalRef`, checked on its own — for a
      * caller that must refuse a foreign reference BEFORE looking it up, so
      * the answer cannot tell whether it exists (V4c review NIT).

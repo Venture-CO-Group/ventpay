@@ -3,6 +3,30 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.44.0] — unreleased — the ventHub customer API
+
+Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
+Decisions and the human steps: HUMAN-QUEUE #182.
+
+### Added
+- **`GET /v1/customers/{customer}/licences`** and **`GET /v1/customers/{customer}/spend?months=6`** (new scope
+  `customers.read`, owner-only): one customer organisation's licences and monthly spend for ventHub, in forint at MNB rates
+  (`Reporting\Domain\Contracts\CustomerAccountReport`, composed through the Subscriptions, Catalog (`PriceResolver`),
+  Billing and Fx contracts). `{customer}` is the caller's own reference; a bare id gets the caller's prefix. Unknown,
+  another app's or another tenant's customer: the same 404. `seats_used` is always `null` (ventPay does not know seat use);
+  `monthly_huf` is rounded at most once (a foreign price on a non-monthly interval is `null`); a spend that cannot be
+  converted is a 503 `fx-unavailable`, never a smaller number. `Cache-Control: no-store, private`.
+- **`GET /changelog.json`**: ventPay's public release notes in the family changelog-feed shape, from
+  `resources/changelog.json` (shipped empty — entries are written by a person). Cookie-free, `throttle:120,1`; malformed
+  entries are dropped, markup is stripped, a link off ventPay's own domain is removed.
+- Contracts: `Customers::qualifyExternalRef()`, `BillingDocumentBrowse::issuedFor()`, `Catalogue::productKeysOf()`.
+
+### Changed
+- **`POST /v1/checkout-sessions` (additive):** a bare `customer_ref` gets the caller's own prefix (ventHub sends the ventSSO
+  organisation id); and when the tenant has a return-origin allow-list (`tenant_return_urls`), `success_url` and
+  `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
+- OpenAPI and `sdk/ventpay-v1.ts` regenerated.
+
 ## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
 
 Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default

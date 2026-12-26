@@ -108,6 +108,17 @@ final class DatabaseCustomers implements Customers
         return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
     }
 
+    public function qualifyExternalRef(string $reference): string
+    {
+        if (str_contains($reference, ':')) {
+            return $reference;
+        }
+
+        $scope = $this->callerScope();
+
+        return is_string($scope) ? $scope.':'.$reference : $reference;
+    }
+
     public function visibleToCaller(string $customerId): bool
     {
         $scope = $this->callerScope();

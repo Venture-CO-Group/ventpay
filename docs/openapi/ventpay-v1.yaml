@@ -1098,6 +1098,104 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /customers/{customer}/licences:
+    get:
+      summary: Egy ügyfél licencei (ventHub)
+      description: >
+        2026-12-25, ventHub (az ügyfél-hub). Az ügyfél jelenleg hozzáférést adó
+        előfizetései (`trialing`, `active`, `past_due`), előfizetésenként egy sor,
+        a termék kulcsával (`app`, a ventHub katalóguskulcsa). A `{customer}` a
+        hívó SAJÁT hivatkozása: előtag nélküli azonosító (a ventSSO-szervezet
+        azonosítója) a hívó előtagját kapja, teljes hivatkozás változatlan; más
+        app, más bérlő és ismeretlen ügyfél egyformán 404. A `seats_total` a
+        megfizetett férőhelyszám; a `seats_used` mindig `null` — a ventPay nem
+        tudja, hány férőhely van használatban (az a ventSSO tagsága). A
+        `monthly_huf` a listaár egy hónapra, forintban, MNB-árfolyamon, legfeljebb
+        egy kerekítéssel; `null`, ha ez nem mondható meg (használatalapú vagy sávos
+        ár, nem havi deviza-ár, nincs árfolyam). Ingyenes csomag: `kind: included`.
+        Kártya- vagy szolgáltatói adat nincs a válaszban.
+      operationId: listCustomerLicences
+      security:
+        - serviceToken: [customers.read]
+      parameters:
+        - $ref: '#/components/parameters/CustomerReference'
+      responses:
+        '200':
+          description: 'OK (`Cache-Control: no-store, private`)'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CustomerLicence'
+        '404':
+          description: Nincs ilyen, a hívó számára látható ügyfél (`customer-not-found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /customers/{customer}/spend:
+    get:
+      summary: Egy ügyfél havi költése forintban (ventHub)
+      description: >
+        2026-12-25, ventHub. Az utolsó `months` naptári hónap (a mostanit is
+        beleértve, a bérlő időzónájában), minden hónap jelen van, a legrégebbivel
+        kezdve. Egy hónap összege a hónapban kiállított (véglegesített, nem
+        sztornózott) bizonylatok végösszege, a rajtuk jóváírtak nélkül; a nem
+        forint bizonylat a kiállítás napjának MNB-árfolyamán, egyszer kerekítve
+        váltódik. Ha egy összeg nem váltható, 503 `fx-unavailable` — nem egy
+        csendben kisebb szám. Az `fx_source` a beállított árfolyamforrás
+        (élesben `mnb`).
+      operationId: getCustomerSpend
+      security:
+        - serviceToken: [customers.read]
+      parameters:
+        - $ref: '#/components/parameters/CustomerReference'
+        - name: months
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 24, default: 6 }
+      responses:
+        '200':
+          description: 'OK (`Cache-Control: no-store, private`)'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [currency, fx_source, data]
+                properties:
+                  currency: { type: string, enum: [HUF] }
+                  fx_source: { type: string, description: 'Az árfolyamforrás: `mnb` élesben.' }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [month, amount_huf]
+                      properties:
+                        month: { type: string, pattern: '^\d{4}-\d{2}$' }
+                        amount_huf: { type: integer, description: 'Forint (HUF kitevő 0).' }
+        '404':
+          description: Nincs ilyen, a hívó számára látható ügyfél (`customer-not-found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: A `months` nem 1 és 24 közötti egész.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Egy kiállított összeg nem váltható forintra (`fx-unavailable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /usage:
     post:
       summary: Fogyasztás jelentése
@@ -1574,6 +1672,12 @@ paths:
         döntés (v2 vagy kivezetési ablak), nem ennek a kiadásnak a része. A
         fogyasztó átirányítás-engedélylistáján a `hosted_url` a ventPay origint
         kéri.
+        **2026-12-25 (additív):** előtag nélküli `customer_ref` (a ventHub a
+        ventSSO-szervezet azonosítóját küldi) a hívó SAJÁT előtagját kapja; és ha a
+        bérlőnek van engedélyezett visszatérési origin-listája
+        (`ventpay:set-tenant-return-urls`), a `success_url` és a `cancel_url`
+        originje rajta kell legyen (különben 422, mielőtt bármi íródna). Üres
+        listánál a korábbi viselkedés marad.
         Az opcionális `quantity` (1.33.0, alapból 1, felső határa
         telepítés-beállítás) a férőhelyszám; az ár szabálya szerint: `flat` és
         `metered` csak egyet, a sávos a sávjai által árazhatót fogad (422
@@ -4138,6 +4242,17 @@ components:
             published: { type: boolean }
             published_at: { type: string, format: date-time, nullable: true }
             active: { type: boolean }
+    CustomerLicence:
+      type: object
+      required: [app, state, seats_used, seats_total, monthly_huf, kind, currency]
+      properties:
+        app: { type: string, description: 'A termék kulcsa (a ventHub katalóguskulcsa, pl. `ventdocs`).' }
+        state: { type: string, enum: [trialing, active, past_due] }
+        seats_used: { type: integer, nullable: true, description: 'Ma mindig null: a ventPay nem tudja, hány férőhely van használatban.' }
+        seats_total: { type: integer, minimum: 1 }
+        monthly_huf: { type: integer, nullable: true, description: 'Listaár egy hónapra, forintban, MNB-árfolyamon.' }
+        kind: { type: string, enum: [paid, included] }
+        currency: { type: string, minLength: 3, maxLength: 3, description: 'Az előfizetés saját devizája.' }
     Problem:
       type: object
       description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.
@@ -4661,6 +4776,14 @@ components:
             eltérhet — ez nem hiba, és nem érinti az `amount_minor`/`currency`
             párt, amit a kliens ténylegesen felhasznál.
   parameters:
+    CustomerReference:
+      name: customer
+      in: path
+      required: true
+      description: >
+        A hívó saját ügyfél-hivatkozása: előtag nélküli azonosító (a ventSSO-szervezet
+        azonosítója) a hívó előtagját kapja; teljes hivatkozás (`venthub:org_1`) változatlan.
+      schema: { type: string, pattern: '^(?:[a-z][a-z0-9-]*:)?[A-Za-z0-9._-]{1,128}$' }
     TokenPackageId:
       name: package
       in: path

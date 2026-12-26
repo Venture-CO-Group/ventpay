@@ -26,6 +26,7 @@ use App\Modules\Payments\Http\Controllers\MerchantController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentLinkController;
 use App\Modules\Payments\Http\Controllers\MerchantPaymentMethodController;
+use App\Modules\Reporting\Http\Controllers\CustomerAccountController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -233,6 +234,20 @@ Route::prefix('v1')
         // választ kapja) és a jelentőé (ugyanaz a BATCH egyszer kerül pénzbe).
         Route::middleware(['scope:usage.write', 'idempotency'])
             ->post('usage', [UsageController::class, 'record']);
+
+        // ventHub (the customer hub, 2026-12-25): one customer organisation's
+        // licences and spend, in forint at MNB rates — ventPay is the only
+        // place money is converted. `{customer}` is the caller's OWN reference
+        // (a bare ventSSO organisation id gets the caller's prefix); another
+        // app's, another tenant's and an unknown one are the same 404.
+        // Read-only: only GET is registered.
+        Route::prefix('customers/{customer}')
+            ->middleware('scope:customers.read')
+            ->where(['customer' => '[A-Za-z0-9._:\-]{1,200}'])
+            ->group(function (): void {
+                Route::get('licences', [CustomerAccountController::class, 'licences']);
+                Route::get('spend', [CustomerAccountController::class, 'spend']);
+            });
 
         Route::prefix('reporting')
             ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting', 'reporting.world'])

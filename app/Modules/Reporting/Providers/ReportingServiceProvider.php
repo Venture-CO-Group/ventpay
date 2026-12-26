@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Providers;
 
+use App\Modules\Reporting\Domain\Contracts\CustomerAccountReport;
 use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use App\Modules\Reporting\Domain\Contracts\MrrMovementReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueTrendReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
+use App\Modules\Reporting\Infrastructure\CompositeCustomerAccountReport;
 use App\Modules\Reporting\Infrastructure\CompositeLedgerReport;
 use App\Modules\Reporting\Infrastructure\CompositeMrrMovementReport;
 use App\Modules\Reporting\Infrastructure\CompositeRevenueReport;
@@ -32,6 +34,7 @@ final class ReportingServiceProvider extends ModuleServiceProvider
             LedgerReport::class => CompositeLedgerReport::class,
             MrrMovementReport::class => CompositeMrrMovementReport::class,
             RevenueTrendReport::class => CompositeRevenueTrendReport::class,
+            CustomerAccountReport::class => CompositeCustomerAccountReport::class,
         ];
     }
 }

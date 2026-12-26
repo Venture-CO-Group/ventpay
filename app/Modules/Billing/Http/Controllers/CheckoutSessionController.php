@@ -12,6 +12,7 @@ use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
+use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -34,6 +35,7 @@ final class CheckoutSessionController
         private readonly Checkouts $cards,
         private readonly Customers $customers,
         private readonly Catalogue $catalogue,
+        private readonly TenantReturnOrigins $returnOrigins,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -68,6 +70,23 @@ final class CheckoutSessionController
             'billing.tax_number' => ['sometimes', 'string', 'max:32'],
             'billing.eu_vat_number' => ['sometimes', 'string', 'max:20', 'regex:/^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$/'],
         ]);
+
+        // Where the browser is sent back to (ventHub, 2026-12-25). A tenant
+        // that has an allow-list (`tenant_return_urls`) gets it enforced here,
+        // before anything is written; a tenant without one keeps the old
+        // behaviour — enforcing an empty list would stop every running
+        // integration the day this ships.
+        if ($this->returnOrigins->all() !== []) {
+            foreach (['success_url', 'cancel_url'] as $field) {
+                if (! $this->returnOrigins->allows($validated[$field])) {
+                    throw ValidationException::withMessages([$field => 'The address\'s origin is not on the tenant\'s allowed return origins.']);
+                }
+            }
+        }
+
+        // A bare reference — ventHub sends the ventSSO organisation id — is the
+        // caller's own: it gets the caller's prefix, never another's.
+        $validated['customer_ref'] = $this->customers->qualifyExternalRef($validated['customer_ref']);
 
         $taxNumber = $validated['billing']['tax_number'] ?? null;
         $billingCountry = strtoupper((string) ($validated['billing']['billing_address']['country'] ?? ''));

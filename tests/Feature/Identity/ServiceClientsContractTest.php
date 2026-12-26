@@ -77,7 +77,7 @@ it('finance nem regisztrálhat klienst — admin kell', function () {
         ->toThrow(NotAllowed::class);
 });
 
-it('a catalog.write és a reporting.read scope-hoz owner kell, admin nem elég', function (string $scope) {
+it('a catalog.write, a reporting.read és a customers.read scope-hoz owner kell, admin nem elég', function (string $scope) {
     sc_as_member('admin');
 
     expect(fn () => $this->clients->register('x', 'X', [$scope], 'x', null, 'Anna'))
@@ -87,7 +87,7 @@ it('a catalog.write és a reporting.read scope-hoz owner kell, admin nem elég',
 
     $client = $this->clients->register('x', 'X', [$scope], 'x', null, 'Anna');
     expect($client->scopes)->toBe([$scope]);
-})->with(['catalog.write', 'reporting.read']);
+})->with(['catalog.write', 'reporting.read', 'customers.read']);
 
 it('ismeretlen scope-ot elutasít', function () {
     sc_as_member('owner');

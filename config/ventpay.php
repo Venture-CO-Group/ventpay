@@ -2381,6 +2381,15 @@ return [
     ],
 
     /*
+     * The public release notes ventHub reads (`GET /changelog.json`, the
+     * family's changelog-feed contract). Product content a person writes:
+     * the file lives in the repository and ships with the release.
+     */
+    'changelog' => [
+        'path' => resource_path('changelog.json'),
+    ],
+
+    /*
      * Realtime for the admin shell (M7.2). Whether it is on is the broadcast
      * connection (`broadcasting.default` = `reverb`), not a switch here.
      *

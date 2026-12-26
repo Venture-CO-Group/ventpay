@@ -43,6 +43,9 @@ enum ServiceScope: string
     // Connect V4b (ADR 0012 14. (a)): giving a guest's money back is not the
     // same grant as taking it.
     case MerchantRefundsWrite = 'merchant_refunds.write';
+    // ventHub (the customer hub): one customer's licences and spend, in
+    // forint. Owner-only: it reads money across every product of the tenant.
+    case CustomersRead = 'customers.read';
 
     public static function isKnown(string $scope): bool
     {
@@ -50,15 +53,16 @@ enum ServiceScope: string
     }
 
     /**
-     * The two scopes the owner reserved to themselves (ADR 0003 §2): an
-     * admin may grant every other scope, but not the ability to author the
-     * catalogue or to read revenue.
+     * The scopes the owner reserved to themselves (ADR 0003 §2): an admin
+     * may grant every other scope, but not the ability to author the
+     * catalogue, to read revenue, or to read a customer's spend across every
+     * product (`customers.read`, ventHub — the conservative default).
      *
      * @return list<string>
      */
     public static function ownerOnly(): array
     {
-        return [self::CatalogWrite->value, self::ReportingRead->value];
+        return [self::CatalogWrite->value, self::ReportingRead->value, self::CustomersRead->value];
     }
 
     /**
