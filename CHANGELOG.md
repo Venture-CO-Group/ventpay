@@ -3,6 +3,22 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.44.2] — unreleased — link variables reach ventMail in t:variables
+
+Every live switch stays `false` (`VENTMAIL_ENABLED` was `false`, so no customer was hit); `/v1` is untouched; no migration;
+the ledger is not touched; no golden fixture changes.
+
+### Fixed
+- **Link-valued mail variables (`card_update_url`, M7.6; `document_url`, M7.7) now reach the rendered ventMail mail.**
+  `SendVentMailMessage` sent each as its own `t:<name>` form field, but ventMail's intake
+  (`MailgunPayload::parseRenderVariables`) reads exactly one `t:` field, `t:variables`, a JSON object of scalar values
+  (Mailgun's convention) and silently drops any other. All link variables are now collected into that one field
+  (`json_encode`, `JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE`, string values, bool →
+  `'true'`/`'false'` as before); non-link variables stay `v:<name>`; no link variable, no `t:variables` field. The JSON
+  is never logged (the client logs no request fields) and the link still never appears in a `v:` field. Pinned by
+  `tests/Contract/VentMailLinkVariablesFieldTest.php` and `VentMailMailerTest`. `docs/integration/ventmail-templates.json`
+  and HUMAN-QUEUE #176 describe the new shape.
+
 ## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
 
 Every live switch stays `false`; `/v1` is untouched; no migration; the ledger is not touched; no golden fixture changes.

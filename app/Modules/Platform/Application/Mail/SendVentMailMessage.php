@@ -116,17 +116,34 @@ final class SendVentMailMessage implements ShouldQueue
                 $fields['subject'] = $row->subject;
             }
 
+            $links = [];
+
             foreach ($data as $key => $value) {
                 if ($value === null || ! is_scalar($value)) {
                     continue;
                 }
 
+                $string = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+
                 // A link-valued variable (`*_url`, the `withoutLinks()` / ApiLogRedaction key rule) is
-                // a bearer capability — the card update link (M7.6). ventMail stores `v:*` in plaintext
-                // and echoes it into its events, log API and webhooks; a `t:*` field it keeps
-                // encrypted, wipes after the send and never echoes (v1.38.1, HUMAN-QUEUE #176).
-                $prefix = self::isLink((string) $key) ? 't:' : 'v:';
-                $fields[$prefix.$key] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+                // a bearer capability — the card update link (M7.6), the document link (M7.7). ventMail
+                // stores `v:*` in plaintext and echoes it into its events, log API and webhooks; the
+                // `t:*` side it keeps encrypted, wipes after the send and never echoes (v1.38.1,
+                // HUMAN-QUEUE #176). Its intake reads ONE `t:` field, `t:variables`, a JSON object of
+                // scalars (Mailgun's convention; ventMail MailgunPayload::parseRenderVariables) — a
+                // `t:<name>` field is silently dropped (v1.44.2).
+                if (self::isLink((string) $key)) {
+                    $links[(string) $key] = $string;
+
+                    continue;
+                }
+
+                $fields['v:'.$key] = $string;
+            }
+
+            if ($links !== []) {
+                // Never logged: it holds bearer links.
+                $fields['t:variables'] = json_encode($links, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             }
 
             try {

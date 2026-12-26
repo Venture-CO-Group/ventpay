@@ -15,7 +15,7 @@ use App\Modules\Platform\Domain\Notifications\NotificationVariable;
  * variable contract lives, like `DunningCustomerNotice`.
  *
  * `document_url` is a bearer address, so it ends in `_url`: ventMail's send
- * puts every such variable into the `t:` field (encrypted at ventMail, wiped
+ * puts every such variable into the single `t:variables` JSON field (encrypted at ventMail, wiped
  * after the send, echoed nowhere) and ventPay drops it from its own
  * `mail_dispatches` row once the row settles. It belongs in the body only —
  * the subject is the stored template's own, never one built here.
