@@ -139,6 +139,7 @@ final readonly class CompositeCustomerAccountReport implements CustomerAccountRe
                 $subscription->billingInterval,
                 $subscription->intervalCount,
                 $this->subscriptions->priceCountryForChange($subscription->id, $subscription->planVersionId),
+                $this->subscriptions->fxPinForChange($subscription->id, $subscription->planVersionId),
             )->price;
         } catch (InvalidArgumentException) {
             return null;

@@ -17,6 +17,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -237,7 +238,9 @@ it('a séma: a rögzítés mind-vagy-semmi, és csak ismert forrást fogad', fun
     $bad = fn (array $columns) => fn () => DB::transaction(fn () => DB::table('subscription_phases')
         ->where('subscription_id', $subscription)->update($columns));
 
-    expect($bad(['price_source' => 'fx_derived']))->toThrow(Illuminate\Database\QueryException::class)
-        ->and($bad(['price_source' => 'wat', 'price_amount_minor' => 1, 'price_fx_rate_ids' => '[]', 'price_fx_quote_date' => '2026-03-01']))->toThrow(Illuminate\Database\QueryException::class)
-        ->and($bad(['price_amount_minor' => 0]))->toThrow(Illuminate\Database\QueryException::class);
+    // The phase is pinned: taking one column away, naming an unknown source
+    // and a zero amount are each refused.
+    foreach ([['price_amount_minor' => null], ['price_source' => 'wat'], ['price_amount_minor' => 0], ['price_fx_rate_ids' => '{}']] as $change) {
+        expect($bad($change))->toThrow(QueryException::class, 'subscription_phases_fx_pin_whole');
+    }
 });

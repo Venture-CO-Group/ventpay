@@ -33,6 +33,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Contracts\TenantSettings;
 use App\Modules\Platform\Domain\Contracts\TenantTermsStore;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
@@ -61,6 +62,7 @@ use App\Modules\Platform\Infrastructure\Secrets\SecretSealerFactory;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantReturnOrigins;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
+use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantSettings;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantTermsStore;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
@@ -111,6 +113,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
             TenantTermsStore::class => DatabaseTenantTermsStore::class,
+            TenantSettings::class => DatabaseTenantSettings::class,
             TenantReturnOrigins::class => DatabaseTenantReturnOrigins::class,
             OperatorAlerts::class => MailOperatorAlerts::class,
             // Application depends on this, not on the Infrastructure client

@@ -38,8 +38,8 @@ it('bekapcsolja és kikapcsolja, mindkettőt auditálja', function () {
 
     $audits = fx_fallback_audits($this->tenant->id);
     expect($audits)->toHaveCount(2)
-        ->and($audits[0]->changes)->toContain('"enabled":true')
-        ->and($audits[1]->changes)->toContain('"enabled":false');
+        ->and(json_decode((string) $audits[0]->changes, true))->toBe(['enabled' => [false, true]])
+        ->and(json_decode((string) $audits[1]->changes, true))->toBe(['enabled' => [true, false]]);
 });
 
 it('ismeretlen bérlőt és ismeretlen állapotot elutasít, semmit nem ír', function (array $args) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain\Contracts;
 
+use App\Modules\Catalog\Domain\FxPricePin;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -56,6 +57,15 @@ interface Subscriptions
      * CONFIRMED country at that moment, or null.
      */
     public function priceCountryForChange(string $subscriptionId, string $planVersionId): ?string;
+
+    /**
+     * The MNB-derived price a phase opened now onto `$planVersionId` would
+     * inherit (HUMAN-QUEUE #178 (e)): the open phase's pin when it is the same
+     * version (a seat change), null otherwise — another version is derived
+     * afresh when it is priced. The sibling of `priceCountryForChange()`: the
+     * preview prices the phase the change would write.
+     */
+    public function fxPinForChange(string $subscriptionId, string $planVersionId): ?FxPricePin;
 
     /**
      * Every subscription this customer holds, in any state.

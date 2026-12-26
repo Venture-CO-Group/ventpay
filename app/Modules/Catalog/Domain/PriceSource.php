@@ -16,8 +16,9 @@ enum PriceSource: string
     case Currency = 'currency';
 
     /**
-     * Derived from the base currency by the MNB rate (specifikáció 7.4).
-     * Reserved: nothing produces it until `fx_fallback_enabled` exists.
+     * Derived from the tenant's base currency by the MNB rate (specifikáció
+     * 7.4), only for a tenant with `fx_fallback_enabled` and only when the plan
+     * has no price in the requested currency. Pinned on the phase it opened.
      */
     case FxDerived = 'fx_derived';
 }

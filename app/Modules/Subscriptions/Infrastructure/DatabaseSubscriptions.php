@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Infrastructure;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
+use App\Modules\Catalog\Domain\FxPricePin;
+use App\Modules\Catalog\Domain\PriceNotAvailable;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
@@ -65,6 +68,7 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly Tenants $tenantDirectory,
         private readonly Customers $customers,
         private readonly ConfirmedCustomerCountry $countries,
+        private readonly PriceResolver $prices,
     ) {}
 
     public function create(
@@ -89,7 +93,11 @@ final class DatabaseSubscriptions implements Subscriptions
         // Through the catalogue's own contract: reading its tables here would
         // cross a module boundary, and a query without the interval would pick
         // between a monthly and a yearly price at random.
-        $price = $this->catalogue->priceFor($planVersionId, $currency, $interval, $intervalCount);
+        //
+        // A currency the plan has no price in is the resolver's question (the
+        // tenant's FX fallback, HUMAN-QUEUE #178 (e)): its answer is pinned on
+        // the first phase below, so no later resolution asks a rate again.
+        [$price, $fxPin] = $this->priceForPhase($planVersionId, $currency, $interval, $intervalCount);
         // Pinned on the first phase (ADR 0008 6.): the country the customer is
         // CONFIRMED in right now, or null. Asked before the transaction — it
         // reads other modules, and nothing here depends on it being atomic.
@@ -106,7 +114,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $this->database->connection()->transaction(function () use (
             $id, $customerId, $planVersionId, $currency, $price, $period, $state,
-            $trialDays, $quantity, $now, $interval, $intervalCount, $timezone, $priceCountry
+            $trialDays, $quantity, $now, $interval, $intervalCount, $timezone, $priceCountry, $fxPin
         ): void {
             // Inside the transaction, under the customer's share lock: a
             // subscription for somebody forgotten would be invoiced next month
@@ -167,6 +175,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 // one period nobody is invoiced for.
                 'prorates' => $trialDays === null,
                 'price_country' => $priceCountry,
+                ...$this->fxPinColumns($fxPin),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -186,7 +195,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 resourceType: 'subscription',
                 resourceId: $id,
                 actor: $this->actors->actor(),
-                changes: ['plan_version_id' => $planVersionId, 'currency' => $currency, 'trial_days' => $trialDays],
+                changes: ['plan_version_id' => $planVersionId, 'currency' => $currency, 'trial_days' => $trialDays, ...$this->fxPinAudit($fxPin)],
             );
         });
 
@@ -227,6 +236,13 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->countryForNewPhase($this->row($subscriptionId), $planVersionId);
     }
 
+    public function fxPinForChange(string $subscriptionId, string $planVersionId): ?FxPricePin
+    {
+        return (string) $this->row($subscriptionId)->plan_version_id === $planVersionId
+            ? $this->openPhaseFxPin($subscriptionId)
+            : null;
+    }
+
     /**
      * ADR 0008 6.: where a phase opened now takes its price country from.
      *
@@ -245,6 +261,81 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         return $this->countries->for((string) $subscription->customer_id);
+    }
+
+    /**
+     * The price a phase about to open is sold at, and the derivation to pin on
+     * it when the price is MNB-derived (HUMAN-QUEUE #178 (e)).
+     *
+     * The catalogue's own price first — the one lookup, unchanged for every
+     * plan that has a price in the currency. Only its "no such price" goes to
+     * the resolver, which says yes to a tenant with `fx_fallback_enabled` and
+     * rethrows otherwise. `$inherit` is the pin a same-version phase already
+     * carries: the resolver then asks no rate.
+     *
+     * @return array{0: PriceRef, 1: ?FxPricePin}
+     */
+    private function priceForPhase(string $planVersionId, string $currency, string $interval, int $intervalCount, ?FxPricePin $inherit = null): array
+    {
+        if ($inherit === null) {
+            try {
+                return [$this->catalogue->priceFor($planVersionId, $currency, $interval, $intervalCount), null];
+            } catch (PriceNotAvailable) {
+                // Fall through: the resolver's third step, or its refusal.
+            }
+        }
+
+        $resolved = $this->prices->resolve($planVersionId, $currency, $interval, $intervalCount, null, $inherit);
+
+        return [$resolved->price, $resolved->fxPin];
+    }
+
+    /**
+     * @return array<string, mixed> what an audit row says about a derived price
+     */
+    private function fxPinAudit(?FxPricePin $pin): array
+    {
+        return $pin === null ? [] : [
+            'price_source' => 'fx_derived',
+            'price_amount_minor' => $pin->amountMinor,
+            'fx_rate_ids' => $pin->rateIds,
+            'fx_quote_date' => $pin->quoteDate,
+        ];
+    }
+
+    private function openPhaseFxPin(string $subscriptionId): ?FxPricePin
+    {
+        $row = $this->table('subscription_phases')
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('ended_at')
+            ->first();
+
+        return $row === null ? null : $this->fxPinOf($row);
+    }
+
+    private function fxPinOf(object $phase): ?FxPricePin
+    {
+        if ($phase->price_source === null) {
+            return null;
+        }
+
+        /** @var list<string> $rateIds */
+        $rateIds = json_decode((string) $phase->price_fx_rate_ids, true, 8, JSON_THROW_ON_ERROR);
+
+        return new FxPricePin((int) $phase->price_amount_minor, $rateIds, substr((string) $phase->price_fx_quote_date, 0, 10));
+    }
+
+    /**
+     * @return array<string, mixed> the four pin columns; all null for no pin
+     */
+    private function fxPinColumns(?FxPricePin $pin): array
+    {
+        return [
+            'price_source' => $pin === null ? null : 'fx_derived',
+            'price_amount_minor' => $pin?->amountMinor,
+            'price_fx_rate_ids' => $pin === null ? null : json_encode($pin->rateIds, JSON_THROW_ON_ERROR),
+            'price_fx_quote_date' => $pin?->quoteDate,
+        ];
     }
 
     public function lockAndFind(string $subscriptionId): SubscriptionRef
@@ -407,6 +498,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
                 prorates: (bool) $row->prorates,
                 priceCountry: $row->price_country === null ? null : (string) $row->price_country,
+                fxPin: $this->fxPinOf($row),
             ))
             ->all();
     }
@@ -1624,11 +1716,15 @@ final class DatabaseSubscriptions implements Subscriptions
             throw new PeriodNotCurrent($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
         }
 
-        $price = $this->catalogue->priceFor(
+        // A seat change keeps the derived price its phase was sold at; a move
+        // onto another version asks the resolver afresh (HUMAN-QUEUE #178 (e)).
+        $openPin = $this->openPhaseFxPin($subscriptionId);
+        [$price, $fxPin] = $this->priceForPhase(
             $planVersionId,
             (string) $row->currency,
             (string) $row->billing_interval,
             (int) $row->interval_count,
+            $seatOnly ? $openPin : null,
         );
 
         $quantity ??= $previousQuantity;
@@ -1651,12 +1747,13 @@ final class DatabaseSubscriptions implements Subscriptions
         // that happened anyway, and a period that could never be priced
         // afterwards.
         $this->assertProratable($price);
-        $this->assertProratable($this->catalogue->priceFor(
+        $this->assertProratable($this->priceForPhase(
             (string) $row->plan_version_id,
             (string) $row->currency,
             (string) $row->billing_interval,
             (int) $row->interval_count,
-        ));
+            $openPin,
+        )[0]);
 
         // After every refusal, so a request that ends in a refusal does not
         // also end a trial, re-anchor a period and put a subscription.changed
@@ -1674,7 +1771,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $priceCountry = $this->countryForNewPhase($row, $planVersionId);
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity, $priceCountry
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row, $seatOnly, $previousQuantity, $priceCountry, $fxPin
         ): void {
             // The subscription row is held, and the seats re-read under it —
             // for every immediate change, not only a seat-only one. Two writers
@@ -1754,6 +1851,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'started_at' => $now,
                 'prorates' => $this->proratesAt($row, $now),
                 'price_country' => $priceCountry,
+                ...$this->fxPinColumns($fxPin),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -1789,6 +1887,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 resourceId: $subscriptionId,
                 actor: $this->actors->actor(),
                 changes: [
+                    ...$this->fxPinAudit($fxPin),
                     'from_plan_version_id' => (string) $row->plan_version_id,
                     'to_plan_version_id' => $planVersionId,
                     // The code, never the note: the audit log has no deletion
@@ -1913,12 +2012,12 @@ final class DatabaseSubscriptions implements Subscriptions
         // phase this opens at the boundary is the "previous" phase of the next
         // mid-period change, so a flat or metered price carrying several
         // seats here would reach the proration the same way /change did.
-        SeatQuantity::assertAllowed($this->catalogue->priceFor(
+        SeatQuantity::assertAllowed($this->priceForPhase(
             $planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        )->definition, $quantity);
+        )[0]->definition, $quantity);
 
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -2295,11 +2394,18 @@ final class DatabaseSubscriptions implements Subscriptions
             // the item too, the subscription would say one version and its
             // item would point at the old version's price — and the billing
             // run would charge whichever of the two it happened to read.
-            $price = $this->catalogue->priceFor(
+            //
+            // A derived price is derived NOW, at the boundary, and pinned on the
+            // phase this opens (HUMAN-QUEUE #178 (e)); the same version keeps
+            // the pin it has.
+            [$price, $fxPin] = $this->priceForPhase(
                 (string) $schedule->plan_version_id,
                 (string) $subscription->currency,
                 (string) $subscription->billing_interval,
                 (int) $subscription->interval_count,
+                (string) $subscription->plan_version_id === (string) $schedule->plan_version_id
+                    ? $this->openPhaseFxPin($subscriptionId)
+                    : null,
             );
 
             // Every condition the re-read checked, restated here. READ
@@ -2348,6 +2454,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 // 6.): the confirmed country NOW, from the row as it was
                 // before this moved it onto the scheduled version.
                 'price_country' => $priceCountry,
+                ...$this->fxPinColumns($fxPin),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -2368,6 +2475,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 resourceId: $subscriptionId,
                 actor: $this->actors->actor(),
                 changes: [
+                    ...$this->fxPinAudit($fxPin),
                     'schedule_id' => (string) $schedule->id,
                     'plan_version_id' => (string) $schedule->plan_version_id,
                     'price_id' => $price->id,
