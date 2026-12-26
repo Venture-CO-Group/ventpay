@@ -99,7 +99,8 @@ it('a határozat nélküli bizonylat külön, besorolatlan vödörbe kerül, nem
     expect($analytics->buckets)->toHaveCount(1)
         ->and($analytics->buckets[0]->treatment)->toBe(VatBucket::UNCLASSIFIED)
         ->and($analytics->buckets[0]->vat->amountMinor)->toBe(2_800)
-        ->and($analytics->buckets[0]->documents)->toBe(2);
+        // The entry with no document is booked here, but it is not a document (review round, item 4).
+        ->and($analytics->buckets[0]->documents)->toBe(1);
 });
 
 it('a kulcs, az ország és a kezelés a határozatból jön, soha nem az összegekből', function () {

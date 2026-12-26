@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Reporting\Application;
 
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationRunRow;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\Accounting\AccountingReportBundle;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportCell;
@@ -24,6 +25,8 @@ use App\Modules\Reporting\Domain\Accounting\VatBucket;
  */
 final class ReportDocumentBuilder
 {
+    public function __construct(private readonly Currencies $currencies) {}
+
     public function build(AccountingReportBundle $bundle, string $locale): ReportDocument
     {
         $meta = $bundle->meta;
@@ -94,6 +97,11 @@ final class ReportDocumentBuilder
         $rows[] = [new ReportCell($t('vat.ledger')), $blank, $blank, $this->huf($vat->ledgerNet), $this->huf($vat->ledgerVat), $blank];
         $rows[] = [new ReportCell($t('vat.difference')), $blank, $blank, new ReportCell((string) $vat->netDifference(), $vat->netDifference()), new ReportCell((string) $vat->vatDifference(), $vat->vatDifference()), $blank];
 
+        // Not a VAT base: shown on their own lines, outside the sums above.
+        foreach ($bundle->otherRevenue as $line) {
+            $rows[] = [new ReportCell($t('vat.non_base').$line->account.' '.$line->name), $blank, $blank, $this->huf($line->amount), $blank, $blank];
+        }
+
         return new ReportSection($t('vat.title'), [$t('vat.treatment'), $t('vat.country'), $t('vat.rate'), $t('vat.net'), $t('vat.vat'), $t('vat.documents')], $rows);
     }
 
@@ -159,7 +167,10 @@ final class ReportDocumentBuilder
      */
     private function run(ReconciliationRunRow $run, callable $t): array
     {
-        $minor = fn (int $amount): ReportCell => new ReportCell((string) $amount);
+        // The run's own currency, as decimal text from integer arithmetic: 12.50 EUR
+        // is "12.50", never the raw minor unit "1250".
+        $currency = $this->currencies->get($run->currency);
+        $minor = fn (int $amount): ReportCell => new ReportCell($this->plain(Money::of($amount, $currency)));
 
         return [
             new ReportCell($run->provider),

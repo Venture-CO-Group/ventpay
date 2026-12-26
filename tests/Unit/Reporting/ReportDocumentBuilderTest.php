@@ -18,6 +18,22 @@ use App\Modules\Reporting\Domain\Accounting\TrialBalanceRow;
 use App\Modules\Reporting\Domain\Accounting\VatAnalytics;
 use Illuminate\Support\Carbon;
 
+function builder_under_test(): ReportDocumentBuilder
+{
+    return new ReportDocumentBuilder(new class implements Currencies
+    {
+        public function get(string $code): Currency
+        {
+            return new Currency($code, $code === 'HUF' ? 0 : 2);
+        }
+
+        public function all(): array
+        {
+            return [];
+        }
+    });
+}
+
 function builder_bundle(bool $provisional, bool $livemode = true, bool $closed = false): AccountingReportBundle
 {
     $huf = new Currency('HUF', 0);
@@ -44,29 +60,29 @@ function builder_bundle(bool $provisional, bool $livemode = true, bool $closed =
 }
 
 it('ideiglenes főkönyvnél a jelzés a fejléc ELSŐ sora, és a dokumentumon is rajta van', function () {
-    $document = (new ReportDocumentBuilder)->build(builder_bundle(provisional: true), 'hu');
+    $document = builder_under_test()->build(builder_bundle(provisional: true), 'hu');
 
     expect($document->headerLines[0])->toBe('IDEIGLENES / PROVISIONAL')
         ->and($document->watermark)->toBe('IDEIGLENES / PROVISIONAL');
 });
 
 it('hiteles főkönyvnél nincs jelzés', function () {
-    $document = (new ReportDocumentBuilder)->build(builder_bundle(provisional: false), 'hu');
+    $document = builder_under_test()->build(builder_bundle(provisional: false), 'hu');
 
     expect($document->watermark)->toBeNull()
         ->and(implode("\n", $document->headerLines))->not->toContain('IDEIGLENES');
 });
 
 it('a világ és a zárás állapota ki van mondva', function () {
-    $live = (new ReportDocumentBuilder)->build(builder_bundle(false, livemode: true, closed: true), 'en');
-    $test = (new ReportDocumentBuilder)->build(builder_bundle(false, livemode: false, closed: false), 'en');
+    $live = builder_under_test()->build(builder_bundle(false, livemode: true, closed: true), 'en');
+    $test = builder_under_test()->build(builder_bundle(false, livemode: false, closed: false), 'en');
 
     expect(implode("\n", $live->headerLines))->toContain('LIVE')->and(implode("\n", $live->headerLines))->toContain('closed')
         ->and(implode("\n", $test->headerLines))->toContain('TEST')->and(implode("\n", $test->headerLines))->toContain('open');
 });
 
 it('a HUF összeg egész szám a cellában, a devizás összeg tizedes szöveg — float sehol', function () {
-    $document = (new ReportDocumentBuilder)->build(builder_bundle(false), 'hu');
+    $document = builder_under_test()->build(builder_bundle(false), 'hu');
 
     $trial = $document->sections[0];
     $fiscal = array_values(array_filter($document->sections, fn ($s): bool => str_contains($s->title, 'bizonylat') || str_contains($s->title, 'Fiskális')))[0];
@@ -79,15 +95,15 @@ it('a HUF összeg egész szám a cellában, a devizás összeg tizedes szöveg �
 });
 
 it('a payout hiánya ki van mondva, nem nulla', function () {
-    $document = (new ReportDocumentBuilder)->build(builder_bundle(false), 'en');
+    $document = builder_under_test()->build(builder_bundle(false), 'en');
     $text = json_encode($document->sections, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 
     expect($text)->toContain('not available');
 });
 
 it('a szakaszok kötött sorrendben és a kért nyelven jönnek', function () {
-    $hu = (new ReportDocumentBuilder)->build(builder_bundle(false), 'hu');
-    $en = (new ReportDocumentBuilder)->build(builder_bundle(false), 'en');
+    $hu = builder_under_test()->build(builder_bundle(false), 'hu');
+    $en = builder_under_test()->build(builder_bundle(false), 'en');
 
     expect(count($hu->sections))->toBe(count($en->sections))
         ->and($hu->sections[0]->title)->not->toBe($en->sections[0]->title)
@@ -97,19 +113,6 @@ it('a szakaszok kötött sorrendben és a kért nyelven jönnek', function () {
 it('az egyeztetési futás devizás összege tizedes szöveg, nem nyers minor egység', function () {
     $huf = new Currency('HUF', 0);
     $eur = new Currency('EUR', 2);
-
-    $currencies = new class implements Currencies
-    {
-        public function get(string $code): Currency
-        {
-            return $code === 'EUR' ? new Currency('EUR', 2) : new Currency('HUF', 0);
-        }
-
-        public function all(): array
-        {
-            return [];
-        }
-    };
 
     $bundle = new AccountingReportBundle(
         new ReportMeta(new ReportPeriod(2026, 5, 'UTC'), true, false, false, Carbon::parse('2026-06-02T08:00:00Z')),
@@ -126,7 +129,7 @@ it('az egyeztetési futás devizás összege tizedes szöveg, nem nyers minor eg
         [],
     );
 
-    $document = (new ReportDocumentBuilder($currencies))->build($bundle, 'en');
+    $document = builder_under_test()->build($bundle, 'en');
     $psp = array_values(array_filter($document->sections, fn ($s): bool => str_contains($s->title, 'rovider') || str_contains($s->title, 'PSP')))[0];
     $run = array_values(array_filter($psp->rows, fn (array $row): bool => $row[0]->text === 'stripe'))[0];
 

@@ -46,6 +46,7 @@ return [
         'total' => 'Total of the parts',
         'ledger' => 'Ledger total',
         'difference' => 'Difference',
+        'non_base' => 'Revenue that is not a VAT base: ',
         'treatments' => [
             'domestic' => 'Domestic',
             'oss' => 'OSS (one-stop shop)',

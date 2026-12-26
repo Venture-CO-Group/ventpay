@@ -13,7 +13,7 @@ use App\Modules\Ledger\Domain\Contracts\Journal;
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\Contracts\LedgerBrowse;
 use App\Modules\Ledger\Domain\Contracts\ReconciliationReadout;
-use App\Modules\Ledger\Domain\LedgerAccountType;
+use App\Modules\Ledger\Domain\Query\AccountMovement;
 use App\Modules\Ledger\Domain\Query\DocumentPosting;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -22,6 +22,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Reporting\Domain\Accounting\AccountingReportBundle;
 use App\Modules\Reporting\Domain\Accounting\FiscalDocumentRow;
+use App\Modules\Reporting\Domain\Accounting\NonVatRevenueLine;
 use App\Modules\Reporting\Domain\Accounting\PspReconciliationReport;
 use App\Modules\Reporting\Domain\Accounting\ReportMeta;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
@@ -87,7 +88,7 @@ final readonly class CompositeAccountingReports implements AccountingReports
             $revenuePostings,
             $this->determinations->forDocuments($documentIds),
             ledgerVat: Money::of($this->postings->outputVatTotal($period->from, $period->to, $horizon), $huf),
-            ledgerNet: Money::of($this->ledgerRevenue($movement), $huf),
+            ledgerNet: Money::of($this->postings->salesRevenueTotal($period->from, $period->to, $horizon), $huf),
             book: $huf,
         );
 
@@ -97,7 +98,12 @@ final readonly class CompositeAccountingReports implements AccountingReports
             reconciliation: $month,
         );
 
-        return new AccountingReportBundle($meta, $trial, $vat, $this->fiscalDocuments($period), $psp);
+        $other = array_map(
+            fn (AccountMovement $line): NonVatRevenueLine => new NonVatRevenueLine($line->account, $line->name, Money::of($line->hufMinor, $huf)),
+            $this->postings->otherRevenue($period->from, $period->to, $horizon),
+        );
+
+        return new AccountingReportBundle($meta, $trial, $vat, $this->fiscalDocuments($period), $psp, $other);
     }
 
     /**
@@ -138,22 +144,6 @@ final readonly class CompositeAccountingReports implements AccountingReports
             Money::of($credit, $huf),
             $this->journal->withheld($period->from, $period->to, $horizon),
         );
-    }
-
-    /**
-     * @param  array<string, array{debit: int, credit: int}>  $movement
-     */
-    private function ledgerRevenue(array $movement): int
-    {
-        $net = 0;
-
-        foreach ($this->chart->accounts() as $account) {
-            if ($account->type === LedgerAccountType::Revenue && isset($movement[$account->code])) {
-                $net += $movement[$account->code]['credit'] - $movement[$account->code]['debit'];
-            }
-        }
-
-        return $net;
     }
 
     /**

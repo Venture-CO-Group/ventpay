@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Domain\Contracts;
 
+use App\Modules\Ledger\Domain\Query\AccountMovement;
 use App\Modules\Ledger\Domain\Query\DocumentPosting;
 use Illuminate\Support\Carbon;
 
@@ -26,7 +27,11 @@ interface DocumentPostings
     public function outputVat(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 
     /**
-     * Credits less debits on the accounts of type revenue, per document.
+     * Credits less debits on the SALES revenue accounts, per document: the
+     * accounts `billing_document.finalized` and `.credited` post the net to —
+     * the base the output VAT is charged on. Derived from the posting rules
+     * and the chart, not listed here. Other revenue (realised exchange gain,
+     * recovered write-offs …) is not a VAT base: see `otherRevenue()`.
      *
      * @return list<DocumentPosting>
      */
@@ -47,4 +52,18 @@ interface DocumentPostings
      * Debits less credits on the chargeback fee account.
      */
     public function chargebackFees(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
+
+    /**
+     * Credits less debits on all the sales revenue accounts together over the
+     * whole window — the ledger's own total of the VAT base.
+     */
+    public function salesRevenueTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
+
+    /**
+     * The revenue-type accounts that are NOT a VAT base (4800 exchange gain,
+     * 4900 other income …), one line per account that moved, ordered by code.
+     *
+     * @return list<AccountMovement>
+     */
+    public function otherRevenue(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 }

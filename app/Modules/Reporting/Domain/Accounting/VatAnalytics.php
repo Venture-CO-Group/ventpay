@@ -60,7 +60,10 @@ final readonly class VatAnalytics
             $cells[$key] ??= ['treatment' => $treatment, 'country' => $country, 'rate' => $rate, 'net' => 0, 'vat' => 0, 'documents' => []];
             $cells[$key]['net'] += $net;
             $cells[$key]['vat'] += $vatMinor;
-            $cells[$key]['documents'][$documentId ?? '-'] = true;
+            // An entry that names no document is booked here but is NOT a document.
+            if ($documentId !== null) {
+                $cells[$key]['documents'][$documentId] = true;
+            }
         };
 
         foreach ($revenue as $posting) {

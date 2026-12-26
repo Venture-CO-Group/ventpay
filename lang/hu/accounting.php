@@ -46,6 +46,7 @@ return [
         'total' => 'A részek összege',
         'ledger' => 'Főkönyvi összeg',
         'difference' => 'Különbség',
+        'non_base' => 'Nem ÁFA-alapú bevétel: ',
         'treatments' => [
             'domestic' => 'Belföldi',
             'oss' => 'OSS (egyablakos rendszer)',

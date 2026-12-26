@@ -6,11 +6,13 @@ namespace App\Modules\Ledger\Infrastructure\Query;
 
 use App\Modules\Ledger\Domain\Contracts\DocumentPostings;
 use App\Modules\Ledger\Domain\Contracts\Journal;
+use App\Modules\Ledger\Domain\Query\AccountMovement;
 use App\Modules\Ledger\Domain\Query\DocumentPosting;
 use App\Modules\Platform\Domain\Money\Rounding;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 
 final readonly class DatabaseDocumentPostings implements DocumentPostings
 {
@@ -35,8 +37,74 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
     public function revenue(Carbon $from, Carbon $to, ?int $settledBelow = null): array
     {
         return $this->grouped($from, $to, $settledBelow, fn (Builder $q) => $q
-            ->join('ledger_accounts', 'ledger_accounts.code', '=', 'journal_lines.account_code')
-            ->where('ledger_accounts.type', 'revenue'));
+            ->whereIn('journal_lines.account_code', $this->salesRevenueAccounts()));
+    }
+
+    public function salesRevenueTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int
+    {
+        $movement = $this->journal->trialBalance($from, $to, $settledBelow);
+        $total = 0;
+
+        foreach ($this->salesRevenueAccounts() as $account) {
+            $row = $movement[$account] ?? null;
+            $total += $row === null ? 0 : $row['credit'] - $row['debit'];
+        }
+
+        return $total;
+    }
+
+    public function otherRevenue(Carbon $from, Carbon $to, ?int $settledBelow = null): array
+    {
+        $movement = $this->journal->trialBalance($from, $to, $settledBelow);
+        $sales = $this->salesRevenueAccounts();
+        $lines = [];
+
+        $accounts = $this->database->connection()->table('ledger_accounts')
+            ->where('type', 'revenue')->orderBy('code')->get(['code', 'name']);
+
+        foreach ($accounts as $account) {
+            $code = (string) $account->code;
+            $row = $movement[$code] ?? null;
+
+            if (in_array($code, $sales, true) || $row === null) {
+                continue;
+            }
+
+            $lines[] = new AccountMovement($code, (string) $account->name, $row['credit'] - $row['debit']);
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The revenue accounts the document postings credit the NET to: the lines
+     * of the `finalized` and `credited` mappings that name the `net` amount, on
+     * an account the chart types as revenue. Read from the rules, so a new
+     * sales account added there is a VAT base without a change here — and an
+     * account only a recovery or an exchange difference posts to is not.
+     *
+     * @return list<string>
+     */
+    private function salesRevenueAccounts(): array
+    {
+        $codes = [];
+
+        foreach (['finalized', 'credited'] as $event) {
+            /** @var list<array{account?: string, amount?: string}> $lines */
+            $lines = Config::get("ventpay.ledger.mappings.billing_document.{$event}.lines", []);
+
+            foreach ($lines as $line) {
+                if (($line['amount'] ?? null) === 'net' && isset($line['account'])) {
+                    $codes[$line['account']] = true;
+                }
+            }
+        }
+
+        $revenue = $this->database->connection()->table('ledger_accounts')
+            ->where('type', 'revenue')->whereIn('code', array_map('strval', array_keys($codes)))
+            ->orderBy('code')->pluck('code')->map(fn (mixed $c): string => (string) $c)->all();
+
+        return array_values($revenue);
     }
 
     public function outputVatTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int

@@ -12,6 +12,7 @@ final readonly class AccountingReportBundle
 {
     /**
      * @param  list<FiscalDocumentRow>  $fiscalDocuments
+     * @param  list<NonVatRevenueLine>  $otherRevenue  revenue that is not a VAT base (4800, 4900 …)
      */
     public function __construct(
         public ReportMeta $meta,
@@ -19,5 +20,6 @@ final readonly class AccountingReportBundle
         public VatAnalytics $vat,
         public array $fiscalDocuments,
         public PspReconciliationReport $psp,
+        public array $otherRevenue = [],
     ) {}
 }

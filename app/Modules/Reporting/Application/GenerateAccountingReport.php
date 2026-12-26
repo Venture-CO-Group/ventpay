@@ -66,7 +66,7 @@ final class GenerateAccountingReport implements ShouldQueue
 
             try {
                 $bundle = $runner->runMonth($this->tenantId, $export->year, $export->month, $this->mode);
-                $files->write((new ReportDocumentBuilder)->build($bundle, $export->locale), $export->format, $path);
+                $files->write(app(ReportDocumentBuilder::class)->build($bundle, $export->locale), $export->format, $path);
 
                 $exports->markReady(
                     $export->id,
