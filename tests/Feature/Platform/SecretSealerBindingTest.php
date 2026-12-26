@@ -122,3 +122,27 @@ it('logs an unusable ring once without any key material', function () {
         && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'canary')
         && ! str_contains($message, 'canary'))->atLeast()->once();
 });
+
+it('warns once, without any key material, when a ring is configured but the library cannot be had', function () {
+    Log::spy();
+    SecretSealerFactory::forgetWarnings();
+    configure_kms('/nonexistent/libventure_crypto_core.so', key_ring_spec('k1'), 'k1');
+
+    expect(app(SecretSealer::class))->toBeInstanceOf(NullSecretSealer::class);
+    app()->forgetInstance(SecretSealer::class);
+    app(SecretSealer::class);
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []): bool => str_contains($message, 'kms.library_unavailable_with_ring')
+        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR).$message, 'nonexistent')
+        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR).$message, key_ring_spec('k1')))->once();
+});
+
+it('does not warn about a missing library when there is no ring either (the default state of every install)', function () {
+    Log::spy();
+    SecretSealerFactory::forgetWarnings();
+    configure_kms(null, null, null);
+
+    app(SecretSealer::class);
+
+    Log::shouldNotHaveReceived('warning');
+});

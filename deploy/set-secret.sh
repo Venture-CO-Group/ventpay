@@ -134,11 +134,28 @@ case "$key" in
     *) echo "usage: set-secret.sh <STRIPE_SECRET|STRIPE_WEBHOOK_SECRET|STRIPE_LIVE_SECRET|STRIPE_LIVE_WEBHOOK_SECRET|STRIPE_[LIVE_]CONNECT_WEBHOOK_SECRET|STRIPE_[LIVE_]PUBLISHABLE_KEY|VENTSSO_CLIENT_ID|VENTSSO_CLIENT_SECRET|VENTSSO_MEMBERS_CLIENT_ID|VENTSSO_MEMBERS_CLIENT_SECRET|VENTSSO_MEMBERS_ORGANIZATION_ID|SZAMLAZZ_AGENT_KEY|SZAMLAZZ_TEST_AGENT_KEY|VENTMAIL_API_KEY|MEILISEARCH_KEY|MEILISEARCH_MASTER_KEY|ELAVON_[LIVE_]MERCHANT_ALIAS|ELAVON_[LIVE_]SECRET_KEY|ELAVON_[LIVE_]WEBHOOK_SIGNER_ID|ELAVON_[LIVE_]WEBHOOK_SECRET|VENTPAY_MERCHANT_SECRETS_KEY|VENTPAY_MERCHANT_SECRETS_PREVIOUS_KEYS|REVERB_APP_ID|REVERB_APP_KEY|REVERB_APP_SECRET|VENTPAY_KMS_KEYS|VENTPAY_KMS_ACTIVE_KID | --generate <kid>>" >&2; exit 2 ;;
 esac
 
+# The ring already in .env, checked before anything is built upon it: the append-only comparison and --generate both
+# trust it, so a damaged one (hand-edited, truncated) must stop them rather than be extended or "preserved".
+existing_ring_is_sound() { # <ring>: empty, or kid:base64(32 bytes) pairs with unique kids and keys
+    local ring="$1" pair pair_kid pair_key seen_kids="," seen_keys=","
+    [ -z "$ring" ] && return 0
+    [[ "$ring" =~ ^[a-z0-9]{1,16}:[A-Za-z0-9+/]{43}=(,[a-z0-9]{1,16}:[A-Za-z0-9+/]{43}=)*$ ]] || return 1
+    IFS=',' read -ra pairs <<<"$ring"
+    for pair in "${pairs[@]}"; do
+        pair_kid="${pair%%:*}"
+        pair_key="${pair#*:}"
+        [[ "$seen_kids" != *",$pair_kid,"* && "$seen_keys" != *",$pair_key,"* ]] || return 1
+        seen_kids="$seen_kids$pair_kid,"
+        seen_keys="$seen_keys$pair_key,"
+    done
+}
+
 if [ "$generate" = true ]; then
     # A root key is made here and never travels: 32 bytes of the kernel's CSPRNG, base64 (44 characters, one '=').
     # Neither stdin nor the terminal is read, and nothing is printed. It joins the ring already in .env.
     new_kid="$kid"
     ring_now="$(sed -n 's/^VENTPAY_KMS_KEYS=//p' .env | tail -1)"
+    existing_ring_is_sound "$ring_now" || { echo "the VENTPAY_KMS_KEYS already in .env is not a well-formed ring; fix it by hand first. nothing changed" >&2; exit 1; }
     IFS=',' read -ra have <<<"$ring_now"
     for entry in ${have[@]+"${have[@]}"}; do
         [ -z "$entry" ] && continue
@@ -256,6 +273,7 @@ if [ "$key" = VENTPAY_KMS_KEYS ]; then
     # appears once (the same key under two kids is a rotation in name only: the "old" kid could be removed while
     # its key still opens everything), a key is not all zeros, and an existing entry is never dropped or changed.
     existing="$(sed -n 's/^VENTPAY_KMS_KEYS=//p' .env | tail -1)"
+    existing_ring_is_sound "$existing" || { echo "the VENTPAY_KMS_KEYS already in .env is not a well-formed ring; fix it by hand first. nothing changed" >&2; exit 1; }
     seen_kids=","
     seen_keys=","
     IFS=',' read -ra pairs <<<"$value"

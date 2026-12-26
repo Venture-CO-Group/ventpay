@@ -18,18 +18,22 @@ use Venture\Kms\KeyRing;
  * the reason — otherwise. It never throws: a missing library or a broken ring
  * must not stop the application booting, only the things that need a secret.
  *
- * A ring that is configured but not valid is logged once per process, with
- * nothing of it in the line: that is an operator's mistake worth hearing
- * about, where an unset ring is simply a box with no sealed secrets.
+ * A ring that is configured but not valid — or a ring with no loadable
+ * library — is logged once per process, with nothing of it in the line: that
+ * is an operator's mistake worth hearing about, where an unset ring is simply
+ * a box with no sealed secrets.
  */
 final class SecretSealerFactory
 {
     private static bool $warnedAboutRing = false;
 
+    private static bool $warnedAboutLibrary = false;
+
     /** For tests: the once-per-process warning is process state. */
     public static function forgetWarnings(): void
     {
         self::$warnedAboutRing = false;
+        self::$warnedAboutLibrary = false;
     }
 
     public function make(): SecretSealer
@@ -37,6 +41,13 @@ final class SecretSealerFactory
         $crypto = $this->library();
 
         if ($crypto === null) {
+            // A ring was configured and the library is gone (the image lost it, a wrong path, ffi.enable blocking
+            // the binding): that is not "a box with no sealed secrets", it is a box that cannot open the ones it has.
+            if (self::ringIsConfigured() && ! self::$warnedAboutLibrary) {
+                self::$warnedAboutLibrary = true;
+                Log::warning('kms.library_unavailable_with_ring: VENTPAY_KMS_KEYS is set but the crypto-core library cannot be loaded (CRYPTO_CORE_LIBRARY, ext-ffi, ffi.enable); no connector secret can be sealed or opened.');
+            }
+
             return new NullSecretSealer(SecretSealer::UNAVAILABLE_LIBRARY);
         }
 
@@ -45,6 +56,13 @@ final class SecretSealerFactory
         return $ring === null
             ? new NullSecretSealer(SecretSealer::UNAVAILABLE_KEY_RING)
             : new VentureKmsSecretSealer($crypto, $ring);
+    }
+
+    private static function ringIsConfigured(): bool
+    {
+        $keys = Config::get('ventpay.kms.keys');
+
+        return is_string($keys) && trim($keys) !== '';
     }
 
     private function library(): ?VentureCrypto

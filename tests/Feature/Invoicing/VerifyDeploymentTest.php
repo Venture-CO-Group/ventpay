@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
@@ -508,5 +509,38 @@ it('V7a: INVOICING_MERCHANT_LIVE csak CONNECT_LIVE mellett — az ellentmondás 
     $this->artisan('ventpay:verify-deployment')
         ->expectsOutputToContain('INVOICING_MERCHANT_LIVE is on while CONNECT_LIVE is off')
         ->doesntExpectOutputToContain(substr($key, 7, 20))
+        ->assertFailed();
+});
+
+it('connector-secret KMS: with no ring configured the check passes and asks nothing of the image (the default state)', function () {
+    config()->set('ventpay.kms.keys', null);
+    config()->set('ventpay.kms.library', null);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('connector-secret KMS (ADR 0014)')
+        ->assertSuccessful();
+});
+
+it('connector-secret KMS: a ring without a usable library FAILS the deployment check (the Null sealer would be bound silently)', function () {
+    config()->set('ventpay.kms.keys', 'k1:'.base64_encode(hash('sha256', 'ventpay-verify-ring', true)));
+    config()->set('ventpay.kms.active_kid', 'k1');
+    config()->set('ventpay.kms.library', '/nonexistent/libventure_crypto_core.so');
+    app()->forgetInstance(SecretSealer::class);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('VENTPAY_KMS_KEYS is set, but no sealer can be built')
+        ->assertFailed();
+});
+
+it('connector-secret KMS: a ring with the library passes the sealer check; the php-fpm check names what it needs', function () {
+    config()->set('ventpay.kms.keys', 'k1:'.base64_encode(hash('sha256', 'ventpay-verify-ring', true)));
+    config()->set('ventpay.kms.active_kid', 'k1');
+    config()->set('ventpay.kms.library', require_crypto_core());
+    app()->forgetInstance(SecretSealer::class);
+
+    // The php-fpm half cannot pass in a test process (no preload is configured here): it must say what it found.
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('ok    connector-secret KMS (ADR 0014): the sealer is available')
+        ->expectsOutputToContain('opcache.preload')
         ->assertFailed();
 });

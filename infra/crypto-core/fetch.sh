@@ -30,10 +30,12 @@ api="https://api.github.com/repos/Venture-CO-Group/venture-crypto-core"
 # The token reaches curl on stdin (-H @-), never on its command line (visible in ps).
 auth() { printf 'Authorization: Bearer %s\n' "$token"; }
 
-id="$(auth | curl -fsS --retry 3 --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
-    "$api/releases/tags/$tag" | php -r '
-        $r = json_decode(stream_get_contents(STDIN), true);
-        foreach ($r["assets"] ?? [] as $a) { if ($a["name"] === $argv[1]) { echo $a["id"]; } }' "$asset")"
+# curl's own status is checked (sh has no pipefail): a refused token or a 404 is reported as that, not as "asset not found".
+release="$(auth | curl -fsS --retry 3 --max-time 30 -H @- -H 'Accept: application/vnd.github+json' "$api/releases/tags/$tag")" ||
+    { echo "crypto-core: could not read release $tag (the token cannot see the repository, or the network failed)" >&2; exit 1; }
+id="$(printf '%s' "$release" | php -r '
+    $r = json_decode(stream_get_contents(STDIN), true);
+    foreach ($r["assets"] ?? [] as $a) { if ($a["name"] === $argv[1]) { echo $a["id"]; } }' "$asset")"
 [ -n "$id" ] || { echo "crypto-core: $asset not found in release $tag" >&2; exit 1; }
 
 tmp="$(mktemp)"

@@ -26,10 +26,26 @@ final class WalksSealedColumns
     public function __construct(private readonly DatabaseManager $database) {}
 
     /**
+     * Refuses the application role. Its restrictive mode policy would hide rows from a walk that binds the tenant
+     * only, and an empty read must never be mistaken for an empty ring.
+     *
+     * @throws OwnerConnectionRequired
+     */
+    public function assertOwnerConnection(string $connection): void
+    {
+        $user = (string) $this->database->connection($connection)->selectOne('select current_user as u')?->u;
+
+        if ($user === (string) Config::get('ventpay.tenancy.app_role')) {
+            throw OwnerConnectionRequired::for($connection);
+        }
+    }
+
+    /**
      * @param  Closure(ConnectionInterface, string): void  $each  the connection with the tenant bound, and the tenant id
      */
     public function eachTenant(string $connection, Closure $each): void
     {
+        $this->assertOwnerConnection($connection);
         $owner = $this->database->connection($connection);
         $variable = (string) Config::get('ventpay.tenancy.session_variable');
 

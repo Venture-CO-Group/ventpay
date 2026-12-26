@@ -24,15 +24,21 @@ HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follow
   (SealedSecret v2 on venture/kms, per-tenant HKDF KEK, AAD `ventpay:connector-secret:v1|…`, `test`/`live` in both the AAD and the KEK
   info), `NullSecretSealer`, `SecretSealerFactory`, and the `SealedColumns` registry. `ventpay.kms.{library,keys,active_kid}`.
 - **Commands (run from `ops`, never scheduled, not part of `run-owner-maintenance`):** `ventpay:secrets:rewrap` (`--dry-run`; one tenant
-  GUC per tenant under FORCE RLS; optimistic per-row write; one `connector_secret.rewrapped` audit row per tenant and world, no
-  value) and `ventpay:secrets:kek-status` (non-zero for a kid outside the ring).
+  GUC per tenant under FORCE RLS; optimistic per-row write; a `connector_secret.rewrapped` audit row per batch, tenant and world,
+  written as the run goes so an interrupted run has recorded what it moved — no value; an unbindable row is audited under its own
+  world) and `ventpay:secrets:kek-status` (non-zero for a kid outside the ring). **Both refuse the application role's connection**
+  (its restrictive mode policy hides every row, and "0 rows" would read as "this old kid may be removed").
+- **A ring without a library is loud:** the factory logs `kms.library_unavailable_with_ring` once (no key material) instead of binding the
+  Null sealer silently, and `ventpay:verify-deployment` FAILS when `VENTPAY_KMS_KEYS` is set but no sealer can be built (it also does a
+  seal/open round trip), and checks the php-fpm half the CLI cannot show: `ffi.enable`, a readable `opcache.preload`, and a child PHP that
+  preloads exactly that file and must find the binding class declared.
 - **Deploy:** `set-secret.sh` accepts `VENTPAY_KMS_KEYS` (append-only; unique kids and keys; 32 bytes; no all-zero key) and
   `VENTPAY_KMS_ACTIVE_KID` (must be in the ring), and `--generate <kid>` makes a root key on the box from `/dev/urandom` and prints
   nothing secret. `init-env.sh` and the examples carry both, empty.
 - **Guards:** `NoRawCryptoTest` (no `sodium_*`/`openssl_*` in `app/`), `SealedColumnsAreRegisteredTest`, `KmsConfigurationTest`,
   `CryptoCoreSupplyChainTest`, the KAT vector file copied verbatim from venture-kms, and a NOSUPERUSER probe-role test proving the rewrap
   is bound by FORCE RLS per tenant.
-- `scripts/license-check.php` allows the family's own `venture/*` Composer packages under their declared `proprietary` licence.
+- `scripts/license-check.php` allows the family's own `venture/kms` and `venture/crypto-core` (an exact list) under their declared `proprietary` licence.
 
 ## [1.44.0] — unreleased — the ventHub customer API
 
@@ -57,6 +63,7 @@ Decisions and the human steps: HUMAN-QUEUE #182.
   organisation id); and when the tenant has a return-origin allow-list (`tenant_return_urls`), `success_url` and
   `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
 - OpenAPI and `sdk/ventpay-v1.ts` regenerated.
+
 ## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
 
 Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default

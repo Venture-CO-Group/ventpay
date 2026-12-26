@@ -12,7 +12,7 @@ declare(strict_types=1);
  *
  * A dual licence passes when any one of its options is allowed (the dependency
  * is then used under that option). The family's own private packages
- * (@venture-co-group/* on npm, venture/* on Composer: venture/kms and
+ * (@venture-co-group/* on npm; on Composer exactly venture/kms and
  * venture/crypto-core) are proprietary by design and allowed by name — but only
  * under the licence they declare, so a package that changes it is seen.
  */
@@ -22,7 +22,8 @@ const ALLOWED = [
     'MPL-2.0', 'CC0-1.0', 'Unlicense', 'BlueOak-1.0.0', 'Python-2.0', 'CC-BY-4.0',
 ];
 const OWN_SCOPE = '@venture-co-group/';
-const OWN_COMPOSER_VENDOR = 'venture/';
+// An exact list, not a vendor prefix: a new `venture/*` dependency is a decision, not a side effect.
+const OWN_COMPOSER_PACKAGES = ['venture/kms', 'venture/crypto-core'];
 
 $failures = [];
 
@@ -34,7 +35,7 @@ if (! is_array($decoded) || ! is_array($decoded['dependencies'] ?? null)) {
 }
 foreach ($decoded['dependencies'] as $name => $info) {
     $licences = (array) ($info['license'] ?? []);
-    if (str_starts_with((string) $name, OWN_COMPOSER_VENDOR) && $licences === ['proprietary']) {
+    if (in_array((string) $name, OWN_COMPOSER_PACKAGES, true) && $licences === ['proprietary']) {
         continue;
     }
     if (array_intersect($licences, ALLOWED) === []) {

@@ -3,7 +3,11 @@
 declare(strict_types=1);
 
 use App\Console\Commands\VentpayRunOwnerMaintenanceCommand;
+use App\Modules\Platform\Application\Secrets\RewrapSealedSecrets;
+use App\Modules\Platform\Application\Secrets\WalksSealedColumns;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Secrets\SealedColumn;
 use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use App\Modules\Platform\Domain\Secrets\Secret;
@@ -34,7 +38,9 @@ const PROBE_ROLE = 'ventpay_m78_probe';
 const PROBE_CONNECTION = 'pgsql_m78_probe';
 
 beforeEach(function () {
-    $library = require_crypto_core();
+    // No skip here: the tests that need no library (the connection guard, the empty registry) run in the zero-credentials job too.
+    // A test that seals calls activate_kid(), which skips where there is no library.
+    $library = crypto_core_library();
     $this->useCommittedSchema();
     $this->owner = DB::connection('pgsql_owner');
 
@@ -61,7 +67,7 @@ beforeEach(function () {
     $this->owner->statement('grant select, update on '.PROBE_TABLE.' to '.PROBE_ROLE);
     $this->owner->statement('grant select on tenants to '.PROBE_ROLE);
 
-    config(['ventpay.kms.library' => $library, 'ventpay.kms.keys' => probe_ring_spec(), 'ventpay.kms.active_kid' => 'k0']);
+    config(['ventpay.kms.library' => $library ?? '', 'ventpay.kms.keys' => probe_ring_spec(), 'ventpay.kms.active_kid' => 'k0']);
     app()->forgetInstance(SecretSealer::class);
 
     app(SealedColumns::class)->register(new SealedColumn(
@@ -80,12 +86,11 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    // Without the library beforeEach skipped before the owner connection was set up: nothing to clean.
-    if (! isset($this->owner)) {
-        return;
-    }
-
     $this->owner->statement('drop table if exists '.PROBE_TABLE);
+    // The probe role is cluster-wide state: it does not outlive the test that made it.
+    DB::purge(PROBE_CONNECTION);
+    $this->owner->statement(sprintf('drop owned by %s', PROBE_ROLE));
+    $this->owner->statement(sprintf('drop role if exists %s', PROBE_ROLE));
     $this->clearCommittedData();
 });
 
@@ -100,6 +105,7 @@ function probe_ring_spec(): string
 /** Make the ring's active kid the given one, and resolve a fresh sealer. */
 function activate_kid(string $kid): SecretSealer
 {
+    require_crypto_core();
     config(['ventpay.kms.active_kid' => $kid]);
     app()->forgetInstance(SecretSealer::class);
 
@@ -404,4 +410,127 @@ it('is not part of the routine owner maintenance, and defaults to the owner conn
     expect(VentpayRunOwnerMaintenanceCommand::DAILY)->not->toContain('ventpay:secrets:rewrap')
         ->and($command->getDefinition()->getOption('connection')->getDefault())->toBe('pgsql_owner')
         ->and(Artisan::all()['ventpay:secrets:kek-status']->getDefinition()->getOption('connection')->getDefault())->toBe('pgsql_owner');
+});
+
+/** A sealer that behaves as the inner one, except that rewrap() runs a hook first (to interrupt or race a run). */
+function rewrap_hooked_sealer(SecretSealer $inner, Closure $hook): SecretSealer
+{
+    return new class($inner, $hook) implements SecretSealer
+    {
+        public function __construct(private SecretSealer $inner, private Closure $hook) {}
+
+        public function available(): bool
+        {
+            return $this->inner->available();
+        }
+
+        public function unavailableReason(): ?string
+        {
+            return $this->inner->unavailableReason();
+        }
+
+        public function seal(Secret $secret, SecretBinding $binding): string
+        {
+            return $this->inner->seal($secret, $binding);
+        }
+
+        public function open(string $sealed, SecretBinding $binding): Secret
+        {
+            return $this->inner->open($sealed, $binding);
+        }
+
+        public function needsRewrap(string $sealed): bool
+        {
+            return $this->inner->needsRewrap($sealed);
+        }
+
+        public function rewrap(string $sealed, SecretBinding $binding): string
+        {
+            ($this->hook)($binding);
+
+            return $this->inner->rewrap($sealed, $binding);
+        }
+
+        public function keyIdOf(string $sealed): ?string
+        {
+            return $this->inner->keyIdOf($sealed);
+        }
+
+        public function activeKeyId(): ?string
+        {
+            return $this->inner->activeKeyId();
+        }
+
+        public function keyIds(): array
+        {
+            return $this->inner->keyIds();
+        }
+    };
+}
+
+it('refuses to run on the application role: its mode policy hides every row, and "0 rows" would read as a clean ring', function (string $command) {
+    // The app role is bound by the RESTRICTIVE mode_isolation policy as well, which the walk (tenant GUC only) does not satisfy:
+    // on that connection a count is an empty table. Library-independent: the refusal comes before anything else.
+    $role = (string) config('ventpay.tenancy.app_role');
+    expect(DB::connection('pgsql')->selectOne('select current_user as u')->u)->toBe($role);
+
+    $this->artisan($command, ['--connection' => 'pgsql'])
+        ->expectsOutputToContain('owner connection')
+        ->doesntExpectOutputToContain('may be removed')
+        ->assertFailed();
+})->with(['ventpay:secrets:rewrap', 'ventpay:secrets:kek-status']);
+
+it('an interrupted rewrap still leaves an audit row for the rows it had already moved', function () {
+    $old = activate_kid('k0');
+    $tenant = probe_tenant('alpha');
+    probe_row($tenant, false, $old);
+    probe_row($tenant, false, $old);
+    probe_row($tenant, false, $old);
+    $real = activate_kid('k1');
+
+    $calls = 0;
+    app()->instance(SecretSealer::class, rewrap_hooked_sealer($real, function () use (&$calls): void {
+        if (++$calls === 3) {
+            throw new RuntimeException('the process was interrupted');
+        }
+    }));
+
+    expect(fn () => Artisan::call('ventpay:secrets:rewrap', ['--connection' => PROBE_CONNECTION]))->toThrow(RuntimeException::class);
+
+    $audit = $this->owner->table('audit_logs')->where('tenant_id', $tenant)->where('action', 'connector_secret.rewrapped')->get();
+    $moved = $this->owner->table(PROBE_TABLE)->where('kid', 'k1')->count();
+    expect($moved)->toBe(2)
+        ->and($audit->sum(fn (object $row): int => json_decode((string) $row->changes, true)['rewrapped']))->toBe(2);
+});
+
+it('audits a rewrap batch by batch, not once at the end', function () {
+    $old = activate_kid('k0');
+    $tenant = probe_tenant('alpha');
+    foreach (range(1, 3) as $_) {
+        probe_row($tenant, false, $old);
+    }
+    activate_kid('k1');
+
+    $run = new RewrapSealedSecrets(app(SecretSealer::class), app(SealedColumns::class), app(WalksSealedColumns::class), app(TenantContext::class), app(AuditLog::class), batch: 2);
+    $run->run(PROBE_CONNECTION);
+
+    $audit = $this->owner->table('audit_logs')->where('tenant_id', $tenant)->where('action', 'connector_secret.rewrapped')->get();
+    expect($audit)->toHaveCount(2)
+        ->and($audit->sum(fn (object $row): int => json_decode((string) $row->changes, true)['rewrapped']))->toBe(3);
+});
+
+it('audits a row it cannot even bind under the row\'s own world, not always the test one', function () {
+    $old = activate_kid('k0');
+    $tenant = probe_tenant('alpha');
+    $row = probe_row($tenant, true, $old);
+    // A slot the binding refuses: the row cannot be bound, so it cannot be opened — and its world is still the live one.
+    $this->owner->table(PROBE_TABLE)->where('id', $row['id'])->update(['slot' => 'Bad-Slot']);
+    activate_kid('k1');
+
+    $this->artisan('ventpay:secrets:rewrap', ['--connection' => PROBE_CONNECTION])->assertFailed();
+
+    $audit = $this->owner->table('audit_logs')->where('tenant_id', $tenant)->where('action', 'connector_secret.rewrapped')->get();
+    expect($audit)->toHaveCount(1)
+        ->and($audit[0]->livemode)->toBeTrue()
+        ->and(json_decode((string) $audit[0]->changes, true)['failed'])->toBe(1);
 });

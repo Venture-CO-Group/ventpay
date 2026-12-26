@@ -31,8 +31,9 @@ use Throwable;
  * Runs on an owner-side connection (every tenant, both worlds), so in
  * production only in the one-off `ops` container — never in the scheduler,
  * whose containers do not hold the owner's password. Logs ids and kids only;
- * an applied run leaves one audit row per tenant and world, with counts and
- * kids, never a value.
+ * an applied run leaves one audit row per batch, tenant and world, written
+ * as it goes (so an interrupted run has recorded what it moved), with counts
+ * and kids, never a value.
  */
 final class RewrapSealedSecrets
 {
@@ -66,53 +67,61 @@ final class RewrapSealedSecrets
 
         $toKid = (string) $this->sealer->activeKeyId();
         $result = [];
-        /** @var array<string, array{tenant: string, mode: Mode, from: array<string, int>, rewrapped: int, changed: int, failed: list<string>}> $audited */
-        $audited = [];
 
         foreach ($this->columns->all() as $column) {
             $tally = [...self::EMPTY, 'failed_ids' => []];
 
-            $this->walk->eachTenant($connection, function (ConnectionInterface $owner, string $tenantId) use ($column, $dryRun, $progress, &$tally, &$audited): void {
+            $this->walk->eachTenant($connection, function (ConnectionInterface $owner, string $tenantId) use ($column, $dryRun, $progress, $toKid, &$tally): void {
                 $after = '';
+                /** @var array<string, array{mode: Mode, from: array<string, int>, rewrapped: int, changed: int, failed: list<string>}> $pending by world: moved, not yet audited */
+                $pending = [];
 
-                do {
-                    $rows = $this->walk->rows($owner, $column, $tenantId, $after, $this->batch);
+                try {
+                    do {
+                        $rows = $this->walk->rows($owner, $column, $tenantId, $after, $this->batch);
 
-                    foreach ($rows as $row) {
-                        $after = (string) $row->id;
-                        $tally['scanned']++;
-                        [$outcome, $world, $from] = $this->row($owner, $column, $row, $dryRun);
-                        $tally[$outcome]++;
-
-                        if ($outcome === 'failed') {
-                            $tally['failed_ids'][] = $after;
-                        }
-
-                        if ($outcome !== 'current') {
-                            $key = $tenantId.'|'.$world->value;
-                            $audited[$key] ??= ['tenant' => $tenantId, 'mode' => $world, 'from' => [], 'rewrapped' => 0, 'changed' => 0, 'failed' => []];
-                            $audited[$key]['from'][$from] = ($audited[$key]['from'][$from] ?? 0) + 1;
+                        foreach ($rows as $row) {
+                            $after = (string) $row->id;
+                            $tally['scanned']++;
+                            [$outcome, $world, $from] = $this->row($owner, $column, $row, $dryRun);
+                            $tally[$outcome]++;
 
                             if ($outcome === 'failed') {
-                                $audited[$key]['failed'][] = $after;
-                            } else {
-                                $audited[$key][$outcome]++;
+                                $tally['failed_ids'][] = $after;
+                            }
+
+                            if ($outcome !== 'current') {
+                                $pending[$world->value] ??= ['mode' => $world, 'from' => [], 'rewrapped' => 0, 'changed' => 0, 'failed' => []];
+                                $pending[$world->value]['from'][$from] = ($pending[$world->value]['from'][$from] ?? 0) + 1;
+
+                                if ($outcome === 'failed') {
+                                    $pending[$world->value]['failed'][] = $after;
+                                } else {
+                                    $pending[$world->value][$outcome]++;
+                                }
                             }
                         }
-                    }
 
-                    if ($progress !== null && $rows->isNotEmpty()) {
-                        $progress($column->name(), array_diff_key($tally, ['failed_ids' => true]));
+                        // After every batch, not at the end of the run: a run that dies later has still left its record.
+                        if (! $dryRun) {
+                            $this->audit($tenantId, $pending, $toKid);
+                            $pending = [];
+                        }
+
+                        if ($progress !== null && $rows->isNotEmpty()) {
+                            $progress($column->name(), array_diff_key($tally, ['failed_ids' => true]));
+                        }
+                    } while ($rows->count() === $this->batch);
+                } finally {
+                    // An exception inside a batch: the rows of that batch already moved are audited all the same.
+                    if (! $dryRun && $pending !== []) {
+                        $this->audit($tenantId, $pending, $toKid);
                     }
-                } while ($rows->count() === $this->batch);
+                }
             });
 
             $result[$column->name()] = $tally;
             Log::info('secrets.rewrap_column', ['event' => 'secrets.rewrap_column', 'column' => $column->name(), 'dry_run' => $dryRun, 'to_kid' => $toKid, ...array_diff_key($tally, ['failed_ids' => true])]);
-        }
-
-        if (! $dryRun) {
-            $this->audit($audited, $toKid);
         }
 
         return $result;
@@ -129,8 +138,11 @@ final class RewrapSealedSecrets
         } catch (Throwable) {
             Log::warning('secrets.rewrap_failed', ['event' => 'secrets.rewrap_failed', 'column' => $column->name(), 'row_id' => (string) $row->id, 'kid' => $from]);
 
-            // A row the module cannot even bind is a row that does not open; it has no world to audit under, so the test one.
-            return ['failed', Mode::Test, $from];
+            // A row the module cannot even bind is a row that does not open. Its world is still its own (the row's
+            // `livemode`, when the table has one — every tenant table that holds a secret does): audited under that.
+            $world = property_exists($row, 'livemode') && $row->livemode !== null ? Mode::fromLivemode((bool) $row->livemode) : Mode::Test;
+
+            return ['failed', $world, $from];
         }
 
         if (! $this->sealer->needsRewrap($old)) {
@@ -164,15 +176,15 @@ final class RewrapSealedSecrets
     }
 
     /**
-     * One audit row per tenant and world: the kids rows moved from, the kid they moved to, the counts —
-     * and the ids of the rows that failed. Never a sealed text, never a value.
+     * One audit row per world of the tenant for what a batch moved: the kids rows moved from, the kid they moved to, the
+     * counts — and the ids of the rows that failed. Never a sealed text, never a value.
      *
-     * @param  array<string, array{tenant: string, mode: Mode, from: array<string, int>, rewrapped: int, changed: int, failed: list<string>}>  $audited
+     * @param  array<string, array{mode: Mode, from: array<string, int>, rewrapped: int, changed: int, failed: list<string>}>  $pending
      */
-    private function audit(array $audited, string $toKid): void
+    private function audit(string $tenantId, array $pending, string $toKid): void
     {
-        foreach ($audited as $entry) {
-            $this->tenants->runFor($entry['tenant'], fn () => $this->audit->record(
+        foreach ($pending as $entry) {
+            $this->tenants->runFor($tenantId, fn () => $this->audit->record(
                 action: 'connector_secret.rewrapped',
                 resourceType: 'connector_secret',
                 resourceId: null,

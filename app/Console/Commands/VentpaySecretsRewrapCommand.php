@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Modules\Platform\Application\Secrets\OwnerConnectionRequired;
 use App\Modules\Platform\Application\Secrets\RewrapSealedSecrets;
 use App\Modules\Platform\Application\Secrets\SealerUnavailable;
+use App\Modules\Platform\Application\Secrets\WalksSealedColumns;
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use App\Modules\Platform\Domain\Secrets\SealRefused;
@@ -32,9 +34,17 @@ final class VentpaySecretsRewrapCommand extends Command
     /** @var string */
     protected $description = 'Re-wrap every sealed connector secret under the active key (ADR 0014)';
 
-    public function handle(RewrapSealedSecrets $rewrap, SecretSealer $sealer, SealedColumns $columns): int
+    public function handle(RewrapSealedSecrets $rewrap, SecretSealer $sealer, SealedColumns $columns, WalksSealedColumns $walk): int
     {
         $dryRun = (bool) $this->option('dry-run');
+
+        try {
+            $walk->assertOwnerConnection((string) $this->option('connection'));
+        } catch (OwnerConnectionRequired $e) {
+            $this->error($e->getMessage().' Nothing was read or changed.');
+
+            return self::FAILURE;
+        }
 
         if (! $sealer->available()) {
             $this->error(SealerUnavailable::message($sealer).' Nothing was changed.');

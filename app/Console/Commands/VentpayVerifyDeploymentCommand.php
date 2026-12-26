@@ -10,12 +10,18 @@ use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
 use App\Modules\Payments\Providers\PaymentsServiceProvider;
+use App\Modules\Platform\Application\Secrets\SealerUnavailable;
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
+use App\Modules\Platform\Domain\Secrets\Secret;
+use App\Modules\Platform\Domain\Secrets\SecretBinding;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -135,6 +141,16 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => Config::get('ventpay.live.invoicing_merchant') === true && Config::get('ventpay.live.connect') !== true
                 ? 'INVOICING_MERCHANT_LIVE is on while CONNECT_LIVE is off; a merchant invoice follows a merchant payment, which cannot happen.'
                 : null,
+        );
+
+        $failed += $this->check(
+            'connector-secret KMS (ADR 0014): the sealer is available when a ring is configured',
+            fn (): ?string => $this->kmsSealerIsAvailable(),
+        );
+
+        $failed += $this->check(
+            'connector-secret KMS (ADR 0014): php-fpm can reach FFI (ffi.enable=preload and an opcache.preload that loads the binding)',
+            fn (): ?string => $this->kmsBindingIsPreloaded(),
         );
 
         if ($failed > 0) {
@@ -329,6 +345,76 @@ final class VentpayVerifyDeploymentCommand extends Command
      * merchant can set a key; malformed, none can be opened; the APP_KEY,
      * and the two secrets stop being separate. Says nothing about the value.
      */
+    private function kmsRingIsConfigured(): bool
+    {
+        return trim((string) Config::get('ventpay.kms.keys', '')) !== '';
+    }
+
+    /**
+     * With a ring configured, a Null sealer is a deployment that silently cannot open what it holds. This runs in
+     * the ops container (CLI): it proves the library, the ring and a seal/open round trip — and the next check
+     * covers what is different in php-fpm.
+     */
+    private function kmsSealerIsAvailable(): ?string
+    {
+        if (! $this->kmsRingIsConfigured()) {
+            return null;
+        }
+
+        $sealer = app(SecretSealer::class);
+
+        if (! $sealer->available()) {
+            return 'VENTPAY_KMS_KEYS is set, but no sealer can be built: '.SealerUnavailable::message($sealer);
+        }
+
+        $zero = '00000000-0000-7000-8000-000000000000';
+        $binding = new SecretBinding($zero, Mode::Test, SecretBinding::GATEWAY, $zero, 'probe');
+        $probe = bin2hex(random_bytes(8));
+
+        try {
+            $roundTrip = $sealer->open($sealer->seal(new Secret($probe), $binding), $binding)->reveal() === $probe;
+        } catch (Throwable) {
+            $roundTrip = false;
+        }
+
+        return $roundTrip ? null : 'The sealer is built, but a seal and open round trip fails.';
+    }
+
+    /**
+     * What the CLI proof above does NOT cover. `ffi.enable=preload` lets FFI run in the CLI (this process) but, in
+     * php-fpm, only inside preloaded code; if `opcache.preload` is missing or does not load the binding, php-fpm would
+     * bind the Null sealer while this container reports a working one. So: the setting, the file, and a child PHP
+     * that preloads exactly that file and must find the binding class declared.
+     */
+    private function kmsBindingIsPreloaded(): ?string
+    {
+        if (! $this->kmsRingIsConfigured()) {
+            return null;
+        }
+
+        $ffi = strtolower(trim((string) ini_get('ffi.enable')));
+
+        if (in_array($ffi, ['', '0', 'false', 'off', 'no'], true)) {
+            return "ffi.enable is '{$ffi}': php-fpm cannot use the crypto-core binding. Set ffi.enable=preload.";
+        }
+
+        $preload = (string) ini_get('opcache.preload');
+
+        if ($preload === '' || ! is_file($preload)) {
+            return 'opcache.preload is not set to a readable file: with ffi.enable=preload php-fpm would refuse the crypto-core binding and bind the Null sealer.';
+        }
+
+        $user = function_exists('posix_geteuid') ? (string) (posix_getpwuid(posix_geteuid())['name'] ?? '') : '';
+        $child = new Process([
+            PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.preload='.$preload,
+            ...($user === '' ? [] : ['-d', 'opcache.preload_user='.$user]),
+            '-r', 'exit(class_exists("Venture\\Crypto\\VentureCrypto", false) ? 0 : 3);',
+        ], timeout: 30);
+        $child->run();
+
+        return $child->isSuccessful() ? null : 'opcache.preload does not load the crypto-core binding (a PHP that preloads '.basename($preload).' does not have Venture\\Crypto\\VentureCrypto): php-fpm would bind the Null sealer.';
+    }
+
     private function merchantSecretsKeyIsUsable(): ?string
     {
         $key = trim((string) Config::get('ventpay.invoicing.merchant.secrets_key', ''));

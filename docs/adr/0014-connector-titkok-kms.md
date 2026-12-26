@@ -73,12 +73,16 @@ könyvtárat is ad, és a ventTask élesben így használja (`CryptoCoreSecretSe
    - A **rewrap** csak a DEK-et csomagolja újra (a `ct` és az aad nem változik), írás csak teljes `open()` után,
      soronként optimista feltétellel (`WHERE sealed = <régi érték>`); egy közben megváltozott sor kimarad, és a
      következő futás viszi. Az alkalmazott futás tenantonként és világonként egy `connector_secret.rewrapped`
-     audit-sort ír: kid-ek, darabszámok, a hibás sorok azonosítói — érték soha.
+     audit-sort ír: kid-ek, darabszámok, a hibás sorok azonosítói — érték soha. Az audit **kötegenként** készül, a futás
+     közben (és a kivétel-ágon is), így a megszakadt futás sem hagy auditálatlan átírt sort; egy nem kötött sor a
+     saját világa alatt kerül az auditba.
    - **A rewrap és a státusz a tulajdonosi kapcsolaton fut**, ezért az `ops` konténerből, kézzel — soha az
      ütemezőből (`NoScheduledCommandUsesTheOwnerConnectionTest`), és nem része a `ventpay:run-owner-maintenance`-nek:
      a rotáció ember döntése. **Tenantonként beállítja a tenant-GUC-ot** a kapcsolaton, mert a FORCE RLS a tulajdonos
      szerepet is köti (HUMAN-QUEUE #80): GUC nélkül üres táblát látna, és a `0 sor` tiszta gyűrűnek látszana.
-     Ezt egy NOSUPERUSER szerepkörrel futó teszt őrzi (a CI és a teszt-tulajdonos superuser, így csak ez bizonyítja).
+     **Az alkalmazás-szerep kapcsolatán mindkét parancs megtagadja a futást** (`OwnerConnectionRequired`): ott a
+    korlátozó `mode_isolation` policy minden sort elrejt, és a „0 sor” a „ez a régi kid kivehető” hamis jele lenne.
+    Ezt egy NOSUPERUSER szerepkörrel futó teszt őrzi (a CI és a teszt-tulajdonos superuser, így csak ez bizonyítja).
    - `ventpay:secrets:kek-status`: kidenként sorok oszloponként; nem nulla kilépés a gyűrűn kívüli kid-re, a
      nem jól formált borítékra és a használhatatlan gyűrűre.
    - **A PSP-kulcs maga:** új bevitel a UI-ból. **DEK:** mentésenként új.
@@ -86,7 +90,10 @@ könyvtárat is ad, és a ventTask élesben így használja (`CryptoCoreSecretSe
      regisztrálja az oszlopát. A `SealedColumnsAreRegisteredTest` megbukik minden `sealed` / `*_sealed` nevű oszlopon,
      amelyet senki nem regisztrált: az ilyen oszlopot a rewrap soha nem vinné át, és a régi kulcs kivétele után
      olvashatatlanná válna.
-10. **Null-út.** Könyvtár vagy gyűrű nélkül a `NullSecretSealer` van kötve: `available()=false`, `unavailableReason()` =
+10. **Null-út.** Gyűrű beállítva, de könyvtár nélkül a factory egyszer figyelmeztet (`kms.library_unavailable_with_ring`), és a
+    `ventpay:verify-deployment` megbukik (seal/open körút + a php-fpm-oldal: `ffi.enable`, olvasható `opcache.preload`, és egy
+    gyerek-PHP, amely pontosan azt a fájlt preloadolja, és látnia kell a kötés osztályát — a CLI-bizonyíték önmagában nem
+    elég, mert az `ffi.enable=preload` a CLI-ben mindig enged, php-fpm-ben csak preloadolt kódban). Könyvtár vagy gyűrű nélkül a `NullSecretSealer` van kötve: `available()=false`, `unavailableReason()` =
     `crypto_library` vagy `key_ring`; semmit nem pecsétel és nem nyit. A boot soha nem bukik el ettől; egy beállított, de
     érvénytelen gyűrű egyszer logol egy sort, kulcs nélkül. Ilyenkor a (M7.8b) UI titokmezői letiltva, okkóddal;
     minden env-ből működik tovább. A teljes tesztkészlet hitelesítő adat és könyvtár nélkül lefut (a
@@ -123,7 +130,7 @@ címkézve (egy tulajdonosi secretre vár). Addig a `composer.json` a PR **telje
 nem, ezért **`v*` címkére nem építhető image, amíg dev-pin van**: a `release.yml` a build előtt futtatja a
 `scripts/release-pins.php`-t, amely megbukik bármely `dev-…`, `…-dev`, `@dev`, `#commit` követelményen a `composer.json`-ban
 és bármely dev verzión a `composer.lock`-ban. A váltás: `composer require venture/kms:^0.3.0`, az `extra` kulcs törlése, új lock.
-Master- és PR-buildet a pin nem állít meg.
+Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja meg, a `deploy.sh <sha>` utat nem** (a master-build image-e dev-pinnel épül): a v0.3.0 címke és a pinváltás előtt ez a kód nem kerülhet a trust boxra, sem címkével, sem SHA-val (HUMAN-QUEUE #183 (b)).
 
 ## Modulhatárok
 

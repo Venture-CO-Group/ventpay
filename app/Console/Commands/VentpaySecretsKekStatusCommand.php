@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Platform\Application\Secrets\KekStatus;
+use App\Modules\Platform\Application\Secrets\OwnerConnectionRequired;
 use App\Modules\Platform\Application\Secrets\SealerUnavailable;
+use App\Modules\Platform\Application\Secrets\WalksSealedColumns;
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use Illuminate\Console\Command;
@@ -29,8 +31,16 @@ final class VentpaySecretsKekStatusCommand extends Command
     /** @var string */
     protected $description = 'Sealed connector secrets per key id, and which old key may leave the ring (ADR 0014)';
 
-    public function handle(KekStatus $status, SecretSealer $sealer, SealedColumns $columns): int
+    public function handle(KekStatus $status, SecretSealer $sealer, SealedColumns $columns, WalksSealedColumns $walk): int
     {
+        try {
+            $walk->assertOwnerConnection((string) $this->option('connection'));
+        } catch (OwnerConnectionRequired $e) {
+            $this->error($e->getMessage().' Nothing was read or changed.');
+
+            return self::FAILURE;
+        }
+
         if (! $sealer->available()) {
             $this->error(SealerUnavailable::message($sealer));
 

@@ -686,6 +686,22 @@ rc=0; printf 'k1\n' | "$SET" VENTPAY_KMS_ACTIVE_KID >/dev/null 2>&1 || rc=$?
 expect "refuses an active kid while the ring is empty" '[ "$rc" -ne 0 ]'
 teardown
 
+# The ring already in .env is validated before it is compared or appended to: a damaged file is never built upon.
+setup
+KZ="$(head -c 32 /dev/urandom | base64)"
+for damaged in "k1:short" "k1:$KZ,k1:$KZ" "k1 $KZ" "K1:$KZ"; do
+    printf 'VENTPAY_KMS_KEYS=%s\nVENTPAY_KMS_ACTIVE_KID=\n' "$damaged" >"$APP_DIR/.env"
+    rc=0; "$SET" --generate k2 </dev/null >/dev/null 2>&1 || rc=$?
+    expect "--generate refuses to append to a damaged ring already in .env ($(printf '%.8s' "$damaged")…)" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=$damaged" "$APP_DIR/.env"'
+done
+printf 'VENTPAY_KMS_KEYS=k1:short\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+rc=0; printf 'k1:short,k2:%s\n' "$KZ" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "and says the existing ring is the problem, changing nothing, when a full ring is set over it" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=k1:short" "$APP_DIR/.env"'
+printf 'VENTPAY_KMS_KEYS=k1:short\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+msg="$(printf 'k1:%s\n' "$KZ" | "$SET" VENTPAY_KMS_KEYS 2>&1 >/dev/null || true)"
+expect "the refusal names the existing ring in .env" 'printf %s "$msg" | grep -q "already in .env"'
+teardown
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

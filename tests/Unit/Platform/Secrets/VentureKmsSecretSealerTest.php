@@ -140,12 +140,29 @@ it('knows its ring: the kids and the active one — never a key', function () {
     }
 });
 
-it('fails with the one fixed refusal when the secret itself cannot be sealed', function () {
+it('opens nothing that is not an envelope: the one fixed refusal, with nothing in it', function () {
     $sealer = kat_sealer(['k0'], 'k0');
-    // An aad part may not carry the separator: a binding like that never exists (SecretBinding refuses it),
-    // so the only way left to a failed seal is a ring that lost its key. The adapter must not leak anything then.
+
     expect(fn () => $sealer->open('not-an-envelope', kat_binding()))
         ->toThrow(SealRefused::class, 'the secret could not be sealed or opened');
+});
+
+it('seal() fails with the same one fixed refusal when the ring cannot seal (a root key of the wrong size)', function () {
+    // Not reachable through KeyRing's own constructors (they refuse such a key); damaged here, in its private store,
+    // to prove the seal() branch: whatever goes wrong inside, the caller gets the one refusal and no trace.
+    $ring = KeyRing::fromEntries(['k0' => str_repeat("\x01", 32)], 'k0');
+    $store = (new ReflectionProperty(KeyRing::class, 'store'))->getValue();
+    $store[$ring] = ['k0' => 'short'];
+    $sealer = new VentureKmsSecretSealer(new VentureCrypto(require_crypto_core()), $ring);
+
+    try {
+        $sealer->seal(new Secret('rk_test_cannot_be_sealed'), kat_binding());
+        $this->fail('seal() must refuse.');
+    } catch (SealRefused $e) {
+        expect($e->getMessage())->toBe('the secret could not be sealed or opened')
+            ->and($e->getMessage())->not->toContain('rk_test_cannot_be_sealed')
+            ->and($e->getPrevious())->toBeNull();
+    }
 });
 
 it('is a SecretSealer', function () {
