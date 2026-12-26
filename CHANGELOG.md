@@ -3,6 +3,37 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
+
+Every live switch stays `false` and none is added. `/v1` is untouched; no migration, no table, no route. The whole suite and a
+bare install need no credential and no native library: without them the Null sealer is bound and nothing is sealed. ADR 0014;
+HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follows.
+
+### Added
+- **Dependencies (owner-approved, 2026-12-26):** `venture/crypto-core ^0.2.1` and `venture/kms` (Composer VCS repositories), `ext-ffi`.
+  `venture/kms` is pinned to the commit of venture-kms PR #6 (`dev-feat/sealed-secret-v2-php#1393ab6f…`) until its v0.3.0 tag exists;
+  `scripts/release-pins.php` fails a `v*` release (and says why) while any dev pin is present, and `release.yml` runs it before the build.
+- **Image:** `ext-ffi`, crypto-core's pinned native library (`infra/crypto-core`: tag, commit and SHA-256 of every asset; the
+  musl asset on the Alpine production image), `ffi.enable=preload` and an `opcache.preload` that loads the PHP binding only. The
+  private package token is a BuildKit secret (`composer_auth`), never an ARG, ENV or layer. The dev image takes the same
+  secret when given one and builds without the library otherwise.
+- **CI:** the `quality` job fetches the glibc asset and runs the known-answer tests with `VENTPAY_REQUIRE_CRYPTO_CORE=1` (a missing
+  library is a failure there, not a skip); every Composer install carries the token; `no-secrets-required` still has neither
+  token-fetched library nor ring and runs the same suite.
+- **Platform:** `Secret` (redacting, unserialisable), `SecretBinding`, `SealRefused`, the `SecretSealer` contract, `VentureKmsSecretSealer`
+  (SealedSecret v2 on venture/kms, per-tenant HKDF KEK, AAD `ventpay:connector-secret:v1|…`, `test`/`live` in both the AAD and the KEK
+  info), `NullSecretSealer`, `SecretSealerFactory`, and the `SealedColumns` registry. `ventpay.kms.{library,keys,active_kid}`.
+- **Commands (run from `ops`, never scheduled, not part of `run-owner-maintenance`):** `ventpay:secrets:rewrap` (`--dry-run`; one tenant
+  GUC per tenant under FORCE RLS; optimistic per-row write; one `connector_secret.rewrapped` audit row per tenant and world, no
+  value) and `ventpay:secrets:kek-status` (non-zero for a kid outside the ring).
+- **Deploy:** `set-secret.sh` accepts `VENTPAY_KMS_KEYS` (append-only; unique kids and keys; 32 bytes; no all-zero key) and
+  `VENTPAY_KMS_ACTIVE_KID` (must be in the ring), and `--generate <kid>` makes a root key on the box from `/dev/urandom` and prints
+  nothing secret. `init-env.sh` and the examples carry both, empty.
+- **Guards:** `NoRawCryptoTest` (no `sodium_*`/`openssl_*` in `app/`), `SealedColumnsAreRegisteredTest`, `KmsConfigurationTest`,
+  `CryptoCoreSupplyChainTest`, the KAT vector file copied verbatim from venture-kms, and a NOSUPERUSER probe-role test proving the rewrap
+  is bound by FORCE RLS per tenant.
+- `scripts/license-check.php` allows the family's own `venture/*` Composer packages under their declared `proprietary` licence.
+
 ## [1.44.0] — unreleased — the ventHub customer API
 
 Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
@@ -26,7 +57,6 @@ Decisions and the human steps: HUMAN-QUEUE #182.
   organisation id); and when the tenant has a return-origin allow-list (`tenant_return_urls`), `success_url` and
   `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
 - OpenAPI and `sdk/ventpay-v1.ts` regenerated.
-
 ## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
 
 Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default

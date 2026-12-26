@@ -13,13 +13,16 @@
     "require": {
         "php": "^8.3",
         "ext-bcmath": "*",
+        "ext-ffi": "*",
         "ext-intl": "*",
         "firebase/php-jwt": "^7.2",
         "inertiajs/inertia-laravel": "^3.3",
         "laravel/framework": "^12.0",
         "laravel/horizon": "^5.49",
         "laravel/reverb": "^1.11",
-        "laravel/tinker": "^2.10.1"
+        "laravel/tinker": "^2.10.1",
+        "venture/crypto-core": "^0.2.1",
+        "venture/kms": "dev-feat/sealed-secret-v2-php#1393ab6f326d3cd6e843dbf46d3ae164ec87406b"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
@@ -78,7 +81,8 @@
     "extra": {
         "laravel": {
             "dont-discover": []
-        }
+        },
+        "ventpay-todo-kms-pin": "TODO(M7.8): venture/kms is pinned to a commit of venture-kms PR #6 (feat/sealed-secret-v2-php, 0.3.0) because its v0.3.0 tag does not exist yet. After the tag: composer require venture/kms:^0.3.0, then delete this key. scripts/release-pins.php stops a v* release while any dev pin is left."
     },
     "config": {
         "optimize-autoloader": true,
@@ -93,5 +97,17 @@
         }
     },
     "minimum-stability": "stable",
-    "prefer-stable": true
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "name": "venture-crypto-core",
+            "type": "vcs",
+            "url": "https://github.com/Venture-CO-Group/venture-crypto-core.git"
+        },
+        {
+            "name": "venture-kms",
+            "type": "vcs",
+            "url": "https://github.com/Venture-CO-Group/venture-kms.git"
+        }
+    ]
 }

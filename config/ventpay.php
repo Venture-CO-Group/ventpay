@@ -75,6 +75,26 @@ return [
         'enabled' => filter_var(env('VENTPAY_E2E', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
+    /*
+     * The family KMS for connector secrets (ADR 0014): a secret a person types
+     * into the admin is sealed with venture/kms on venture/crypto-core's native
+     * library, under a key derived from a ROOT key per tenant and world.
+     *
+     * Nothing here has a default, and the ring is never in the repository:
+     * deploy/set-secret.sh writes it on the box (`--generate <kid>` makes a key
+     * there, from /dev/urandom, and prints nothing). Without the library or a
+     * valid ring the Null sealer is bound and every secret keeps coming from
+     * the environment, as before — the whole suite runs on neither.
+     */
+    'kms' => [
+        // The crypto-core shared library the PHP FFI binding loads (set by the image).
+        'library' => env('CRYPTO_CORE_LIBRARY'),
+        // The root key ring: `kid:base64,kid:base64`, each key 32 bytes (a kid is 1-16 of a-z0-9).
+        'keys' => env('VENTPAY_KMS_KEYS'),
+        // The kid new secrets are sealed with; must be in the ring.
+        'active_kid' => env('VENTPAY_KMS_ACTIVE_KID'),
+    ],
+
     'family' => [
         'ventvault_enabled' => filter_var(env('VENTVAULT_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'ventmail_enabled' => filter_var(env('VENTMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),

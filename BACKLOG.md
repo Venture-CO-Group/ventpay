@@ -279,7 +279,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | ✅ `v1.37.0` (2026-12-24; szöveg: Claude, #129; döntések: #175) |
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ✅ `v1.38.0` (2026-12-25; döntések: #176) |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
-| M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | ⬜ a `@venture-co-group/kms` elkészítése jóváhagyva (2026-12-12) |
+| M7.8 | Connector-titok bevitel (`venture/kms`) | `feat/m7-connector-secrets` | 🟡 **M7.8a** (infrastruktúra, felület nélkül): `v1.45.0` (2026-12-26; ADR 0014; a tulajdonos jóváhagyta a `venture/kms`, `venture/crypto-core` függőséget és az `ext-ffi`-t, 2026-12-26 — #183). Következik **M7.8b**: a két titok-tábla, a credentials-szerződések és resolverek, a bemeneti ellenőrzések, az admin csak írható mezői, `import-env`, doksik. |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
@@ -483,18 +483,25 @@ TILOS:
 - több adat kiadása a bizonylatnál szükségesnél
 ```
 
-### M7.8 — Connector-titok bevitel a UI-ból (`@venture/kms`)
+### M7.8 — Connector-titok bevitel a UI-ból (`venture/kms`)
 
 **Ág:** `feat/m7-connector-secrets`
 
+> **Két packet (ADR 0014, tulajdonosi jóváhagyás: HUMAN-QUEUE #183).** **M7.8a — kész (`v1.45.0`, 2026-12-26):** a KMS infrastruktúrája felület nélkül —
+> Composer-függőségek (`venture/kms` — ideiglenesen a PR #6 commitjára pinnelve, `v*` kiadás előtt `^0.3.0`-ra váltandó —, `venture/crypto-core`), `ext-ffi` és a pinelt natív
+> könyvtár az image-ben, `ventpay.kms.*`, `set-secret.sh --generate`, a Platform `Secret` / `SecretSealer` / Null-sealer / `SealedColumns`, `ventpay:secrets:rewrap` és
+> `ventpay:secrets:kek-status`. **M7.8b — hátravan:** a lenti lista: táblák, credentials-szerződések és resolverek, bemeneti ellenőrzések (422 `live_key_in_test_mode`,
+> `account_mismatch`, 503 `provider_unverifiable`), admin csak írható mezők, kapcsolat-teszt, audit, `import-env`; doksik (spec 21.2, PCI 3.4, `elesitesi-lepesek` #22, ADR 0005,
+> ez a szöveg); a `MerchantSecretBox` átvezetése (HUMAN-QUEUE #183 (e)); `venture-security` második reviewer.
+> A „csere step-upot kér" sor a tulajdonosi döntés szerint **törölve**: a titkot csak az `owner` cserélheti, auditálva, érték nélkül.
+
 ```
-Olvasd el: spec 21.2, HUMAN-QUEUE #22, ADR 0005. Előfeltétel: U8, U9 (step-up), @venture/kms elérhető.
+Olvasd el: spec 21.2, HUMAN-QUEUE #22, ADR 0014 (és 0005). Előfeltétel: U8, `venture/kms` + `venture/crypto-core` (M7.8a, kész).
 
 TESZT ELŐBB:
 - a titokmezők a Laravel dontFlash listáján vannak (tesztelve)
 - a titok csak írható: semmilyen végpont, napló, audit, hibaüzenet nem adja vissza
 - envelope encryption, per-tenant KEK (KAT vektorok a kriptó-részre)
-- csere step-up-hoz kötött (fail-closed, amíg a ventSSO step-up nem él)
 - teszt módban csak test kulcs fogadható el: élő kulcs bevitelekor 422 a bemeneten (nem boot-leállás — az admin által kiváltható DoS volna); a StripeKeyGuard nem lazul
 - titkot csak `owner` szerepkör cserélhet
 - az env és a DB-titok precedenciája kimondott és tesztelt: a DB-ben tárolt (UI-ból bevitt) titok érvényes, ha van; env csak tartalék (bootstrap). **Tulajdonosi döntés (2026-10-14).**

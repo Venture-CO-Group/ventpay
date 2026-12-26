@@ -196,6 +196,14 @@ SEARCH_DRIVER=postgres
 MEILISEARCH_HOST=http://meilisearch:7700
 MEILISEARCH_KEY=
 
+# The connector-secret KMS (ADR 0014): the ROOT key ring and its active kid. Both are written by
+# set-secret.sh only — "set-secret.sh --generate k1" makes the first key here on the box, from
+# /dev/urandom, and prints nothing; copy the ring OFFLINE before any secret is sealed under it.
+# Empty: the Null sealer, and every provider key keeps coming from this file. CRYPTO_CORE_LIBRARY is the
+# image's own (ENV), not set here.
+VENTPAY_KMS_KEYS=
+VENTPAY_KMS_ACTIVE_KID=
+
 VENTPAY_WEBHOOK_SIGNING_SECRET=$(openssl rand -hex 32)
 VENTPAY_USAGE_REFERENCE_KEY_ID=v1
 VENTPAY_USAGE_REFERENCE_SECRET=$(openssl rand -hex 32)

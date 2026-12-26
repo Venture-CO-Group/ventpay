@@ -28,6 +28,7 @@ use App\Modules\Platform\Domain\Contracts\OutboxMoments;
 use App\Modules\Platform\Domain\Contracts\PublicLinkRoutes;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\RoleLimits;
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
@@ -36,6 +37,7 @@ use App\Modules\Platform\Domain\Contracts\TenantTermsStore;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Domain\Outbox\OutboxAlarmRaised;
+use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use App\Modules\Platform\Infrastructure\Alerts\MailOperatorAlerts;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
@@ -55,6 +57,7 @@ use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxMoments;
 use App\Modules\Platform\Infrastructure\PublicLink\DatabasePublicLinkRoutes;
 use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
+use App\Modules\Platform\Infrastructure\Secrets\SecretSealerFactory;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenantReturnOrigins;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
@@ -137,6 +140,17 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             FileStore::class,
             fn ($app): FileStore => $app->make(FileStoreFactory::class)->make()
         );
+
+        // ADR 0014: the real sealer with the native library and a valid root key
+        // ring, the Null sealer (with a reason) without — never a boot failure.
+        $this->app->scoped(
+            SecretSealer::class,
+            fn ($app): SecretSealer => $app->make(SecretSealerFactory::class)->make()
+        );
+
+        // ADR 0014 9.: the columns that hold sealed secrets, registered by their
+        // modules' providers; one registry, read by the rewrap and status commands.
+        $this->app->singleton(SealedColumns::class);
 
         // ADR 0007: the one store a token page finds its tenant in.
         $this->app->scoped(PublicLinkRoutes::class, DatabasePublicLinkRoutes::class);

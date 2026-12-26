@@ -50,6 +50,13 @@ jobs:
           name: public-build
           path: public/build
 
+      # A tag is a release a person deploys: it is built from released dependencies only. venture/kms stays on a
+      # pull-request commit until its v0.3.0 tag exists (composer.json extra.ventpay-todo-kms-pin); master and
+      # pull-request builds may carry that pin, a v* tag may not (ADR 0014).
+      - name: No dev pin in a release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: php scripts/release-pins.php
+
       - name: Image tags
         id: meta
         run: |
@@ -86,6 +93,10 @@ jobs:
             REVISION=${{ github.sha }}
           cache-from: type=gha,scope=prod
           cache-to: type=gha,mode=max,scope=prod
+          # venture/kms and venture/crypto-core (private VCS) and crypto-core's native library (ADR 0014).
+          # A BuildKit secret: it is in no layer and no build argument.
+          secrets: |
+            composer_auth={"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}
 
       - name: Summary
         run: |
