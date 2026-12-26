@@ -17,6 +17,10 @@ One additive Domain query (`DocumentLinks::hasLiveLink`), one admin page prop. H
   and `production.env.example` but not in the service's `environment:`, so the `.env` value had no effect. Passed as
   `${REVERB_APP_RATE_LIMITING_ENABLED:-true}`: rate limiting stays ON by default, and an empty value (the example file) is on too.
   The contract test's closed key list is extended and pins the default.
+- **A typo in `REVERB_APP_RATE_LIMITING_ENABLED` no longer switches the rate limit off** (`config/reverb.php`): `FILTER_VALIDATE_BOOLEAN`
+  turned `ture` or `enabled` into `false`; now only an explicit false (`false`, `0`, `off`, `no`) disables it (`FILTER_NULL_ON_FAILURE ?? true`).
+- **`DocumentLinks::hasLiveLink()` counts the expiry second as live**, like the public page does (`expires_at >= now`).
+- **nesbot/carbon 3.17.0** (GHSA-3hfg-7jjg-93f8, low; #191, lockfile only).
 - **`RealtimeSettings::enabled()` requires a secret of at least 32 characters** (as `set-secret.sh` asks): a shorter one keeps
   realtime off (the bell polls), queues no broadcast and offers the shell no socket.
 - **HUMAN-QUEUE #181 (k)**: the rollback note gave the wrong reason. The instruction stands (`BROADCAST_CONNECTION=null` before
@@ -35,7 +39,7 @@ One additive Domain query (`DocumentLinks::hasLiveLink`), one admin page prop. H
 - `RealtimeNotificationsTest`: the "queue is down at commit" test now keeps the REAL `BroadcastManager` and makes the queue
   push throw (a `Queue::extend` driver), asserts the push was attempted once and the warning logged. Reverting the broadcast into the
   old transaction/try, or out of `afterCommit`, turns it red (both mutations checked).
-- New: the 32-character secret, the reverb-role warning, the compose rate-limit key, the revoke-button props, `tests/js/publicLinkRevoke.test.ts`.
+- New: the 32-character secret, the reverb-role warning, the compose rate-limit key, the revoke-button props, `tests/js/publicLinkRevoke.test.ts`, `ReverbRateLimitConfigTest` (a typo keeps the limit on).
 
 ## [1.44.0] — unreleased — the ventHub customer API
 

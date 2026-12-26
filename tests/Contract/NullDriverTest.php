@@ -322,7 +322,7 @@ it('minden más szerepben és parancsnál továbbra is szól', function (array $
 })->with([
     'horizon' => [['artisan', 'horizon']],
     'scheduler' => [['artisan', 'schedule:work']],
-    'a web request has no console argv' => [[]],
+    'an empty argv (no console command)' => [[]],
     'a command that merely mentions reverb' => [['artisan', 'about', 'reverb:start']],
 ])->after(function () {
     app()->detectEnvironment(fn (): string => 'testing');

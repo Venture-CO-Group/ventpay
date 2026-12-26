@@ -200,7 +200,7 @@ final readonly class DatabaseDocumentLinks implements DocumentLinks
         return $this->table()
             ->where('billing_document_id', $billingDocumentId)
             ->whereNull('revoked_at')
-            ->where('expires_at', '>', Carbon::now())
+            ->where('expires_at', '>=', Carbon::now())
             ->exists();
     }
 

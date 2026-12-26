@@ -655,7 +655,7 @@ it('az admin bizonylatoldal és a visszavonás is pénzügyi szerepkört kér: a
     dl_admin_revoke($this->document, null, $role)->assertForbidden();
 })->with(['readonly', 'support']);
 
-it('az admin bizonylatoldal: visszavonás után és lejárat után nincs élő link, a visszavonás eredménye egyszer látszik', function () {
+it('az admin bizonylatoldal: visszavonás után és lejárat után nincs élő link', function () {
     dl_token();
 
     dl_admin_revoke($this->document)->assertRedirect("/admin/documents/{$this->document}");

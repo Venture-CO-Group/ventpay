@@ -97,7 +97,8 @@ return [
                 // The browser only listens: the server publishes, a client may whisper nothing.
                 'accept_client_events_from' => env('REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM', 'none'),
                 'rate_limiting' => [
-                    'enabled' => filter_var(env('REVERB_APP_RATE_LIMITING_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+                    // A typo ("ture") must not switch the limit off: anything that is not a boolean keeps it on.
+                    'enabled' => filter_var(env('REVERB_APP_RATE_LIMITING_ENABLED', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
                     'max_attempts' => env('REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS', 60),
                     'decay_seconds' => env('REVERB_APP_RATE_LIMIT_DECAY_SECONDS', 60),
                     'terminate_on_limit' => env('REVERB_APP_RATE_LIMIT_TERMINATE', false),
