@@ -1,6 +1,6 @@
 # ADR 0014 — Connector-titkok bevitele az admin felületről, a családi KMS-sel (`venture/kms`)
 
-**Állapot:** Elfogadva — az infrastruktúra az M7.8a packettel (`v1.45.0`, 2026-12-26) épül meg, a funkció (táblák, felület, kapcsolat-teszt, `import-env`) az M7.8b packet · **Kapcsolódó:** spec 20.9, 21.2; HUMAN-QUEUE #22, #155, #183; ADR 0004, 0005, 0012 8. és 14.(f); `docs/pci-saq-a-eljaras.md` 3.4; ventTask ADR-0010/0019 (precedens); venture-kms `docs/sealed-secret-v2.md`
+**Állapot:** Elfogadva — az infrastruktúra az M7.8a packettel (`v1.45.0`, 2026-12-26) épül meg, a funkció (táblák, felület, kapcsolat-teszt, `import-env`, a merchant-kulcsok átvezetése) az M7.8b packettel (`v1.47.0`, 2026-12-26) · **Kapcsolódó:** spec 20.9, 21.2; HUMAN-QUEUE #22, #155, #183; ADR 0004, 0005, 0012 8. és 14.(f); `docs/pci-saq-a-eljaras.md` 3.4; ventTask ADR-0010/0019 (precedens); venture-kms `docs/sealed-secret-v2.md`
 **Érinti:** Platform (most), Payments, Invoicing, Admin (M7.8b), deploy
 
 ## Kontextus
@@ -186,6 +186,8 @@ Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja
 
 ## Ismert eltérés a tervhez képest
 
+> **Állapot (2026-12-26):** az M7.8b lezárta (lásd fent: a merchant-kulcsok átvezetése megépült, a #155 (a) kivétel visszavonva).
+
 - A terv 4. ténye szerint a #155 (a) Encrypter-titkai nem léteznek a kódban. Az M7.8a idejére léteznek: az
   `Invoicing\Infrastructure\MerchantSecretBox` (AES-256-GCM, `VENTPAY_MERCHANT_SECRETS_KEY`, `vpms1.` formátum), a
   `merchant_invoicer_accounts.key_ciphertext` oszlop és a `ventpay:merchant-secrets-status` /
@@ -193,14 +195,51 @@ Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja
   `merchant_invoicer:agent_key` kötéssel, majd a `MerchantSecretBox` és a kulcs kivezetése) az M7.8b/V7a dolga, és tulajdonosi
   döntést kér (lásd HUMAN-QUEUE #183).
 
-## Nyitott kérdések (a tulajdonos dönti el; a buildet nem blokkolják)
+## Kérdések és döntések (tulajdonos, 2026-12-26)
 
 1. ✅ A `venture/kms` v0.3.0 címkézése és a `composer.json` váltása `^0.3.0`-ra (2026-12-26).
-2. A gyökér-KEK: `set-secret.sh --generate k1`, majd **offline másolat** egy helyen, amit a tulajdonos választ. Csak az élő használatot blokkolja.
-3. Per-tenant KEK: HKDF-származtatott (megépült, nincs új tábla), vagy véletlen tenant-KEK a gyökér alá burkolva (tenantonkénti crypto-shred, plusz tábla).
-4. Az env-kulcsok sorsa az `import-env` után: maradjanak tartaléknak a saját tenanton (javasolt), vagy kerüljenek le.
-5. A Számlázz.hu teszt/éles kulcs a bemeneten nem különböztethető meg — elfogadva-e a meglévő őrökkel?
-6. Hash-láncolt-e a titokcsere auditja? Javaslat: nem, elég az append-only `audit_logs`.
-7. A venture-kms csomagrepók: tag-ruleset a `v*`-ra, és a sourcemap-döntés (registry-átadás 4b).
-8. A webhook-titkok és az Elavon-kulcsok tenantonkénti bevitele a BACKLOG-ba kerül-e (javaslat: igen, a #23 routing miatt).
-9. A `MerchantSecretBox`-ból a KMS-re átvezetés módja és ideje (lásd fent).
+2. A gyökér-KEK: `set-secret.sh --generate k1`, majd **offline másolat** egy helyen, amit a tulajdonos választ. Csak az élő használatot blokkolja. Amíg a gyűrű üres, a funkció **inert**: a mezők letiltva, okkóddal, az env működik tovább, a boot nem bukik.
+3. ✅ **Eldőntve:** per-tenant KEK HKDF-fel (nincs új tábla). Tenantonkénti crypto-shred nincs; a törlés a sor törlése.
+4. ✅ **Eldőntve:** az env-kulcsok **tartalékként maradnak EGY kiadásig** az `import-env` után, majd kikerülnek (az eltávolítás későbbi kiadás, HUMAN-QUEUE #183). A feloldás: a DB-beli titok nyer; env csak annak a fióknak, amelynek még soha nem volt tárolt kulcsa; egy tárolt, de **nem nyitható** (vagy utóbb eltávolított) kulcs **fail-closed**, nincs env-visszaesés arra a rekeszre.
+5. ✅ **Eldőntve:** a Számlázz.hu teszt/éles kulcs a bemeneten megkülönböztethetetlen — elfogadva őrökkel: `INVOICING_LIVE` az éles világhoz, világonkénti rekesz (az AAD-ban is), audit; élő próba nincs.
+6. ✅ **Eldőntve:** a titokcsere auditja nem hash-láncolt, az append-only `audit_logs` elég; érték, hash és hossz soha nem kerül bele.
+7. A venture-kms csomagrepók: tag-ruleset a `v*`-ra, és a sourcemap-döntés (registry-átadás 4b). Nyitva, nem ennek a repónak a dolga.
+8. ✅ **Eldőntve:** a webhook-titkok és az Elavon-kulcsok tenantonkénti bevitele **nem része ennek a packetnek** — BACKLOG (a #23 routing miatt).
+9. ✅ **Eldőntve:** a `MerchantSecretBox` az M7.8b-ben átvezetésre kerül a KMS-re (lásd lent); a #155 (a) Encrypter-kivétel visszavonva (2026-12-26).
+
+## Az M7.8b hatóköre — ami megépült (`v1.47.0`)
+
+- **Táblák.** `gateway_account_secrets` és `invoicer_account_secrets` (bérlő-RLS, `key_mode` = a világ CHECK-kel, összetett
+  FK `(tenant_id, livemode, account_id)`), `invoicer_accounts.credential_source` (`env`|`kms`), a `gateway_accounts` CHECK-je
+  a `kms`-t is engedi. A séma-migrációk nem töltenek fel adatot (a FORCE RLS-kötött tulajdonos üres táblát látna);
+  a betöltés az `import-env` és a UI dolga. A titok-táblák **nem** kapnak `ModePolicy`-t (a képernyő mindkét világot listázza),
+  a világot a CHECK és az összetett FK őrzi, a kötés (AAD) pedig tartalmazza.
+- **Feloldás.** `GatewayCredentialResolver` / `InvoicerCredentialResolver`: DB, majd env, a 4. pont szerint; a
+  `StripeClient` és a `SzamlazzHuInvoicer` ezen át kapja a kulcsot. A `GatewayFactory` / `InvoicerFactory` teszt-mód-felismerése
+  a tárolt kulcsot is nézi.
+- **Bevitel.** Csak `owner`, step-up nélkül (tulajdonosi döntés; az ADR 0005-ből a „connector-titok cseréje” kikerült).
+  Bemeneti őrök sorrendben: éles világ kapcsoló nélkül (`live_world_disabled`), alak, **éles kulcs teszt módban 422
+  (`live_key_in_test_mode`, a `StripeKeyGuard::assertWorld`)**, rossz világ, majd a Stripe-nál a jelölt kulccsal `GET /v1/account`
+  (401 → `invalid_key`, más hiba → `provider_unverifiable`, az azonosító eltérése → `account_mismatch`). A kapcsolat-teszt a mentés
+  után fut. Az audit (`connector_secret.replaced|removed|rejected`) a slotot, a `key_mode`-ot, a kid-et, a forrást és az indoklás
+  hivatkozását viszi — a kulcsot, hash-ét, hosszát soha. A mező csak írható: a képernyő „beállítva/nincs”, az utolsó módosítás
+  ideje és az aktor; a kulcs nem flash-elődik (`dontFlash`), nem kerül naplóba.
+- **Idempotencia.** A `POST …/secret` `Idempotency-Key`-t kér, és a kulcshoz a törzs HMAC-ját köti (`keyed-body`, az `app.key`-ből
+  származtatott kulccsal): ugyanaz a kulcs más törzzsel 422, ugyanazzal ugyanaz a válasz.
+- **`ventpay:secrets:import-env {tenant} [--provider=] [--mode=]`.** Az env-kulcsokat ugyanazon az ajtón viszi be egy bérlő
+  fiókjaiba; felülírni nem ír, kimenete csak kódot és azonosítót mond.
+- **Merchant-kulcsok.** `merchant_invoicer_accounts.key_sealed` + `key_kid`; az írás csak a KMS-be megy (kötés: `invoicer`,
+  slot `merchant_agent_key`, a fiók a sor azonosítója); az olvasó (`MerchantKeyReader`) az újat nyitja, és hiányában az
+  Encryptert — **egy kiadásig**. `ventpay:secrets:migrate-merchant-keys [--clear-legacy]` visszafordítható átvezetés: a régi
+  forma marad, amíg a `--clear-legacy` ki nem üríti, és azt is csak ott, ahol az új forma nyílik. A `ventpay:rotate-merchant-secrets`
+  és a státusz csak a régi formát látja. A `MerchantSecretBox` és a kulcs kivezetése a következő kiadás dolga.
+
+### Eltérések a tervtől (M7.8b)
+
+- Az eltávolított kulcsú fiók hitelesítő nélkül marad (`credential_source` marad `kms`), env-visszaesés nincs (a tulajdonos elfogadta).
+- Az admin-írások POST-ok (`…/secret`, `…/secret/remove`), a meglévő stílus szerint, nem PUT/DELETE; a webes űrlap átirányítást
+  és hibakódot kap, a JSON-kliens 422/409/503 Problemet.
+- A merchant-kulcs kötése `owner=invoicer`, slot `merchant_agent_key`, fiók = a `merchant_invoicers` sor azonosítója — az `OWNERS`
+  lista az M7.8a-ban rögzített, ezért nem `merchant_invoicer:agent_key`.
+- Inaktív számlázófiók kulcsa pecsételődik, de nem kap kapcsolat-tesztet (`NotConfigured`).
+- A `CredentialRejected`, `CredentialUnavailable`, `CredentialStatus` a Platform Domain-ben él (két modul használja).

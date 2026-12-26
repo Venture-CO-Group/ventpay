@@ -245,16 +245,21 @@ beágyazott-PAN szűrőt is (hasonlót a `PayloadRedaction::EMBEDDED_SHAPES`-hoz
 nem `SafeReason`-on átfutó naplózási út se maradjon védtelen egy PSP-hibaüzenet szó szerinti
 kártyaszám-töredékével szemben. Ez ma nincs megépítve.
 
-### 3.4 A titkok kezelése — a mai állapot, nem a végcél
+### 3.4 A titkok kezelése
 
-A specifikáció (21.2) per-tenant KMS-envelope-titkosítást ír elő a gateway-hitelesítőkre. **Ez
-ma nincs megépítve**: a `GatewayAccounts` osztály kifejezetten dokumentálja, hogy „until
-`@venture/kms` is live the credential comes from the environment, one set per deployment”
-(`app/Modules/Payments/Infrastructure/GatewayAccounts.php:21`, HUMAN-QUEUE #22 — nyitva). A
-titok tehát ma egyetlen environment-változó telepítésenként, nem tenantonkénti, visszafejthető
-titkosítással tárolt érték. Ez nem PAN-t érint (SAQ-A hatályát nem befolyásolja közvetlenül), de
-a specifikáció 21.2 pontjának állítása és a kód között **eltérés van** — ezt jelezni kell, nem
-elhallgatni.
+A specifikáció (21.2) per-tenant KMS-envelope-titkosítást ír elő a gateway-hitelesítőkre. **Ez az M7.8b-vel
+(`v1.47.0`, ADR 0014) megépült**: a tulajdonos az admin felületről, fiókonként adja meg a kulcsot; az a
+`gateway_account_secrets` / `invoicer_account_secrets` táblában áll, a `venture/kms` SealedSecret v2 formájában
+(per-tenant KEK HKDF-fel; a kötés a bérlőt, a világot, a fiókot és a rekeszt tartalmazza, így egy másik sorba
+másolt érték nem nyílik). A mező csak írható: sem a képernyő, sem az audit, sem a napló nem mutat kulcsot, hash-t
+vagy hosszat. Éles kulcs teszt módban a bevitelnél 422.
+
+**Ami még env:** amíg az `import-env` nem futott, és még egy kiadásig utána, az env-kulcs tartalék (a DB-beli titok
+nyer, a nem nyitható tárolt kulcs fail-closed). A webhook-titkok és az Elavon-kulcsok tenantonkénti bevitele nincs
+megépítve (BACKLOG). A gyűrű üres állapotában a funkció inert, minden env-ből működik. A merchantok Számlázz.hu
+agent-kulcsa az átvezetés után szintén a KMS-ben áll (`ventpay:secrets:migrate-merchant-keys`).
+
+Ez nem PAN-t érint (SAQ-A hatályát nem befolyásolja).
 
 ### 3.5 Script-leltár a fizetési oldalon — 6.4.3 és 11.6.1, külön-külön
 
@@ -340,7 +345,7 @@ a következő SAQ-A-t benyújtják:
   megépülése — ez az első alkalom, hogy az 1.3 pontban leírt nyitott kérdés lezárható.
 - A `PayloadRedaction::FORBIDDEN_FIELDS` / `FORBIDDEN_OBJECTS` listák szűkítése (bővítés nem
   kockázat, szűkítés igen).
-- A `@venture/kms` bevezetése (HUMAN-QUEUE #22) — ez a 3.4 pontban leírt eltérést zárja le.
+- ~~A `@venture/kms` bevezetése (HUMAN-QUEUE #22)~~ — kész az M7.8b-vel (`v1.47.0`): a 3.4 pont eltérése lezárva; az env-tartalék eltávolítása és a webhook/Elavon-kulcsok tenantonkénti bevitele nyitva.
 - **A `FACILITATOR_LIVE` kapcsoló bekapcsolása.** A v2 facilitátor-séma már megépült
   (`database/migrations/2026_09_30_100000_create_facilitator_skeleton.php`), és a kapcsoló
   bekapcsolásával a ventPay a tenant helyett **merchant of record**-dá válik — más szóval a

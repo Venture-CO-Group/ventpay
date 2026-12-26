@@ -3,6 +3,7 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+<<<<<<< HEAD
 ## [1.46.0] — unreleased — the gross period total in the change preview
 
 Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
@@ -47,6 +48,29 @@ the ledger is not touched; no golden fixture changes.
 - **A `pending` mail row queued before this deploy and retried after it** carries the same `Idempotency-Key` with a different
   body; ventMail refuses that (`IdempotencyKeyReused`) and the row ends `failed`. With `VENTMAIL_ENABLED` off there are no such
   rows; where it was on, check `mail_dispatches` for `pending` rows before deploying and let them drain first.
+=======
+## [1.47.0] — unreleased — M7.8b: connector secrets from the admin
+
+Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
+the feature is inert: the fields are closed with a reason and everything keeps working from the environment. ADR 0014;
+HUMAN-QUEUE #183, #155 (a) withdrawn.
+
+### Added
+- `gateway_account_secrets`, `invoicer_account_secrets` (tenant RLS, world CHECK, composite FK to the account),
+  `invoicer_accounts.credential_source`; `GatewayCredentials` / `InvoicerCredentials` (Domain) and their resolvers:
+  the stored key wins, the environment is the fallback for an account that never stored one, a stored key that will not
+  open fails closed.
+- The connectors screen: write-only key entry per account (owner only), "set / not set", last change and actor, removal;
+  live key in test mode and a key of another world are refused at input; Stripe keys are checked with one identity read;
+  the connection test runs after the write; audit `connector_secret.replaced|removed|rejected` without any value.
+- `ventpay:secrets:import-env` and `ventpay:secrets:migrate-merchant-keys [--clear-legacy]`.
+- `Idempotency-Key` mode `keyed-body`: the same key with another body is refused.
+
+### Changed
+- Merchant invoicer agent keys are sealed by the KMS (`merchant_invoicer_accounts.key_sealed`); the old Encrypter form is read
+  for one more release and never written. ADR 0005: replacing a connector secret is no step-up operation.
+- Environment keys stay as the fallback for ONE release after `import-env`; their removal is a later release.
+>>>>>>> 739b1256 (docs: M7.8b — ADR 0014/0005, spec 21.2, PCI 3.4, steps, HUMAN-QUEUE, BACKLOG, CHANGELOG)
 
 ## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
 
