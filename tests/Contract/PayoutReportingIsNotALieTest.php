@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Modules\Payments\Domain\Contracts\PayoutReporting;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Contracts\PayoutReporting;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
