@@ -21,8 +21,16 @@ function reverb_rate_limiting_with(?string $value): bool
         return $config['apps']['apps'][0]['rate_limiting']['enabled'];
     } finally {
         [$env, $server, $put] = $saved;
-        if ($env === null) { unset($_ENV[$name]); } else { $_ENV[$name] = $env; }
-        if ($server === null) { unset($_SERVER[$name]); } else { $_SERVER[$name] = $server; }
+        if ($env === null) {
+            unset($_ENV[$name]);
+        } else {
+            $_ENV[$name] = $env;
+        }
+        if ($server === null) {
+            unset($_SERVER[$name]);
+        } else {
+            $_SERVER[$name] = $server;
+        }
         putenv($put === false ? $name : "{$name}={$put}");
     }
 }
