@@ -43,7 +43,7 @@ return new class extends Migration
         }
     }
 
-    private function retry(\Closure $work): void
+    private function retry(Closure $work): void
     {
         for ($attempt = 1; ; $attempt++) {
             try {

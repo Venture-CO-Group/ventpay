@@ -35,7 +35,6 @@ final class GatewayFactory
 
     public function __construct(private readonly Container $container) {}
 
-
     /**
      * The adapter for a provider by name — or, without one, the bound
      * tenant's active gateway (`GatewayProviders::active()`): its activated

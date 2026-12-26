@@ -20,8 +20,8 @@ interface InvoicerCredentials
     /**
      * @return ConnectionOutcome the connection test's answer when the account is the active one; NotConfigured when it was not run
      *
-     * @throws CredentialRejected  a code, never the key
-     * @throws \InvalidArgumentException  no such account in this tenant and world, or no reason
+     * @throws CredentialRejected a code, never the key
+     * @throws \InvalidArgumentException no such account in this tenant and world, or no reason
      */
     public function replace(string $accountId, string $slot, Secret $secret, string $reason): ConnectionOutcome;
 

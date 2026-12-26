@@ -21,6 +21,7 @@ use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Secrets\SecretBinding;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -205,7 +206,7 @@ final readonly class DatabaseGatewayCredentials implements GatewayCredentials
             ?? throw new InvalidArgumentException("No gateway account {$accountId} in this tenant and world.");
     }
 
-    private function secrets(): \Illuminate\Database\Query\Builder
+    private function secrets(): Builder
     {
         return $this->database->connection()->table('gateway_account_secrets')->where('tenant_id', $this->tenants->id());
     }

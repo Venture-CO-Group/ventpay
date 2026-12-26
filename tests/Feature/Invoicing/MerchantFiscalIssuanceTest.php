@@ -22,6 +22,7 @@ use App\Modules\Invoicing\Domain\MerchantFiscal\MerchantFiscalDocumentPastRetent
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantInvoicerSettings;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
 use App\Modules\Invoicing\Infrastructure\MerchantInvoicerAdapters;
+use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentDraft;
 use App\Modules\Payments\Domain\MerchantPayment\MerchantPaymentPurpose;
@@ -655,7 +656,7 @@ it('a nem a szolgáltatótól jövő hiba kísérletként számít, a feladat ú
 
 it('a nem nyitható kulcs (más kötésű rejtjelszöveg) olyan, mintha nem lenne fiók: invoicer_not_configured', function () {
     // The old form that cannot open (the one release the reader keeps it) and a KMS form that cannot open both read as "no account".
-    DB::table('merchant_invoicer_accounts')->where('merchant_id', $this->merchant)->update(['key_sealed' => null, 'key_kid' => null, 'key_ciphertext' => 'vpms1.nincs.nem-nyithato', 'key_id' => App\Modules\Invoicing\Infrastructure\MerchantSecretBox::fromConfig()?->keyId() ?? 'v0']);
+    DB::table('merchant_invoicer_accounts')->where('merchant_id', $this->merchant)->update(['key_sealed' => null, 'key_kid' => null, 'key_ciphertext' => 'vpms1.nincs.nem-nyithato', 'key_id' => MerchantSecretBox::fromConfig()?->keyId() ?? 'v0']);
 
     $key = mf_issue_payment(mf_payment(MerchantPaymentPurpose::Full, 12_700));
 

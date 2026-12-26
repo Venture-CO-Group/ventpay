@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Secrets\SealedColumns;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;

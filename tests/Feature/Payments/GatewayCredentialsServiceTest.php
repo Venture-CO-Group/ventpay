@@ -3,12 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Contracts\GatewayCredentials;
+use App\Modules\Payments\Infrastructure\Stripe\StripeClient;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Secrets\CredentialRejected;
+use App\Modules\Platform\Domain\Secrets\CredentialUnavailable;
 use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -281,8 +283,8 @@ it('removing the key deletes the row and leaves the account without a credential
         ->and(json_decode((string) $line[0]->changes, true))->toMatchArray(['slot' => 'api_key', 'kid' => 'k1', 'key_mode' => 'test'])
         ->and(json_encode($line[0]))->not->toContain(CANARY);
 
-    expect(fn () => app(App\Modules\Payments\Infrastructure\Stripe\StripeClient::class)->get('account', []))
-        ->toThrow(App\Modules\Platform\Domain\Secrets\CredentialUnavailable::class);
+    expect(fn () => app(StripeClient::class)->get('account', []))
+        ->toThrow(CredentialUnavailable::class);
 });
 
 it('removing a key that is not there changes nothing and audits nothing', function () {

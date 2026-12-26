@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\Stripe\StripeClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Secrets\CredentialUnavailable;
@@ -144,7 +145,7 @@ it('(P4) a stored key alone is enough for the test world: no environment key, th
     config()->set('ventpay.payments.stripe.secret', '');
     ($this->store)(($this->account)(), 'rk_'.'test_stored');
 
-    app(App\Modules\Payments\Infrastructure\GatewayFactory::class)->make('stripe');
+    app(GatewayFactory::class)->make('stripe');
     app(StripeClient::class)->get('account', []);
 
     expect($this->bearer)->toBe('Bearer rk_'.'test_stored');

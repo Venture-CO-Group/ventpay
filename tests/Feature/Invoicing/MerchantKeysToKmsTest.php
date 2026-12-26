@@ -7,8 +7,10 @@ use App\Modules\Invoicing\Infrastructure\MerchantSecretBinding;
 use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Secrets\SealedColumns;
+use App\Modules\Platform\Domain\Secrets\SecretBinding;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -103,7 +105,7 @@ it('writes a new key to the KMS columns only — the old columns stay empty', fu
         ->and($response->getContent())->not->toContain(MK_KEY);
 
     // The binding: the sealed key opens under this row's id and world, and under nothing else.
-    $binding = new App\Modules\Platform\Domain\Secrets\SecretBinding($this->tenant->id, Mode::Test, 'invoicer', $row->id, 'merchant_agent_key');
+    $binding = new SecretBinding($this->tenant->id, Mode::Test, 'invoicer', $row->id, 'merchant_agent_key');
     expect($this->sealer->open($row->key_sealed, $binding)->reveal())->toBe(MK_KEY);
 });
 
@@ -220,5 +222,5 @@ it('a row must hold at least one form of its key', function () {
     $this->context->bind($this->tenant->id, Mode::Test);
 
     expect(fn () => DB::transaction(fn () => DB::table('merchant_invoicer_accounts')->where('merchant_id', $id)->update(['key_sealed' => null, 'key_kid' => null])))
-        ->toThrow(Illuminate\Database\QueryException::class, 'one_key_form');
+        ->toThrow(QueryException::class, 'one_key_form');
 });

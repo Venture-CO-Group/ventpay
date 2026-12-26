@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Invoicing\Infrastructure\MerchantSecretBinding;
+use App\Modules\Invoicing\Infrastructure\MerchantSecretBox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -43,10 +45,10 @@ function rot_put(string $tenantId, string $merchantId, string $agentKey): void
 
     $context = app(TenantContext::class);
     $context->bind($tenantId, Mode::Test);
-    $box = App\Modules\Invoicing\Infrastructure\MerchantSecretBox::fromConfig();
+    $box = MerchantSecretBox::fromConfig();
     DB::table('merchant_invoicer_accounts')->where('merchant_id', $merchantId)->update([
         'key_sealed' => null, 'key_kid' => null,
-        'key_ciphertext' => $box->seal(App\Modules\Invoicing\Infrastructure\MerchantSecretBinding::agentKey($tenantId, false, $merchantId), $agentKey),
+        'key_ciphertext' => $box->seal(MerchantSecretBinding::agentKey($tenantId, false, $merchantId), $agentKey),
         'key_id' => $box->keyId(),
     ]);
     $context->forget();

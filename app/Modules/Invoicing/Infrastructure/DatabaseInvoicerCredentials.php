@@ -19,8 +19,9 @@ use App\Modules\Platform\Domain\Secrets\SealRefused;
 use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Secrets\SecretBinding;
 use Illuminate\Database\DatabaseManager;
-use Illuminate\Support\Facades\Config;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -214,7 +215,7 @@ final readonly class DatabaseInvoicerCredentials implements InvoicerCredentials
             ?? throw new InvalidArgumentException("No invoicer account {$accountId} in this tenant and world.");
     }
 
-    private function secrets(): \Illuminate\Database\Query\Builder
+    private function secrets(): Builder
     {
         return $this->database->connection()->table('invoicer_account_secrets')->where('tenant_id', $this->tenants->id());
     }

@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -171,7 +172,7 @@ it('the form needs both fields: a missing key or reason is a validation error in
 });
 
 it('(P5) the do-not-flash list names the secret fields', function () {
-    $dontFlash = (fn () => $this->dontFlash)->call(app(Illuminate\Contracts\Debug\ExceptionHandler::class));
+    $dontFlash = (fn () => $this->dontFlash)->call(app(ExceptionHandler::class));
 
     expect($dontFlash)->toContain('api_key')->toContain('agent_key');
 });

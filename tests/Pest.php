@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Domain\Tenancy\ReturnOrigin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Doubles\InMemorySecretSealer;
 use Tests\TestCase;
 
 uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
@@ -224,10 +226,10 @@ function require_crypto_core(): string
  * tests whose subject is the connector-secret flow and not the cipher (those run in
  * the zero-credentials job too). `available: false` is the empty-ring box.
  */
-function bind_in_memory_sealer(bool $available = true): Tests\Doubles\InMemorySecretSealer
+function bind_in_memory_sealer(bool $available = true): InMemorySecretSealer
 {
-    $sealer = new Tests\Doubles\InMemorySecretSealer('k1', $available);
-    app()->instance(App\Modules\Platform\Domain\Contracts\SecretSealer::class, $sealer);
+    $sealer = new InMemorySecretSealer('k1', $available);
+    app()->instance(SecretSealer::class, $sealer);
 
     return $sealer;
 }

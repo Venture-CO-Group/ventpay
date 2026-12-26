@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * KMS form when it is there and the old one otherwise. `ventpay:secrets:migrate-merchant-keys` moves the rest.
  * No backfill here: the production owner is bound by FORCE ROW LEVEL SECURITY and would update nothing.
  */
-return new class extends \Illuminate\Database\Migrations\Migration
+return new class extends Migration
 {
     public function up(): void
     {

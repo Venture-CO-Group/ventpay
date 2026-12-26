@@ -23,8 +23,8 @@ interface GatewayCredentials
      *
      * @return ConnectionOutcome the connection test's answer, already recorded on the account
      *
-     * @throws CredentialRejected  a code, never the key
-     * @throws \InvalidArgumentException  no such account in this tenant and world, or no reason
+     * @throws CredentialRejected a code, never the key
+     * @throws \InvalidArgumentException no such account in this tenant and world, or no reason
      */
     public function replace(string $accountId, string $slot, Secret $secret, string $reason): ConnectionOutcome;
 
