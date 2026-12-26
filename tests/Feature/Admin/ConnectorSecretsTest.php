@@ -247,3 +247,11 @@ it('removing a key: the owner, a reason, audited, the account left without a cre
 
     ($this->put)(($this->gatewayPath)('secret/remove'), ['reason' => ''])->assertSessionHasErrorsIn("gateway-{$this->gatewayId}", 'reason');
 });
+
+it('(P8) a key stored for an inactive invoicer account says so: no connection test ran, and the page does not claim one did', function () {
+    DB::table('invoicer_accounts')->where('id', $this->invoicerId)->update(['active' => false]);
+
+    ($this->put)(($this->invoicerPath)(), ['agent_key' => 'agent-'.KEY_CANARY, 'reason' => 'Key for the standby account.'])->assertRedirect('/admin/connectors')
+        ->assertSessionHas('connectorWritten', 'secret_replaced_untested')
+        ->assertSessionMissing('connectorTested');
+});

@@ -85,6 +85,15 @@ final readonly class DatabaseInvoicerCredentials implements InvoicerCredentials
         try {
             $sealed = $this->sealer->seal($secret, new SecretBinding($this->tenants->id(), $world, SecretBinding::INVOICER, $accountId, $slot));
         } catch (SealRefused) {
+            // A ring that reads as usable but will not seal: a rejection like any other, audited without a value.
+            $this->audit->record(
+                action: 'connector_secret.rejected',
+                resourceType: 'invoicer_account',
+                resourceId: $accountId,
+                actor: $this->actors->actor(),
+                changes: ['slot' => $slot, 'reason' => CredentialRejected::SEALER_UNAVAILABLE, 'world' => $world->value, 'provider' => (string) $account->provider],
+            );
+
             throw new CredentialRejected(CredentialRejected::SEALER_UNAVAILABLE);
         }
 

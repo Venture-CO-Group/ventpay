@@ -69,6 +69,11 @@ final class ConnectorSecretsController
             return response()->json(['outcome' => $outcome->value], 200);
         }
 
+        // An inactive invoicer account is sealed but not tested: the page must not say a test ran.
+        if ($outcome === ConnectionOutcome::NotConfigured) {
+            return redirect('/admin/connectors')->with('connectorWritten', 'secret_replaced_untested');
+        }
+
         return redirect('/admin/connectors')
             ->with('connectorWritten', 'secret_replaced')
             ->with('connectorTested', ['kind' => $kind, 'id' => $account, 'outcome' => $outcome->value]);

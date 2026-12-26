@@ -24,7 +24,16 @@ final class InMemorySecretSealer implements SecretSealer
 
     private int $counter = 0;
 
+    /** A ring that is usable but refuses to seal (a native-library fault): `available()` stays true. */
+    public bool $failSeals = false;
+
     public function __construct(private string $activeKid = 'k1', private bool $available = true) {}
+
+    /** The ring goes away (or comes back) under a running application: the instance stays the one everything holds. */
+    public function setAvailable(bool $available): void
+    {
+        $this->available = $available;
+    }
 
     public function available(): bool
     {
@@ -39,6 +48,11 @@ final class InMemorySecretSealer implements SecretSealer
     public function seal(Secret $secret, SecretBinding $binding): string
     {
         $this->require();
+
+        if ($this->failSeals) {
+            throw new SealRefused;
+        }
+
         $sealed = 'mem.'.++$this->counter.'.'.$this->activeKid;
         $this->store[$sealed] = ['kid' => $this->activeKid, 'binding' => self::describe($binding), 'value' => $secret->reveal()];
 

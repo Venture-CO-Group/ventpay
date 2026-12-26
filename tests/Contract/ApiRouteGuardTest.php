@@ -60,7 +60,8 @@ it('minden állapotváltoztató /v1 route idempotencia-kulcsot követel', functi
 
         // `idempotency:no-store` counts: the key is still required and still
         // claimed; only a response carrying a bearer link is not memoised.
-        $keyed = array_intersect(['idempotency', 'idempotency:no-store'], $route->gatherMiddleware()) !== [];
+        // `idempotency:keyed-body` too: the key is required, and the body's digest is keyed (ADR 0014).
+        $keyed = array_intersect(['idempotency', 'idempotency:no-store', 'idempotency:keyed-body'], $route->gatherMiddleware()) !== [];
 
         if ($changesState && ! $keyed) {
             $unguarded[] = $route->methods()[0].' '.$route->uri();

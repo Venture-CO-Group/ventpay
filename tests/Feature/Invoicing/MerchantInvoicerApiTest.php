@@ -216,8 +216,19 @@ it('áfakörösnél a kulcskód a merchant országában hatályos sor a ventPay 
     expect(inv_row($this->tenant->id, $id)->default_vat_rate_code)->toBe('standard');
 });
 
-it('használható kulcsgyűrű nélkül a kulcsot nem fogadja — 409, és semmi nem íródik', function () {
+it('használható kulcsgyűrű nélkül a kulcs a régi formában tárolódik (az M7.8b előtti viselkedés) — és megnyílik', function () {
     bind_in_memory_sealer(available: false);
+    $id = inv_merchant($this->tenant->id);
+
+    inv_put($this->tenant->id, $id, inv_body())->assertOk();
+
+    $row = inv_row($this->tenant->id, $id);
+    expect($row->key_ciphertext)->toStartWith('vpms1.')->and($row->key_sealed)->toBeNull();
+});
+
+it('sem kulcsgyűrű, sem régi titkosító kulcs nélkül a kulcsot nem fogadja — 409, és semmi nem íródik', function () {
+    bind_in_memory_sealer(available: false);
+    config()->set('ventpay.invoicing.merchant.secrets_key', '');
     $id = inv_merchant($this->tenant->id);
 
     inv_put($this->tenant->id, $id, inv_body())->assertStatus(409)

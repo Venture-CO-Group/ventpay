@@ -51,7 +51,7 @@ const props = defineProps<{
   hasActiveInvoicer: boolean
   drivers: { payments: string; invoicing: string }
   // The last owner write, confirmed on the screen (HUMAN-QUEUE #71).
-  written: 'gateway_stopped' | 'gateway_resumed' | 'gateway_activated' | 'invoicer_activated' | 'secret_replaced' | 'secret_removed' | null
+  written: 'gateway_stopped' | 'gateway_resumed' | 'gateway_activated' | 'invoicer_activated' | 'secret_replaced' | 'secret_replaced_untested' | 'secret_removed' | null
   // HUMAN-QUEUE #80 review (PR #100), (4): disables RESUME and ACTIVATE —
   // STOP stays enabled, it is not a guarded write (it only ever stops).
   tenantOffboarded: boolean

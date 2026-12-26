@@ -159,7 +159,7 @@ bemásolni.
   kulcsot, fiókonként, csak írhatóan. Az élő használathoz emberi lépések: a gyűrű (`set-secret.sh --generate k1`, a gyűrű
   offline másolata), a deploy, majd az `ops`-ból `ventpay:secrets:import-env <bérlő> --mode=test` (és élesben `--mode=live`, csak a
   jóváhagyott kapcsoló után), majd a `ventpay:secrets:migrate-merchant-keys`. Az env-kulcsok még egy kiadásig tartalékok, aztán
-  kivezetésre kerülnek. A saját fiókos bérlőhöz kapcsolódó tétel: #27.
+  kivezetésre kerülnek. **Visszagörgetési megjegyzés:** a migrációk bővítők, a régi image ignorálja őket; de a kiadás UTÁN, gyűrűvel írt merchant-kulcsnak nincs régi formája, ezért a régi image-en az nem nyílik (fail-closed `NotConfigured`, a merchantot újra kell kérni a kulcsra). A `--clear-legacy` után ne görgess vissza. A saját fiókos bérlőhöz kapcsolódó tétel: #27.
 
 **Kód- és folyamatpontok**
 - A 3DS `action_url` és a `client_secret` a kimenő webhookban: #25, #90.

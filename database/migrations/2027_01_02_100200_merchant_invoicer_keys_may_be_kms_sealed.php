@@ -36,6 +36,12 @@ return new class extends Migration
         DB::statement('alter table merchant_invoicer_accounts validate constraint merchant_invoicer_accounts_key_sealed_has_kid_check');
     }
 
+    /**
+     * A development and CI convenience only. The guard below reads `merchant_invoicer_accounts`, which under FORCE ROW
+     * LEVEL SECURITY the production owner sees empty without a tenant bound — it would pass and then fail on a KMS-only
+     * row. Production rolls back by redeploying the previous image (expand-only); see the rollback note in
+     * docs/elesitesi-lepesek.md for keys written after the release.
+     */
     public function down(): void
     {
         // Only sound while every key still has its old form: a KMS-only row cannot go back.

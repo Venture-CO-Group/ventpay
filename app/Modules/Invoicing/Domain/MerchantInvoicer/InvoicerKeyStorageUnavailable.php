@@ -11,7 +11,7 @@ final class InvoicerKeyStorageUnavailable extends RuntimeException implements Co
 {
     public static function make(): self
     {
-        return new self('No usable key ring is configured on this deployment, so no agent key can be accepted (VENTPAY_KMS_KEYS, ADR 0014).');
+        return new self('Neither a usable KMS key ring (VENTPAY_KMS_KEYS, ADR 0014) nor the legacy merchant secrets key (VENTPAY_MERCHANT_SECRETS_KEY) is configured on this deployment, so no agent key can be accepted.');
     }
 
     public function problemType(): string

@@ -70,6 +70,11 @@ return new class extends Migration
         DB::statement('alter table invoicer_accounts validate constraint invoicer_accounts_credential_source_env_or_kms');
     }
 
+    /**
+     * A development and CI convenience only. Under FORCE ROW LEVEL SECURITY the production owner sees no tenant's
+     * rows without that tenant bound, so the UPDATE below would touch none and leave `kms` rows under the old CHECK.
+     * Production rolls back by redeploying the previous image: the migration is expand-only, the old code ignores it.
+     */
     public function down(): void
     {
         DB::statement('alter table invoicer_accounts drop constraint if exists invoicer_accounts_credential_source_env_or_kms');

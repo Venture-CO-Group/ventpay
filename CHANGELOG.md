@@ -18,11 +18,13 @@ HUMAN-QUEUE #183, #155 (a) withdrawn.
   live key in test mode and a key of another world are refused at input; Stripe keys are checked with one identity read;
   the connection test runs after the write; audit `connector_secret.replaced|removed|rejected` without any value.
 - `ventpay:secrets:import-env` and `ventpay:secrets:migrate-merchant-keys [--clear-legacy]`.
-- `Idempotency-Key` mode `keyed-body`: the same key with another body is refused.
+- `Idempotency-Key` mode `keyed-body`: the same key with another body is refused; also on `PUT /v1/merchants/{id}/invoicer` (behaviour unchanged for the caller).
+- The secret entry shares the `ventpay-admin-connection-test` throttle bucket (each call reaches a provider).
 
 ### Changed
-- Merchant invoicer agent keys are sealed by the KMS (`merchant_invoicer_accounts.key_sealed`); the old Encrypter form is read
-  for one more release and never written. ADR 0005: replacing a connector secret is no step-up operation.
+- Merchant invoicer agent keys are sealed by the KMS (`merchant_invoicer_accounts.key_sealed`) when the key ring is usable; while it is
+  not (production before HUMAN-QUEUE #183 (c)) a write falls back to the old Encrypter form, as before. The old form is read for one more release.
+  Rolling back after keys were written with a ring leaves those keys unopenable on the old image (fail-closed). ADR 0005: replacing a connector secret is no step-up operation.
 - Environment keys stay as the fallback for ONE release after `import-env`; their removal is a later release.
 
 ## [1.46.0] — unreleased — the gross period total in the change preview

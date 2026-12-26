@@ -188,3 +188,17 @@ it('a rögzített GET /v1/account válaszból (account.json) rögzíti a fiókot
         ->and((bool) $rows[0]->livemode)->toBeFalse()
         ->and($rows[0]->display_name)->toBe('Stripe '.$account['id']);
 });
+
+it('--replace is refused while the account holds a stored key — the key belongs to the account it was entered for', function () {
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('gateway_accounts')->update(['credential_source' => 'kms']), Mode::Test);
+
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => Http::response(['id' => 'acct_2OTHER', 'object' => 'account'])]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])
+        ->expectsOutputToContain('remove the stored key first')
+        ->assertFailed();
+
+    expect(gateway_rows($this->tenant->id)[0]->external_account_id)->toBe('acct_1TEST');
+});

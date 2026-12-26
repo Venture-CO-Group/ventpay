@@ -96,7 +96,7 @@ könyvtárat is ad, és a ventTask élesben így használja (`CryptoCoreSecretSe
     elég, mert az `ffi.enable=preload` a CLI-ben mindig enged, php-fpm-ben csak preloadolt kódban). Könyvtár vagy gyűrű nélkül a `NullSecretSealer` van kötve: `available()=false`, `unavailableReason()` =
     `crypto_library` vagy `key_ring`; semmit nem pecsétel és nem nyit. A boot soha nem bukik el ettől; egy beállított, de
     érvénytelen gyűrű egyszer logol egy sort, kulcs nélkül. Ilyenkor a (M7.8b) UI titokmezői letiltva, okkóddal;
-    minden env-ből működik tovább. A teljes tesztkészlet hitelesítő adat és könyvtár nélkül lefut (a
+    minden env-ből működik tovább. **A merchant-kulcsok írása ilyenkor a régi (Encrypter, `key_ciphertext`) formába megy, pontosan mint az M7.8b előtt** — amíg a gyűrű nem használható, a `PUT /v1/merchants/{id}/invoicer` kulccsal nem bukik el; gyűrűvel az írás csak a KMS-be megy, és a másik formát kiüríti. Mindkettő hiányában 409 `invoicer-key-storage-unavailable`. A `migrate-merchant-keys` viszi át később a régi sorokat. A teljes tesztkészlet hitelesítő adat és könyvtár nélkül lefut (a
     `no-secrets-required` CI-job nem tölti le a könyvtárat); a KAT-tesztekhez csak a könyvtár kell
     (`CRYPTO_CORE_LIBRARY`), és ahol a job *kell* hogy legyen neki (a `quality` job), ott a hiánya hiba, nem kihagyás
     (`VENTPAY_REQUIRE_CRYPTO_CORE`).
@@ -228,11 +228,18 @@ Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja
   származtatott kulccsal): ugyanaz a kulcs más törzzsel 422, ugyanazzal ugyanaz a válasz.
 - **`ventpay:secrets:import-env {tenant} [--provider=] [--mode=]`.** Az env-kulcsokat ugyanazon az ajtón viszi be egy bérlő
   fiókjaiba; felülírni nem ír, kimenete csak kódot és azonosítót mond.
-- **Merchant-kulcsok.** `merchant_invoicer_accounts.key_sealed` + `key_kid`; az írás csak a KMS-be megy (kötés: `invoicer`,
+- **Merchant-kulcsok.** `merchant_invoicer_accounts.key_sealed` + `key_kid`; használható gyűrűvel az írás csak a KMS-be megy, gyűrű nélkül a régi formába (10. pont; felülvizsgálat 2026-12-26, PR #195) (kötés: `invoicer`,
   slot `merchant_agent_key`, a fiók a sor azonosítója); az olvasó (`MerchantKeyReader`) az újat nyitja, és hiányában az
   Encryptert — **egy kiadásig**. `ventpay:secrets:migrate-merchant-keys [--clear-legacy]` visszafordítható átvezetés: a régi
   forma marad, amíg a `--clear-legacy` ki nem üríti, és azt is csak ott, ahol az új forma nyílik. A `ventpay:rotate-merchant-secrets`
   és a státusz csak a régi formát látja. A `MerchantSecretBox` és a kulcs kivezetése a következő kiadás dolga.
+
+### Visszagörgetés (M7.8b)
+
+A migrációk bővítők, a régi image figyelmen kívül hagyja őket. **De:** a kiadás után, gyűrűvel írt merchant-kulcsnak nincs régi
+formája (`key_ciphertext` üres), ezért a régi image-en ez a kulcs nem nyílik, és a merchant számlázása `NotConfigured` — fail-closed,
+a kulcsot újra be kell kérni a merchanttól. Gyűrű nélkül írt (régi formájú) kulcsok és az env-kulcsok érintetlenek. A `--clear-legacy`
+előtt a visszagörgetés tehát biztonságos; utána a kulcsoknak a KMS-ben kell maradniuk.
 
 ### Eltérések a tervtől (M7.8b)
 

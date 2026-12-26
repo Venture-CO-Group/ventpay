@@ -230,3 +230,26 @@ it('removing the key leaves the account without a credential, audited, and idemp
         ->and(DB::table('audit_logs')->where('action', 'connector_secret.removed')->count())->toBe(1)
         ->and(fn () => ($this->issue)())->toThrow(InvoicerUnavailable::class);
 });
+
+it('(P4) a sealed value copied from another account\'s row into the active account\'s row does not open — fail closed', function () {
+    $active = ($this->account)();
+    $inactive = ($this->account)(active: false);
+    ($this->store)($active, 'agent-active');
+    $foreign = ($this->store)($inactive, 'agent-foreign');
+    DB::table('invoicer_account_secrets')->where('account_id', $active)->update(['sealed' => $foreign]);
+
+    expect(fn () => ($this->issue)())->toThrow(InvoicerUnavailable::class);
+    expect($this->bodies)->toBe([]);
+});
+
+it('(P12) a ring that is usable but refuses to seal is refused as sealer_unavailable — and audited as a rejection, without a value', function () {
+    $this->sealer->failSeals = true;
+    $account = ($this->account)();
+
+    expect(invoicer_rejection(fn () => ($this->replace)($account, 'new-key-canary')))->toBe('sealer_unavailable')
+        ->and(DB::table('invoicer_account_secrets')->count())->toBe(0);
+
+    $audit = DB::table('audit_logs')->where('action', 'connector_secret.rejected')->get();
+    expect($audit)->toHaveCount(1)
+        ->and(json_encode($audit))->toContain('sealer_unavailable')->and(json_encode($audit))->not->toContain('new-key-canary');
+});

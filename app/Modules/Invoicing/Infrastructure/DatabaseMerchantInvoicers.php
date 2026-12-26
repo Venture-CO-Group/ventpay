@@ -87,15 +87,17 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
     {
         $this->assertRateCode($merchantCountry, $settings);
 
-        // ADR 0014: the key goes to the KMS only. Refused up front when there is no ring, so a settings change
-        // that carries no key keeps working without one.
+        // ADR 0014: with a usable ring the key goes to the KMS only. While the ring is not usable (production before
+        // HUMAN-QUEUE #183 (c)), a write falls back to the legacy box, exactly as before M7.8b; migrate-merchant-keys
+        // moves those rows later. With neither, the key is refused — and a settings change without a key needs neither.
         $secret = $agentKey === null ? null : new Secret($agentKey);
+        $legacyBox = null;
 
         if ($secret !== null && ! $this->sealer->available()) {
-            throw InvoicerKeyStorageUnavailable::make();
+            $legacyBox = MerchantSecretBox::fromConfig() ?? throw InvoicerKeyStorageUnavailable::make();
         }
 
-        $this->database->connection()->transaction(function () use ($merchantId, $settings, $secret, $agentKey): void {
+        $this->database->connection()->transaction(function () use ($merchantId, $settings, $secret, $agentKey, $legacyBox): void {
             $now = Date::now();
             $row = $this->table()->where('merchant_id', $merchantId)->lockForUpdate()->first();
 
@@ -108,7 +110,7 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
 
             // The new key's columns for a row id: sealed under THAT row's binding. The old form is emptied — a
             // write never leaves a key in the Encrypter's form behind.
-            $keyColumns = fn (string $rowId): array => $secret === null ? [] : $this->sealedColumns($rowId, $secret, (string) $agentKey) + [
+            $keyColumns = fn (string $rowId): array => $secret === null ? [] : ($legacyBox === null ? $this->sealedColumns($rowId, $secret, (string) $agentKey) : $this->legacyColumns($legacyBox, $merchantId, (string) $agentKey)) + [
                 'key_set_at' => $now,
                 // A new key has not been tested.
                 'status' => MerchantInvoicerStatus::Configured->value,
@@ -459,6 +461,22 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
         }
 
         return $result;
+    }
+
+    /**
+     * The key in the Encrypter's form (no ring yet): the KMS form is emptied, so a row holds one form only.
+     *
+     * @return array<string, mixed>
+     */
+    private function legacyColumns(MerchantSecretBox $box, string $merchantId, string $plain): array
+    {
+        return [
+            'key_ciphertext' => $box->seal($this->binding($merchantId), $plain),
+            'key_id' => $box->keyId(),
+            'key_hint' => mb_substr($plain, -4),
+            'key_sealed' => null,
+            'key_kid' => null,
+        ];
     }
 
     /** @return array<string, mixed> */

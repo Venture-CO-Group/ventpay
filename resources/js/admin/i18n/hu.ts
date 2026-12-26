@@ -1162,6 +1162,7 @@ export default {
             gateway_activated: 'Az új terhelések és az új kártyák mostantól a kiválasztott gatewayen mennek.',
             invoicer_activated: 'Az új bizonylatok mostantól a kiválasztott számlázófiókon indulnak.',
             secret_replaced: 'A kulcs eltárolva; a kapcsolat-teszt lefutott.',
+            secret_replaced_untested: 'A kulcs eltárolva. Kapcsolat-teszt nem futott: ez a fiók nem az aktív.',
             secret_removed: 'A tárolt kulcs eltávolítva. A fiókhoz mostantól nincs hitelesítő, amíg új kulcsot nem adnak meg.',
         },
         lede: 'Fizetési átjárók, számlázók, az árfolyamforrás és az éles kapcsolók ehhez a bérlőhöz.',

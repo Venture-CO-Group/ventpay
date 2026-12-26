@@ -154,3 +154,28 @@ it('(P4) a stored key alone is enough for the test world: no environment key, th
 it('the account gate is untouched: an account must be on record and agree with the key\'s world', function () {
     expect(fn () => app(GatewayAccounts::class)->assertUsable('stripe', false))->toThrow(RuntimeException::class, 'no stripe account');
 });
+
+it('(P4) a sealed value copied from another tenant\'s account into this account\'s row does not open', function () {
+    $other = Tenant::create(['slug' => 'cred-swap', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
+    $foreign = ($this->store)(($this->account)(tenantId: $other->id), 'rk_'.'test_beta', tenantId: $other->id);
+
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
+    $mine = ($this->account)();
+    ($this->store)($mine, 'rk_'.'test_mine');
+    DB::table('gateway_account_secrets')->where('account_id', $mine)->update(['sealed' => $foreign]);
+
+    expect(fn () => app(StripeClient::class)->get('account', []))->toThrow(CredentialUnavailable::class);
+    Http::assertNothingSent();
+});
+
+it('(P4) a sealed value copied from the other world\'s row of the same account does not open either', function () {
+    $live = ($this->account)(live: true);
+    $liveSealed = ($this->store)($live, 'sk_'.'live_probe', live: true);
+    $mine = ($this->account)();
+    ($this->store)($mine, 'rk_'.'test_mine');
+    DB::table('gateway_account_secrets')->where('account_id', $mine)->update(['sealed' => $liveSealed]);
+
+    expect(fn () => app(StripeClient::class)->get('account', []))->toThrow(CredentialUnavailable::class);
+    Http::assertNothingSent();
+});

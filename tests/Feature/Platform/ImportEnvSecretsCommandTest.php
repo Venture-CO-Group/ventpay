@@ -133,3 +133,31 @@ it('names an unknown tenant, and refuses the live world while its switch is off'
 
     expect($code)->toBe(1)->and($output)->toContain('live');
 });
+
+it('(P15) leaves an account whose stored key was removed alone — the environment key is not its own', function () {
+    ($this->run)();
+    DB::table('gateway_account_secrets')->where('account_id', $this->gatewayId)->delete();
+    $audited = DB::table('audit_logs')->count();
+
+    [$code, $output] = ($this->run)(['--provider' => 'stripe']);
+
+    expect($code)->toBe(0)->and($output)->toContain('removed')->toContain('left as it is')
+        ->and(DB::table('gateway_account_secrets')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->count())->toBe($audited);
+});
+
+it('(P15) never touches another tenant\'s account, even one of the same provider and world', function () {
+    $other = Tenant::create(['slug' => 'imp-other', 'name' => 'Other Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
+    $foreign = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $foreign, 'tenant_id' => $other->id, 'provider' => 'elavon', 'external_account_id' => 'merchant-other',
+        'livemode' => false, 'credential_source' => 'env', 'display_name' => 'Other', 'active' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
+
+    ($this->run)();
+
+    app(TenantContext::class)->bind($other->id, Mode::Test);
+    expect(DB::table('gateway_accounts')->where('id', $foreign)->value('credential_source'))->toBe('env');
+});

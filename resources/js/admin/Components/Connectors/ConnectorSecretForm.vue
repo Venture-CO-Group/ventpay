@@ -81,7 +81,7 @@ const submit = (action: 'replace' | 'remove'): void => {
         <VtButton type="submit" variant="secondary" :loading="busy === 'replace'" :disabled="busy !== null || secret === ''">
           {{ status?.set ? t('connectors.secret.replace') : t('connectors.secret.save') }}
         </VtButton>
-        <VtButton v-if="status?.source === 'kms'" type="button" variant="danger" :loading="busy === 'remove'" :disabled="busy !== null" @click="submit('remove')">
+        <VtButton v-if="status?.set" type="button" variant="danger" :loading="busy === 'remove'" :disabled="busy !== null" @click="submit('remove')">
           {{ t('connectors.secret.remove') }}
         </VtButton>
       </div>

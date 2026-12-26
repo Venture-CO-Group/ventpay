@@ -93,6 +93,15 @@ final readonly class DatabaseGatewayCredentials implements GatewayCredentials
         try {
             $sealed = $this->sealer->seal($secret, $binding);
         } catch (SealRefused) {
+            // A ring that reads as usable but will not seal: a rejection like any other, audited without a value.
+            $this->audit->record(
+                action: 'connector_secret.rejected',
+                resourceType: 'gateway_account',
+                resourceId: $accountId,
+                actor: $this->actors->actor(),
+                changes: ['slot' => $slot, 'reason' => CredentialRejected::SEALER_UNAVAILABLE, 'world' => $world->value, 'provider' => (string) $account->provider],
+            );
+
             throw new CredentialRejected(CredentialRejected::SEALER_UNAVAILABLE);
         }
 

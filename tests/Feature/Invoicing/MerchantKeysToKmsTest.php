@@ -119,14 +119,55 @@ it('a change that carries no key leaves the stored one alone', function () {
     expect(mk_row($this->tenant->id, $id)->key_sealed)->toBe($before);
 });
 
-it('with no usable ring a key cannot be stored — and nothing is written', function () {
+it('with no usable ring the key is stored in the legacy form, as before M7.8b — and the old reader opens it', function () {
     bind_in_memory_sealer(available: false);
     $id = mk_merchant($this->tenant->id, 'vemoa:mk_3');
 
-    // The same Conflict the old storage gave: 409, problem type invoicer-key-storage-unavailable.
+    mk_put($this->tenant->id, $id)->assertOk()->assertJsonPath('data.status', 'configured');
+    $row = mk_row($this->tenant->id, $id);
+
+    expect($row->key_ciphertext)->toStartWith('vpms1.')->and($row->key_id)->not->toBeNull()
+        ->and($row->key_sealed)->toBeNull()->and($row->key_kid)->toBeNull()
+        ->and($row->key_hint)->toBe(substr(MK_KEY, -4));
+
+    test()->withHeaders(mk_headers($this->tenant->id))->postJson("/v1/merchants/{$id}/invoicer/test")->assertOk();
+});
+
+it('with neither a ring nor the legacy secrets key a key cannot be stored — 409, nothing written', function () {
+    bind_in_memory_sealer(available: false);
+    config()->set('ventpay.invoicing.merchant.secrets_key', '');
+    $id = mk_merchant($this->tenant->id, 'vemoa:mk_3b');
+
     mk_put($this->tenant->id, $id)->assertStatus(409)->assertJsonPath('type', 'https://ventpay.app/problems/invoicer-key-storage-unavailable');
 
     expect(mk_row($this->tenant->id, $id))->toBeNull();
+});
+
+it('a legacy write over a KMS-sealed row replaces it completely: one form only', function () {
+    $id = mk_merchant($this->tenant->id, 'vemoa:mk_3c');
+    mk_put($this->tenant->id, $id);
+    expect(mk_row($this->tenant->id, $id)->key_sealed)->not->toBeNull();
+
+    $this->sealer->setAvailable(false);
+    mk_put($this->tenant->id, $id, 'second-agent-key-canary-0042')->assertOk();
+    $row = mk_row($this->tenant->id, $id);
+
+    expect($row->key_sealed)->toBeNull()->and($row->key_kid)->toBeNull()->and($row->key_ciphertext)->toStartWith('vpms1.');
+});
+
+it('a KMS-sealed key copied from another merchant\'s row does not open: the connection test fails closed', function () {
+    $a = mk_merchant($this->tenant->id, 'vemoa:mk_swap_a');
+    $b = mk_merchant($this->tenant->id, 'vemoa:mk_swap_b');
+    mk_put($this->tenant->id, $a);
+    mk_put($this->tenant->id, $b, 'other-agent-key-canary-5566');
+    $copied = mk_row($this->tenant->id, $a);
+    $this->context->bind($this->tenant->id, Mode::Test);
+    DB::table('merchant_invoicer_accounts')->where('merchant_id', $b)->update(['key_sealed' => $copied->key_sealed, 'key_kid' => $copied->key_kid]);
+    $this->context->forget();
+
+    test()->withHeaders(mk_headers($this->tenant->id))->postJson("/v1/merchants/{$b}/invoicer/test")->assertOk()
+        ->assertJsonPath('data.status', 'failing')
+        ->assertJsonPath('data.last_error_code', 'invoicer_not_configured');
 });
 
 it('the connection test reads a KMS-sealed key and an old-form key alike', function () {
@@ -223,4 +264,24 @@ it('a row must hold at least one form of its key', function () {
 
     expect(fn () => DB::transaction(fn () => DB::table('merchant_invoicer_accounts')->where('merchant_id', $id)->update(['key_sealed' => null, 'key_kid' => null])))
         ->toThrow(QueryException::class, 'one_key_form');
+});
+
+it('the merchant PUT keeps a keyed digest of its body in the idempotency store, not a plain hash of the key', function () {
+    $id = mk_merchant($this->tenant->id, 'vemoa:mk_idem');
+    $hashes = [];
+
+    foreach (['base64:'.base64_encode(str_repeat('a', 32)), 'base64:'.base64_encode(str_repeat('b', 32))] as $appKey) {
+        config()->set('app.key', $appKey);
+        $key = (string) Str::uuid();
+        $headers = mk_headers($this->tenant->id);
+        $headers['Idempotency-Key'] = $key;
+        test()->withHeaders($headers)->putJson("/v1/merchants/{$id}/invoicer", [
+            'api_key' => MK_KEY, 'settings' => ['language' => 'hu', 'send_email' => false], 'tax_profile' => ['vat_status' => 'subject_exempt'],
+        ])->assertOk();
+        $this->context->bind($this->tenant->id, Mode::Test);
+        $hashes[] = DB::table('idempotency_keys')->where('idempotency_key', $key)->value('request_hash');
+        $this->context->forget();
+    }
+
+    expect($hashes[0])->not->toBeNull()->and($hashes[0])->not->toBe($hashes[1]);
 });

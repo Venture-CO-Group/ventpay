@@ -10,6 +10,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayCredentials;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Secrets\CredentialRejected;
+use App\Modules\Platform\Domain\Secrets\CredentialStatus;
 use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Tenancy\LiveModeUnavailable;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -76,11 +77,11 @@ final class VentpaySecretsImportEnvCommand extends Command
         $reason = (string) ($this->option('reason') ?: 'Imported from the environment (ventpay:secrets:import-env).');
         $failed = false;
 
-        $tenants->runFor($tenant->id, function () use ($providers, $mode, $reason, $gateways, $invoicers, &$failed): void {
+        $tenants->runFor($tenant->id, function () use ($tenant, $providers, $mode, $reason, $gateways, $invoicers, &$failed): void {
             foreach ($providers as $provider) {
                 $failed = (self::PROVIDERS[$provider] === 'gateway'
-                    ? $this->importGateway($provider, $mode, $reason, $gateways)
-                    : $this->importInvoicer($provider, $mode, $reason, $invoicers)) || $failed;
+                    ? $this->importGateway($tenant->id, $provider, $mode, $reason, $gateways)
+                    : $this->importInvoicer($tenant->id, $provider, $mode, $reason, $invoicers)) || $failed;
             }
         }, $mode);
 
@@ -88,25 +89,28 @@ final class VentpaySecretsImportEnvCommand extends Command
     }
 
     /** @return bool whether something was refused */
-    private function importGateway(string $provider, Mode $mode, string $reason, GatewayCredentials $gateways): bool
+    private function importGateway(string $tenantId, string $provider, Mode $mode, string $reason, GatewayCredentials $gateways): bool
     {
         $key = trim((string) Config::get($mode->isLive() ? 'ventpay.payments.stripe.live_secret' : 'ventpay.payments.stripe.secret', ''));
-        $account = DB::table('gateway_accounts')->where('provider', $provider)->where('livemode', $mode->isLive())->first(['id', 'credential_source']);
+        $account = DB::table('gateway_accounts')->where('tenant_id', $tenantId)->where('provider', $provider)->where('livemode', $mode->isLive())->first(['id', 'credential_source']);
 
-        return $this->import('gateway', $account, $key, $reason, fn (string $id, Secret $secret) => $gateways->replace($id, GatewayCredentials::API_KEY, $secret, $reason), 'gateway_account_secrets');
+        return $this->import('gateway', $account, $key, $gateways->statuses(), fn (string $id, Secret $secret) => $gateways->replace($id, GatewayCredentials::API_KEY, $secret, $reason));
     }
 
     /** @return bool whether something was refused */
-    private function importInvoicer(string $provider, Mode $mode, string $reason, InvoicerCredentials $invoicers): bool
+    private function importInvoicer(string $tenantId, string $provider, Mode $mode, string $reason, InvoicerCredentials $invoicers): bool
     {
         $key = trim((string) Config::get($mode->isLive() ? 'ventpay.invoicing.szamlazz.agent_key' : 'ventpay.invoicing.szamlazz.test_agent_key', ''));
-        $account = DB::table('invoicer_accounts')->where('provider', $provider)->where('livemode', $mode->isLive())->where('active', true)->first(['id', 'credential_source']);
+        $account = DB::table('invoicer_accounts')->where('tenant_id', $tenantId)->where('provider', $provider)->where('livemode', $mode->isLive())->where('active', true)->first(['id', 'credential_source']);
 
-        return $this->import('invoicer', $account, $key, $reason, fn (string $id, Secret $secret) => $invoicers->replace($id, InvoicerCredentials::AGENT_KEY, $secret, $reason), 'invoicer_account_secrets');
+        return $this->import('invoicer', $account, $key, $invoicers->statuses(), fn (string $id, Secret $secret) => $invoicers->replace($id, InvoicerCredentials::AGENT_KEY, $secret, $reason));
     }
 
-    /** @param  callable(string, Secret): mixed  $replace */
-    private function import(string $kind, ?object $account, string $key, string $reason, callable $replace, string $table): bool
+    /**
+     * @param  array<string, CredentialStatus>  $statuses  the module's own answer, per account of the bound tenant
+     * @param  callable(string, Secret): mixed  $replace
+     */
+    private function import(string $kind, ?object $account, string $key, array $statuses, callable $replace): bool
     {
         if ($account === null) {
             $this->line("{$kind}: no active account for this world — skipped.");
@@ -120,8 +124,18 @@ final class VentpaySecretsImportEnvCommand extends Command
             return false;
         }
 
-        if (DB::table($table)->where('account_id', $account->id)->exists()) {
+        $status = $statuses[(string) $account->id] ?? null;
+
+        if ($status?->set === true) {
             $this->line("{$kind} {$account->id}: already stored — left as it is.");
+
+            return false;
+        }
+
+        // A key that was stored and then removed leaves the account without a credential on purpose: the
+        // environment key is not its own any more (ADR 0014, fail closed).
+        if ($status !== null && $status->source === 'kms') {
+            $this->line("{$kind} {$account->id}: removed — left as it is.");
 
             return false;
         }

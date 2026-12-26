@@ -7,6 +7,7 @@
 - ✅ Stripe- és Számlázz.hu-kulcs fiókonként az adminból, KMS-pecséttel; `import-env`; a merchant-kulcsok átvezetése.
 - ⬜ **Az env-kulcsok eltávolítása** (a `ventpay.payments.stripe.*` / `szamlazz.*` kulcsok és a feloldók env-ága) — **egy kiadással az `import-env` után**, külön kiadásban; előtte minden éles fiókon `credential_source=kms`.
 - ⬜ **A `MerchantSecretBox` kivezetése:** a `--clear-legacy` futás, majd az olvasó, a `VENTPAY_MERCHANT_SECRETS_KEY`, a `key_ciphertext`/`key_id` oszlop és a `ventpay:rotate-merchant-secrets` / `merchant-secrets-status` törlése.
+- ⬜ **A merchant `key_hint` (az agent-kulcs utolsó négy karaktere) elhagyása:** a válasz mutatja (`••••WXYZ`); a KMS-es forma mellett nincs rá szükség, de a `/v1` mező elhagyása törés — új verzió vagy kivezetési ablak kell.
 - ⬜ **A webhook-titkok és az Elavon-kulcsok tenantonkénti bevitele** (nem része az M7.8b-nek; a #23 routing miatt: a bejövő webhook fiókhoz kötése a titok előtt kell).
 - ⬜ **A számlázófiók-váltás tiltásának feloldása** (`invoicer_switch_forbidden`): a kulcs már fiókonként él, így a tiltás oka (egy kulcs minden fiókra) megszűnt — külön döntés és csomag.
 

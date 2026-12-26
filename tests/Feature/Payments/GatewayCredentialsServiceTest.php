@@ -295,3 +295,15 @@ it('removing a key that is not there changes nothing and audits nothing', functi
     expect(($this->audited)('connector_secret.removed'))->toHaveCount(0)
         ->and(DB::table('gateway_accounts')->where('id', $account)->value('credential_source'))->toBe('env');
 });
+
+it('(P12) a ring that is usable but refuses to seal is refused as sealer_unavailable — and audited as a rejection, without a value', function () {
+    $this->sealer->failSeals = true;
+    $account = ($this->account)();
+
+    expect(rejection(fn () => ($this->replace)($account, 'rk_'.'test_ok')))->toBe(CredentialRejected::SEALER_UNAVAILABLE)
+        ->and(DB::table('gateway_account_secrets')->count())->toBe(0);
+
+    $audit = DB::table('audit_logs')->where('action', 'connector_secret.rejected')->get();
+    expect($audit)->toHaveCount(1)
+        ->and(json_encode($audit))->toContain('sealer_unavailable')->and(json_encode($audit))->not->toContain('test_ok');
+});
