@@ -15,11 +15,13 @@ use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Secrets\CredentialRejected;
+use App\Modules\Platform\Domain\Secrets\CredentialStatus;
 use App\Modules\Platform\Domain\Secrets\SealRefused;
 use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Secrets\SecretBinding;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -167,6 +169,29 @@ final readonly class DatabaseGatewayCredentials implements GatewayCredentials
                 ],
             );
         });
+    }
+
+    public function statuses(): array
+    {
+        $rows = $this->database->connection()->table('gateway_accounts as a')
+            ->leftJoin('gateway_account_secrets as s', function ($join): void {
+                $join->on('s.account_id', '=', 'a.id')->on('s.tenant_id', '=', 'a.tenant_id')->on('s.livemode', '=', 'a.livemode');
+            })
+            ->where('a.tenant_id', $this->tenants->id())
+            ->get(['a.id', 'a.credential_source', 's.set_at', 's.set_by_sub', 's.id as secret_id']);
+
+        $out = [];
+
+        foreach ($rows as $row) {
+            $out[(string) $row->id] = new CredentialStatus(
+                source: (string) $row->credential_source,
+                set: $row->secret_id !== null,
+                setAt: $row->set_at === null ? null : Carbon::parse((string) $row->set_at),
+                setBy: $row->set_by_sub === null ? null : (string) $row->set_by_sub,
+            );
+        }
+
+        return $out;
     }
 
     /** The bound world's account of this tenant — another tenant's or the other world's does not exist here. */

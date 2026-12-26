@@ -13,6 +13,7 @@ use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanWizardController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorSecretsController;
 use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
@@ -385,6 +386,17 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             });
             Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 Route::post('/developer/deliveries/{delivery}/replay', WebhookReplayController::class)->whereUuid('delivery')->name('developer.replay');
+            });
+            // M7.8b (ADR 0014): the owner enters a connector key — write-only, never shown again. `keyed-body`:
+            // the idempotency store keeps a keyed digest of the request, not a plain hash of a secret. Replacing a
+            // key puts an account back into service, so an offboarded tenant is refused; removing one is not guarded.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency:keyed-body'])->group(function (): void {
+                Route::post('/connectors/gateways/{account}/secret', [ConnectorSecretsController::class, 'replaceGateway'])->whereUuid('account')->name('connectors.gateway.secret');
+                Route::post('/connectors/invoicers/{account}/secret', [ConnectorSecretsController::class, 'replaceInvoicer'])->whereUuid('account')->name('connectors.invoicer.secret');
+            });
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/connectors/gateways/{account}/secret/remove', [ConnectorSecretsController::class, 'removeGateway'])->whereUuid('account')->name('connectors.gateway.secret.remove');
+                Route::post('/connectors/invoicers/{account}/secret/remove', [ConnectorSecretsController::class, 'removeInvoicer'])->whereUuid('account')->name('connectors.invoicer.secret.remove');
             });
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

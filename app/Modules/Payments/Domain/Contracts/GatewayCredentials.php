@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Domain\Contracts;
 
 use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Secrets\CredentialRejected;
+use App\Modules\Platform\Domain\Secrets\CredentialStatus;
 use App\Modules\Platform\Domain\Secrets\Secret;
 
 /**
@@ -32,4 +33,12 @@ interface GatewayCredentials
      * not fall back to the environment key, which may be another account's.
      */
     public function remove(string $accountId, string $reason): void;
+
+    /**
+     * The credential status of every account of the bound tenant, both worlds, by account id. Readable by whoever
+     * may see the connectors screen: it holds no value.
+     *
+     * @return array<string, CredentialStatus>
+     */
+    public function statuses(): array;
 }

@@ -6,6 +6,7 @@ namespace App\Modules\Invoicing\Domain\Contracts;
 
 use App\Modules\Platform\Domain\ConnectionOutcome;
 use App\Modules\Platform\Domain\Secrets\CredentialRejected;
+use App\Modules\Platform\Domain\Secrets\CredentialStatus;
 use App\Modules\Platform\Domain\Secrets\Secret;
 
 /**
@@ -26,4 +27,12 @@ interface InvoicerCredentials
 
     /** Deletes the stored key; the account is left WITHOUT a credential (no fall-back to the environment key). */
     public function remove(string $accountId, string $reason): void;
+
+    /**
+     * The credential status of every account of the bound tenant, both worlds, by account id. Readable by whoever
+     * may see the connectors screen: it holds no value.
+     *
+     * @return array<string, CredentialStatus>
+     */
+    public function statuses(): array;
 }
