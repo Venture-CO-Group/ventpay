@@ -3,6 +3,7 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+<<<<<<< HEAD
 ## [1.46.0] — unreleased — the gross period total in the change preview
 
 Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
@@ -23,6 +24,48 @@ Every live switch stays `false`; no migration; the ledger is not touched; no gol
 ### Changed
 - `ProrationPlanner::periodNet()` became `periodFigures()` (internal Domain contract, one
   implementation, one caller), returning both figures from a single tax assessment.
+=======
+## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
+
+Every live switch stays `false` and none is added. `/v1` is untouched; no migration, no table, no route. The whole suite and a
+bare install need no credential and no native library: without them the Null sealer is bound and nothing is sealed. ADR 0014;
+HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follows.
+
+### Fixed
+- **The production image pins phpredis 6.3.0** (`redis-6.3.0` in `Dockerfile`): the 6.4.0 PECL release made
+  `install-php-extensions` configure the `phpser` serializer, whose header the image lacks, and every fresh image build failed.
+
+### Added
+- **Dependencies (owner-approved, 2026-12-26):** `venture/crypto-core ^0.2.1` and `venture/kms` (Composer VCS repositories), `ext-ffi`.
+  `venture/kms ^0.3.0` (the tag of venture-kms PR #6; the branch first carried a commit pin until the tag existed);
+  `scripts/release-pins.php` fails a `v*` release (and says why) if any dev pin is ever present, and `release.yml` runs it before the build.
+- **Image:** `ext-ffi`, crypto-core's pinned native library (`infra/crypto-core`: tag, commit and SHA-256 of every asset; the
+  musl asset on the Alpine production image), `ffi.enable=preload` and an `opcache.preload` that loads the PHP binding only. The
+  private package token is a BuildKit secret (`composer_auth`), never an ARG, ENV or layer. The dev image takes the same
+  secret when given one and builds without the library otherwise.
+- **CI:** the `quality` job fetches the glibc asset and runs the known-answer tests with `VENTPAY_REQUIRE_CRYPTO_CORE=1` (a missing
+  library is a failure there, not a skip); every Composer install carries the token; `no-secrets-required` still has neither
+  token-fetched library nor ring and runs the same suite.
+- **Platform:** `Secret` (redacting, unserialisable), `SecretBinding`, `SealRefused`, the `SecretSealer` contract, `VentureKmsSecretSealer`
+  (SealedSecret v2 on venture/kms, per-tenant HKDF KEK, AAD `ventpay:connector-secret:v1|…`, `test`/`live` in both the AAD and the KEK
+  info), `NullSecretSealer`, `SecretSealerFactory`, and the `SealedColumns` registry. `ventpay.kms.{library,keys,active_kid}`.
+- **Commands (run from `ops`, never scheduled, not part of `run-owner-maintenance`):** `ventpay:secrets:rewrap` (`--dry-run`; one tenant
+  GUC per tenant under FORCE RLS; optimistic per-row write; a `connector_secret.rewrapped` audit row per batch, tenant and world,
+  written as the run goes so an interrupted run has recorded what it moved — no value; an unbindable row is audited under its own
+  world) and `ventpay:secrets:kek-status` (non-zero for a kid outside the ring). **Both refuse the application role's connection**
+  (its restrictive mode policy hides every row, and "0 rows" would read as "this old kid may be removed").
+- **A ring without a library is loud:** the factory logs `kms.library_unavailable_with_ring` once (no key material) instead of binding the
+  Null sealer silently, and `ventpay:verify-deployment` FAILS when `VENTPAY_KMS_KEYS` is set but no sealer can be built (it also does a
+  seal/open round trip), and checks the php-fpm half the CLI cannot show: `ffi.enable`, a readable `opcache.preload`, and a child PHP that
+  preloads exactly that file and must find the binding class declared.
+- **Deploy:** `set-secret.sh` accepts `VENTPAY_KMS_KEYS` (append-only; unique kids and keys; 32 bytes; no all-zero key) and
+  `VENTPAY_KMS_ACTIVE_KID` (must be in the ring), and `--generate <kid>` makes a root key on the box from `/dev/urandom` and prints
+  nothing secret. `init-env.sh` and the examples carry both, empty.
+- **Guards:** `NoRawCryptoTest` (no `sodium_*`/`openssl_*` in `app/`), `SealedColumnsAreRegisteredTest`, `KmsConfigurationTest`,
+  `CryptoCoreSupplyChainTest`, the KAT vector file copied verbatim from venture-kms, and a NOSUPERUSER probe-role test proving the rewrap
+  is bound by FORCE RLS per tenant.
+- `scripts/license-check.php` allows the family's own `venture/kms` and `venture/crypto-core` (an exact list) under their declared `proprietary` licence.
+>>>>>>> origin/master
 
 ## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
 

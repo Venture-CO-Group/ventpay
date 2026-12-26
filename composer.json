@@ -13,13 +13,16 @@
     "require": {
         "php": "^8.3",
         "ext-bcmath": "*",
+        "ext-ffi": "*",
         "ext-intl": "*",
         "firebase/php-jwt": "^7.2",
         "inertiajs/inertia-laravel": "^3.3",
         "laravel/framework": "^12.0",
         "laravel/horizon": "^5.49",
         "laravel/reverb": "^1.11",
-        "laravel/tinker": "^2.10.1"
+        "laravel/tinker": "^2.10.1",
+        "venture/crypto-core": "^0.2.1",
+        "venture/kms": "^0.3.0"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
@@ -93,5 +96,17 @@
         }
     },
     "minimum-stability": "stable",
-    "prefer-stable": true
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "name": "venture-crypto-core",
+            "type": "vcs",
+            "url": "https://github.com/Venture-CO-Group/venture-crypto-core.git"
+        },
+        {
+            "name": "venture-kms",
+            "type": "vcs",
+            "url": "https://github.com/Venture-CO-Group/venture-kms.git"
+        }
+    ]
 }
