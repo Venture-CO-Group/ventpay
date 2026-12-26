@@ -8,6 +8,7 @@ use App\Console\Commands\Concerns\ChoosesMode;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\CredentialStatus;
 use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
+use App\Modules\Identity\Domain\PrefixRole;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
@@ -27,6 +28,11 @@ use RuntimeException;
  * `--attest` attests a client already on record; it never changes the scopes
  * or the prefix of one (that is a revoke and a new registration, audited).
  *
+ * `--reader` (2026-12-26): a strictly read-only companion on a prefix another
+ * client of the tenant already OWNS — ventSSO reading the licences of
+ * ventHub's `venthub:` customers. Read scopes only, a live owner required,
+ * never promoted to owner (`PrefixRole`).
+ *
  * Runs as the system, which `Authorization::require()` trusts: whoever runs
  * a command already holds the platform's secrets.
  */
@@ -42,6 +48,7 @@ final class VentpayRegisterServiceClientCommand extends Command
         {--prefix= : The customer_ref prefix it owns (required), e.g. vemoa}
         {--scope=* : A ventPay scope it may use; repeat for several}
         {--plan=* : A plan id it is limited to; none means every plan}
+        {--reader : A read-only companion of the live owner of the prefix: *.read scopes only, never writes}
         {--attest : The ventSSO credential exists: let its tokens in}
         {--mode= : test or live (required once live payments are on)}';
 
@@ -74,9 +81,10 @@ final class VentpayRegisterServiceClientCommand extends Command
         $scopes = array_values(array_map('strval', (array) $this->option('scope')));
         /** @var list<string> $plans */
         $plans = array_values(array_map('strval', (array) $this->option('plan')));
+        $role = $this->option('reader') === true ? PrefixRole::Reader : PrefixRole::Owner;
 
         try {
-            $outcome = $tenants->runFor($tenant->id, function () use ($clients, $clientId, $name, $scopes, $prefix, $plans): string {
+            $outcome = $tenants->runFor($tenant->id, function () use ($clients, $clientId, $name, $scopes, $prefix, $plans, $role): string {
                 $registered = 'already on record';
 
                 try {
@@ -87,6 +95,7 @@ final class VentpayRegisterServiceClientCommand extends Command
                         $prefix,
                         $plans === [] ? null : $plans,
                         'cli',
+                        $role,
                     );
                     $registered = 'registered';
                 } catch (ServiceClientAlreadyRegistered) {
@@ -95,8 +104,8 @@ final class VentpayRegisterServiceClientCommand extends Command
                     $recorded = $clients->find($clientId);
                     $sameScopes = array_values(array_unique($scopes)) === $recorded->scopes;
 
-                    if (! $sameScopes || $recorded->customerRefPrefix !== $prefix || ($plans === [] ? null : $plans) !== $recorded->planAllowList) {
-                        $this->components->warn('The client is already on record with other scopes, prefix or plans; they are unchanged. Revoke and register again to change them.');
+                    if (! $sameScopes || $recorded->customerRefPrefix !== $prefix || $recorded->prefixRole !== $role || ($plans === [] ? null : $plans) !== $recorded->planAllowList) {
+                        $this->components->warn('The client is already on record with other scopes, prefix, role or plans; they are unchanged. Revoke and register again to change them.');
                     }
                 }
 
@@ -106,7 +115,9 @@ final class VentpayRegisterServiceClientCommand extends Command
 
                 $status = $clients->find($clientId)->credentialStatus;
 
-                return $registered.', '.($status === CredentialStatus::Active ? 'active' : 'pending attestation');
+                $reader = $clients->find($clientId)->isPrefixReader() ? ' (read-only)' : '';
+
+                return $registered.$reader.', '.($status === CredentialStatus::Active ? 'active' : 'pending attestation');
             }, $mode);
         } catch (InvalidArgumentException|CustomerRefPrefixTaken|RuntimeException $e) {
             $this->components->error($e->getMessage());

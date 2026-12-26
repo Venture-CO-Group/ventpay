@@ -155,7 +155,7 @@ bemásolni.
 - Stripe fiók, éles kulcsok, a HUF-összegkezelés ellenőrzése: #2.
 - ✅ A Stripe-fixture-ök újrarögzítése sandboxból: #21 — kész (`v1.16.0`, 2026-10-16; a vita időzítése, #34, és a bukott visszatérítés, #37, mérve).
 - A vita pénzmozgásának időzítése éles fiókon: #34.
-- A per-tenant gateway-kulcsok (`@venture/kms`): **kód kész (M7.8b, `v1.47.0`, ADR 0014)** — a tulajdonos az adminból adja meg a
+- A per-tenant gateway-kulcsok (`@venture/kms`): **kód kész (M7.8b, `v1.48.0`, ADR 0014)** — a tulajdonos az adminból adja meg a
   kulcsot, fiókonként, csak írhatóan. Az élő használathoz emberi lépések: a gyűrű (`set-secret.sh --generate k1`, a gyűrű
   offline másolata), a deploy, majd az `ops`-ból `ventpay:secrets:import-env <bérlő> --mode=test` (és élesben `--mode=live`, csak a
   jóváhagyott kapcsoló után), majd a `ventpay:secrets:migrate-merchant-keys`. Az env-kulcsok még egy kiadásig tartalékok, aztán

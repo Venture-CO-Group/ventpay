@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Domain\Contracts;
 
 use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
+use App\Modules\Identity\Domain\PrefixRole;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Identity\Domain\ServiceClientRef;
 use InvalidArgumentException;
@@ -49,6 +50,11 @@ interface ServiceClients
      *                         the bound audit actor, the same reason
      *                         `WebhookEndpoints::setCustomerRefPrefix()`'s
      *                         `$actor` is one
+     * @param  PrefixRole  $prefixRole  `Owner` claims the prefix (one live
+     *                                  owner per prefix per tenant); `Reader`
+     *                                  is a read-only companion of a LIVE
+     *                                  owner of the same prefix, holding read
+     *                                  scopes only (2026-12-26)
      *
      * @throws InvalidArgumentException when a scope, the name, the prefix or
      *                                  the allow-list is not well formed, or
@@ -57,7 +63,9 @@ interface ServiceClients
      * @throws ServiceClientAlreadyRegistered when `$clientId` is already
      *                                        taken in this tenant
      * @throws CustomerRefPrefixTaken when `$customerRefPrefix` is already
-     *                                claimed by another client in this tenant
+     *                                claimed by another OWNER in this tenant
+     * @throws InvalidArgumentException when a reader names a non-read scope,
+     *                                  or a prefix with no live owner
      */
     public function register(
         string $clientId,
@@ -66,6 +74,7 @@ interface ServiceClients
         string $customerRefPrefix,
         ?array $planAllowList,
         string $actor,
+        PrefixRole $prefixRole = PrefixRole::Owner,
     ): ServiceClientRef;
 
     /**
@@ -96,7 +105,7 @@ interface ServiceClients
 
     /**
      * Whether `$customerRefPrefix` is currently held by a LIVE (not revoked)
-     * client of this tenant (owner decision, 2026-10-01): a revoked client
+     * OWNER client of this tenant — a reader holds no prefix of its own (owner decision, 2026-10-01): a revoked client
      * releases its prefix — `service_clients_tenant_customer_ref_prefix_unique`
      * is now partial on `revoked_at is null` — but a caller deciding whether
      * a NEW registration may use a prefix should not have to wait for the

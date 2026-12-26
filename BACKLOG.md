@@ -2,7 +2,7 @@
 
 Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
 
-## Connector-titkok az adminból (M7.8b, `v1.47.0`, ADR 0014)
+## Connector-titkok az adminból (M7.8b, `v1.48.0`, ADR 0014)
 
 - ✅ Stripe- és Számlázz.hu-kulcs fiókonként az adminból, KMS-pecséttel; `import-env`; a merchant-kulcsok átvezetése.
 - ⬜ **Az env-kulcsok eltávolítása** (a `ventpay.payments.stripe.*` / `szamlazz.*` kulcsok és a feloldók env-ága) — **egy kiadással az `import-env` után**, külön kiadásban; előtte minden éles fiókon `credential_source=kms`.

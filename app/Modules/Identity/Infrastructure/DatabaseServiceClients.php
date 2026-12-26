@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\CredentialStatus;
 use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
+use App\Modules\Identity\Domain\PrefixRole;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Identity\Domain\ServiceClientRef;
 use App\Modules\Identity\Domain\ServiceScope;
@@ -54,6 +55,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
         string $customerRefPrefix,
         ?array $planAllowList,
         string $actor,
+        PrefixRole $prefixRole = PrefixRole::Owner,
     ): ServiceClientRef {
         // Admin, always; the two reserved scopes need an owner on top of
         // that — checked below, once the requested scopes are known.
@@ -88,6 +90,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
         // here.
         $this->assertValidPrefix($customerRefPrefix);
         $this->assertValidPlanAllowList($planAllowList);
+        $this->assertReaderScopes($prefixRole, $scopes);
 
         try {
             // Row and audit in ONE transaction (SHOULD #4, wizard packet 1
@@ -95,12 +98,17 @@ final readonly class DatabaseServiceClients implements ServiceClients
             // the trail is the same shape `attestCredential()` and
             // `revoke()` already refuse to leave behind.
             return $this->database->connection()->transaction(
-                function () use ($clientId, $name, $scopes, $customerRefPrefix, $planAllowList): ServiceClientRef {
+                function () use ($clientId, $name, $scopes, $customerRefPrefix, $planAllowList, $prefixRole): ServiceClientRef {
+                    if ($prefixRole === PrefixRole::Reader) {
+                        $this->assertLiveOwner($customerRefPrefix);
+                    }
+
                     $client = ServiceClient::create([
                         'client_id' => $clientId,
                         'name' => $name,
                         'scopes' => $scopes,
                         'customer_ref_prefix' => $customerRefPrefix,
+                        'prefix_role' => $prefixRole->value,
                         'plan_allow_list' => $planAllowList,
                         'credential_status' => CredentialStatus::PendingVentsso->value,
                     ]);
@@ -120,6 +128,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
                             'client_id' => $clientId,
                             'scopes' => $scopes,
                             'customer_ref_prefix' => $customerRefPrefix,
+                            'prefix_role' => $prefixRole->value,
                             'plan_allow_list' => $planAllowList,
                         ],
                     );
@@ -251,8 +260,14 @@ final readonly class DatabaseServiceClients implements ServiceClients
         // a caller going straight to `register()` is caught by the unique
         // index regardless, but only if this fast-fail agrees with it on
         // exactly which rows that index excludes.
+        //
+        // Owners only, for the same reason (2026-12-26): the index counts
+        // only owners, and a reader holds no prefix of its own — a person
+        // may not write under a prefix only a reader still names, and a new
+        // owner may take it.
         return ServiceClient::query()
             ->where('customer_ref_prefix', $customerRefPrefix)
+            ->where('prefix_role', PrefixRole::Owner->value)
             ->whereNull('revoked_at')
             ->exists();
     }
@@ -270,6 +285,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
             // the domain's own value objects use the mutable Carbon, the
             // same type `WebhookEndpoint::$rotatedAt` carries.
             revokedAt: $client->revoked_at === null ? null : Carbon::instance($client->revoked_at),
+            prefixRole: PrefixRole::from($client->prefix_role),
         );
     }
 
@@ -284,6 +300,55 @@ final readonly class DatabaseServiceClients implements ServiceClients
                     "'{$scope}' is not a known ventPay scope; the valid ones are: ".implode(', ', ServiceScope::values())
                 );
             }
+        }
+    }
+
+    /**
+     * A reader holds read scopes only (`ServiceScope::readOnly()`) — refused
+     * here by name, before anything is written; the CHECK constraint
+     * `service_clients_reader_scopes_are_read_only` holds the same rule at
+     * the row.
+     *
+     * @param  list<string>  $scopes
+     */
+    private function assertReaderScopes(PrefixRole $prefixRole, array $scopes): void
+    {
+        if ($prefixRole !== PrefixRole::Reader) {
+            return;
+        }
+
+        $writes = array_values(array_diff($scopes, ServiceScope::readOnly()));
+
+        if ($writes !== []) {
+            throw new InvalidArgumentException(
+                'A read-only (reader) client may hold only read scopes; refused: '.implode(', ', $writes)
+            );
+        }
+    }
+
+    /**
+     * A reader reads what an OWNER of the same prefix wrote: with no live
+     * owner there is nobody's customers to read, and a reader registered
+     * first would only be waiting for whoever claims the prefix next.
+     *
+     * `lockForUpdate`, inside `register()`'s transaction: `revoke()` locks
+     * the same row, so the owner cannot be revoked between this check and
+     * the reader's insert. (Revoked AFTER, the reader stays a reader — it is
+     * never promoted, see `PrefixRole`.)
+     */
+    private function assertLiveOwner(string $customerRefPrefix): void
+    {
+        $owner = ServiceClient::query()
+            ->where('customer_ref_prefix', $customerRefPrefix)
+            ->where('prefix_role', PrefixRole::Owner->value)
+            ->whereNull('revoked_at')
+            ->lockForUpdate()
+            ->first();
+
+        if ($owner === null) {
+            throw new InvalidArgumentException(
+                'A read-only (reader) client needs a live owner of the same customer_ref prefix in this tenant; there is none.'
+            );
         }
     }
 

@@ -248,7 +248,7 @@ kártyaszám-töredékével szemben. Ez ma nincs megépítve.
 ### 3.4 A titkok kezelése
 
 A specifikáció (21.2) per-tenant KMS-envelope-titkosítást ír elő a gateway-hitelesítőkre. **Ez az M7.8b-vel
-(`v1.47.0`, ADR 0014) megépült**: a tulajdonos az admin felületről, fiókonként adja meg a kulcsot; az a
+(`v1.48.0`, ADR 0014) megépült**: a tulajdonos az admin felületről, fiókonként adja meg a kulcsot; az a
 `gateway_account_secrets` / `invoicer_account_secrets` táblában áll, a `venture/kms` SealedSecret v2 formájában
 (per-tenant KEK HKDF-fel; a kötés a bérlőt, a világot, a fiókot és a rekeszt tartalmazza, így egy másik sorba
 másolt érték nem nyílik). A mező csak írható: sem a képernyő, sem az audit, sem a napló nem mutat kulcsot, hash-t
@@ -345,7 +345,7 @@ a következő SAQ-A-t benyújtják:
   megépülése — ez az első alkalom, hogy az 1.3 pontban leírt nyitott kérdés lezárható.
 - A `PayloadRedaction::FORBIDDEN_FIELDS` / `FORBIDDEN_OBJECTS` listák szűkítése (bővítés nem
   kockázat, szűkítés igen).
-- ~~A `@venture/kms` bevezetése (HUMAN-QUEUE #22)~~ — kész az M7.8b-vel (`v1.47.0`): a 3.4 pont eltérése lezárva; az env-tartalék eltávolítása és a webhook/Elavon-kulcsok tenantonkénti bevitele nyitva.
+- ~~A `@venture/kms` bevezetése (HUMAN-QUEUE #22)~~ — kész az M7.8b-vel (`v1.48.0`): a 3.4 pont eltérése lezárva; az env-tartalék eltávolítása és a webhook/Elavon-kulcsok tenantonkénti bevitele nyitva.
 - **A `FACILITATOR_LIVE` kapcsoló bekapcsolása.** A v2 facilitátor-séma már megépült
   (`database/migrations/2026_09_30_100000_create_facilitator_skeleton.php`), és a kapcsoló
   bekapcsolásával a ventPay a tenant helyett **merchant of record**-dá válik — más szóval a
