@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Application\ReportDocumentBuilder;
 use App\Modules\Reporting\Domain\Accounting\AccountingReportBundle;
 use App\Modules\Reporting\Domain\Accounting\FiscalDocumentRow;
+use App\Modules\Reporting\Domain\Accounting\NonVatRevenueLine;
 use App\Modules\Reporting\Domain\Accounting\PspReconciliationReport;
 use App\Modules\Reporting\Domain\Accounting\ReportMeta;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
@@ -136,4 +137,35 @@ it('az egyeztetési futás devizás összege tizedes szöveg, nem nyers minor eg
     expect(array_map(fn ($c) => $c->text, $run))->toContain('12.50')->toContain('12.00')
         ->and(array_map(fn ($c) => $c->text, $run))->not->toContain('1250')
         ->and(array_map(fn ($c) => $c->number, $run))->each->toBeNull();
+});
+
+it('a nem ÁFA-alapú bevétel saját szakasz, nem az ÁFA-tábla Nettó oszlopában, a 4200 saját címkével', function () {
+    $huf = new Currency('HUF', 0);
+
+    $bundle = new AccountingReportBundle(
+        new ReportMeta(new ReportPeriod(2026, 5, 'UTC'), true, false, false, Carbon::parse('2026-06-02T08:00:00Z')),
+        new TrialBalance([], Money::of(0, $huf), Money::of(0, $huf), false),
+        VatAnalytics::build([], [], [], Money::of(0, $huf), Money::of(0, $huf), $huf),
+        [],
+        new PspReconciliationReport(Money::of(0, $huf), Money::of(0, $huf), new MonthReconciliation(2026, 5, false, true, Carbon::parse('2026-06-01T00:00:00Z'), 0, [])),
+        [
+            new NonVatRevenueLine('4200', 'Token bevétel', Money::of(1_000, $huf), NonVatRevenueLine::ADVANCE_TAXED),
+            new NonVatRevenueLine('4900', 'Egyéb bevétel', Money::of(5_000, $huf), NonVatRevenueLine::OTHER),
+        ],
+    );
+
+    $document = builder_under_test()->build($bundle, 'en');
+    $vat = $document->sections[1];
+    $other = array_values(array_filter($document->sections, fn ($s): bool => str_contains(strtolower($s->title), 'not a vat base')))[0] ?? null;
+
+    $vatText = implode(' ', array_map(fn (array $row) => implode(' ', array_map(fn ($c) => $c->text, $row)), $vat->rows));
+
+    expect($other)->not->toBeNull()
+        ->and($vatText)->not->toContain('4200')->not->toContain('4900')
+        ->and(count($document->sections))->toBe(5);
+
+    $text = implode("\n", array_map(fn (array $row) => implode('|', array_map(fn ($c) => $c->text, $row)), $other->rows));
+
+    expect($text)->toContain('4200')->toContain('already taxed')
+        ->and($text)->toContain('4900')->toContain('1000')->toContain('5000');
 });

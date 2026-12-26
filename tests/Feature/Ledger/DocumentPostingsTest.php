@@ -75,7 +75,7 @@ it('a bevétel számlánként: a fordított adózású számla is megjelenik, Á
         $expected[$documents[$name]] = $minor;
     }
 
-    $byDocument = postings_by_document(app(DocumentPostings::class)->revenue($this->from, $this->to));
+    $byDocument = postings_by_document(app(DocumentPostings::class)->vatBase($this->from, $this->to));
 
     ksort($byDocument);
     ksort($expected);
@@ -89,7 +89,7 @@ it('a számlánkénti összegek összege a főkönyvi kivonat ÁFA- és bevétel
     $trial = app(Journal::class)->trialBalance($this->from, $this->to);
 
     $vat = array_sum(array_map(fn (DocumentPosting $p): int => $p->hufMinor, $postings->outputVat($this->from, $this->to)));
-    $revenue = array_sum(array_map(fn (DocumentPosting $p): int => $p->hufMinor, $postings->revenue($this->from, $this->to)));
+    $revenue = array_sum(array_map(fn (DocumentPosting $p): int => $p->hufMinor, $postings->vatBase($this->from, $this->to)));
 
     expect($vat)->toBe($trial['2100']['credit'] - $trial['2100']['debit'])
         ->and($revenue)->toBe($trial['4100']['credit'] - $trial['4100']['debit']);

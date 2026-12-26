@@ -13,6 +13,8 @@ use App\Modules\Reporting\Application\AccountingReportRunner;
 use App\Modules\Reporting\Application\GenerateAccountingReport;
 use App\Modules\Reporting\Application\ReportFileWriter;
 use App\Modules\Reporting\Domain\Contracts\ReportExportJobs;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -301,5 +303,38 @@ it('a generáló job hibájakor az export failed lesz, hogy a képernyő abbahag
 
     expect(DB::table('report_exports')->where('id', $id)->value('status'))->toBe('failed')
         ->and($job->timeout)->toBeGreaterThan(0)
+        // Below the queue's retry_after: otherwise the broker redelivers a run that is still going.
+        ->and($job->timeout)->toBeLessThan((int) config('queue.connections.'.config('queue.default').'.retry_after'))
         ->and($job->failOnTimeout)->toBeTrue();
+});
+
+it('a már kész vagy elbukott export állapotát a késői jelzés nem írja át', function () {
+    $id = ($this->post)('/admin/reports/exports', ['period' => '2026-05', 'format' => 'csv'])->json('id');
+    $exports = app(ReportExportJobs::class);
+
+    // The redelivered duplicate failed the row while the first run was still going ...
+    $exports->markFailed($id);
+    // ... and the first run then finishes: it must not flip the row to ready with a file nobody tracks.
+    $exports->markReady($id, 'reports/x/y/z.csv', CarbonImmutable::now()->addHour(), false);
+
+    expect(DB::table('report_exports')->where('id', $id)->value('status'))->toBe('failed')
+        ->and(DB::table('report_exports')->where('id', $id)->value('path'))->toBeNull();
+
+    // And the other way round: a ready export cannot be failed afterwards.
+    $second = ($this->post)('/admin/reports/exports', ['period' => '2026-05', 'format' => 'xlsx'])->json('id');
+    $exports->markReady($second, 'reports/x/y/q.xlsx', CarbonImmutable::now()->addHour(), false);
+    $exports->markFailed($second);
+
+    expect(DB::table('report_exports')->where('id', $second)->value('status'))->toBe('ready');
+});
+
+it('csak az egyedi zárási index ütközése period_already_closed, bármi más egyedi ütközés továbbdobódik', function () {
+    reports_cover_may($this);
+
+    $this->mock(Reconciliation::class)
+        ->shouldReceive('close')->once()->andThrow(new UniqueConstraintViolationException(
+            'pgsql', 'insert into other_table', [], new PDOException('SQLSTATE[23505]: Unique violation: duplicate key value violates unique constraint "other_table_unique"'),
+        ));
+
+    ($this->post)('/admin/reports/periods/2026-05/close')->assertStatus(500);
 });

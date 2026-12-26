@@ -39,7 +39,12 @@ beforeEach(function () {
     foreach (array_keys($scenario['documents']) as $key) {
         $real[$key] = $this->createBillingDocument($this->tenant->id, $key === 'huf' || $key === 'june' ? 'HUF' : 'EUR');
     }
+    // A token package sold to a DE consumer (v1: HUF only): 11 900 = 10 000 net (2300) + 1 900 VAT.
+    $real['token'] = $this->createBillingDocument($this->tenant->id, 'HUF');
     $scenario['documents'] = $real;
+    $scenario['events'][] = ['name' => 'token_package.purchased', 'document' => 'token', 'payload' => [
+        'package_id' => 'tp-e2e', 'total_minor' => 11_900, 'tax_minor' => 1_900, 'currency' => 'HUF', 'occurred_at' => '2026-05-12T10:00:00+00:00',
+    ]];
 
     $determine = function (string $documentId, string $treatment, string $country, int $bps, ?string $rateId): void {
         DB::table('tax_determinations')->insert([
@@ -52,6 +57,7 @@ beforeEach(function () {
     $determine($real['huf'], 'domestic', 'HU', 2_700, $this->loadTaxRate('HU', 'standard', 2_700));
     $determine($real['eur'], 'oss', 'DE', 1_900, $this->loadTaxRate('DE', 'standard', 1_900));
     $determine($real['reverse_charge'], 'reverse_charge', 'DE', 0, null);
+    $determine($real['token'], 'oss', 'DE', 1_900, DB::table('tax_rates')->where('country', 'DE')->where('kind', 'standard')->value('id'));
     $determine($real['june'], 'domestic', 'HU', 2_700, DB::table('tax_rates')->where('country', 'HU')->where('kind', 'standard')->value('id'));
 
     $this->postAccountingFixture($scenario, $this->tenant->id);
@@ -69,20 +75,24 @@ it('a vödrök valódiak: belföldi, OSS-DE és fordított adózás, és bitre a
     // The HUF document was credited in full: its net and VAT cancel inside the month.
     expect($cells)->toBe([
         'domestic|HU|2700' => [0, 0, 1],
-        'oss|DE|1900' => [38_750, 10_463, 1],
+        // The EUR document and the token package: same treatment, country and rate — one bucket.
+        'oss|DE|1900' => [48_750, 12_363, 2],
         'reverse_charge|DE|0' => [39_050, 0, 1],
     ])->and(array_key_exists(VatBucket::UNCLASSIFIED.'||', $cells))->toBeFalse();
 
     // The ledger total, computed here from the journal and nothing else.
     $movement = app(Journal::class)->trialBalance($this->period->from, $this->period->to);
     $ledgerVat = $movement['2100']['credit'] - $movement['2100']['debit'];
-    $ledgerNet = $movement['4100']['credit'] - $movement['4100']['debit'];
+    // The base is the sales net: the subscriptions' revenue (4100) AND the token
+    // package's net, which sits on 2300 until the tokens are consumed. 2300 moves
+    // only by that purchase in this scenario, so the two accounts are the base.
+    $ledgerNet = $movement['4100']['credit'] - $movement['4100']['debit'] + $movement['2300']['credit'] - $movement['2300']['debit'];
 
-    expect($vat->totalVat())->toBe($ledgerVat)->toBe(10_463)
-        ->and($vat->totalNet())->toBe($ledgerNet)->toBe(77_800)
+    expect($vat->totalVat())->toBe($ledgerVat)->toBe(12_363)
+        ->and($vat->totalNet())->toBe($ledgerNet)->toBe(87_800)
         ->and($vat->ledgerVat->amountMinor)->toBe($ledgerVat)
         ->and($vat->ledgerNet->amountMinor)->toBe($ledgerNet)
         ->and($vat->agreesWithLedger())->toBeTrue()
-        ->and($vat->byTreatment()['oss'])->toBe(['net' => 38_750, 'vat' => 10_463])
-        ->and($vat->byCountry()['DE'])->toBe(['net' => 77_800, 'vat' => 10_463]);
+        ->and($vat->byTreatment()['oss'])->toBe(['net' => 48_750, 'vat' => 12_363])
+        ->and($vat->byCountry()['DE'])->toBe(['net' => 87_800, 'vat' => 12_363]);
 });

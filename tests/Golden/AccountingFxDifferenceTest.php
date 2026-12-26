@@ -53,6 +53,8 @@ it('a nem ÁFA-alapú bevétel külön soron, számlánként jelenik meg', funct
     $lines = [];
     foreach ($this->bundle->otherRevenue as $line) {
         $lines[$line->account] = $line->amount->amountMinor;
+        // 4800 is other income, not an advance-taxed amount.
+        expect($line->kind)->toBe('other');
     }
 
     expect($lines)->toBe($this->scenario['expected_non_vat_revenue']);
