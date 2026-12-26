@@ -14,6 +14,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
@@ -97,6 +98,11 @@ it('writes a new key to the KMS columns only â€” the old columns stay empty', fu
     $response = mk_put($this->tenant->id, $id)->assertOk()->assertJsonPath('data.status', 'configured');
     $row = mk_row($this->tenant->id, $id);
 
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $configured = DB::table('audit_logs')->where('action', 'merchant_invoicer.configured')->first();
+    $this->context->forget();
+    expect(json_decode((string) $configured->changes, true)['key_form'])->toBe('kms');
+
     expect($row->key_sealed)->not->toBeNull()->and($row->key_sealed)->not->toContain(MK_KEY)
         ->and($row->key_kid)->toBe('k1')
         ->and($row->key_ciphertext)->toBeNull()
@@ -123,8 +129,17 @@ it('with no usable ring the key is stored in the legacy form, as before M7.8b â€
     bind_in_memory_sealer(available: false);
     $id = mk_merchant($this->tenant->id, 'vemoa:mk_3');
 
+    Log::spy();
     mk_put($this->tenant->id, $id)->assertOk()->assertJsonPath('data.status', 'configured');
     $row = mk_row($this->tenant->id, $id);
+
+    // The fallback is loud: a warning that names the merchant, never the key (the ring is the thing to fix).
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []): bool => str_contains($message, 'legacy')
+        && ! str_contains(json_encode($context), MK_KEY) && ($context['merchant_id'] ?? null) === $id)->once();
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $audit = DB::table('audit_logs')->where('action', 'merchant_invoicer.configured')->latest('created_at')->first();
+    $this->context->forget();
+    expect(json_decode((string) $audit->changes, true)['key_form'])->toBe('legacy');
 
     expect($row->key_ciphertext)->toStartWith('vpms1.')->and($row->key_id)->not->toBeNull()
         ->and($row->key_sealed)->toBeNull()->and($row->key_kid)->toBeNull()

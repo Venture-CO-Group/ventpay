@@ -10,6 +10,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -189,16 +190,39 @@ it('a rögzített GET /v1/account válaszból (account.json) rögzíti a fiókot
         ->and($rows[0]->display_name)->toBe('Stripe '.$account['id']);
 });
 
-it('--replace is refused while the account holds a stored key — the key belongs to the account it was entered for', function () {
+it('--replace is refused while a stored key row exists — the key belongs to the account it was entered for', function () {
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+    $accountId = app(TenantContext::class)->runFor($this->tenant->id, function () {
+        $id = (string) DB::table('gateway_accounts')->value('id');
+        DB::table('gateway_accounts')->update(['credential_source' => 'kms']);
+        DB::table('gateway_account_secrets')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'livemode' => false, 'account_id' => $id, 'slot' => 'api_key',
+            'sealed' => 'mem.1.k1', 'kid' => 'k1', 'key_mode' => 'test', 'set_by_sub' => 'sso-anna', 'set_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $id;
+    }, Mode::Test);
+
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => Http::response(['id' => 'acct_2OTHER', 'object' => 'account'])]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])
+        ->expectsOutputToContain('stored key')
+        ->assertFailed();
+
+    expect(gateway_rows($this->tenant->id)[0]->external_account_id)->toBe('acct_1TEST')
+        ->and($accountId)->not->toBe('');
+});
+
+it('--replace is allowed once the stored key was removed — the source stays kms, so no environment key takes over', function () {
     $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
     app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('gateway_accounts')->update(['credential_source' => 'kms']), Mode::Test);
 
     Http::swap(new Factory);
     Http::fake(['api.stripe.com/v1/account' => Http::response(['id' => 'acct_2OTHER', 'object' => 'account'])]);
 
-    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])
-        ->expectsOutputToContain('remove the stored key first')
-        ->assertFailed();
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])->assertSuccessful();
 
-    expect(gateway_rows($this->tenant->id)[0]->external_account_id)->toBe('acct_1TEST');
+    $row = gateway_rows($this->tenant->id)[0];
+    expect($row->external_account_id)->toBe('acct_2OTHER')->and($row->credential_source)->toBe('kms');
 });

@@ -1184,7 +1184,7 @@ export default {
             gateway_activated: 'New charges and new cards now go through the selected gateway.',
             invoicer_activated: 'New documents now start on the selected invoicer account.',
             secret_replaced: 'The key was stored; the connection test ran.',
-            secret_replaced_untested: 'The key was stored. No connection test ran: this account is not the active one.',
+            secret_replaced_untested: 'The key was stored. The connection test did not run.',
             secret_removed: 'The stored key was removed. This account now has no credential until a new key is entered.',
         },
         lede: 'Payment gateways, invoicers, the FX source and the live switches for this tenant.',

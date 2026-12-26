@@ -151,7 +151,7 @@ it('(P15) never touches another tenant\'s account, even one of the same provider
     app(TenantContext::class)->bind($other->id, Mode::Test);
     $foreign = (string) Str::uuid();
     DB::table('gateway_accounts')->insert([
-        'id' => $foreign, 'tenant_id' => $other->id, 'provider' => 'elavon', 'external_account_id' => 'merchant-other',
+        'id' => $foreign, 'tenant_id' => $other->id, 'provider' => 'stripe', 'external_account_id' => 'acct_foreign_tenant',
         'livemode' => false, 'credential_source' => 'env', 'display_name' => 'Other', 'active' => true, 'created_at' => now(), 'updated_at' => now(),
     ]);
     app(TenantContext::class)->bind($this->tenant->id, Mode::Test);

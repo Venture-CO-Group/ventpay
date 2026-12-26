@@ -30,6 +30,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use SensitiveParameter;
@@ -95,6 +96,8 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
 
         if ($secret !== null && ! $this->sealer->available()) {
             $legacyBox = MerchantSecretBox::fromConfig() ?? throw InvoicerKeyStorageUnavailable::make();
+            // Loud, because it is a state to leave: the ring is the thing to fix (HUMAN-QUEUE #183 (c)). No key value.
+            Log::warning('A merchant agent key was stored in the legacy form: the KMS key ring is not usable.', ['merchant_id' => $merchantId]);
         }
 
         $this->database->connection()->transaction(function () use ($merchantId, $settings, $secret, $agentKey, $legacyBox): void {
@@ -151,6 +154,7 @@ final readonly class DatabaseMerchantInvoicers implements MerchantInvoicers
                 actor: $this->actors->actor(),
                 changes: [
                     'key_changed' => $secret !== null,
+                    'key_form' => $secret === null ? null : ($legacyBox === null ? 'kms' : 'legacy'),
                     'vat_status' => $settings->vatStatus->value,
                     'fields' => array_keys($settings->settingsArray()),
                 ],

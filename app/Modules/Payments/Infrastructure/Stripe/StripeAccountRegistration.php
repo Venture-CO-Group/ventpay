@@ -72,10 +72,11 @@ final class StripeAccountRegistration implements GatewayAccountRegistration
                 // Same world by the query above; only the account can differ.
                 $differs = $existing->external_account_id !== $accountId;
 
-                if ($differs && $replace && (string) $existing->credential_source === 'kms') {
-                    // A stored key was entered for the account on record (ADR 0014): re-pointing the row would
-                    // leave that key under another account's name. A person removes it first, on the connectors screen.
-                    throw new RuntimeException('This account holds a stored key (credential source: kms). Refusing to re-point it: remove the stored key first, then run --replace.');
+                if ($differs && $replace && DB::table('gateway_account_secrets')->where('tenant_id', $tenantId)->where('account_id', $existing->id)->exists()) {
+                    // A stored key was entered for the account on record (ADR 0014): re-pointing the row would leave
+                    // that key under another account's name. A person removes it first, on the connectors screen.
+                    // Once it is removed the row may move — the source stays `kms`, so no environment key takes over.
+                    throw new RuntimeException('This account holds a stored key. Refusing to re-point it: remove it on the connectors screen first, then run --replace.');
                 }
 
                 if ($differs && $replace) {

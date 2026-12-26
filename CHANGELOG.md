@@ -27,6 +27,11 @@ HUMAN-QUEUE #183, #155 (a) withdrawn.
   Rolling back after keys were written with a ring leaves those keys unopenable on the old image (fail-closed). ADR 0005: replacing a connector secret is no step-up operation.
 - Environment keys stay as the fallback for ONE release after `import-env`; their removal is a later release.
 
+### Upgrade note
+- `PUT /v1/merchants/{id}/invoicer` now fingerprints its request with a keyed digest of the body (the key travels in it). An `Idempotency-Key`
+  stored BEFORE the deploy that is retried identically within the idempotency window gets `422 idempotency-key-reused`, because the fingerprint
+  formula changed. Nothing is written twice; the caller sends the request again with a fresh key.
+
 ## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
 
 Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not
