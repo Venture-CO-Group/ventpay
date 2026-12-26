@@ -34,7 +34,9 @@ interface DocumentPostings
      * So the base is the subscription revenue of `billing_document.finalized`
      * and `.credited`/`.voided`, the voucher liability (2300) of
      * `token_package.purchased`/`.credited`/`.voided`, and the net a recovery
-     * brings back together with the VAT it restores. What a rule that does not
+     * brings back together with the VAT it restores. A VAT reversal on a
+     * written-off receivable takes the written-off net out of the base, as the
+     * recovery later puts it back: over write-off and recovery, one base and one VAT. What a rule that does not
      * move the VAT account books (token consumption 2300 → 4200, exchange gain,
      * a recovery that restores no VAT) is not a base: see `otherRevenue()`.
      * Derived from the posting rules in the configuration, not listed here.
@@ -58,6 +60,17 @@ interface DocumentPostings
      * Debits less credits on the chargeback fee account.
      */
     public function chargebackFees(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
+
+    /**
+     * Documents whose VAT base CANNOT be determined for the window: the VAT was
+     * reversed, but the written-off net cannot be tied to that reversal exactly
+     * (a partial or repeated reversal, or no write-off entry on the document).
+     * Their VAT stays in the figures and their base is left as booked — flagged,
+     * never invented.
+     *
+     * @return list<string> billing document ids
+     */
+    public function vatBaseUndeterminable(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 
     /**
      * The same base as one number over the whole window, by a SEPARATE query:

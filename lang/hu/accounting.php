@@ -45,6 +45,7 @@ return [
         'documents' => 'Bizonylatok',
         'total' => 'A részek összege',
         'ledger' => 'Főkönyvi összeg',
+        'undeterminable' => 'AZ ALAP NEM MEGHATÁROZHATÓ a(z) :document bizonylatnál — az ÁFA benne van, az alap a könyvelt (az ÁFA-visszaírás nem köthető bitre pontosan a leírt nettóhoz).',
         'difference' => 'Különbség',
         'treatments' => [
             'domestic' => 'Belföldi',

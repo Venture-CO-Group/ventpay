@@ -16,6 +16,7 @@ the FULL report, which also answers the spec 23.2a tension.
 - Async CSV / XLSX / PDF export on the `default` queue; signed, owner-bound, expiring download;
   **IDEIGLENES / PROVISIONAL** on every output while `LEDGER_AUTHORITATIVE=false`.
 - Month close from the screen over the existing `Reconciliation::close` (audited, append-only).
+- VAT base per ledger entry from the booking rules (token package sales in, token consumption / exchange gain as separate non-base lines); a VAT reversal on a written-off receivable takes the written-off net out of the base and the recovery puts it back; inexact cases are flagged "base not determinable".
 - MRR, revenue and customer reports read the price pinned on the phase (#178 (g) + (e8)).
 - New dependency: `openspout/openspout ^4.33` (MIT).
 

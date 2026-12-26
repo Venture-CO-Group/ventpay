@@ -98,6 +98,11 @@ final class ReportDocumentBuilder
         $blank = new ReportCell('');
         $rows[] = [new ReportCell($t('vat.total')), $blank, $blank, new ReportCell((string) $vat->totalNet(), $vat->totalNet()), new ReportCell((string) $vat->totalVat(), $vat->totalVat()), $blank];
         $rows[] = [new ReportCell($t('vat.ledger')), $blank, $blank, $this->huf($vat->ledgerNet), $this->huf($vat->ledgerVat), $blank];
+        // Loud: a document whose VAT was reversed but whose base cannot be tied to it.
+        foreach ($vat->undeterminable as $documentId) {
+            $rows[] = [new ReportCell($t('vat.undeterminable', ['document' => $documentId])), $blank, $blank, $blank, $blank, $blank];
+        }
+
         $rows[] = [new ReportCell($t('vat.difference')), $blank, $blank, new ReportCell((string) $vat->netDifference(), $vat->netDifference()), new ReportCell((string) $vat->vatDifference(), $vat->vatDifference()), $blank];
 
         return new ReportSection($t('vat.title'), [$t('vat.treatment'), $t('vat.country'), $t('vat.rate'), $t('vat.net'), $t('vat.vat'), $t('vat.documents')], $rows);

@@ -42,7 +42,38 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
 
     public function vatBase(Carbon $from, Carbon $to, ?int $settledBelow = null): array
     {
-        return $this->grouped($from, $to, $settledBelow, fn (Builder $q) => $this->onlyBase($q));
+        $postings = $this->grouped($from, $to, $settledBelow, fn (Builder $q) => $this->onlyBase($q));
+        $adjust = $this->reversalAdjustments($from, $to, $settledBelow)['adjust'];
+
+        if ($adjust === []) {
+            return $postings;
+        }
+
+        $byDocument = [];
+
+        foreach ($postings as $posting) {
+            $byDocument[$posting->documentId ?? ''] = $posting->hufMinor;
+        }
+
+        foreach ($adjust as $documentId => $amount) {
+            $byDocument[$documentId] = ($byDocument[$documentId] ?? 0) + $amount;
+        }
+
+        // The same order as the grouped query: by id, the entries without a document last.
+        uksort($byDocument, fn (string|int $a, string|int $b): int => ((string) $a === '' ? 1 : 0) <=> ((string) $b === '' ? 1 : 0) ?: strcmp((string) $a, (string) $b));
+
+        $out = [];
+
+        foreach ($byDocument as $documentId => $amount) {
+            $out[] = new DocumentPosting((string) $documentId === '' ? null : (string) $documentId, $amount);
+        }
+
+        return $out;
+    }
+
+    public function vatBaseUndeterminable(Carbon $from, Carbon $to, ?int $settledBelow = null): array
+    {
+        return $this->reversalAdjustments($from, $to, $settledBelow)['undeterminable'];
     }
 
     public function vatBaseTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int
@@ -50,7 +81,9 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
         $query = $this->scoped($from, $to, $settledBelow);
         $this->onlyBase($query);
 
-        return Rounding::toIntExact((string) ($query->selectRaw(self::SIGNED_HUF.' as net')->value('net') ?? '0'));
+        $entries = Rounding::toIntExact((string) ($query->selectRaw(self::SIGNED_HUF.' as net')->value('net') ?? '0'));
+
+        return $entries + array_sum($this->reversalAdjustments($from, $to, $settledBelow)['adjust']);
     }
 
     public function otherRevenue(Carbon $from, Carbon $to, ?int $settledBelow = null): array
@@ -118,6 +151,101 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
         $row = $movement[$account] ?? null;
 
         return $row === null ? 0 : $row['debit'] - $row['credit'];
+    }
+
+    /**
+     * The base side of a VAT reversal on a written-off receivable.
+     *
+     * Reversing VAT (`vat_reversed`: Dr 2100) takes the written-off net out of
+     * the base, as the recovery later brings both back. The net is the one the
+     * write-off rule (`base_written_off_by`) booked on the same document.
+     * It is only exact — and only then adjusted — when the document has ONE
+     * reversal, it reverses the document's WHOLE outstanding VAT (the 2100
+     * pool of its supply entries) and a write-off net exists. Anything else
+     * is flagged, not guessed: the ratio between a partial reversal and the
+     * written-off net is not in the ledger.
+     *
+     * @return array{adjust: array<string, int>, undeterminable: list<string>}
+     */
+    private function reversalAdjustments(Carbon $from, Carbon $to, ?int $settledBelow): array
+    {
+        $result = ['adjust' => [], 'undeterminable' => []];
+        $mappings = $this->mappings();
+
+        foreach ($mappings as $reversal) {
+            if ($reversal['writtenOffBy'] === null) {
+                continue;
+            }
+
+            $writeOff = null;
+
+            foreach ($mappings as $candidate) {
+                if ($candidate['group'] === $reversal['group'] && $candidate['event'] === $reversal['writtenOffBy']) {
+                    $writeOff = $candidate;
+                }
+            }
+
+            $netAccounts = [];
+
+            foreach ($writeOff['lines'] ?? [] as $line) {
+                // The loss side only: the write-off also credits the receivable by the same net.
+                if ($line['side'] === 'debit' && preg_match(self::NET_ROLE, $line['amount']) === 1) {
+                    $netAccounts[] = $line['account'];
+                }
+            }
+
+            $documents = $this->scoped($from, $to, $settledBelow)
+                ->where('journal_entries.description', $reversal['description'])
+                ->whereNotNull('journal_entries.billing_document_id')
+                ->distinct()->pluck('journal_entries.billing_document_id')
+                ->map(fn (mixed $id): string => (string) $id)->all();
+
+            if ($documents === []) {
+                continue;
+            }
+
+            $always = Carbon::createFromTimestampUTC(0);
+
+            // Per document, everything up to the end of the window.
+            $reversals = $this->scoped($always, $to, $settledBelow)
+                ->whereIn('journal_entries.billing_document_id', $documents)
+                ->where('journal_entries.description', $reversal['description'])
+                ->where('journal_lines.account_code', self::OUTPUT_VAT)
+                ->selectRaw('journal_entries.billing_document_id as document, count(distinct journal_entries.id) as entries, -'.self::SIGNED_HUF.' as reversed')
+                ->groupBy('journal_entries.billing_document_id')->get()->keyBy(fn (object $r): string => (string) $r->document);
+
+            $pool = $this->scoped($always, $to, $settledBelow)
+                ->whereIn('journal_entries.billing_document_id', $documents)
+                ->where('journal_lines.account_code', self::OUTPUT_VAT)
+                ->whereIn('journal_entries.description', array_column(array_filter($this->vatRules(), fn (array $r): bool => ! $r['conditional']), 'description'))
+                ->selectRaw('journal_entries.billing_document_id as document, '.self::SIGNED_HUF.' as pool')
+                ->groupBy('journal_entries.billing_document_id')->get()->keyBy(fn (object $r): string => (string) $r->document);
+
+            $writtenOff = $writeOff === null || $netAccounts === [] ? collect() : $this->scoped($always, $to, $settledBelow)
+                ->whereIn('journal_entries.billing_document_id', $documents)
+                ->where('journal_entries.description', $writeOff['description'])
+                ->whereIn('journal_lines.account_code', $netAccounts)
+                ->selectRaw('journal_entries.billing_document_id as document, -'.self::SIGNED_HUF.' as net')
+                ->groupBy('journal_entries.billing_document_id')->get()->keyBy(fn (object $r): string => (string) $r->document);
+
+            foreach ($documents as $document) {
+                $entries = (int) ($reversals[$document]->entries ?? 0);
+                $reversed = Rounding::toIntExact((string) ($reversals[$document]->reversed ?? '0'));
+                $outstanding = Rounding::toIntExact((string) ($pool[$document]->pool ?? '0'));
+                $net = Rounding::toIntExact((string) ($writtenOff[$document]->net ?? '0'));
+
+                if ($entries === 1 && $reversed > 0 && $reversed === $outstanding && $net > 0) {
+                    $result['adjust'][$document] = ($result['adjust'][$document] ?? 0) - $net;
+                } else {
+                    $result['undeterminable'][] = $document;
+                }
+            }
+        }
+
+        $result['undeterminable'] = array_values(array_unique($result['undeterminable']));
+        sort($result['undeterminable']);
+
+        return $result;
     }
 
     /** Credits positive, debits negative, in the forint column fixed at posting. */
@@ -247,7 +375,7 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
     /**
      * Every booking rule of the configuration, flattened.
      *
-     * @return list<array{description: string, lines: list<array{account: string, side: string, amount: string}>}>
+     * @return list<array{group: string, event: string, description: string, writtenOffBy: ?string, lines: list<array{account: string, side: string, amount: string}>}>
      */
     private function mappings(): array
     {
@@ -256,8 +384,8 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
         /** @var array<string, array<string, mixed>> $groups */
         $groups = Config::get('ventpay.ledger.mappings', []);
 
-        foreach ($groups as $events) {
-            foreach ($events as $mapping) {
+        foreach ($groups as $group => $events) {
+            foreach ($events as $event => $mapping) {
                 if (! is_array($mapping) || ! isset($mapping['description'], $mapping['lines'])) {
                     continue;
                 }
@@ -270,7 +398,13 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
                     }
                 }
 
-                $out[] = ['description' => (string) $mapping['description'], 'lines' => $lines];
+                $out[] = [
+                    'group' => (string) $group,
+                    'event' => (string) $event,
+                    'description' => (string) $mapping['description'],
+                    'writtenOffBy' => isset($mapping['base_written_off_by']) ? (string) $mapping['base_written_off_by'] : null,
+                    'lines' => $lines,
+                ];
             }
         }
 

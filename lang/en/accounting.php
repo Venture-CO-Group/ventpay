@@ -45,6 +45,7 @@ return [
         'documents' => 'Documents',
         'total' => 'Total of the parts',
         'ledger' => 'Ledger total',
+        'undeterminable' => 'BASE NOT DETERMINABLE for document :document — its VAT is included, its base is as booked (the VAT reversal could not be tied exactly to the written-off net).',
         'difference' => 'Difference',
         'treatments' => [
             'domestic' => 'Domestic',

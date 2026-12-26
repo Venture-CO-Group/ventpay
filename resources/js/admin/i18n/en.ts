@@ -809,6 +809,7 @@ export default {
         vatVsLedger: 'VAT by breakdown {vat}, ledger {ledger}',
         agrees: 'Agrees with the ledger',
         differs: 'Differs from the ledger',
+        baseUndeterminable: 'Base NOT DETERMINABLE for document {document}: its VAT is included, its base is as booked (the VAT reversal could not be tied exactly to the written-off net).',
         nonBaseTitle: 'Revenue that is not a VAT base',
         nonBaseNote: 'Not added to the VAT base above.',
         amount: 'Amount',

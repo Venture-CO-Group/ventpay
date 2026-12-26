@@ -23,7 +23,7 @@ const props = defineProps<{
   livemode?: boolean
   periodStatus?: { closed: boolean; ended: boolean; covered: boolean; coveredUntil: string | null; openItems: number; closable: boolean }
   trialBalance?: { rows: TrialRow[]; totalDebit: string; totalCredit: string; balances: boolean; withheld: number }
-  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean }
+  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean; undeterminable: string[] }
   nonBase?: { account: string; name: string; amount: string; kind: string }[]
   fiscal?: FiscalRow[]
   psp?: { fees: string; chargebacks: string; runs: RunRow[] }
@@ -228,6 +228,7 @@ async function closePeriod(): Promise<void> {
               <template v-else>{{ value ?? '—' }}</template>
             </template>
           </VtDataTable>
+          <VtBanner v-for="id in vat?.undeterminable" :key="id" tone="warning" role="alert" class="rep__gap">{{ t('reports.baseUndeterminable', { document: id }) }}</VtBanner>
           <p class="rep__meta rep__pad">
             {{ t('reports.vatVsLedger', { vat: vat?.totalVat, ledger: vat?.ledgerVat }) }}
             <VtBadge :tone="vat?.agrees ? 'success' : 'danger'">{{ vat?.agrees ? t('reports.agrees') : t('reports.differs') }}</VtBadge>

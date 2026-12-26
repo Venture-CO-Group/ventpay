@@ -90,6 +90,7 @@ final readonly class CompositeAccountingReports implements AccountingReports
             ledgerVat: Money::of($this->postings->outputVatTotal($period->from, $period->to, $horizon), $huf),
             ledgerNet: Money::of($this->postings->vatBaseTotal($period->from, $period->to, $horizon), $huf),
             book: $huf,
+            undeterminable: $this->postings->vatBaseUndeterminable($period->from, $period->to, $horizon),
         );
 
         $psp = new PspReconciliationReport(

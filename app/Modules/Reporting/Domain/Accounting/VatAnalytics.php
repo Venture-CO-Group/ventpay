@@ -35,6 +35,14 @@ final readonly class VatAnalytics
         public Money $ledgerVat,
         /** The ledger's revenue total for the window. */
         public Money $ledgerNet,
+        /**
+         * Documents whose VAT was reversed but whose base cannot be tied to that
+         * reversal exactly: their VAT is in the figures, their base is as booked,
+         * and every output says so.
+         *
+         * @var list<string>
+         */
+        public array $undeterminable = [],
     ) {}
 
     /**
@@ -43,8 +51,9 @@ final readonly class VatAnalytics
      * @param  list<DocumentPosting>  $vat  credits less debits on the VAT account, per document
      * @param  list<DocumentPosting>  $revenue  the same on the revenue accounts
      * @param  array<string, RecordedDetermination>  $determinations  by billing document id
+     * @param  list<string>  $undeterminable  documents whose base cannot be determined
      */
-    public static function build(array $vat, array $revenue, array $determinations, Money $ledgerVat, Money $ledgerNet, Currency $book): self
+    public static function build(array $vat, array $revenue, array $determinations, Money $ledgerVat, Money $ledgerNet, Currency $book, array $undeterminable = []): self
     {
         /** @var array<string, array{treatment: string, country: ?string, rate: ?int, net: int, vat: int, documents: array<string, true>}> $cells */
         $cells = [];
@@ -89,7 +98,7 @@ final readonly class VatAnalytics
             );
         }
 
-        return new self($buckets, $ledgerVat, $ledgerNet);
+        return new self($buckets, $ledgerVat, $ledgerNet, $undeterminable);
     }
 
     public function totalVat(): int

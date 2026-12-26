@@ -213,6 +213,8 @@ final class ReportsController
             'ledgerVat' => $vat->ledgerVat->displayIn($locale),
             // The breakdown against the ledger's own total, bit for bit.
             'agrees' => $vat->agreesWithLedger(),
+            // Documents whose base cannot be determined: the screen says so, loudly.
+            'undeterminable' => $vat->undeterminable,
         ];
     }
 

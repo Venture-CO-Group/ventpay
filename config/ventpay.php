@@ -2031,6 +2031,11 @@ return [
                 // revenue stays.
                 'vat_reversed' => [
                     'description' => 'VAT reversed on an uncollectible receivable',
+                    // Reporting (M7.10): reversing the VAT also takes the written-off net out
+                    // of the VAT base — that net is the one `uncollectible` (below, same group)
+                    // booked on the same document. Read by the accounting report only; the
+                    // mapper ignores it.
+                    'base_written_off_by' => 'uncollectible',
                     'lines' => [
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
                         ['account' => '1200', 'side' => 'credit', 'amount' => 'tax'],
