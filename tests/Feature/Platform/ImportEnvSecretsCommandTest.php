@@ -110,7 +110,7 @@ it('(P15) skips what has no environment key or no account, and a provider can be
         ->and(DB::table('gateway_account_secrets')->count())->toBe(0)
         ->and(DB::table('invoicer_account_secrets')->count())->toBe(1);
 
-    DB::table('invoicer_accounts')->where('id', $this->invoicerId)->delete();
+    DB::table('invoicer_accounts')->where('id', $this->invoicerId)->update(['active' => false]);
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_'.IMPORT_CANARY);
     [, $output] = ($this->run)(['--provider' => 'szamlazz']);
 
