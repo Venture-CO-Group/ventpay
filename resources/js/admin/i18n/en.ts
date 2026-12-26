@@ -837,6 +837,7 @@ export default {
         openItems: 'Open items',
         payoutNotAvailable: 'Payout reconciliation is not available: no payout data is recorded yet.',
         statements: {
+            states: { queued: 'Being prepared', ready: 'Ready', failed: 'Failed', expired: 'Expired' },
             title: 'Statements by currency',
             note: 'Each statement is in the currency the entries were booked in, never converted. Debit minus credit: a credit balance is negative.',
             opening: 'Opening',

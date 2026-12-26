@@ -94,6 +94,11 @@ const statementExportColumns = computed<VtDataColumn<StatementExportRow>[]>(() =
   { key: 'status', label: t('reports.statements.status') },
 ])
 
+// The status is a closed set from the backend; the screen shows its translation, never the raw value.
+const statementExportRows = computed(() =>
+  (props.statementExports ?? []).map((r) => ({ ...r, status: t(`reports.statements.states.${r.status}`) })),
+)
+
 const vatRows = computed(() => (props.vat?.buckets ?? []).map((b, i) => ({ ...b, key: String(i) })))
 const runRows = computed(() => (props.psp?.runs ?? []).map((r, i) => ({ ...r, key: String(i) })))
 
@@ -261,7 +266,7 @@ async function closePeriod(): Promise<void> {
         <VtBanner v-if="statementFiles.failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
         <template v-if="statementExports?.length">
           <p class="rep__meta">{{ t('reports.statements.recent') }}</p>
-          <VtDataTable :columns="statementExportColumns" :rows="statementExports" row-key="id" role="region" :aria-label="t('reports.statements.recent')" />
+          <VtDataTable :columns="statementExportColumns" :rows="statementExportRows" row-key="id" role="region" :aria-label="t('reports.statements.recent')" />
         </template>
       </VtCard>
 

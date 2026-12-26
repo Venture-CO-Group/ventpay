@@ -822,6 +822,7 @@ export default {
         openItems: 'Nyitott tételek',
         payoutNotAvailable: 'A kifizetés-egyeztetés nem elérhető: kifizetési adat még nincs rögzítve.',
         statements: {
+            states: { queued: 'Készül', ready: 'Kész', failed: 'Sikertelen', expired: 'Lejárt' },
             title: 'Devizánkénti kimutatások',
             note: 'Minden kimutatás abban a devizában készül, amelyben a tételeket könyvelték, átváltás nélkül. Terhelés mínusz jóváírás: a jóváírási egyenleg negatív.',
             opening: 'Nyitó',
