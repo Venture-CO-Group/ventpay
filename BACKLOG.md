@@ -1082,3 +1082,8 @@ session-id index a bejelentkezéskor; (3) ventSSO-oldali back-channel logout / t
 - ⬜ **Megtartott merchant-sztornó feloldása:** a `merchant_invoice.storno_held_over_correction` után ma nincs parancs
   (a `ventpay:reopen-merchant-invoice` csak `failed`/`abandoned` sort vesz vissza): kell egy auditált, névvel és indokkal
   járó „elvetés" vagy „feloldás" (runbook: `docs/elesitesi-lepesek.md` 2.1).
+
+## M7.7 — maradékok (`v1.44.1`)
+
+- ✅ **Admin gomb a nyilvános bizonylatlink visszavonására** (`Document.vue`, HUMAN-QUEUE #177 (h)): megerősítő párbeszéd,
+  idempotencia-kulcs, toast, csak élő linknél (`publicLink.live`), `en` + `hu` szövegek.

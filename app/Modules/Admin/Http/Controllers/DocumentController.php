@@ -8,6 +8,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Application\MoneyActionLimitView;
 use App\Modules\Admin\Http\Requests\CreditDocumentRequest;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
+use App\Modules\Billing\Domain\Contracts\DocumentLinks;
 use App\Modules\Billing\Domain\Documents\DocumentLine;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
@@ -47,6 +48,7 @@ final class DocumentController
         Request $request,
         MoneyActionLimitView $limitView,
         Tenants $tenants,
+        DocumentLinks $links,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -55,7 +57,7 @@ final class DocumentController
         $identity = $request->attributes->get('admin_identity');
         $locale = MoneyDisplay::requestLocale();
 
-        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal, $payments, $limitView, $tenants, $identity, $locale): ?array {
+        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal, $payments, $limitView, $tenants, $links, $identity, $locale): ?array {
             $ref = $documents->detail($document);
 
             if ($ref === null) {
@@ -78,6 +80,10 @@ final class DocumentController
                         'limits' => $limitView->for($identity->roles, $identity->subject, $locale),
                     ]
                     : null,
+                // M7.7: the revoke button's affordance. The page and the write are both `finance`
+                // (the route's own floor), so a person who sees the page may press it; the write
+                // asks again, and stays reachable on an offboarded tenant (it only ends something).
+                'publicLink' => ['live' => $links->hasLiveLink($ref->id)],
                 'balance' => $documents->balances([$ref])[$ref->id],
                 'lines' => $documents->lines($ref->id),
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
@@ -101,6 +107,9 @@ final class DocumentController
             'tenant' => $tenantId,
             'credit' => $found['credit'],
             'creditDone' => session('credited'),
+            'publicLink' => $found['publicLink'],
+            // How many links the last revoke withdrew (the flash of the redirect), read once.
+            'linkRevoked' => session('document_link_revoked'),
             'document' => [
                 'id' => $ref->id,
                 'customerId' => $ref->customerId,

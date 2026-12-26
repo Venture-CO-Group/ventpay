@@ -55,6 +55,13 @@ interface DocumentLinks
     public function pdf(string $token): ?DocumentPdf;
 
     /**
+     * Whether the document has a link that still answers: not revoked, not
+     * past its 90 days. A question for the admin screen (does it offer to
+     * withdraw one?) — it never reveals a token. Inside the bound tenant and world.
+     */
+    public function hasLiveLink(string $billingDocumentId): bool;
+
+    /**
      * Withdraws the document's live link — an admin's decision. Inside the
      * bound tenant and world.
      *

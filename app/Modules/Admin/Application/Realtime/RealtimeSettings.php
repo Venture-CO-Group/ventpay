@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Config;
 /**
  * Whether the shell may open a socket, and where (M7.2).
  *
- * ON means the broadcast connection is `reverb` AND it has a key and a secret.
+ * ON means the broadcast connection is `reverb` AND it has a key and a secret of
+ * at least 32 characters.
  * Anything less — the default `null` driver, a half-filled environment — is
  * OFF, and the bell polls as it always did. This reads configuration and
  * switches nothing.
@@ -25,13 +26,16 @@ final readonly class RealtimeSettings
 {
     public const AUTH_ENDPOINT = '/admin/broadcasting/auth';
 
+    /** As deploy/set-secret.sh demands (`openssl rand -hex 32`): a short secret signs weakly. */
+    public const MIN_SECRET_LENGTH = 32;
+
     public function __construct(private AdminScope $scope) {}
 
     public function enabled(): bool
     {
         return Config::get('broadcasting.default') === 'reverb'
             && $this->filled(Config::get('broadcasting.connections.reverb.key'))
-            && $this->filled(Config::get('broadcasting.connections.reverb.secret'));
+            && $this->strongSecret(Config::get('broadcasting.connections.reverb.secret'));
     }
 
     /**
@@ -92,6 +96,11 @@ final readonly class RealtimeSettings
         }
 
         return (($origin['scheme'] ?? 'https') === 'https' ? 'wss://' : 'ws://').$host.(isset($origin['port']) ? ':'.$origin['port'] : '').'/app';
+    }
+
+    private function strongSecret(mixed $value): bool
+    {
+        return is_string($value) && strlen(trim($value)) >= self::MIN_SECRET_LENGTH;
     }
 
     private function filled(mixed $value): bool

@@ -128,6 +128,8 @@ services:
       REVERB_APP_KEY: ${REVERB_APP_KEY:-}
       REVERB_APP_SECRET: ${REVERB_APP_SECRET:-}
       REVERB_APP_MAX_CONNECTIONS: ${REVERB_APP_MAX_CONNECTIONS:-200}
+      # On unless the .env says otherwise; an empty value (production.env.example) is on too.
+      REVERB_APP_RATE_LIMITING_ENABLED: ${REVERB_APP_RATE_LIMITING_ENABLED:-true}
     networks: [default]
     stop_signal: SIGTERM
     stop_grace_period: 20s

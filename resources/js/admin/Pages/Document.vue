@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3'
 import { VtBadge, VtBanner, VtCard, VtDataTable, VtKeyValue, VtPageHeader, type VtBadgeTone, type VtDataColumn } from '@venture-co-group/ui'
-import { computed } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
 import CreditDialog from '../Components/Money/CreditDialog.vue'
+import PublicLinkRevoke from '../Components/PublicLinkRevoke.vue'
+import { usePublicLinkToast } from '../Composables/usePublicLinkToast'
 import type { MoneyLimits } from '../Components/Money/MoneyActionDialog.vue'
 
 type Line = {
@@ -69,9 +71,19 @@ const props = defineProps<{
   // the tenant has left — the backend decides, the page only mounts the dialog.
   credit: { creditable: string; creditableMinor: number; currency: string; reasonCodes: string[]; limits: MoneyLimits } | null
   creditDone: { credited: boolean; amount: string } | null
+  // M7.7: whether a public link still answers (not revoked, inside its 90 days); the server
+  // decides, the page only shows the button. `linkRevoked`: how many the last revoke withdrew.
+  publicLink: { live: boolean }
+  linkRevoked: number | null
 }>()
 
 const { t } = useI18n()
+
+// The revoke's success comes back as the redirect's flash, on a page whose button is gone
+// (that was the last live link): announced here, not by the button.
+const { announceFlash } = usePublicLinkToast()
+onMounted(() => announceFlash(props.linkRevoked))
+watch(() => props.linkRevoked, (revoked) => announceFlash(revoked))
 
 // The status and the fiscal state as a word and a tone: colour never carries them alone.
 const STATUS_TONE: Record<string, VtBadgeTone> = { draft: 'neutral', open: 'warning', paid: 'success', void: 'neutral', uncollectible: 'danger', credited: 'neutral' }
@@ -117,7 +129,10 @@ const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
         </span>
       </template>
       <!-- UI v2 U9: the credit note, as its own component. -->
-      <template v-if="credit" #actions><CreditDialog :document-id="document.id" :credit="credit" /></template>
+      <template v-if="credit || publicLink.live" #actions>
+        <CreditDialog v-if="credit" :document-id="document.id" :credit="credit" />
+        <PublicLinkRevoke v-if="publicLink.live" :document-id="document.id" />
+      </template>
     </VtPageHeader>
 
     <VtBanner v-if="creditDone" tone="success" role="status" class="doc__done">{{ t('creditDialog.done', { amount: creditDone.amount }) }}</VtBanner>
