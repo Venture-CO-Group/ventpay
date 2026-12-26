@@ -71,6 +71,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
         return $this->coupons->grantsFor($subscriptionId) !== [];
     }
 
+    /**
+     * An empty line list answers zero and determined without asking the tax engine: nothing to tax.
+     */
     public function periodFigures(string $subscriptionId, ProrationResult $result): PeriodFigures
     {
         $listed = $result->net();

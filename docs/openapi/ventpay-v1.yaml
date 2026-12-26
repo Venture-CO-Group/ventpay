@@ -4450,6 +4450,9 @@ components:
             `period_total_determined` hamis. Ugyanúgy a lista árból számol, mint a
             `period_net`: élő kedvezménynél (`discounts_apply`) NEM a fizetendő
             összeg.
+            Szándékos, hogy a `period_net`-tel vett különbsége megmutatja az
+            alkalmazott adót a hívó saját vevőjére: ugyanezt az információt a hívó
+            számlája is mutatja.
         period_total_determined:
           type: boolean
           description: >

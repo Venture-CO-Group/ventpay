@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 43379e9f7a1d826992c877cb990b8646697ebd379f41e342c36197684359ee49
+// Source: cd994aef4a28fdef16f901502272cb1bf7d0c23b1410e785ec95764472f25a40
 
-export const VENTPAY_OPENAPI_SHA256 = '43379e9f7a1d826992c877cb990b8646697ebd379f41e342c36197684359ee49'
+export const VENTPAY_OPENAPI_SHA256 = 'cd994aef4a28fdef16f901502272cb1bf7d0c23b1410e785ec95764472f25a40'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -475,7 +475,7 @@ export interface ProrationResult {
   period_net: Money
   /** Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt összege, nem adó nélküli érték. Nettó soroknál mindig igaz. */
   period_net_determined: boolean
-  /** Additív (tulajdonosi döntés, 2026-12-26). A BRUTTÓ összeg, amit a vevő a periódus arányosítási soraiért fizet: a bizonylat nettója plusz a teljes adója, ugyanazzal a bizonylat-számítással, amit a számlázási futás használ (csoportonként egy kerekítés). Bruttó (`inclusive`) soroknál az adó a kiírt árban benne van, nettó soroknál rákerül. A kliens pénzt nem számol: ezt kell kiírni. `null`, ha az adó még nem dönthető el (pl. nincs számlázási cím) — ilyenkor a `period_total_determined` hamis. Ugyanúgy a lista árból számol, mint a `period_net`: élő kedvezménynél (`discounts_apply`) NEM a fizetendő összeg. */
+  /** Additív (tulajdonosi döntés, 2026-12-26). A BRUTTÓ összeg, amit a vevő a periódus arányosítási soraiért fizet: a bizonylat nettója plusz a teljes adója, ugyanazzal a bizonylat-számítással, amit a számlázási futás használ (csoportonként egy kerekítés). Bruttó (`inclusive`) soroknál az adó a kiírt árban benne van, nettó soroknál rákerül. A kliens pénzt nem számol: ezt kell kiírni. `null`, ha az adó még nem dönthető el (pl. nincs számlázási cím) — ilyenkor a `period_total_determined` hamis. Ugyanúgy a lista árból számol, mint a `period_net`: élő kedvezménynél (`discounts_apply`) NEM a fizetendő összeg. Szándékos, hogy a `period_net`-tel vett különbsége megmutatja az alkalmazott adót a hívó saját vevőjére: ugyanezt az információt a hívó számlája is mutatja. */
   period_total?: Money | null
   /** Additív. Igaz, ha a `period_total` ki van számolva; hamis, ha az adó még nem dönthető el, és a `period_total` `null`. A `period_net_determined`-del ellentétben nettó soroknál is hamis lehet, mert a rájuk kerülő adó is eldöntetlen. */
   period_total_determined?: boolean

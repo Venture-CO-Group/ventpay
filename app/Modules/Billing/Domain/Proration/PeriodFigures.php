@@ -8,6 +8,9 @@ use App\Modules\Platform\Domain\Money\Money;
 
 /**
  * The period's net and gross total as the document computation states them.
+ *
+ * An empty line list is zero and determined (net and total both 0) WITHOUT a tax decision: there is
+ * nothing to tax, so a missing billing address cannot make it undetermined.
  */
 final readonly class PeriodFigures
 {

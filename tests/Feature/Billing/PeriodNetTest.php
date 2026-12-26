@@ -13,7 +13,12 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
@@ -194,7 +199,6 @@ it('tulajdonság: a period_total mindig period_net + a bizonylat adója, bármil
 
         expect($data['period_net']['amount_minor'])->toBe($net + $gross - $taxInside)
             ->and($data['period_total']['amount_minor'])->toBe($net + $gross + $taxAdded)
-            ->and($data['period_total']['amount_minor'])->toBe($data['period_net']['amount_minor'] + $taxAdded + $taxInside)
             ->and($data['period_total'])->not->toHaveKey('amount')
             ->and($data['period_total_determined'])->toBeTrue();
     }
@@ -216,4 +220,47 @@ it('ha az adó nem dönthető el (nincs cím), a period_total null és a period_
             ->and($data['period_net']['amount_minor'])->toBe(16_000)
             ->and($data['period_net_determined'])->toBe($behavior === TaxBehavior::Exclusive);
     }
+});
+
+it('vegyes nettó és bruttó soron a period_total a ténylegesen kiállított bizonylat arányosítási részének végösszege', function () {
+    $v1 = pn_version($this, 31_000, TaxBehavior::Exclusive);
+    $v2 = pn_version($this, 62_000, TaxBehavior::Inclusive);
+    $subscription = pn_subscription($this, $v1);
+
+    $preview = pn_preview($this, $subscription, $v2);
+
+    // The preview ran at 16 March; the change is recorded at the same instant, then the sweep bills the period.
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $this->subscriptions->changeNow($subscription, $v2, ChangeReason::CustomerRequest);
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $document = DB::table('billing_documents')->where('subscription_id', $subscription)->first();
+    $lines = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->orderBy('line_number')->get()->collect();
+
+    // The document also carries the period's own fee line (31 000 + 8 370 tax); what the preview
+    // answers for is the proration part. Per line a stored amount is net (the gross line's tax is
+    // extracted into `tax_amount_minor`), so net + tax per proration line is what the customer pays.
+    $proration = $lines->whereIn('kind', ['proration_credit', 'proration_debit']);
+    $prorationTotal = $proration->sum(fn (object $line): int => (int) $line->amount_minor + (int) $line->tax_amount_minor);
+    $fee = $lines->firstWhere('kind', 'subscription');
+
+    // Same supply date, same address, same single-rounded tax: -20 320 + 32 000.
+    expect($proration)->toHaveCount(2)
+        ->and($prorationTotal)->toBe(11_680)
+        ->and($preview['period_total']['amount_minor'])->toBe($prorationTotal)
+        ->and((int) $document->total_minor)->toBe((int) $fee->amount_minor + (int) $fee->tax_amount_minor + $prorationTotal);
+});
+
+it('üres sorlistán a period_total nulla és eldöntött, adódöntés nélkül — cím nélkül is', function () {
+    $v1 = pn_version($this, 31_000, TaxBehavior::Exclusive);
+    // No billing address: any tax decision would be undecided, so a determined zero proves none was asked.
+    $subscription = pn_subscription($this, $v1, withAddress: false);
+
+    $figures = app(ProrationPlanner::class)->periodFigures($subscription, new ProrationResult([], $this->huf));
+
+    expect($figures->total->amountMinor)->toBe(0)
+        ->and($figures->net->amountMinor)->toBe(0)
+        ->and($figures->netDetermined)->toBeTrue()
+        ->and($figures->total->currency->code)->toBe('HUF');
 });
