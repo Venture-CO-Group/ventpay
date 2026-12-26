@@ -21,5 +21,10 @@ final readonly class ResolvedPrice
         public ?string $overrideId = null,
         /** The country the override is for; null when no override applied. */
         public ?string $country = null,
+        /**
+         * The frozen derivation when `source` is FxDerived (the phase stores
+         * it); null for every other source.
+         */
+        public ?FxPricePin $fxPin = null,
     ) {}
 }

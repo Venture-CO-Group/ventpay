@@ -11,7 +11,6 @@ use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Billing\Domain\Documents\NextInvoiceLine;
 use App\Modules\Billing\Domain\Documents\NextInvoicePreview;
 use App\Modules\Billing\Domain\Proration\ProrationLine;
-use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
@@ -71,7 +70,6 @@ final class DatabaseBillingRun implements BillingRun
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
         private readonly Subscriptions $subscriptions,
-        private readonly Catalogue $catalogue,
         private readonly PriceResolver $prices,
         private readonly ProrationPlanner $proration,
         private readonly Currencies $currencies,
@@ -228,12 +226,17 @@ final class DatabaseBillingRun implements BillingRun
             return false;
         }
 
-        return $this->catalogue->priceFor(
+        // Through the resolver with the phase's pin: a model question, but an
+        // FX-derived phase has no price row in the subscription's currency to
+        // ask the catalogue about (HUMAN-QUEUE #178 (e)).
+        return $this->prices->resolve(
             $phases[0]->planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        )->definition->model->isUsageBased();
+            null,
+            $phases[0]->fxPin,
+        )->price->definition->model->isUsageBased();
     }
 
     /**
@@ -263,6 +266,7 @@ final class DatabaseBillingRun implements BillingRun
             $subscription->billingInterval,
             $subscription->intervalCount,
             $opening->priceCountry,
+            $opening->fxPin,
         )->price;
 
         if ($price->amount === null) {
@@ -1173,12 +1177,14 @@ final class DatabaseBillingRun implements BillingRun
             return false;
         }
 
-        $price = $this->catalogue->priceFor(
+        $price = $this->prices->resolve(
             $phases[0]->planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        );
+            null,
+            $phases[0]->fxPin,
+        )->price;
 
         if (! $price->definition->model->isUsageBased()) {
             return false;
@@ -1288,6 +1294,7 @@ final class DatabaseBillingRun implements BillingRun
                 $subscription->billingInterval,
                 $subscription->intervalCount,
                 $opening->priceCountry,
+                $opening->fxPin,
             )->price;
 
             if ($price->definition->model->isUsageBased()) {

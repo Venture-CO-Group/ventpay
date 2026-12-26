@@ -68,8 +68,8 @@
 ## v1.40.0 — M7.3: országszintű ár-felülírás (2026-12-25)
 
 - **Előfeltétel (D9, #131):** az adótanácsadói megerősítés megvan (tulajdonos, 2026-12-12 és újra 2026-12-25).
-- **Egy ár-feloldó:** `PriceResolver` (Catalog Domain): ország-felülírás → deviza ár → (MNB-fallback NINCS megépítve:
-  `fx_fallback_enabled` nem létezik) → `PriceNotAvailable`. A számlázó futás (előre és utólag), az arányosítás és a
+- **Egy ár-feloldó:** `PriceResolver` (Catalog Domain): ország-felülírás → deviza ár → (MNB-fallback: `v1.48.0`-tól,
+  bérlőnként, `fx_fallback_enabled`) → `PriceNotAvailable`. A számlázó futás (előre és utólag), az arányosítás és a
   váltás-előnézet mind ezen át árazza a fázist; nincs második út.
 - **Rögzítés:** az ország a FÁZISON (`subscription_phases.price_country`) rögzül, amikor a fázis nyílik (létrehozás,
   azonnali és ütemezett váltás); létszámváltás örökli; sima megújítás és bizonyíték-mozgás nem áraz újra.

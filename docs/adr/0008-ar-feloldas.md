@@ -129,7 +129,8 @@ hívja, mint a valós számlázás.
 - **Mód-független tábla** (nincs `livemode`), mint a katalógus többi táblája (ADR 0004). A tábla `updated_at`-ot is
   kapott (a `set` idempotens upsert).
 - **Csak fix összegű modell** (flat, per_unit, package) — a 3. nyitott kérdés javaslata szerint; az adatbázis is megtagadja.
-- **Feloldási sorrend 3. lépcsője (MNB-fallback) nincs megépítve**: a `fx_fallback_enabled` tenant-beállítás nem létezik.
+- **Feloldási sorrend 3. lépcsője (MNB-fallback)**: az M7.3-ban nem épült meg; a tulajdonos 2026-12-26-i döntése
+  (HUMAN-QUEUE #178 (e)) nyomán megépült (`v1.48.0`), lásd az „MNB-fallback megvalósítása" szakaszt.
 - **`PriceResolver::resolve(planVersionId, currency, interval, intervalCount, ?country)`** a ténylegesen megvalósult
   szignatúra (a számlázás intervallum szerint is keres), `ResolvedPrice` = ár (a felülírt összeggel) + forrás +
   felülírás-azonosító + ország.
@@ -163,3 +164,16 @@ Az adótanácsadói megerősítés (D9, HUMAN-QUEUE #131) megvan; a tulajdonos 2
 - **A 2. nyitott kérdés (kerekítési szint):** bizonylat-szint, ahogy a meglévő nettó út (`LineTax`): egy kerekítés a
   csoport egészén, a sorok largest remainder szerinti osztása. A Számlázz.hu a fejléc nettó/adó/bruttó hármasát kapja.
 - **Nem épült:** token-csomag bruttó ára (a csomag ára mindig nettó), merchant-szintű (Connect) bruttó ár.
+
+## MNB-fallback megvalósítása (2026-12-26, `v1.48.0`) — eltérések az ADR szövegétől
+
+A 3. lépcső bérlőnként kapcsolható (`tenant_settings.fx_fallback_enabled`, alap: false). Részletes konzervatív döntések:
+HUMAN-QUEUE #178 (e1–e11).
+
+- **Rögzítés a fázison, az összeggel együtt.** A 6. pont `fx_rate_id`-ját a fázis négy oszlopa váltja ki
+  (`price_source`, `price_amount_minor`, `price_fx_rate_ids`, `price_fx_quote_date`): az árfolyam mozog, így az
+  összeg maga tárolódik, a hivatkozott `fx_rates` sorokkal. A feloldó a fázis `FxPricePin`-jét kapja, és nem kér árfolyamot.
+- **Az árfolyam napja** a budapesti mai nap, az Fx modul szabályával; a kerekítés az Fx meglévő egyszeri fél-felfelé
+  kerekítése. Csak fix összegű modell; a 0-ra kerekedő ár nem eladható.
+- **`derived=true`** helyett `price_source = 'fx_derived'` (a `PriceSource` felsorolás értéke).
+
