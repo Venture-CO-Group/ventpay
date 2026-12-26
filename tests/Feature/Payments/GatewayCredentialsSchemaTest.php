@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Secrets\SealedColumns;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -21,8 +23,15 @@ function schema_tenant(): string
     return $id;
 }
 
+/** The app role is bound by row level security: every write happens as some tenant. */
+function as_tenant(string $tenant): void
+{
+    app(TenantContext::class)->bind($tenant, Mode::Test);
+}
+
 function schema_gateway_account(string $tenant, bool $live = false): string
 {
+    as_tenant($tenant);
     $id = (string) Str::uuid();
     DB::table('gateway_accounts')->insert([
         'id' => $id, 'tenant_id' => $tenant, 'provider' => 'stripe', 'external_account_id' => 'acct_sch'.Str::random(6), 'livemode' => $live,
@@ -59,6 +68,7 @@ it('(P16) invoicer_accounts.credential_source: NOT NULL, defaults to env, env or
         ->and($column->column_default)->toContain('env');
 
     $tenant = schema_tenant();
+    as_tenant($tenant);
     $id = (string) Str::uuid();
     DB::table('invoicer_accounts')->insert(['id' => $id, 'tenant_id' => $tenant, 'provider' => 'null', 'active' => true, 'display_name' => 'N', 'created_at' => now(), 'updated_at' => now()]);
     expect(DB::table('invoicer_accounts')->where('id', $id)->value('credential_source'))->toBe('env');
@@ -84,6 +94,7 @@ it('(P16) a secret row cannot point across tenants or across worlds', function (
     $tenant = schema_tenant();
     $other = schema_tenant();
     $testAccount = schema_gateway_account($tenant);
+    as_tenant($other);
 
     expect(fn () => DB::transaction(fn () => DB::table('gateway_account_secrets')->insert(schema_secret_row($other, $testAccount))))
         ->toThrow(QueryException::class)
@@ -93,6 +104,7 @@ it('(P16) a secret row cannot point across tenants or across worlds', function (
 
 it('(P16) an invoicer secret row: one per account and slot, agent_key only, in the account\'s world', function () {
     $tenant = schema_tenant();
+    as_tenant($tenant);
     $account = (string) Str::uuid();
     DB::table('invoicer_accounts')->insert(['id' => $account, 'tenant_id' => $tenant, 'provider' => 'szamlazz', 'active' => true, 'display_name' => 'N', 'created_at' => now(), 'updated_at' => now()]);
     $row = fn (array $o = []) => schema_secret_row($tenant, $account, $o);

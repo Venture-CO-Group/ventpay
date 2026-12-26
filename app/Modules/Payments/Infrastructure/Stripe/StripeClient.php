@@ -56,6 +56,7 @@ final class StripeClient
         private readonly HttpFactory $http,
         private readonly TenantContext $tenants,
         private readonly GatewayAccounts $accounts,
+        private readonly StripeCredentials $credentials,
     ) {}
 
     /**
@@ -285,7 +286,7 @@ final class StripeClient
     {
         // The key is the bound world's, and its prefix is checked against
         // that world on every call (ADR 0004 §9) — not only at boot.
-        StripeKeyGuard::secretFor($this->world());
+        $this->credentials->secretFor($this->world());
 
         return $this->world()->value;
     }
@@ -307,7 +308,7 @@ final class StripeClient
 
     private function secret(): string
     {
-        return StripeKeyGuard::secretFor($this->world());
+        return $this->credentials->secretFor($this->world());
     }
 
     /**

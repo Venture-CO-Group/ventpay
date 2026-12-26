@@ -112,7 +112,7 @@ it('(P4) the world check runs on the stored key too: a live key in the test worl
 
 it('(P4) a live world key is not used while PAYMENTS_LIVE is off', function () {
     app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
-    ($this->store)(($this->account(live: true)), 'sk_'.'live_probe', live: true);
+    ($this->store)(($this->account)(live: true), 'sk_'.'live_probe', live: true);
 
     expect(fn () => app(StripeClient::class)->get('account', []))->toThrow(RuntimeException::class, 'PAYMENTS_LIVE');
     Http::assertNothingSent();

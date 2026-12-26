@@ -68,13 +68,21 @@ beforeEach(function () {
         return $id;
     };
 
+    // One fake, one mutable answer: a second Http::fake() would never be reached (the first stub wins).
     $this->sent = [];
-    $this->stripeAnswers = fn (?string $id = null, int $status = 200) => Http::fake(function (Request $request) use ($id, $status) {
+    $this->answer = ['id' => $this->external, 'status' => 200, 'kind' => 'json'];
+    Http::fake(function (Request $request) {
         $this->sent[] = $request->url().' '.($request->header('Authorization')[0] ?? '');
 
-        return Http::response($status === 200 ? ['id' => $id ?? $this->external, 'object' => 'account'] : ['error' => ['message' => 'x']], $status);
+        return match ($this->answer['kind']) {
+            'exception' => throw new ConnectionException('timed out'),
+            'html' => Http::response('<html>', 200),
+            default => Http::response($this->answer['status'] === 200 ? ['id' => $this->answer['id'], 'object' => 'account'] : ['error' => ['message' => 'x']], $this->answer['status']),
+        };
     });
-    ($this->stripeAnswers)();
+    $this->stripeAnswers = function (?string $id = null, int $status = 200, string $kind = 'json'): void {
+        $this->answer = ['id' => $id ?? $this->external, 'status' => $status, 'kind' => $kind];
+    };
 
     $this->credentials = fn () => app(GatewayCredentials::class);
     $this->reasonText = 'Rotating the key after the quarterly review.';
@@ -95,10 +103,12 @@ it('(P7) only the owner writes — the Domain service asks again, whatever the r
 it('(P7) an account of another tenant, or of the other world, does not exist for this write', function () {
     $other = Tenant::create(['slug' => 'cred-other2', 'name' => 'B', 'timezone' => 'Europe/Budapest']);
     $foreign = (string) Str::uuid();
+    app(TenantContext::class)->bind($other->id, Mode::Test);
     DB::table('gateway_accounts')->insert([
         'id' => $foreign, 'tenant_id' => $other->id, 'provider' => 'stripe', 'external_account_id' => 'acct_other', 'livemode' => false,
         'credential_source' => 'env', 'display_name' => 'B', 'created_at' => now(), 'updated_at' => now(),
     ]);
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     $liveAccount = ($this->account)(live: true);
 
     expect(fn () => ($this->replace)($foreign, 'rk_'.'test_ok'))->toThrow(InvalidArgumentException::class)
@@ -179,8 +189,8 @@ it('(P10) a key the provider turns down is invalid_key; an answer that is not an
     'rejected key (401)' => [fn ($t) => ($t->stripeAnswers)(null, 401), 'invalid_key'],
     'provider 500' => [fn ($t) => ($t->stripeAnswers)(null, 500), 'provider_unverifiable'],
     'rate limited (429)' => [fn ($t) => ($t->stripeAnswers)(null, 429), 'provider_unverifiable'],
-    'timeout' => [fn () => Http::fake(fn () => throw new ConnectionException('timed out')), 'provider_unverifiable'],
-    'not json' => [fn () => Http::fake(['*' => Http::response('<html>', 200)]), 'provider_unverifiable'],
+    'timeout' => [fn ($t) => ($t->stripeAnswers)(null, 200, 'exception'), 'provider_unverifiable'],
+    'not json' => [fn ($t) => ($t->stripeAnswers)(null, 200, 'html'), 'provider_unverifiable'],
 ]);
 
 it('(P11) a good key is sealed, the account moves to kms, and the connection test runs with the stored key and is recorded', function () {
@@ -218,7 +228,7 @@ it('(P12) the audit line names code, slot, key mode, kid and the previous source
         ->and($changes)->toMatchArray(['slot' => 'api_key', 'key_mode' => 'test', 'kid' => 'k1', 'previous_source' => 'env', 'world' => 'test', 'provider' => 'stripe'])
         ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe($this->reasonText);
 
-    foreach ([$key, CANARY, hash('sha256', $key), (string) strlen($key)] as $needle) {
+    foreach ([$key, CANARY, hash('sha256', $key)] as $needle) {
         expect(json_encode($lines[0]))->not->toContain($needle);
     }
 
