@@ -32,6 +32,8 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // U3: a keresés olvas (nincs kulcs); az értesítés olvasottnak jelölése
         // nem pénzmozgató — kulcs kell, a kivezetett bérlőn is megengedett.
         'POST admin/search' => 'none',
+        // M7.2: a read of the session that signs a channel: no state, no key.
+        'POST admin/broadcasting/auth' => 'none',
         'POST admin/notifications/read-all' => 'unguarded',
         'POST admin/notifications/{notification}/read' => 'unguarded',
 

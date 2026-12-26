@@ -119,6 +119,23 @@ VENTSSO_MEMBERS_CLIENT_ID=
 VENTSSO_MEMBERS_CLIENT_SECRET=
 VENTPAY_DEV_TOKENS=false
 
+# Realtime for the notification centre (M7.2) is OFF: the bell polls. Turning it
+# on is the owner's decision (D8, server capacity): set-secret.sh REVERB_APP_ID,
+# REVERB_APP_KEY and REVERB_APP_SECRET (the secret: openssl rand -hex 32), then
+# BROADCAST_CONNECTION=reverb here and redeploy — deploy.sh starts the reverb
+# service from that one line. The app publishes to it inside the stack; browsers
+# connect through the web tier's /app route. The reverb container never reads
+# this file: compose hands it only these app keys, the origin and the cap.
+BROADCAST_CONNECTION=null
+REVERB_APP_ID=
+REVERB_APP_KEY=
+REVERB_APP_SECRET=
+REVERB_HOST=reverb
+REVERB_PORT=8080
+REVERB_SCHEME=http
+REVERB_APP_MAX_CONNECTIONS=200
+REVERB_APP_RATE_LIMITING_ENABLED=true
+
 # A period's fee is billed when the period starts (owner decision, 2026-10-13,
 # HUMAN-QUEUE #119 (a)); the first period right after checkout.
 VENTPAY_BILLING_TIMING=advance

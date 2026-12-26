@@ -103,6 +103,7 @@ export default {
         generic: 'Riasztás',
         genericBody: 'Valamit meg kell nézni.',
         justNow: 'épp most',
+        closeToast: 'Értesítés bezárása',
         kind: {
             payment_outcome_unknown: { title: 'Ismeretlen fizetési kimenet', body: 'A szolgáltató nem döntött; a pénz mozoghatott vagy nem.' },
             payment_refund_outcome_unknown: { title: 'Ismeretlen visszatérítési kimenet', body: 'A szolgáltató nem döntött egy visszatérítésről.' },
@@ -121,6 +122,7 @@ export default {
         },
     },
     dashboard: {
+        alarmsOpen: 'Olvasatlan riasztás, ami ránézésre vár: {n}',
         title: 'Áttekintés',
         monthly: 'Havi bevételi ütem',
         annual: 'Éves bevételi ütem',

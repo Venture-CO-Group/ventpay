@@ -1360,7 +1360,7 @@ adatkezelési tájékoztatóba is át kell vinni — HUMAN-QUEUE tétel.
 `gateway-events` · `reporting` (alacsony). A `payments` sor soha nem oszt erőforrást a
 reportinggal — egy nehéz riport nem késleltetheti a fizetést.
 
-**Realtime (Reverb):** az admin dashboard élő frissítése, dunning és rekonciliációs riasztás. *Nem implementált — M7 BACKLOG (UI v2-ben az értesítési központ DB-ből, lekérdezéssel megy; D4, D8).*
+**Realtime (Reverb):** az admin dashboard élő frissítése, dunning és rekonciliációs riasztás. *Megépült (M7.2, `v1.43.0`), opcionálisan: az értesítési központ DB-ből, lekérdezéssel megy, és ha a `BROADCAST_CONNECTION=reverb`, a privát bérlő+mód csatornán élő frissítést kap (toast, olvasatlan számláló, dashboard). Reverb nélkül minden ugyanúgy működik; a bekapcsolás tulajdonosi döntés — D8, HUMAN-QUEUE #181.*
 
 **Megfigyelhetőség:** minden pénzmozgáshoz `trace_id`, ami végigmegy az API → job → gateway →
 webhook láncon. Riasztás: rekonciliációs eltérés, dead letter növekedés, fiskális kiállítás

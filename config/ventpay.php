@@ -2380,4 +2380,17 @@ return [
         ],
     ],
 
+    /*
+     * Realtime for the admin shell (M7.2). Whether it is on is the broadcast
+     * connection (`broadcasting.default` = `reverb`), not a switch here.
+     *
+     * `public_url` is where a BROWSER connects, when that is not the
+     * application's own origin under `/app` (which is what the in-image web
+     * tier proxies to Reverb). Development points it at the Reverb port:
+     * `ws://127.0.0.1:8093/app`.
+     */
+    'realtime' => [
+        'public_url' => env('VENTPAY_REALTIME_PUBLIC_URL', ''),
+    ],
+
 ];

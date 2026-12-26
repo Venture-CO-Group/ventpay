@@ -313,6 +313,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
         // a tulajdonos felülírhatja.
         'PATCH admin/views/{view}',
+        // M7.2: signs the shell socket's channel (admin.session:readonly, throttle, web/CSRF): a read of the session, 404 while Reverb is off.
+        'POST admin/broadcasting/auth',
         'POST admin/catalog/coupons',
         'POST admin/catalog/coupons/validate',
         'POST admin/catalog/plans',

@@ -102,6 +102,7 @@ export default {
         generic: 'Alarm',
         genericBody: 'Something needs a look.',
         justNow: 'just now',
+        closeToast: 'Close notification',
         kind: {
             payment_outcome_unknown: { title: 'Payment outcome unknown', body: 'The provider never decided; the money may or may not have moved.' },
             payment_refund_outcome_unknown: { title: 'Refund outcome unknown', body: 'The provider never decided on a refund.' },
@@ -120,6 +121,7 @@ export default {
         },
     },
     dashboard: {
+        alarmsOpen: 'Unread alarms that need a look: {n}',
         title: 'Dashboard',
         monthly: 'Monthly run rate',
         annual: 'Annual run rate',

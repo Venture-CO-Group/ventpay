@@ -16,8 +16,9 @@ import {
   VtQuickActions,
   VtSparkline,
 } from '@venture-co-group/ui'
-import { computed } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { UNREAD_ALARMS } from '../Composables/unreadAlarms'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
 /**
@@ -99,6 +100,9 @@ const props = defineProps<{
 }>()
 
 const { t, te } = useI18n()
+
+// The bell's unread count, from the shell (M7.2): live with Reverb, polled without.
+const unreadAlarms = inject(UNREAD_ALARMS, ref(0))
 
 // Read from the meta tag Laravel's own layouts use. Not a prop: a CSRF token
 // in the page payload would be carried in `history.state` along with it.
@@ -191,7 +195,8 @@ const stateTone = (state: string): 'accent' | 'success' | 'warning' | 'danger' =
         The notices come first, above every figure, because each one changes
         what the figures below mean.
       -->
-      <div v-if="provisional || revenue.fxStale || revenue.unconvertible.length" class="dash__notices">
+      <div v-if="provisional || revenue.fxStale || revenue.unconvertible.length || unreadAlarms > 0" class="dash__notices">
+        <VtBanner v-if="unreadAlarms > 0" tone="danger" role="status" data-testid="dashboard-alarms">{{ t('dashboard.alarmsOpen', { n: unreadAlarms }) }}</VtBanner>
         <VtBanner v-if="provisional" tone="warning" role="status">{{ t('notice.provisional') }}</VtBanner>
         <VtBanner v-if="revenue.fxStale" tone="warning" role="status">{{ t('notice.fxStale') }}</VtBanner>
         <VtBanner v-if="revenue.unconvertible.length" tone="warning" role="status">

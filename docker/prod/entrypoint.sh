@@ -31,6 +31,12 @@ case "$role" in
         warm_caches
         exec php artisan schedule:work
         ;;
+    reverb)
+        # Optional (M7.2, compose profile `realtime`). Plain HTTP/WebSocket on
+        # 8080 inside the stack; the web tier proxies /app to it. No cache warming:
+        # it gets no application environment, and the Reverb server needs none.
+        exec php artisan reverb:start --host=0.0.0.0 --port=8080
+        ;;
     web)
         # An empty list would make the web tier trust nobody: client IPs and
         # https from the edge would be silently lost. Refuse to start instead.
