@@ -218,3 +218,16 @@ function require_crypto_core(): string
 
     test()->markTestSkipped('No CRYPTO_CORE_LIBRARY here (the Null-sealer tests still run).');
 }
+
+/**
+ * M7.8b: bind a sealer that keeps the binding property and nothing else, for the
+ * tests whose subject is the connector-secret flow and not the cipher (those run in
+ * the zero-credentials job too). `available: false` is the empty-ring box.
+ */
+function bind_in_memory_sealer(bool $available = true): Tests\Doubles\InMemorySecretSealer
+{
+    $sealer = new Tests\Doubles\InMemorySecretSealer('k1', $available);
+    app()->instance(App\Modules\Platform\Domain\Contracts\SecretSealer::class, $sealer);
+
+    return $sealer;
+}
