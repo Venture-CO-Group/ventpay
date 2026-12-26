@@ -3,7 +3,6 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-<<<<<<< HEAD
 ## [1.46.0] — unreleased — the gross period total in the change preview
 
 Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
@@ -24,7 +23,7 @@ Every live switch stays `false`; no migration; the ledger is not touched; no gol
 ### Changed
 - `ProrationPlanner::periodNet()` became `periodFigures()` (internal Domain contract, one
   implementation, one caller), returning both figures from a single tax assessment.
-=======
+
 ## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
 
 Every live switch stays `false` and none is added. `/v1` is untouched; no migration, no table, no route. The whole suite and a
@@ -65,7 +64,6 @@ HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follow
   `CryptoCoreSupplyChainTest`, the KAT vector file copied verbatim from venture-kms, and a NOSUPERUSER probe-role test proving the rewrap
   is bound by FORCE RLS per tenant.
 - `scripts/license-check.php` allows the family's own `venture/kms` and `venture/crypto-core` (an exact list) under their declared `proprietary` licence.
->>>>>>> origin/master
 
 ## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
 
