@@ -39,8 +39,11 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         apiPrefix: '',
         commands: __DIR__.'/../routes/console.php',
-        health: '/up',
         then: function (): void {
+            // `/up` and `/health` in the family's health format; no
+            // middleware group, so no session and no cookie.
+            Route::group([], base_path('routes/health.php'));
+
             // Its own file, because the admin interface is a different
             // contract from `/v1`: the API cannot break, the screens change
             // whenever the screens change.

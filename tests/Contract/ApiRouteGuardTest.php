@@ -275,8 +275,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // munkamenet, nincs süti; jelölés nélküli szöveg, saját domainen kívüli
         // link nem megy ki (`ChangelogFeed`).
         'GET changelog.json',
-        // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
-        // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
+        // A közös health-formátum (application/health+json, a ventHub olvassa):
+        // komponensenkénti ítélet és a kapcsolók állapota (deploy-test-mode).
+        // Titkot, szolgáltatót, hostot, hibaüzenetet nem nevez; a `web`
+        // csoporton kívül (nincs süti); ütemkorlát helyett az ítélet 10
+        // másodpercig gyorsítótárazott, így függőséget nem terhelhet.
         'GET health',
         // A fizetési link vendégoldala (Connect V4c, ADR 0012 7., ADR 0007):
         // a token az egyetlen hitelesítő; munkamenet, süti és CSRF nélkül,
@@ -305,7 +308,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A vevő útja a fizetési kihíváshoz (#25/#90 a): saját, rövid életű cím a
         // PSP-é helyett. Hitelesítés nélküli, ütemkorlátos; 302, 410 vagy 404.
         'GET r/{token}',
-        // Az egészség-végpont: állapotot nem ír, adatot nem ad.
+        // Az élő-próba (a közös health-formátum `{"status":"pass"}`-a): függőséget
+        // nem kérdez, állapotot nem ír, adatot nem ad; a `web` csoporton kívül.
         'GET up',
         // A FELÜLBÍRÁLÁS — az admin első pénzmozgató írása (tulajdonosi
         // döntés 2026-09-24). `admin.session:finance`, `admin.tenant` (a

@@ -24,6 +24,22 @@ partial unique index + a format check). Decisions and open questions: HUMAN-QUEU
   Reporting Domain: `CurrencyStatements`, `CurrencyStatementExports`.
 - Property-based test over HUF (exponent 0), EUR, USD, GBP.
 
+## [Unreleased]
+
+- `/health` and `/up` in the Venture family's health format (`application/health+json`, read by
+  ventHub). `/health`: `status` `pass`/`warn`/`fail`, `version` (the release tag, `null` for a `dev`
+  build) and `checks` per component — `database`, `cache` (Redis), plus `queue` (Horizon, when the
+  queue runs on Redis) and `search` (when the driver is Meilisearch). Database or cache down → `fail`,
+  HTTP 503; no Horizon master or Meilisearch unreachable → `warn`, HTTP 200 (the backlog waits, the
+  Postgres search answers). No error message, host or driver in the body. The verdict is cached for
+  10 s, so `/health` no longer needs a throttle (a Redis-backed limiter would have turned "Redis is
+  down" into a 500). `mode` and `switches` stay (deploy-test-mode).
+- `/up` stays the dependency-free liveness probe of the edge and the container healthcheck, now
+  `{"status":"pass"}` as `application/health+json`. Both routes moved out of the `web` group: no
+  session, no cookie (the old `/health` set one).
+- Breaking for a reader of the old `/health` body: `status` was `ok`/`degraded`, `checks.database` was
+  a boolean. Nothing in the family read either; ventHub reads the new format.
+
 ## [1.52.0] — unreleased — M7.10 accounting report
 
 Every live switch stays `false`; the ledger is not written (all reads); no existing golden fixture
