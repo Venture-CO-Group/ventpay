@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -145,8 +146,8 @@ it('a kész export aláírt linken tölthető le, auditálva, és a link az igé
         ->and($file->streamedContent())->toContain('100963')
         ->and(DB::table('audit_logs')->where('action', 'report_export.downloaded')->count())->toBe(1);
 
-    // Someone else's link is a 403; someone else's id is not there.
-    $this->withSession(($this->sessionAs)('sso-bela'))->get($status['download'])->assertForbidden();
+    // Someone else's link, or id, is not there for them: the row binding decides, not the URL.
+    $this->withSession(($this->sessionAs)('sso-bela'))->get($status['download'])->assertNotFound();
     $this->withSession(($this->sessionAs)('sso-bela'))->getJson("/admin/reports/exports/{$id}")->assertNotFound();
 });
 
@@ -244,4 +245,61 @@ it('az már lezárt hónap újabb lezárása 422, nem második sor', function ()
     ($this->post)('/admin/reports/periods/2026-05/close')->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/period_already_closed');
 
     expect(DB::table('accounting_periods')->count())->toBe(1);
+});
+
+it('a link nem hordoz ventSSO azonosítót, a kötést a sor adja', function () {
+    $id = ($this->post)('/admin/reports/exports', ['period' => '2026-05', 'format' => 'csv'])->json('id');
+
+    (new GenerateAccountingReport($id, $this->tenant->id, Mode::Test))->handle(
+        app(TenantContext::class), app(ReportExportJobs::class), app(AccountingReportRunner::class), app(ReportFileWriter::class),
+    );
+
+    $link = $this->withSession(($this->sessionAs)())->getJson("/admin/reports/exports/{$id}")->json('download');
+
+    expect($link)->not->toContain('sub=')->not->toContain('sso-anna');
+});
+
+it('a párhuzamos zárás, ami az egyedi indexen bukik, 422 period_already_closed, nem 500', function () {
+    reports_cover_may($this);
+
+    // The competitor commits between the controller's check and the insert:
+    // the real close then hits accounting_periods_one_standing_close.
+    $real = app(Reconciliation::class);
+    $tenantId = $this->tenant->id;
+
+    $this->mock(Reconciliation::class)
+        ->shouldReceive('close')->once()->andReturnUsing(function (int $year, int $month, string $closedBy) use ($real, $tenantId): void {
+            DB::table('accounting_periods')->insert([
+                'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'year' => $year, 'month' => $month,
+                'closed_at' => now(), 'closed_by' => 'sso-someone-else', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+
+            $real->close($year, $month, $closedBy);
+        });
+
+    ($this->post)('/admin/reports/periods/2026-05/close')->assertStatus(422)->assertJsonPath('type', 'https://ventpay.app/problems/period_already_closed');
+
+    expect(DB::table('accounting_periods')->count())->toBe(1);
+});
+
+it('a 2000 előtti év 404 a zárásnál, 422 az exportnál és a képernyőn is az utolsó lezárult hónap, nem 500', function () {
+    ($this->post)('/admin/reports/periods/1999-12/close')->assertNotFound();
+    ($this->post)('/admin/reports/periods/0000-01/close')->assertNotFound();
+    ($this->post)('/admin/reports/exports', ['period' => '0000-01', 'format' => 'csv'])->assertStatus(422);
+    ($this->post)('/admin/reports/exports', ['period' => '1999-12', 'format' => 'csv'])->assertStatus(422);
+
+    $props = $this->withSession(($this->sessionAs)())->get('/admin/reports?period=1999-12')->assertOk()->viewData('page')['props'];
+
+    expect($props['period'])->toBe('2026-05')->and(DB::table('report_exports')->count())->toBe(0);
+});
+
+it('a generáló job hibájakor az export failed lesz, hogy a képernyő abbahagyja a lekérdezést, és van időkorlátja', function () {
+    $id = ($this->post)('/admin/reports/exports', ['period' => '2026-05', 'format' => 'csv'])->json('id');
+
+    $job = new GenerateAccountingReport($id, $this->tenant->id, Mode::Test);
+    $job->failed(new RuntimeException('killed'));
+
+    expect(DB::table('report_exports')->where('id', $id)->value('status'))->toBe('failed')
+        ->and($job->timeout)->toBeGreaterThan(0)
+        ->and($job->failOnTimeout)->toBeTrue();
 });

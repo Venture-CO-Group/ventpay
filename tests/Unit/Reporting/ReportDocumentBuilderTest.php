@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Reconciliation\MonthReconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationRunRow;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Application\ReportDocumentBuilder;
@@ -91,4 +92,45 @@ it('a szakaszok kötött sorrendben és a kért nyelven jönnek', function () {
     expect(count($hu->sections))->toBe(count($en->sections))
         ->and($hu->sections[0]->title)->not->toBe($en->sections[0]->title)
         ->and($en->sections[0]->title)->toBe('Trial balance');
+});
+
+it('az egyeztetési futás devizás összege tizedes szöveg, nem nyers minor egység', function () {
+    $huf = new Currency('HUF', 0);
+    $eur = new Currency('EUR', 2);
+
+    $currencies = new class implements Currencies
+    {
+        public function get(string $code): Currency
+        {
+            return $code === 'EUR' ? new Currency('EUR', 2) : new Currency('HUF', 0);
+        }
+
+        public function all(): array
+        {
+            return [];
+        }
+    };
+
+    $bundle = new AccountingReportBundle(
+        new ReportMeta(new ReportPeriod(2026, 5, 'UTC'), true, false, false, Carbon::parse('2026-06-02T08:00:00Z')),
+        new TrialBalance([], Money::of(0, $huf), Money::of(0, $huf), false),
+        VatAnalytics::build([], [], [], Money::of(0, $huf), Money::of(0, $huf), $huf),
+        [],
+        new PspReconciliationReport(
+            Money::of(0, $huf),
+            Money::of(0, $huf),
+            new MonthReconciliation(2026, 5, false, true, Carbon::parse('2026-06-01T00:00:00Z'), 0, [
+                new ReconciliationRunRow('stripe', Carbon::parse('2026-05-01T00:00:00Z'), Carbon::parse('2026-06-01T00:00:00Z'), 'EUR', 'completed', 1_250, 1_200, 1_200, 0),
+            ]),
+        ),
+        [],
+    );
+
+    $document = (new ReportDocumentBuilder($currencies))->build($bundle, 'en');
+    $psp = array_values(array_filter($document->sections, fn ($s): bool => str_contains($s->title, 'rovider') || str_contains($s->title, 'PSP')))[0];
+    $run = array_values(array_filter($psp->rows, fn (array $row): bool => $row[0]->text === 'stripe'))[0];
+
+    expect(array_map(fn ($c) => $c->text, $run))->toContain('12.50')->toContain('12.00')
+        ->and(array_map(fn ($c) => $c->text, $run))->not->toContain('1250')
+        ->and(array_map(fn ($c) => $c->number, $run))->each->toBeNull();
 });

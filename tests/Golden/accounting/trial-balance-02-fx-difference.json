@@ -1,0 +1,26 @@
+{
+  "name": "Augusztusi kivonat: devizás számla kifizetése elmozdult árfolyamon — a realizált árfolyamnyereség (4800) NEM ÁFA-alap",
+  "source": "Kézzel, a tests/Golden/fixtures/36-fx-gain-realised-on-payment.json forgatókönyvéből, NEM a kód kimenetéből: 127,00 EUR (27,00 ÁFA) véglegesítve 2026-08-10-én 400-as árfolyamon = 50 800 Ft (nettó 40 000, ÁFA 10 800); kifizetve 2026-08-14-én 410-es árfolyamon = 52 070 Ft; a különbség 1 270 Ft külön, FORINT devizájú tétel, 4800-ra, ugyanazzal a bizonylat-azonosítóval. Az ÁFA-alap (a nettó értékesítési bevétel) 40 000 — az árfolyamnyereség nem tartozik bele, külön sorként jelenik meg. ÚJ fixture, meglévő nem változott.",
+  "window": {"from": "2026-08-01T00:00:00+00:00", "to": "2026-09-01T00:00:00+00:00"},
+  "documents": {
+    "fx": "00000000-0000-4000-8000-0000000000b1"
+  },
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "document": "fx", "payload": {"total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "payment.succeeded", "document": "fx", "payload": {"payment_id": "p-b1", "amount_minor": 12700, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_trial_balance": {
+    "1100": {"debit": 52070, "credit": 0},
+    "1200": {"debit": 52070, "credit": 52070},
+    "2100": {"debit": 0, "credit": 10800},
+    "4100": {"debit": 0, "credit": 40000},
+    "4800": {"debit": 0, "credit": 1270}
+  },
+  "expected_totals": {"debit": 104140, "credit": 104140},
+  "expected_vat_base": {"vat": 10800, "net": 40000},
+  "expected_non_vat_revenue": {"4800": 1270}
+}
