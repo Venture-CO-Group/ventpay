@@ -18,7 +18,8 @@ partial unique index + a format check). Decisions and open questions: HUMAN-QUEU
   overflow throws).
 - Async CSV and PDF (`POST /admin/reports/statements`, `finance`+, `Idempotency-Key`) on the `default` queue,
   never `payments`; saving is idempotent (the same asker, currency, month, format and language gets the
-  queued or still-valid ready row back); M7.10's signed, owner-bound, expiring download; file on the local
+  YOUNG queued row back; a stuck one is failed and replaced, a finished file is never reused; a queue
+  failure marks the row failed and answers 503); M7.10's signed, owner-bound, expiring download; file on the local
   disk with `TODO ventVault`; **IDEIGLENES / PROVISIONAL** on every output while `LEDGER_AUTHORITATIVE=false`.
 - Ledger Domain: new read-only `CurrencyPositions` Query (`journal_lines` per currency and account).
   Reporting Domain: `CurrencyStatements`, `CurrencyStatementExports`.
