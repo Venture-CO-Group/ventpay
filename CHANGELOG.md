@@ -24,6 +24,7 @@ migration.
 - `ventpay.payments.expected_payout_cache_seconds` (`EXPECTED_PAYOUT_CACHE_SECONDS`, default 3600); a
   failed read is remembered for 60 s.
 - `PayoutReportingIsNotALieTest`: the declaration and the implementation go together, for every adapter.
+
 ## [1.49.0] — unreleased — M7.8b: connector secrets from the admin
 
 Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
