@@ -623,6 +623,7 @@ export default {
         rail: 'Money rail',
         railLabel: 'A fizetés lépései',
         railUnknownTime: 'az idő ismeretlen',
+        expectedOn: 'várható: {date}',
         step: {
             created: 'Létrejött',
             requires_action: 'Ügyfél-művelet kell',
@@ -631,6 +632,7 @@ export default {
             canceled: 'Megszakítva',
             refunded: 'Visszatérítve',
             disputed: 'Vitatva',
+            paid_out: 'Kifizetés (várható)',
         },
         stepState: { done: 'kész', current: 'folyamatban', pending: 'még nem érte el', failed: 'nem sikerült' },
         card: 'Kártya',

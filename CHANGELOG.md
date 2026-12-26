@@ -19,6 +19,29 @@ the FULL report, which also answers the spec 23.2a tension.
 - MRR, revenue and customer reports read the price pinned on the phase (#178 (g) + (e8)).
 - New dependency: `openspout/openspout ^4.33` (MIT).
 
+## [1.51.0] — unreleased — M7.12 expected payout date
+
+Every live switch stays `false`; the ledger is not touched; no golden fixture changes; **`/v1`, OpenAPI
+and the SDK are untouched** (admin UI only). The payout engine (v2) is NOT built and not touched. Owner
+decision 2026-12-26 lifted the BACKLOG gate "payout-motor (v2)" for this item (HUMAN-QUEUE #185). No
+migration.
+
+### Added
+- **`PayoutReporting` capability interface** (Payments Domain) and `ExpectedPayouts` reader: the
+  `payout_reporting` declaration is now backed by an implemented, live-read contract. The Stripe adapter
+  implements `expectedPayout()`: it reads the charge's `balance_transaction.available_on` and the
+  account's `settings.payouts.schedule` back from the API (never a webhook payload) and returns the first
+  payout day of the schedule on or after `available_on` (daily / weekly anchor / monthly anchor, short
+  months clamped). A manual or unknown schedule, an unexpanded or failed read, or a contradicting object
+  gives no date; `delay_days` is not added (it is already inside `available_on`).
+- The `paid_out` step shows only for a `pending` balance transaction and a payout day of today or later; a past "expected" day is hidden. The two reads use a short, configurable timeout (`EXPECTED_PAYOUT_TIMEOUT_SECONDS`, `EXPECTED_PAYOUT_CONNECT_TIMEOUT_SECONDS`).
+- **Money rail `paid_out` step** on the admin payment page: pending, with the expected day formatted by
+  the server in the request locale; absent (hidden, not estimated) for an adapter without the
+  capability. en + hu strings.
+- `ventpay.payments.expected_payout_cache_seconds` (`EXPECTED_PAYOUT_CACHE_SECONDS`, default 3600); a
+  failed read is remembered for 60 s.
+- `PayoutReportingIsNotALieTest`: the declaration and the implementation go together, for every adapter.
+
 ## [1.49.0] — unreleased — M7.8b: connector secrets from the admin
 
 Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
