@@ -270,7 +270,7 @@ Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2
 - **Modulhatár (NIT):** az admin `Concerns/AnswersMoneyActions` a `Platform\Http\Problem`-et használja (`Http` réteg) — a minta hat korábbi modulban is megvan; ADR vagy HUMAN-QUEUE tétel kell róla.
 - **`-co-group/ui` hiányzó komponensek (jelentve):** kulcs–érték panel, `VtSwitch`, link-gomb (`VtButton` `href`), kód-/JSON-blokk, `VtBarChart` oszloponkénti tónus, `VtQuickActions` `href`, `VtFilterField` `options`/típus, `VtDrawer` betöltés-állapot, `VtTabs`, kurzoros lapozó, `VtWizard` aszinkron kapu (`beforeNext`), mód-szimbólum a paletta fejlécéhez.
 - **Előnézet és fizetés FX:** a fizetés napi árfolyama nem érhető el (nincs determinisztikus esemény-azonosító a fizetés főkönyvi tételére); a money rail outbox-időpontjai az outbox lejárta után „ismeretlenek".
-- **Várható payout-dátum:** ~~v2 (payout-motor)~~ **KÉSZ (`v1.51.0`, 2026-12-26; M7.12):** csak a gateway-adapter `payout_reporting` képességéből (Stripe), csak az admin UI-n; a payout-motor (v2) továbbra sincs megépítve.
+- **Várható payout-dátum:** ~~v2 (payout-motor)~~ **KÉSZ (`v1.51.0`, 2026-12-26; M7.12):** csak a gateway-adapter `payout_reporting` képességéből (Stripe), csak az admin UI-n; a payout-motor (v2) továbbra sincs megépítve. A mező csak a fizetés részletoldalán él, a lista-drawerben szándékosan nincs (fizetésenként egy Stripe-hívás, N+1); csak `pending` tranzakcióra és mai vagy jövőbeli napra jelenik meg.
 - **E2E:** a Playwright-specek megírva (`shell`, `lists`, `detail-pages`), a közös `ventpay_e2e` adatbázis és port miatt párhuzamosan nem futottak — a CI futtatja.
 
 ## M7 — UI v2 folytatás (még nem épül)

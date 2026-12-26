@@ -18,6 +18,7 @@ migration.
   payout day of the schedule on or after `available_on` (daily / weekly anchor / monthly anchor, short
   months clamped). A manual or unknown schedule, an unexpanded or failed read, or a contradicting object
   gives no date; `delay_days` is not added (it is already inside `available_on`).
+- The `paid_out` step shows only for a `pending` balance transaction and a payout day of today or later; a past "expected" day is hidden. The two reads use a short, configurable timeout (`EXPECTED_PAYOUT_TIMEOUT_SECONDS`, `EXPECTED_PAYOUT_CONNECT_TIMEOUT_SECONDS`).
 - **Money rail `paid_out` step** on the admin payment page: pending, with the expected day formatted by
   the server in the request locale; absent (hidden, not estimated) for an adapter without the
   capability. en + hu strings.

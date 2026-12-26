@@ -182,9 +182,10 @@ final class StripeClient
      * bracket form the provider expects.
      *
      * @param  array<string, string|int|array<string|int, string|int>>  $query
+     * @param  array{timeout: int, connect: int}|null  $timeouts  seconds; null keeps the client default
      * @return array<string, mixed>
      */
-    public function get(string $path, array $query, ?string $onAccount = null): array
+    public function get(string $path, array $query, ?string $onAccount = null, ?array $timeouts = null): array
     {
         // The same gate as a write. A read does not move money, but "we do not
         // call a provider account nobody wrote down" stops being a rule the
@@ -194,10 +195,17 @@ final class StripeClient
         $this->accounts->assertUsable('stripe', $this->world()->isLive());
 
         try {
-            $response = $this->http
+            $request = $this->http
                 ->withToken($secret)
-                ->withHeaders($this->onAccount($onAccount) + ['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
-                ->get(self::BASE.ltrim($path, '/'), $query);
+                ->withHeaders($this->onAccount($onAccount) + ['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')]);
+
+            // A screen's read, not a money-moving call: a caller may ask for
+            // a shorter leash. The default stays the shared one.
+            if ($timeouts !== null) {
+                $request = $request->timeout($timeouts['timeout'])->connectTimeout($timeouts['connect']);
+            }
+
+            $response = $request->get(self::BASE.ltrim($path, '/'), $query);
 
             $body = $response->json();
 

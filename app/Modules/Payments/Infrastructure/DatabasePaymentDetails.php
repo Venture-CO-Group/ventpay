@@ -94,7 +94,9 @@ final readonly class DatabasePaymentDetails implements PaymentDetails
         // not estimated.
         $payout = $payment->state === PaymentState::Succeeded ? $this->payouts->forPayment($payment) : null;
 
-        if ($payout !== null) {
+        // Today or later only: a cached day may have passed since it was read,
+        // and a past "expected" day is not shown (no actual time is stored).
+        if ($payout !== null && $payout->on->gte(Carbon::now('UTC')->startOfDay())) {
             $steps[] = new RailStep(RailStep::PAID_OUT, RailStepState::Pending, null, $payout->on);
         }
 

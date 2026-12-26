@@ -619,6 +619,9 @@ return [
         // M7.12: how long an expected payout day read from the gateway is
         // kept (seconds). The provider's schedule changes rarely.
         'expected_payout_cache_seconds' => (int) env('EXPECTED_PAYOUT_CACHE_SECONDS', 3600),
+        // The read path only (never the money-moving calls): a short leash.
+        'expected_payout_timeout_seconds' => (int) env('EXPECTED_PAYOUT_TIMEOUT_SECONDS', 3),
+        'expected_payout_connect_timeout_seconds' => (int) env('EXPECTED_PAYOUT_CONNECT_TIMEOUT_SECONDS', 2),
 
         // The consent a card saved on the hosted checkout carries
         // (HUMAN-QUEUE #119, specifikáció 12.3): shown on the provider's page

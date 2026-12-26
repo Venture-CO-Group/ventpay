@@ -1421,7 +1421,10 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
      * makes a date confidently wrong. The day is the one the payout is
      * created; the bank's own days after it are the bank's.
      *
-     * Never from a webhook payload (4. tiltás): both objects are fetched.
+     * Shown only while the transaction is `pending` AND the day is today or
+     * later; otherwise null (no actual timestamp exists before the payout
+     * engine). Never from a webhook payload (4. tiltás): both objects are
+     * fetched, with a short, configurable timeout.
      */
     public function expectedPayout(string $paymentReference): ?ExpectedPayout
     {
@@ -1429,9 +1432,15 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
             return null;
         }
 
+        // A screen's read: a short leash from config, on these two calls only.
+        $timeouts = [
+            'timeout' => max(1, (int) Config::get('ventpay.payments.expected_payout_timeout_seconds', 3)),
+            'connect' => max(1, (int) Config::get('ventpay.payments.expected_payout_connect_timeout_seconds', 2)),
+        ];
+
         $intent = $this->client->get('payment_intents/'.$paymentReference, [
             'expand' => ['latest_charge.balance_transaction'],
-        ]);
+        ], null, $timeouts);
 
         if ($this->client->failureIn($intent, $this->errors) !== null || ($intent['id'] ?? null) !== $paymentReference) {
             return null;
@@ -1445,7 +1454,15 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
             return null;
         }
 
-        $account = $this->client->get('account', []);
+        // Only a transaction Stripe still holds as pending has a day ahead of
+        // it. Anything else (`available`, or a status we do not know) may long
+        // since have been paid out, and there is no stored payout to say so
+        // until the payout engine (v2) exists: no date, not a guess.
+        if (($balanceTransaction['status'] ?? null) !== 'pending') {
+            return null;
+        }
+
+        $account = $this->client->get('account', [], null, $timeouts);
 
         if ($this->client->failureIn($account, $this->errors) !== null) {
             return null;
@@ -1461,7 +1478,13 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
 
         $day = $this->payoutDay(Carbon::createFromTimestampUTC($balanceTransaction['available_on'])->startOfDay(), $schedule);
 
-        return $day === null ? null : new ExpectedPayout($day);
+        // An "expected" day that is already behind us is an invention (an old
+        // payment read against today's schedule): hidden.
+        if ($day === null || $day->lt(Carbon::now('UTC')->startOfDay())) {
+            return null;
+        }
+
+        return new ExpectedPayout($day);
     }
 
     /**
