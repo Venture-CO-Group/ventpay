@@ -8,7 +8,6 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\FxPricePin;
 use App\Modules\Catalog\Domain\PriceNotAvailable;
-use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\PriceSource;
 use App\Modules\Catalog\Domain\ResolvedPrice;
 use App\Modules\Fx\Domain\Contracts\Fx;
@@ -20,6 +19,7 @@ use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Tax\Domain\CountryCode;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 
 /**
  * Override, then the currency's price, then — for a tenant that switched it
@@ -48,6 +48,7 @@ final class DatabasePriceResolver implements PriceResolver
         int $intervalCount = 1,
         ?string $country = null,
         ?FxPricePin $pin = null,
+        ?string $onDate = null,
     ): ResolvedPrice {
         if ($pin !== null) {
             // The phase was sold at this amount; nothing is asked again.
@@ -57,7 +58,7 @@ final class DatabasePriceResolver implements PriceResolver
         try {
             $price = $this->catalogue->priceFor($planVersionId, $currency, $interval, $intervalCount);
         } catch (PriceNotAvailable $notAvailable) {
-            return $this->derived($planVersionId, $currency, $interval, $intervalCount, $notAvailable);
+            return $this->derived($planVersionId, $currency, $interval, $intervalCount, $notAvailable, $onDate);
         }
 
         if ($country === null || ! $price->definition->model->isOverridable()) {
@@ -86,7 +87,7 @@ final class DatabasePriceResolver implements PriceResolver
      * original refusal: the caller asked for a currency, and "no price in it"
      * is the answer whatever stopped the derivation.
      */
-    private function derived(string $planVersionId, string $currency, string $interval, int $intervalCount, PriceNotAvailable $refusal): ResolvedPrice
+    private function derived(string $planVersionId, string $currency, string $interval, int $intervalCount, PriceNotAvailable $refusal, ?string $onDate): ResolvedPrice
     {
         $base = $this->settings->baseCurrency();
 
@@ -112,7 +113,7 @@ final class DatabasePriceResolver implements PriceResolver
             // The rate valid today in Budapest, as the Fx module defines "valid":
             // that day's quotation or the newest before it, refused past the
             // staleness threshold. One expression, one rounding, half up.
-            $conversion = $this->fx->convert($basePrice->amount, $target, Date::now('Europe/Budapest')->toDateString());
+            $conversion = $this->fx->convert($basePrice->amount, $target, $onDate ?? Date::now('Europe/Budapest')->toDateString());
         } catch (FxRateTooOld|UnknownCurrency) {
             throw $refusal;
         }
@@ -128,23 +129,25 @@ final class DatabasePriceResolver implements PriceResolver
         return new ResolvedPrice(
             price: $basePrice->inCurrency($conversion->amount),
             source: PriceSource::FxDerived,
-            fxPin: new FxPricePin($conversion->amount->amountMinor, $conversion->rateIds(), $quoteDate),
+            fxPin: new FxPricePin($conversion->amount->amountMinor, $conversion->rateIds(), $quoteDate, $currency, $base),
         );
     }
 
     private function pinned(string $planVersionId, string $currency, string $interval, int $intervalCount, FxPricePin $pin): ResolvedPrice
     {
-        $basePrice = $this->basePriceOf($planVersionId, $interval, $intervalCount);
+        // The pin names what it was sold in and converted from: a pin is not a
+        // licence to price another currency, and the base is the phase's own,
+        // not whatever the tenant's setting says today.
+        if ($pin->currency !== $currency) {
+            throw new InvalidArgumentException("A price pinned in {$pin->currency} cannot price {$currency}.");
+        }
+
+        $basePrice = $this->catalogue->priceFor($planVersionId, $pin->baseCurrency, $interval, $intervalCount);
 
         return new ResolvedPrice(
             price: $basePrice->inCurrency(Money::of($pin->amountMinor, $this->currencies->get($currency))),
             source: PriceSource::FxDerived,
             fxPin: $pin,
         );
-    }
-
-    private function basePriceOf(string $planVersionId, string $interval, int $intervalCount): PriceRef
-    {
-        return $this->catalogue->priceFor($planVersionId, $this->settings->baseCurrency(), $interval, $intervalCount);
     }
 }

@@ -26,9 +26,17 @@ final readonly class FxPricePin
         public int $amountMinor,
         public array $rateIds,
         public string $quoteDate,
+        /** The currency the amount is in — the one the phase was sold in. */
+        public string $currency,
+        /** The currency it was converted from, as the tenant had it when the phase opened. */
+        public string $baseCurrency,
     ) {
         if ($amountMinor <= 0) {
             throw new InvalidArgumentException('A derived price is positive; one that rounds to nothing is not for sale.');
+        }
+
+        if ($currency === $baseCurrency) {
+            throw new InvalidArgumentException('A derived price is in another currency than the one it is derived from.');
         }
 
         if ($rateIds === [] || preg_match('/^\d{4}-\d{2}-\d{2}$/', $quoteDate) !== 1) {

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PriceNotAvailable as NoPrice;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -14,7 +15,10 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Reporting\Domain\Contracts\CustomerAccountReport;
+use App\Modules\Subscriptions\Domain\Cancellation\ClosingCharge;
 use App\Modules\Subscriptions\Domain\ChangeReason;
+use App\Modules\Subscriptions\Domain\Contracts\CancellationFlow;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
@@ -131,6 +135,8 @@ it('bekapcsolva a fázis rögzíti a származtatott árat, a forrást és az ár
     expect($phase->price_source)->toBe('fx_derived')
         // 3 000 Ft / 400 = 7.50 EUR
         ->and((int) $phase->price_amount_minor)->toBe(750)
+        ->and($phase->price_currency)->toBe('EUR')
+        ->and($phase->price_base_currency)->toBe('HUF')
         ->and(json_decode((string) $phase->price_fx_rate_ids, true))->toBe([$rate])
         ->and((string) $phase->price_fx_quote_date)->toStartWith('2026-03-01')
         // The item points at the base price: there is no EUR price row.
@@ -240,7 +246,152 @@ it('a séma: a rögzítés mind-vagy-semmi, és csak ismert forrást fogad', fun
 
     // The phase is pinned: taking one column away, naming an unknown source
     // and a zero amount are each refused.
-    foreach ([['price_amount_minor' => null], ['price_source' => 'wat'], ['price_amount_minor' => 0], ['price_fx_rate_ids' => '{}']] as $change) {
+    $cases = [
+        ['price_amount_minor' => null],
+        ['price_source' => 'wat'],
+        ['price_source' => null],
+        ['price_amount_minor' => 0],
+        ['price_fx_rate_ids' => '{}'],
+        ['price_fx_rate_ids' => '[]'],
+        ['price_currency' => null],
+        ['price_base_currency' => null],
+        ['price_currency' => 'HUF'],
+        ['price_currency' => 'eur'],
+    ];
+
+    foreach ($cases as $change) {
         expect($bad($change))->toThrow(QueryException::class, 'subscription_phases_fx_pin_whole');
     }
+});
+
+/** Stripe-free: advance billing of a derived subscription, then the market moves and the tenant switches off. */
+it('ELŐRE számlázásnál (éles útvonal) a következő periódus díja is a rögzített ár — árfolyammozgás és kikapcsolt kapcsoló mellett', function () {
+    config(['ventpay.billing.timing' => 'advance']);
+    [$version] = fxbill_version($this, 3_000);
+    fxbill_rate('400.00', '2026-03-01');
+    $this->settings->setFxFallbackEnabled(true);
+    $subscription = fxbill_subscribe($this, $version, 4);
+
+    fxbill_sweep('2026-03-01T00:05:00');
+
+    fxbill_rate('800.00', '2026-03-31');
+    $this->settings->setFxFallbackEnabled(false);
+
+    // advanceFeeLines and opensOnUsagePrice both price the phase here; either
+    // asking the catalogue for a EUR price row would throw.
+    fxbill_sweep('2026-04-01T00:05:00');
+
+    $documents = DB::table('billing_documents')->where('subscription_id', $subscription)->orderBy('period_start')->get()->all();
+
+    expect($documents)->toHaveCount(2)
+        ->and((int) $documents[0]->subtotal_minor)->toBe(3_000)
+        ->and((int) $documents[1]->subtotal_minor)->toBe(3_000)
+        ->and($documents[1]->currency)->toBe('EUR');
+});
+
+it('ütemezett SIMA létszámváltás: kikapcsolt kapcsoló mellett is ütemezhető, és a határon örökli a rögzítést', function () {
+    [$version] = fxbill_version($this, 3_000);
+    $rate = fxbill_rate('400.00', '2026-03-01');
+    $this->settings->setFxFallbackEnabled(true);
+    $subscription = fxbill_subscribe($this, $version, 2);
+    $this->settings->setFxFallbackEnabled(false);
+
+    // Same version: the pin carries it, no rate and no switch are asked.
+    $this->subscriptions->scheduleChange($subscription, $version, 3);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:10:00', 'Europe/Budapest'));
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    $phases = fxbill_phases($subscription);
+
+    expect($phases)->toHaveCount(2)
+        ->and((int) $phases[1]->quantity)->toBe(3)
+        ->and($phases[1]->price_source)->toBe('fx_derived')
+        ->and((int) $phases[1]->price_amount_minor)->toBe(750)
+        ->and(json_decode((string) $phases[1]->price_fx_rate_ids, true))->toBe([$rate]);
+});
+
+it('ütemezett CSOMAGVÁLTÁS: a HATÁR napjának árfolyamán származtat újra, késői futás mellett is', function () {
+    [$v1, $plan] = fxbill_version($this, 3_000);
+    [$v2] = fxbill_version($this, 6_000, $plan);
+    fxbill_rate('400.00', '2026-03-01');
+    $this->settings->setFxFallbackEnabled(true);
+    $subscription = fxbill_subscribe($this, $v1);
+
+    $this->subscriptions->scheduleChange($subscription, $v2);
+
+    $atBoundary = fxbill_rate('500.00', '2026-04-01');
+    fxbill_rate('800.00', '2026-04-03');
+
+    // The sweep is two days late; the boundary's quotation is the one that applies.
+    Carbon::setTestNow(Carbon::parse('2026-04-03T09:00:00', 'Europe/Budapest'));
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    $phases = fxbill_phases($subscription);
+
+    // 6 000 Ft / 500 = 12.00 EUR — not 7.50 (the sweep day's 800).
+    expect((int) $phases[1]->price_amount_minor)->toBe(1_200)
+        ->and(json_decode((string) $phases[1]->price_fx_rate_ids, true))->toBe([$atBoundary])
+        ->and((string) $phases[1]->price_fx_quote_date)->toStartWith('2026-04-01');
+});
+
+it('a lemondási oldal záró díja FX-származtatott fázison is feloldódik, kikapcsolt kapcsolóval', function () {
+    [$version] = fxbill_version($this, 3_000);
+    fxbill_rate('400.00', '2026-03-01');
+    $this->settings->setFxFallbackEnabled(true);
+    $subscription = fxbill_subscribe($this, $version);
+    $this->settings->setFxFallbackEnabled(false);
+
+    $issued = app(CancellationFlow::class)
+        ->openSession($subscription, null, null, hash('sha256', 'k'), hash('sha256', 'x'));
+    $page = app(CancellationFlow::class)
+        ->page(substr((string) $issued->url, strrpos((string) $issued->url, '/') + 1));
+
+    expect($page)->not->toBeNull()
+        ->and($page->closingCharge)->toBe(ClosingCharge::Period);
+});
+
+it('az ügyfélszámla-riport licence-sora a rögzített árat mutatja forintban — kikapcsolt kapcsolóval, mozgó árfolyammal', function () {
+    [$version] = fxbill_version($this, 3_000);
+    // Two days old at creation: still inside the staleness threshold.
+    fxbill_rate('400.00', '2026-02-27');
+    $this->settings->setFxFallbackEnabled(true);
+    $customerId = fxbill_customer();
+    $subscription = $this->subscriptions->create($customerId, $version, 'EUR', quantity: 4);
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->settings->setFxFallbackEnabled(false);
+    fxbill_rate('800.00', '2026-03-01');
+
+    $licences = app(CustomerAccountReport::class)->licences($customerId, Carbon::now());
+
+    // 4 seats × 7.50 EUR = 30.00 EUR, in forint at the rate of the day (the day's own quotation).
+    expect($licences)->toHaveCount(1)
+        ->and($licences[0]->currency)->toBe('EUR')
+        ->and($licences[0]->monthlyHuf)->toBe(24_000);
+});
+
+it('a csomagváltás előnézete: a jóváírás a RÖGZÍTETT áron, a terhelés az új verzió friss származtatásán', function () {
+    [$v1, $plan] = fxbill_version($this, 3_000);
+    [$v2] = fxbill_version($this, 6_000, $plan);
+    fxbill_rate('400.00', '2026-03-01');
+    $this->settings->setFxFallbackEnabled(true);
+    $subscription = fxbill_subscribe($this, $v1);
+
+    fxbill_rate('500.00', '2026-03-16');
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $planner = app(ProrationPlanner::class);
+    $preview = $planner->preview($subscription, $v2);
+
+    // 16 of 31 days left: 750 EUR-cents credited, 1 200 charged.
+    expect($preview->lines)->toHaveCount(2)
+        ->and($preview->lines[0]->amount->amountMinor)->toBe(-387)
+        ->and($preview->lines[1]->amount->amountMinor)->toBe(619)
+        ->and($preview->lines[0]->amount->currency->code)->toBe('EUR');
+
+    // A seat-only preview works with the switch off: the pin carries it.
+    $this->settings->setFxFallbackEnabled(false);
+    $seats = $planner->preview($subscription, $v1, 3);
+
+    expect($seats->lines)->not->toBe([]);
 });

@@ -30,6 +30,10 @@ use App\Modules\Catalog\Domain\ResolvedPrice;
  * holds the phase's `FxPricePin` passes it and gets exactly that amount back,
  * whatever the rate or the switch say now.
  *
+ * `$onDate` (Y-m-d) is the day a NEW derivation takes its rate from — the
+ * boundary a scheduled change takes effect at, when the sweep runs late.
+ * Default: today in Budapest. A pinned resolution ignores it.
+ *
  * `$country` is the CONFIRMED country (Tax's `ConfirmedCustomerCountry`) the
  * running phase was pinned to, or null. Never a guess: null is "no override".
  */
@@ -46,5 +50,6 @@ interface PriceResolver
         int $intervalCount = 1,
         ?string $country = null,
         ?FxPricePin $pin = null,
+        ?string $onDate = null,
     ): ResolvedPrice;
 }

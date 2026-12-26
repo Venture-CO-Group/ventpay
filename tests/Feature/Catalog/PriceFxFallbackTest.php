@@ -318,3 +318,82 @@ it('a származtatott ár nem nulla: ami nullára kerekedne, azt nem adja el', fu
     // 1 Ft at 9999 Ft/EUR is 0.0001 EUR = 0.01 minor: rounds to 0.
     expect(fn () => $this->resolver->resolve($version, 'EUR', 'month'))->toThrow(PriceNotAvailable::class);
 });
+
+it('kereszt-deviza: EUR alapdeviza → USD két árfolyammal; a pin két hivatkozást és a RÉGEBBI jegyzés napját viszi', function () {
+    $eurTenant = Tenant::create(['slug' => 'eurbase', 'name' => 'E', 'timezone' => 'UTC', 'default_currency' => 'EUR']);
+
+    $this->context->runFor($eurTenant->id, function (): void {
+        app(TenantSettings::class)->setFxFallbackEnabled(true);
+        $catalogue = app(Catalogue::class);
+        $plan = $catalogue->createPlan('ventstudio', 'x'.Str::lower(Str::random(6)), 'X');
+        $draft = $catalogue->draftVersion($plan->id);
+        $eur = new Currency('EUR', 2);
+        $catalogue->addPrice($draft->id, $eur, 'month', PricingModel::Flat, Money::of(1_000, $eur));
+        $catalogue->publish($draft->id);
+
+        $older = fxfb_rate('USD', '360.00', '2026-03-13');
+        $newer = fxfb_rate('EUR', '400.00', '2026-03-16');
+
+        $resolved = app(PriceResolver::class)->resolve($draft->id, 'USD', 'month');
+
+        // 10.00 EUR = 4 000 Ft = 11.1111 USD
+        expect($resolved->price->amount?->amountMinor)->toBe(1_111)
+            ->and($resolved->fxPin->currency)->toBe('USD')
+            ->and($resolved->fxPin->baseCurrency)->toBe('EUR')
+            ->and($resolved->fxPin->rateIds)->toHaveCount(2)
+            ->and($resolved->fxPin->rateIds)->toContain($older, $newer)
+            ->and($resolved->fxPin->quoteDate)->toBe('2026-03-13');
+    }, Mode::Test);
+});
+
+it('a feloldás napja megadható: a határ napjának árfolyama, nem a késői futásé', function () {
+    [$version] = fxfb_version($this);
+    $boundary = fxfb_rate('EUR', '400.00', '2026-03-10');
+    fxfb_rate('EUR', '500.00', '2026-03-16');
+    $this->settings->setFxFallbackEnabled(true);
+
+    $resolved = $this->resolver->resolve($version, 'EUR', 'month', 1, null, null, '2026-03-10');
+
+    expect($resolved->price->amount?->amountMinor)->toBe(2_975)
+        ->and($resolved->fxPin->rateIds)->toBe([$boundary])
+        ->and($resolved->fxPin->quoteDate)->toBe('2026-03-10');
+});
+
+it('a pin devizája és alapdevizája kötelező: eltérő kért deviza hiba, az alapdeviza a pinből jön, nem a bérlő mai beállításából', function () {
+    [$version, $base] = fxfb_version($this);
+    fxfb_rate('EUR', '400.00');
+    fxfb_rate('USD', '360.00');
+    $this->settings->setFxFallbackEnabled(true);
+
+    $pin = $this->resolver->resolve($version, 'EUR', 'month')->fxPin;
+
+    expect($pin->currency)->toBe('EUR')->and($pin->baseCurrency)->toBe('HUF')
+        // A pin is not a licence to price another currency with it.
+        ->and(fn () => $this->resolver->resolve($version, 'USD', 'month', 1, null, $pin))->toThrow(InvalidArgumentException::class)
+        // Nor can a pin be built against its own base.
+        ->and(fn () => new FxPricePin(100, ['r'], '2026-03-16', 'HUF', 'HUF'))->toThrow(InvalidArgumentException::class);
+
+    // The tenant's base currency changes afterwards (owner connection: the
+    // runtime role cannot update tenants). The pinned phase keeps its own base.
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['default_currency' => 'USD']);
+
+    $again = $this->resolver->resolve($version, 'EUR', 'month', 1, null, $pin);
+
+    expect($again->price->id)->toBe($base->id)
+        ->and($again->price->amount?->amountMinor)->toBe(2_975);
+});
+
+it('null driver: a tárban maradt (más forrású) jegyzések sem adnak árat — nincs forrás, nincs származtatott ár', function () {
+    config()->set('ventpay.fx.provider', 'null');
+    config()->set('ventpay.live.fx', false);
+    [$version] = fxfb_version($this);
+    $this->settings->setFxFallbackEnabled(true);
+
+    fxfb_rate('EUR', '400.00');
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.00', 'quote_date' => '2026-03-16',
+        'source' => 'null', 'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    expect(fn () => $this->resolver->resolve($version, 'EUR', 'month'))->toThrow(PriceNotAvailable::class);
+});

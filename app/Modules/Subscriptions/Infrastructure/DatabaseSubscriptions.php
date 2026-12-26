@@ -275,7 +275,7 @@ final class DatabaseSubscriptions implements Subscriptions
      *
      * @return array{0: PriceRef, 1: ?FxPricePin}
      */
-    private function priceForPhase(string $planVersionId, string $currency, string $interval, int $intervalCount, ?FxPricePin $inherit = null): array
+    private function priceForPhase(string $planVersionId, string $currency, string $interval, int $intervalCount, ?FxPricePin $inherit = null, ?string $onDate = null): array
     {
         if ($inherit === null) {
             try {
@@ -285,7 +285,7 @@ final class DatabaseSubscriptions implements Subscriptions
             }
         }
 
-        $resolved = $this->prices->resolve($planVersionId, $currency, $interval, $intervalCount, null, $inherit);
+        $resolved = $this->prices->resolve($planVersionId, $currency, $interval, $intervalCount, null, $inherit, $onDate);
 
         return [$resolved->price, $resolved->fxPin];
     }
@@ -298,6 +298,8 @@ final class DatabaseSubscriptions implements Subscriptions
         return $pin === null ? [] : [
             'price_source' => 'fx_derived',
             'price_amount_minor' => $pin->amountMinor,
+            'price_currency' => $pin->currency,
+            'price_base_currency' => $pin->baseCurrency,
             'fx_rate_ids' => $pin->rateIds,
             'fx_quote_date' => $pin->quoteDate,
         ];
@@ -322,7 +324,13 @@ final class DatabaseSubscriptions implements Subscriptions
         /** @var list<string> $rateIds */
         $rateIds = json_decode((string) $phase->price_fx_rate_ids, true, 8, JSON_THROW_ON_ERROR);
 
-        return new FxPricePin((int) $phase->price_amount_minor, $rateIds, substr((string) $phase->price_fx_quote_date, 0, 10));
+        return new FxPricePin(
+            (int) $phase->price_amount_minor,
+            $rateIds,
+            substr((string) $phase->price_fx_quote_date, 0, 10),
+            (string) $phase->price_currency,
+            (string) $phase->price_base_currency,
+        );
     }
 
     /**
@@ -333,6 +341,8 @@ final class DatabaseSubscriptions implements Subscriptions
         return [
             'price_source' => $pin === null ? null : 'fx_derived',
             'price_amount_minor' => $pin?->amountMinor,
+            'price_currency' => $pin?->currency,
+            'price_base_currency' => $pin?->baseCurrency,
             'price_fx_rate_ids' => $pin === null ? null : json_encode($pin->rateIds, JSON_THROW_ON_ERROR),
             'price_fx_quote_date' => $pin?->quoteDate,
         ];
@@ -2017,6 +2027,9 @@ final class DatabaseSubscriptions implements Subscriptions
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
+            // The same version keeps the pin it has: the seat change at the
+            // boundary needs neither a rate nor the tenant's switch.
+            $subscription->planVersionId === $planVersionId ? $this->openPhaseFxPin($subscriptionId) : null,
         )[0]->definition, $quantity);
 
         $id = (string) Str::uuid();
@@ -2403,9 +2416,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 (string) $subscription->currency,
                 (string) $subscription->billing_interval,
                 (int) $subscription->interval_count,
-                (string) $subscription->plan_version_id === (string) $schedule->plan_version_id
-                    ? $this->openPhaseFxPin($subscriptionId)
+                (string) $subscription->plan_version_id === (string) $schedule->plan_version_id && $openPhase !== null
+                    ? $this->fxPinOf($openPhase)
                     : null,
+                // The rate of the day the change takes effect, not of the day a
+                // late sweep happens to run: the customer is sold the boundary's price.
+                $effectiveAt->copy()->setTimezone('Europe/Budapest')->toDateString(),
             );
 
             // Every condition the re-read checked, restated here. READ

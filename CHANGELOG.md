@@ -21,12 +21,16 @@ HUMAN-QUEUE #178 (e): the price resolution's third step.
   currency, the base currency itself and a result that rounds to zero are all `PriceNotAvailable`.
   A country override does not apply to a derived price.
 - **Pinned on the phase** (`subscription_phases.price_source`, `price_amount_minor`,
-  `price_fx_rate_ids`, `price_fx_quote_date`; all-or-nothing CHECK): written when the phase opens
+  `price_currency`, `price_base_currency`, `price_fx_rate_ids`, `price_fx_quote_date`; all-or-nothing,
+  NULL-safe CHECK; the pin carries the base currency it was converted from, so a later change of the
+  tenant's base currency cannot re-read it): written when the phase opens
   (creation, immediate and scheduled change), inherited by a seat change, never rewritten — a rate
   move or the tenant switching the fallback off cannot change a running price. Every consumer (billing
   run in advance and in arrears, proration, change preview, cancellation page, customer account
   report, checkout) hands the phase's `FxPricePin` to `PriceResolver::resolve()` and gets exactly the
-  pinned amount, asking no rate. The audit rows of `subscription.created`, `.changed_now`,
+  pinned amount, asking no rate. A scheduled change derives at the rate of the day it takes effect
+  (`PriceResolver::resolve(..., $onDate)`), not of a late sweep's day; a same-version scheduled seat
+  change inherits the pin and needs neither a rate nor the switch. The audit rows of `subscription.created`, `.changed_now`,
   `.quantity_changed` and `.schedule_applied` carry the source, amount and rate ids.
 - **`tenant_settings`** (tenant-scoped, FORCE RLS; no row reads as off) and the Platform contract
   `TenantSettings` (also `baseCurrency()`).
