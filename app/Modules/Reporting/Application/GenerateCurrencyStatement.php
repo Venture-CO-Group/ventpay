@@ -49,8 +49,18 @@ final class GenerateCurrencyStatement implements ShouldQueue
     ) {
         $this->onQueue((string) Config::get('ventpay.reports.queue', 'default'));
 
+        $this->timeout = self::timeoutSeconds();
+    }
+
+    /**
+     * Below the Redis queue's `retry_after`. Also the yardstick for "is a queued
+     * row still plausibly running": older than this (plus a margin) it is stuck.
+     */
+    public static function timeoutSeconds(): int
+    {
         $retryAfter = (int) Config::get('queue.connections.redis.retry_after', 90);
-        $this->timeout = max(10, min(300, $retryAfter - 15));
+
+        return max(10, min(300, $retryAfter - 15));
     }
 
     public function handle(

@@ -87,20 +87,29 @@ const statementColumns = computed<VtDataColumn<StatementLineRow>[]>(() => [
   { key: 'closing', label: t('reports.statements.closing'), align: 'right', mono: true },
 ])
 
+const statementExportColumns = computed<VtDataColumn<StatementExportRow>[]>(() => [
+  { key: 'currency', label: t('reports.statements.currency'), mono: true },
+  { key: 'period', label: t('reports.period'), mono: true },
+  { key: 'format', label: t('reports.statements.format'), mono: true },
+  { key: 'status', label: t('reports.statements.status') },
+])
+
 const vatRows = computed(() => (props.vat?.buckets ?? []).map((b, i) => ({ ...b, key: String(i) })))
 const runRows = computed(() => (props.psp?.runs ?? []).map((r, i) => ({ ...r, key: String(i) })))
 
 // --- Files -----------------------------------------------------------------
 type Poll = { status: 'queued' | 'ready' | 'failed' | 'expired'; download: string | null }
-type FileState = { working: string | null; failed: boolean; download: string | null }
+type FileState = { working: string | null; failed: boolean; download: string | null; timer?: ReturnType<typeof setTimeout> }
 
 // The accounting report's files and the currency statements' files each keep their own state.
 const files = reactive<FileState>({ working: null, failed: false, download: null })
 const statementFiles = reactive<FileState>({ working: null, failed: false, download: null })
-let timer: ReturnType<typeof setTimeout> | undefined
 
+// Each poller has its own timer: starting a statement poll must not cancel the report poll.
 onBeforeUnmount(() => {
-  if (timer !== undefined) clearTimeout(timer)
+  for (const state of [files, statementFiles]) {
+    if (state.timer !== undefined) clearTimeout(state.timer)
+  }
 })
 
 function giveUp(state: FileState): void {
@@ -118,7 +127,7 @@ async function poll(url: string, state: FileState): Promise<void> {
       state.download = answer.download
       state.working = null
     } else {
-      timer = setTimeout(() => void poll(url, state), 2000)
+      state.timer = setTimeout(() => void poll(url, state), 2000)
     }
   } catch (e) {
     if (e instanceof SignedOut) window.location.reload()
@@ -250,6 +259,10 @@ async function closePeriod(): Promise<void> {
           <VtButton v-if="statementFiles.download" as="a" variant="primary" icon="download" :href="statementFiles.download" download>{{ t('reports.download') }}</VtButton>
         </div>
         <VtBanner v-if="statementFiles.failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
+        <template v-if="statementExports?.length">
+          <p class="rep__meta">{{ t('reports.statements.recent') }}</p>
+          <VtDataTable :columns="statementExportColumns" :rows="statementExports" row-key="id" role="region" :aria-label="t('reports.statements.recent')" />
+        </template>
       </VtCard>
 
       <VtCard :title="t('reports.trialBalance')" :heading-level="2" :flush="(trialBalance?.rows.length ?? 0) > 0" :aria-label="t('reports.trialBalance')">

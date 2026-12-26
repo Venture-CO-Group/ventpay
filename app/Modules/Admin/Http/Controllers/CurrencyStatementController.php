@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Http\Requests\CurrencyStatementRequest;
 use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Reporting\Domain\Contracts\CurrencyStatementExports;
+use App\Modules\Reporting\Domain\StatementCouldNotBeQueued;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -22,13 +23,18 @@ final class CurrencyStatementController
 
     public function store(CurrencyStatementRequest $request): JsonResponse
     {
-        $export = $this->statements->request(
-            $request->subject(),
-            $request->currencyCode(),
-            $request->period(),
-            $request->exportFormat(),
-            MoneyDisplay::requestLocale(),
-        );
+        try {
+            $export = $this->statements->request(
+                $request->subject(),
+                $request->currencyCode(),
+                $request->period(),
+                $request->exportFormat(),
+                MoneyDisplay::requestLocale(),
+            );
+        } catch (StatementCouldNotBeQueued) {
+            // The queue is down, not the caller wrong: ask again later. The dead row holds no key.
+            return response()->json(['status' => 'failed'], 503);
+        }
 
         return response()->json([
             'status' => $export->status,

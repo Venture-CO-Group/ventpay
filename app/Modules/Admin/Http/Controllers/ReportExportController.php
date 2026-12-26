@@ -82,6 +82,8 @@ final class ReportExportController
 
         $this->audit->record('report_export.downloaded', 'report_export', $found->id, $this->actors->actor(), [
             'period' => $found->periodLabel(), 'format' => $found->format->value,
+            // A currency statement says which currency was fetched (null for the accounting report).
+            ...($found->currency === null ? [] : ['currency' => $found->currency]),
         ]);
 
         return $disk->download(

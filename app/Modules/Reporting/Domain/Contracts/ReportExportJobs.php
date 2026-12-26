@@ -22,10 +22,19 @@ interface ReportExportJobs
     public function insert(string $adminSubject, int $year, int $month, ReportFormat $format, string $locale, ?string $currency = null): ReportExport;
 
     /**
-     * The statement the same asker already has for these parameters — queued,
-     * or ready and not yet expired — which a repeated request is answered with.
+     * The statement the same asker has QUEUED for these parameters and that is still young
+     * (created after `$notBefore`): a repeated request is answered with it. A finished file
+     * is never reused — the ledger may have moved since.
      */
-    public function reusableStatement(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $now): ?ReportExport;
+    public function youngQueuedStatement(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $notBefore): ?ReportExport;
+
+    /**
+     * Queued statements with these parameters that are OLDER than `$notBefore`: their worker
+     * is gone, so they are marked failed — which frees the unique key for a fresh row.
+     *
+     * @return int rows failed
+     */
+    public function failStaleQueuedStatements(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $notBefore): int;
 
     /** Null for anything that is not THIS administrator's export here. */
     public function find(string $adminSubject, string $id): ?ReportExport;

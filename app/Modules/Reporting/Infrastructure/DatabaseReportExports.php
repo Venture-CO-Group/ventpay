@@ -54,22 +54,34 @@ final readonly class DatabaseReportExports implements ReportExportJobs
         return $export !== null && $export->adminSubject === $adminSubject ? $export : null;
     }
 
-    public function reusableStatement(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $now): ?ReportExport
+    public function youngQueuedStatement(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $notBefore): ?ReportExport
     {
-        $row = $this->table()
+        $row = $this->statementKey($adminSubject, $currency, $year, $month, $format, $locale)
+            ->where('status', 'queued')
+            ->where('created_at', '>', $notBefore)
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->first();
+
+        return $row === null ? null : $this->export($row);
+    }
+
+    public function failStaleQueuedStatements(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $notBefore): int
+    {
+        return $this->statementKey($adminSubject, $currency, $year, $month, $format, $locale)
+            ->where('status', 'queued')
+            ->where('created_at', '<=', $notBefore)
+            ->update(['status' => 'failed', 'updated_at' => Date::now()]);
+    }
+
+    private function statementKey(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale): Builder
+    {
+        return $this->table()
             ->where('admin_subject', $adminSubject)
             ->where('currency', $currency)
             ->where('period_year', $year)
             ->where('period_month', $month)
             ->where('format', $format->value)
-            ->where('locale', $locale)
-            ->where(fn (Builder $q) => $q
-                ->where('status', 'queued')
-                ->orWhere(fn (Builder $ready) => $ready->where('status', 'ready')->where('expires_at', '>', $now)))
-            ->orderByDesc('created_at')->orderByDesc('id')
-            ->first();
-
-        return $row === null ? null : $this->export($row);
+            ->where('locale', $locale);
     }
 
     public function recent(string $adminSubject, int $limit): array

@@ -74,7 +74,9 @@ final readonly class CompositeCurrencyStatements implements CurrencyStatements
             $statements[] = new CurrencyStatement($this->currencies->get((string) $code), $lines);
         }
 
-        return new StatementBundle($meta, $statements, $this->journal->withheld($period->from, $period->to, $horizon));
+        // From the beginning of time, not the period's start: an unsettled entry BEFORE the
+        // period moves the opening balance just as one inside it moves the movement.
+        return new StatementBundle($meta, $statements, $this->journal->withheld(null, $period->to, $horizon));
     }
 
     /**
