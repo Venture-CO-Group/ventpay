@@ -23,6 +23,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // képernyők szerint); az értesítések minden admin szerepnek szólnak.
         'POST admin/search' => 'readonly',
         'GET admin/notifications' => 'readonly',
+        // M7.2: signs the shell socket's subscription to its own tenant+world channel.
+        'POST admin/broadcasting/auth' => 'readonly',
         'POST admin/notifications/read-all' => 'readonly',
         'POST admin/notifications/{notification}/read' => 'readonly',
         // U5: a mentett nézetek és az export-letöltések: minden admin szerepnek;

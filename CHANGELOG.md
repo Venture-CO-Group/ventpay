@@ -3,10 +3,10 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-## [1.43.0] — unreleased — the ventHub customer API
+## [1.44.0] — unreleased — the ventHub customer API
 
 Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
-Decisions and the human steps: HUMAN-QUEUE #181.
+Decisions and the human steps: HUMAN-QUEUE #182.
 
 ### Added
 - **`GET /v1/customers/{customer}/licences`** and **`GET /v1/customers/{customer}/spend?months=6`** (new scope
@@ -26,6 +26,61 @@ Decisions and the human steps: HUMAN-QUEUE #181.
   organisation id); and when the tenant has a return-origin allow-list (`tenant_return_urls`), `success_url` and
   `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
 - OpenAPI and `sdk/ventpay-v1.ts` regenerated.
+
+## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
+
+Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default
+`null`), not a money switch. `/v1` is untouched; one admin route is added; no migration. The whole suite and a bare install
+need no credential, and without Reverb the notification centre polls exactly as before.
+
+### Added
+- **A private channel per tenant AND per world** (`Admin\Domain\Realtime\AdminChannel`): `private-ventpay.admin.{tenant}.{test|live}`.
+  An alarm raised in the test world is announced on the test channel only, and the other way round; the parser accepts
+  exactly the shape it writes (no wildcard, no public or presence name, no trailing newline).
+- **`POST /admin/broadcasting/auth`** (`admin.session:readonly`): signs the shell socket's subscription — and only to the channel
+  of THIS session's tenant and world. Another tenant's channel, the other world of the same tenant, a public/presence/
+  malformed name: 403. Signed out: the admin session middleware's own 401; a role below `readonly`: 403; Reverb off: 404.
+  The authorisation is the existing ventSSO admin session; there is no session or token handling of its own.
+- **`NotificationBroadcast`** (`notification.raised`): an id, the alarm's kind (a name from the fixed alarm list) and a time —
+  never the underlying event's payload, an amount, an address or a card. Dispatched from the raiser's own `afterCommit` callback (not Laravel's flag, whose queue push
+  runs outside any guard of ours), queued on `default`, and wrapped in its own try/catch: a dead Reverb costs the live update, never the alarm.
+- **Shell**: `shell.realtime` (`key`, `url`, `channel`, `authEndpoint`) — `null` while Reverb is off, so the bell polls. The key is
+  public by the Pusher protocol; the secret never leaves the server. `ventpay.realtime.public_url` overrides the same-origin
+  `ws(s)://host/app` for a browser that must connect elsewhere (development: `ws://127.0.0.1:8093/app`).
+- **Frontend** (`@venture-co-group/ui` only): the shared `VtToast` queue shows a raised alarm; the bell refreshes list and
+  unread counter at once; the dashboard re-reads its dunning and FX figures (a partial reload) and shows the live unread-alarm
+  banner. A small Pusher-protocol client (`realtimeSocket.ts`, no new dependency) reconnects with a capped, jittered backoff and
+  gives up for good only on a refusal. While the socket is up the poll slows from 30 s to 5 min as a safety net; the moment it
+  drops the poll is back at 30 s.
+- **Production, optional** (`deploy/compose.prod.yml`): a `reverb` service behind the `realtime` compose profile (256 MB, no host
+  port). **It is an internet-facing WebSocket parser, so it is not a `*php` service:** no `env_file` (the application's `.env` —
+  database, Redis, Stripe, signing and merchant-secrets keys — never reaches it), an explicit short environment (its own app
+  triplet, `APP_URL` for the origin, the connection cap, `array` cache/session and `sync` queue), the default network only (no
+  database, no Redis), and no `APP_KEY` at all (the server boots and relays without one; verified). `tests/Contract/DeployComposeTest.php`
+  holds the list closed. `deploy.sh` derives the profile from `BROADCAST_CONNECTION=reverb` (one switch, like Meilisearch's) and
+  brings every colour down with all profiles. A `reverb` role in the image entrypoint and health check, and an `/app` route in the
+  web tier's Caddyfile: proxied to Reverb with realtime on, a plain 404 with it off. `init-env.sh` writes `BROADCAST_CONNECTION=null`,
+  an empty `REVERB_*` triplet, `REVERB_APP_MAX_CONNECTIONS=200` and `REVERB_APP_RATE_LIMITING_ENABLED=true`; `set-secret.sh`
+  accepts `REVERB_APP_ID`, `REVERB_APP_KEY` and `REVERB_APP_SECRET` (the secret: at least 32 letters and digits).
+  `config/broadcasting.php` and `config/reverb.php`: clients may send no events (`accept_client_events_from = none`), a
+  connection cap and rate limiting are on, and the allowed origin is `APP_URL`'s host — an empty list (refuse every origin)
+  when there is none, never `*`.
+
+### Changed
+- `AdminNotifications::raise()` returns the new notification's id (or `null` for a repeat) instead of a bool.
+- The socket address comes from configuration (`VENTPAY_REALTIME_PUBLIC_URL`, else `APP_URL`), never the request's Host header.
+- The socket client treats only 401/403/404 from the auth endpoint as final; 419, 429, 5xx and the network back off and retry, and
+  a success restarts the backoff at the minimum. The poll returns to 30 s the moment the socket drops. A 401 on the poll closes the socket.
+- The web tier's draining answer for `/up` is now a `handle` block, so the new catch-all `handle` cannot swallow it.
+
+### Tests
+- `tests/Unit/Admin/AdminChannelTest.php`, `tests/Feature/Admin/RealtimeNotificationsTest.php` (channel isolation by tenant and
+  by world, signed-out / role / malformed refusals, payload content, failure isolation, shell prop, polling without Reverb),
+  `tests/js/realtimeSocket.test.ts` (the socket client with a fake socket), deploy contract and `deploy/tests/deploy_test.sh`.
+
+### Not changed, on purpose
+- No new live switch, nothing flipped from code. Enabling Reverb in production is the owner's server-capacity decision (D8,
+  HUMAN-QUEUE #181).
 
 ## [1.42.1] — unreleased — M7.1.1: the reindex waits for the index
 

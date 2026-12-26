@@ -4,6 +4,7 @@
 import { VtNotificationCenter, type VtNotification } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { notificationText } from '../../Composables/notificationText'
 import type { AdminNotification } from '../../Composables/useNotifications'
 
 const props = defineProps<{ notifications: AdminNotification[] }>()
@@ -36,18 +37,12 @@ function ago(iso: string): string {
 }
 
 const items = computed<VtNotification[]>(() =>
-  props.notifications.map((n) => {
-    const key = n.kind.replace(/\./g, '_')
-    const known = te(`notifications.kind.${key}.title`)
-
-    return {
-      id: n.id,
-      title: known ? t(`notifications.kind.${key}.title`) : t('notifications.generic'),
-      body: known ? t(`notifications.kind.${key}.body`) : t('notifications.genericBody'),
-      time: ago(n.at),
-      read: n.read,
-    }
-  }),
+  props.notifications.map((n) => ({
+    id: n.id,
+    ...notificationText(n.kind, t, te),
+    time: ago(n.at),
+    read: n.read,
+  })),
 )
 
 const labels = computed(() => ({

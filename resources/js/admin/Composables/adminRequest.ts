@@ -6,12 +6,22 @@
 
 export class SignedOut extends Error {}
 
+/** Thrown only for `strict` calls: the HTTP status of a refusal, for a caller that tells them apart. */
+export class RequestFailed extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`request failed: ${status}`)
+    this.status = status
+  }
+}
+
 const csrf = (): string => document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
 
 export async function adminRequest<T>(
   method: 'GET' | 'POST',
   url: string,
-  options: { body?: unknown; write?: boolean; signal?: AbortSignal } = {},
+  options: { body?: unknown; write?: boolean; strict?: boolean; signal?: AbortSignal } = {},
 ): Promise<T | null> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -32,7 +42,11 @@ export async function adminRequest<T>(
   })
 
   if (response.type === 'opaqueredirect' || response.status === 401) throw new SignedOut()
-  if (!response.ok) return null
+  if (!response.ok) {
+    if (options.strict === true) throw new RequestFailed(response.status)
+
+    return null
+  }
   if (response.status === 204) return null
 
   return (await response.json()) as T

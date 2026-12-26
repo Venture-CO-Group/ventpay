@@ -15,9 +15,10 @@ interface AdminNotifications
 {
     /**
      * One notification per source event: a repeat of the same `$sourceId`
-     * is a no-op. Returns whether a row was written.
+     * is a no-op. Returns the new notification's id, or null when no row
+     * was written.
      */
-    public function raise(string $kind, ?string $sourceId): bool;
+    public function raise(string $kind, ?string $sourceId): ?string;
 
     /**
      * Newest first.

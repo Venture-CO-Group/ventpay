@@ -57,7 +57,7 @@ if [ ! -f compose.prod.yml ] || [ ! -f compose.data.yml ]; then
 fi
 # Compose interpolation prefers the caller's environment over .env; the values
 # the colours and the data stack read must come from .env alone.
-unset APP_URL TRUSTED_PROXIES REDIS_PASSWORD MEILISEARCH_KEY
+unset APP_URL TRUSTED_PROXIES REDIS_PASSWORD MEILISEARCH_KEY BROADCAST_CONNECTION REVERB_APP_ID REVERB_APP_KEY REVERB_APP_SECRET REVERB_APP_MAX_CONNECTIONS
 
 # mkdir is atomic everywhere (flock is not on every platform).
 mkdir .deploy.lock 2>/dev/null || die "another deploy is running (remove $APP_DIR/.deploy.lock if it is stale)"
@@ -76,10 +76,16 @@ if [ -z "$active" ]; then
 fi
 if [ "$active" = blue ]; then next=green; else next=blue; fi
 
+# Realtime (M7.2) is an opt-in profile of the colour: the `reverb` service runs only
+# when the owner has put BROADCAST_CONNECTION=reverb in .env (the same line that makes
+# the application publish to it) — one switch, not two that can disagree.
+broadcast_connection="$(sed -n 's/^BROADCAST_CONNECTION=//p' .env | tail -1 | tr -d "\"'\r")"
+colour_profiles=()
+if [ "$broadcast_connection" = reverb ]; then colour_profiles=(--profile realtime); fi
 colour() { # colour <name> <tag> <compose args...>
     local name="$1" release="$2"
     shift 2
-    VENTPAY_TAG="$release" VENTPAY_COLOR="$name" docker compose -p "ventpay-$name" -f compose.prod.yml "$@"
+    VENTPAY_TAG="$release" VENTPAY_COLOR="$name" docker compose -p "ventpay-$name" -f compose.prod.yml ${colour_profiles[@]+"${colour_profiles[@]}"} "$@"
 }
 # Meilisearch (M7.1) is an opt-in profile of the data stack: it runs only when the
 # owner has put SEARCH_DRIVER=meilisearch in .env. Anything else leaves it stopped.
@@ -143,7 +149,7 @@ log "deployment verified"
 # 7. start the idle colour next to the serving one
 if ! colour "$next" "$tag" up -d --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT"; then
     log "$tag did not become healthy on $next; discarding it"
-    colour "$next" "$tag" down --remove-orphans ||
+    colour "$next" "$tag" --profile '*' down --remove-orphans ||
         log "warning: could not remove the failed $next colour; it receives no traffic while unhealthy, remove it by hand"
     die "$tag is NOT deployed; ${active:-nothing} keeps serving ${previous:-nothing} and was never stopped"
 fi
@@ -156,7 +162,7 @@ if [ -n "$active" ] && [ "$active" != "$next" ]; then
     colour "$active" "${previous:-$tag}" exec -T web touch /tmp/ventpay-draining ||
         log "warning: could not mark $active as draining; stopping it anyway"
     sleep "$DRAIN_SECONDS"
-    colour "$active" "${previous:-$tag}" down --remove-orphans || log "warning: could not stop $active; stop it by hand"
+    colour "$active" "${previous:-$tag}" --profile '*' down --remove-orphans || log "warning: could not stop $active; stop it by hand"
     log "retired $active ($previous)"
 fi
 log "deployed $tag on $next"
