@@ -6,6 +6,7 @@ namespace App\Modules\Identity\Infrastructure\Sso;
 
 use App\Modules\Identity\Domain\CredentialStatus;
 use App\Modules\Identity\Domain\InvalidServiceToken;
+use App\Modules\Identity\Domain\PrefixRole;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -60,7 +61,11 @@ final readonly class ServiceClientLookup
             throw InvalidServiceToken::because('client credential is not active');
         }
 
-        $granted = $client->scopes ?? [];
+        // A reader's ceiling is read scopes only, applied here on every
+        // request as well (2026-12-26): registration and a CHECK constraint
+        // already refuse a write scope on a reader's row, and this keeps one
+        // that got there any other way from ever reaching `RequireScope`.
+        $granted = PrefixRole::from($client->prefix_role)->ceiling($client->scopes ?? []);
 
         return new ServiceIdentity(
             clientId: $client->client_id,
