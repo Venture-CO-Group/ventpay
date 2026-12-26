@@ -27,19 +27,25 @@ interface DocumentPostings
     public function outputVat(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 
     /**
-     * Credits less debits on the SALES revenue accounts, per document: the
-     * accounts `billing_document.finalized` and `.credited` post the net to —
-     * the base the output VAT is charged on. Derived from the posting rules
-     * and the chart, not listed here. Other revenue (realised exchange gain,
-     * recovered write-offs …) is not a VAT base: see `otherRevenue()`.
+     * The VAT BASE per billing document: the net of the entries whose booking
+     * rule moves the output VAT account — credits less debits on the rule's net
+     * line, ENTRY BY ENTRY, from the source event, never by account.
+     *
+     * So the base is the subscription revenue of `billing_document.finalized`
+     * and `.credited`/`.voided`, the voucher liability (2300) of
+     * `token_package.purchased`/`.credited`/`.voided`, and the net a recovery
+     * brings back together with the VAT it restores. What a rule that does not
+     * move the VAT account books (token consumption 2300 → 4200, exchange gain,
+     * a recovery that restores no VAT) is not a base: see `otherRevenue()`.
+     * Derived from the posting rules in the configuration, not listed here.
      *
      * @return list<DocumentPosting>
      */
-    public function revenue(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
+    public function vatBase(Carbon $from, Carbon $to, ?int $settledBelow = null): array;
 
     /**
      * Credits less debits on the output VAT account over the whole window —
-     * the ledger's own total the per-document breakdown is checked against.
+     * the ledger's own VAT total the per-document breakdown is checked against.
      */
     public function outputVatTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
 
@@ -54,14 +60,17 @@ interface DocumentPostings
     public function chargebackFees(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
 
     /**
-     * Credits less debits on all the sales revenue accounts together over the
-     * whole window — the ledger's own total of the VAT base.
+     * The same base as one number over the whole window, by a SEPARATE query:
+     * the ledger total the per-document breakdown is checked against.
      */
-    public function salesRevenueTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
+    public function vatBaseTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int;
 
     /**
-     * The revenue-type accounts that are NOT a VAT base (4800 exchange gain,
-     * 4900 other income …), one line per account that moved, ordered by code.
+     * The revenue-type accounts' movement that is NOT a VAT base (4800 exchange
+     * gain, 4200 consumed tokens, 4900 other income …), one line per account
+     * with a remainder, ordered by code. A line says WHY it is outside:
+     * `advance_taxed` for revenue booked out of a voucher whose VAT was paid at
+     * the sale, `other` otherwise.
      *
      * @return list<AccountMovement>
      */

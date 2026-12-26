@@ -304,7 +304,7 @@ it('a generáló job hibájakor az export failed lesz, hogy a képernyő abbahag
     expect(DB::table('report_exports')->where('id', $id)->value('status'))->toBe('failed')
         ->and($job->timeout)->toBeGreaterThan(0)
         // Below the queue's retry_after: otherwise the broker redelivers a run that is still going.
-        ->and($job->timeout)->toBeLessThan((int) config('queue.connections.'.config('queue.default').'.retry_after'))
+        ->and($job->timeout)->toBeLessThan((int) config('queue.connections.redis.retry_after'))
         ->and($job->failOnTimeout)->toBeTrue();
 });
 

@@ -55,9 +55,14 @@ final class ReportPeriodCloseController
 
         try {
             $this->close->close($month->year, $month->month, $identity->subject);
-        } catch (UniqueConstraintViolationException) {
-            // A concurrent close won between the check above and the insert:
-            // `accounting_periods_one_standing_close`. The month IS closed.
+        } catch (UniqueConstraintViolationException $e) {
+            // Only the one index that says "this month is closed": anything else
+            // that is unique is a different problem and must not wear this name.
+            if (! str_contains($e->getMessage(), 'accounting_periods_one_standing_close')) {
+                throw $e;
+            }
+
+            // A concurrent close won between the check above and the insert.
             return Problem::response(422, 'period_already_closed', 'Period already closed', 'This month is already closed. Reopening is a separate, audited act.');
         } catch (MonthNotReconciled $e) {
             // Whatever the reason (a hole in the runs, an open difference), the

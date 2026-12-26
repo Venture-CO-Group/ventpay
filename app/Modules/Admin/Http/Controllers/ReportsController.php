@@ -16,6 +16,7 @@ use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Reporting\Domain\Accounting\AccountingReportBundle;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportFormat;
 use App\Modules\Reporting\Domain\Accounting\FiscalDocumentRow;
+use App\Modules\Reporting\Domain\Accounting\NonVatRevenueLine;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
 use App\Modules\Reporting\Domain\Accounting\TrialBalanceRow;
 use App\Modules\Reporting\Domain\Accounting\VatBucket;
@@ -94,6 +95,13 @@ final class ReportsController
                 ],
                 'trialBalance' => $this->trial($bundle, $locale),
                 'vat' => $this->vat($bundle, $locale),
+                // Its own card on the page: never summed into the VAT base.
+                'nonBase' => array_map(fn (NonVatRevenueLine $line): array => [
+                    'account' => $line->account,
+                    'name' => $line->name,
+                    'amount' => $line->amount->displayIn($locale),
+                    'kind' => $line->kind,
+                ], $bundle->otherRevenue),
                 'fiscal' => array_map(fn (FiscalDocumentRow $row): array => [
                     'number' => $row->number,
                     'kind' => $row->kind,
@@ -203,8 +211,6 @@ final class ReportsController
             'totalVat' => Money::of($vat->totalVat(), $huf)->displayIn($locale),
             'ledgerNet' => $vat->ledgerNet->displayIn($locale),
             'ledgerVat' => $vat->ledgerVat->displayIn($locale),
-            // Revenue that is not a VAT base (exchange gain, other income): beside the breakdown, never in it.
-            'nonBase' => array_map(fn ($line): array => ['account' => $line->account, 'name' => $line->name, 'amount' => $line->amount->displayIn($locale)], $bundle->otherRevenue),
             // The breakdown against the ledger's own total, bit for bit.
             'agrees' => $vat->agreesWithLedger(),
         ];

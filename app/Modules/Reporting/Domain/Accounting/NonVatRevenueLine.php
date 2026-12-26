@@ -13,9 +13,15 @@ use App\Modules\Platform\Domain\Money\Money;
  */
 final readonly class NonVatRevenueLine
 {
+    /** Revenue booked out of a voucher whose VAT was already paid at the sale (consumed tokens). */
+    public const ADVANCE_TAXED = 'advance_taxed';
+
+    public const OTHER = 'other';
+
     public function __construct(
         public string $account,
         public string $name,
         public Money $amount,
+        public string $kind = self::OTHER,
     ) {}
 }

@@ -34,8 +34,13 @@ final class GenerateAccountingReport implements ShouldQueue
 
     public int $tries = 1;
 
-    /** A month of a big ledger is slow, not endless: a killed worker must not leave `queued` forever. */
-    public int $timeout = 300;
+    /**
+     * A month of a big ledger is slow, not endless: a killed worker must not
+     * leave `queued` forever. Set in the constructor, BELOW the Redis
+     * queue's `retry_after` (Horizon runs it there): a run longer than that is redelivered by the broker while
+     * it is still going.
+     */
+    public int $timeout = 60;
 
     public bool $failOnTimeout = true;
 
@@ -45,6 +50,9 @@ final class GenerateAccountingReport implements ShouldQueue
         public readonly Mode $mode,
     ) {
         $this->onQueue((string) Config::get('ventpay.reports.queue', 'default'));
+
+        $retryAfter = (int) Config::get('queue.connections.redis.retry_after', 90);
+        $this->timeout = max(10, min(300, $retryAfter - 15));
     }
 
     public function handle(

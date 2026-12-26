@@ -77,7 +77,7 @@ final readonly class CompositeAccountingReports implements AccountingReports
         $trial = $this->trialBalance($movement, $period, $huf, $horizon);
 
         $vatPostings = $this->postings->outputVat($period->from, $period->to, $horizon);
-        $revenuePostings = $this->postings->revenue($period->from, $period->to, $horizon);
+        $revenuePostings = $this->postings->vatBase($period->from, $period->to, $horizon);
 
         $documentIds = array_values(array_unique(array_filter(
             array_map(fn (DocumentPosting $p): ?string => $p->documentId, [...$vatPostings, ...$revenuePostings]),
@@ -88,7 +88,7 @@ final readonly class CompositeAccountingReports implements AccountingReports
             $revenuePostings,
             $this->determinations->forDocuments($documentIds),
             ledgerVat: Money::of($this->postings->outputVatTotal($period->from, $period->to, $horizon), $huf),
-            ledgerNet: Money::of($this->postings->salesRevenueTotal($period->from, $period->to, $horizon), $huf),
+            ledgerNet: Money::of($this->postings->vatBaseTotal($period->from, $period->to, $horizon), $huf),
             book: $huf,
         );
 
@@ -99,7 +99,7 @@ final readonly class CompositeAccountingReports implements AccountingReports
         );
 
         $other = array_map(
-            fn (AccountMovement $line): NonVatRevenueLine => new NonVatRevenueLine($line->account, $line->name, Money::of($line->hufMinor, $huf)),
+            fn (AccountMovement $line): NonVatRevenueLine => new NonVatRevenueLine($line->account, $line->name, Money::of($line->hufMinor, $huf), $line->kind),
             $this->postings->otherRevenue($period->from, $period->to, $horizon),
         );
 

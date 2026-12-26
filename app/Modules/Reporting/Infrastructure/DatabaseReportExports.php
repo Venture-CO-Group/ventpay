@@ -77,7 +77,9 @@ final readonly class DatabaseReportExports implements ReportExportJobs
 
     public function markReady(string $id, string $path, CarbonImmutable $expiresAt, bool $provisional): void
     {
-        $this->table()->where('id', $id)->update([
+        // Only a queued row becomes ready: a duplicate delivery may have failed it
+        // while this run was still going, and a ready row must name a file that exists.
+        $this->table()->where('id', $id)->where('status', 'queued')->update([
             'status' => 'ready', 'path' => $path, 'provisional' => $provisional,
             'expires_at' => $expiresAt, 'updated_at' => Date::now(),
         ]);
@@ -85,7 +87,8 @@ final readonly class DatabaseReportExports implements ReportExportJobs
 
     public function markFailed(string $id): void
     {
-        $this->table()->where('id', $id)->update(['status' => 'failed', 'updated_at' => Date::now()]);
+        // Only a queued row fails: a finished export is not un-finished by a late failure.
+        $this->table()->where('id', $id)->where('status', 'queued')->update(['status' => 'failed', 'updated_at' => Date::now()]);
     }
 
     public function pruneExpired(CarbonImmutable $now): array

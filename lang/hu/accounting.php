@@ -46,7 +46,6 @@ return [
         'total' => 'A részek összege',
         'ledger' => 'Főkönyvi összeg',
         'difference' => 'Különbség',
-        'non_base' => 'Nem ÁFA-alapú bevétel: ',
         'treatments' => [
             'domestic' => 'Belföldi',
             'oss' => 'OSS (egyablakos rendszer)',
@@ -54,6 +53,18 @@ return [
             'outside_scope' => 'Hatályon kívüli',
             'manual_review' => 'Kézi felülvizsgálat',
             'unclassified' => 'Besorolatlan (nincs rögzített határozat)',
+        ],
+    ],
+    'nonbase' => [
+        'title' => 'Nem ÁFA-alapú bevétel',
+        'account' => 'Számla',
+        'name' => 'Név',
+        'amount' => 'Összeg (Ft)',
+        'why' => 'Miért nem alap',
+        'note' => 'A fenti ÁFA-alaphoz nem adódik hozzá.',
+        'kinds' => [
+            'advance_taxed' => 'Előlegként már adózott (az utalvány ÁFA-ja a vásárláskor megfizetve)',
+            'other' => 'Egyéb bevétel',
         ],
     ],
     'fiscal' => [

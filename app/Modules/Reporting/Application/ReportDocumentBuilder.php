@@ -12,6 +12,7 @@ use App\Modules\Reporting\Domain\Accounting\Export\ReportCell;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportDocument;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportSection;
 use App\Modules\Reporting\Domain\Accounting\FiscalDocumentRow;
+use App\Modules\Reporting\Domain\Accounting\NonVatRevenueLine;
 use App\Modules\Reporting\Domain\Accounting\TrialBalanceRow;
 use App\Modules\Reporting\Domain\Accounting\VatBucket;
 
@@ -45,12 +46,14 @@ final class ReportDocumentBuilder
         return new ReportDocument(
             title: $t('title', ['period' => $meta->period->label()]),
             headerLines: $header,
-            sections: [
+            sections: array_values(array_filter([
                 $this->trialBalance($bundle, $t),
                 $this->vat($bundle, $t),
+                // Its own table: nobody sums these into the base above.
+                $this->nonBase($bundle, $t),
                 $this->fiscal($bundle, $t),
                 $this->psp($bundle, $t),
-            ],
+            ])),
             watermark: $meta->watermark(),
         );
     }
@@ -97,12 +100,26 @@ final class ReportDocumentBuilder
         $rows[] = [new ReportCell($t('vat.ledger')), $blank, $blank, $this->huf($vat->ledgerNet), $this->huf($vat->ledgerVat), $blank];
         $rows[] = [new ReportCell($t('vat.difference')), $blank, $blank, new ReportCell((string) $vat->netDifference(), $vat->netDifference()), new ReportCell((string) $vat->vatDifference(), $vat->vatDifference()), $blank];
 
-        // Not a VAT base: shown on their own lines, outside the sums above.
-        foreach ($bundle->otherRevenue as $line) {
-            $rows[] = [new ReportCell($t('vat.non_base').$line->account.' '.$line->name), $blank, $blank, $this->huf($line->amount), $blank, $blank];
+        return new ReportSection($t('vat.title'), [$t('vat.treatment'), $t('vat.country'), $t('vat.rate'), $t('vat.net'), $t('vat.vat'), $t('vat.documents')], $rows);
+    }
+
+    /** @param callable(string, array<string, string>=): string $t */
+    private function nonBase(AccountingReportBundle $bundle, callable $t): ?ReportSection
+    {
+        if ($bundle->otherRevenue === []) {
+            return null;
         }
 
-        return new ReportSection($t('vat.title'), [$t('vat.treatment'), $t('vat.country'), $t('vat.rate'), $t('vat.net'), $t('vat.vat'), $t('vat.documents')], $rows);
+        $rows = array_map(fn (NonVatRevenueLine $line): array => [
+            new ReportCell($line->account),
+            new ReportCell($line->name),
+            $this->huf($line->amount),
+            new ReportCell($t('nonbase.kinds.'.$line->kind)),
+        ], $bundle->otherRevenue);
+
+        $rows[] = [new ReportCell(''), new ReportCell($t('nonbase.note')), new ReportCell(''), new ReportCell('')];
+
+        return new ReportSection($t('nonbase.title'), [$t('nonbase.account'), $t('nonbase.name'), $t('nonbase.amount'), $t('nonbase.why')], $rows);
     }
 
     /** @param callable(string, array<string, string>=): string $t */

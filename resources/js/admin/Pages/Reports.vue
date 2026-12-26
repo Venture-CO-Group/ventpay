@@ -23,7 +23,8 @@ const props = defineProps<{
   livemode?: boolean
   periodStatus?: { closed: boolean; ended: boolean; covered: boolean; coveredUntil: string | null; openItems: number; closable: boolean }
   trialBalance?: { rows: TrialRow[]; totalDebit: string; totalCredit: string; balances: boolean; withheld: number }
-  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean; nonBase: { account: string; name: string; amount: string }[] }
+  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean }
+  nonBase?: { account: string; name: string; amount: string; kind: string }[]
   fiscal?: FiscalRow[]
   psp?: { fees: string; chargebacks: string; runs: RunRow[] }
   payout?: { status: string }
@@ -46,6 +47,12 @@ const vatColumns = computed<VtDataColumn<VatBucketRow & { key: string }>[]>(() =
   { key: 'net', label: t('reports.net'), align: 'right', mono: true },
   { key: 'vat', label: t('reports.vat'), align: 'right', mono: true },
   { key: 'documents', label: t('reports.documents'), align: 'right', mono: true },
+])
+const nonBaseColumns = computed<VtDataColumn<{ account: string; name: string; amount: string; kind: string }>[]>(() => [
+  { key: 'account', label: t('reports.account'), mono: true },
+  { key: 'name', label: t('reports.name') },
+  { key: 'amount', label: t('reports.amount'), align: 'right', mono: true },
+  { key: 'kind', label: t('reports.why') },
 ])
 const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
   { key: 'number', label: t('reports.number'), mono: true },
@@ -225,11 +232,18 @@ async function closePeriod(): Promise<void> {
             {{ t('reports.vatVsLedger', { vat: vat?.totalVat, ledger: vat?.ledgerVat }) }}
             <VtBadge :tone="vat?.agrees ? 'success' : 'danger'">{{ vat?.agrees ? t('reports.agrees') : t('reports.differs') }}</VtBadge>
           </p>
-          <!-- Revenue that is not a VAT base: beside the breakdown, never in it. -->
-          <p v-for="line in vat?.nonBase" :key="line.account" class="rep__meta rep__pad">
-            {{ t('reports.nonBase', { account: line.account, name: line.name, amount: line.amount }) }}
-          </p>
         </template>
+      </VtCard>
+
+      <!-- Not a VAT base, and never in the table above: its own card. -->
+      <VtCard v-if="nonBase?.length" :title="t('reports.nonBaseTitle')" :heading-level="2" :flush="true" :aria-label="t('reports.nonBaseTitle')">
+        <VtDataTable :columns="nonBaseColumns" :rows="nonBase" row-key="account" role="region" :aria-label="t('reports.nonBaseTitle')">
+          <template #cell="{ row, column, value }">
+            <template v-if="column.key === 'kind'">{{ t(`reports.nonBaseKinds.${row.kind}`) }}</template>
+            <template v-else>{{ value ?? '—' }}</template>
+          </template>
+        </VtDataTable>
+        <p class="rep__meta rep__pad">{{ t('reports.nonBaseNote') }}</p>
       </VtCard>
 
       <VtCard :title="t('reports.fiscal')" :heading-level="2" :flush="(fiscal?.length ?? 0) > 0" :aria-label="t('reports.fiscal')">

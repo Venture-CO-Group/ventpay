@@ -46,7 +46,6 @@ return [
         'total' => 'Total of the parts',
         'ledger' => 'Ledger total',
         'difference' => 'Difference',
-        'non_base' => 'Revenue that is not a VAT base: ',
         'treatments' => [
             'domestic' => 'Domestic',
             'oss' => 'OSS (one-stop shop)',
@@ -54,6 +53,18 @@ return [
             'outside_scope' => 'Outside scope',
             'manual_review' => 'Manual review',
             'unclassified' => 'Unclassified (no recorded determination)',
+        ],
+    ],
+    'nonbase' => [
+        'title' => 'Revenue that is not a VAT base',
+        'account' => 'Account',
+        'name' => 'Name',
+        'amount' => 'Amount (HUF)',
+        'why' => 'Why it is outside',
+        'note' => 'Not added to the VAT base above.',
+        'kinds' => [
+            'advance_taxed' => 'Revenue already taxed as an advance (the voucher VAT was paid at the sale)',
+            'other' => 'Other income',
         ],
     ],
     'fiscal' => [

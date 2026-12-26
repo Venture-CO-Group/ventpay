@@ -10,9 +10,15 @@ namespace App\Modules\Ledger\Domain\Query;
  */
 final readonly class AccountMovement
 {
+    /** Revenue whose VAT was already paid when the customer bought the voucher (token consumption). */
+    public const ADVANCE_TAXED = 'advance_taxed';
+
+    public const OTHER = 'other';
+
     public function __construct(
         public string $account,
         public string $name,
         public int $hufMinor,
+        public string $kind = self::OTHER,
     ) {}
 }
