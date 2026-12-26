@@ -270,7 +270,7 @@ Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2
 - **Modulhatár (NIT):** az admin `Concerns/AnswersMoneyActions` a `Platform\Http\Problem`-et használja (`Http` réteg) — a minta hat korábbi modulban is megvan; ADR vagy HUMAN-QUEUE tétel kell róla.
 - **`-co-group/ui` hiányzó komponensek (jelentve):** kulcs–érték panel, `VtSwitch`, link-gomb (`VtButton` `href`), kód-/JSON-blokk, `VtBarChart` oszloponkénti tónus, `VtQuickActions` `href`, `VtFilterField` `options`/típus, `VtDrawer` betöltés-állapot, `VtTabs`, kurzoros lapozó, `VtWizard` aszinkron kapu (`beforeNext`), mód-szimbólum a paletta fejlécéhez.
 - **Előnézet és fizetés FX:** a fizetés napi árfolyama nem érhető el (nincs determinisztikus esemény-azonosító a fizetés főkönyvi tételére); a money rail outbox-időpontjai az outbox lejárta után „ismeretlenek".
-- **Várható payout-dátum:** v2 (payout-motor).
+- **Várható payout-dátum:** ~~v2 (payout-motor)~~ **KÉSZ (`v1.51.0`, 2026-12-26; M7.12):** csak a gateway-adapter `payout_reporting` képességéből (Stripe), csak az admin UI-n; a payout-motor (v2) továbbra sincs megépítve. A mező csak a fizetés részletoldalán él, a lista-drawerben szándékosan nincs (fizetésenként egy Stripe-hívás, N+1); csak `pending` tranzakcióra és mai vagy jövőbeli napra jelenik meg.
 - **E2E:** a Playwright-specek megírva (`shell`, `lists`, `detail-pages`), a közös `ventpay_e2e` adatbázis és port miatt párhuzamosan nem futottak — a CI futtatja.
 
 ## M7 — UI v2 folytatás (még nem épül)
@@ -292,7 +292,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
-| M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | 🔒 payout-motor (v2) |
+| M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | ✅ `v1.51.0` (2026-12-26; a 🔒 payout-motor (v2) kapu feloldva a tulajdonos 2026-12-26-i döntésével, csak a Stripe-ütemezésből, csak admin UI, `/v1` nélkül; döntések: #185) |
 
 ### M7.1 — Meilisearch kereső-index
 
@@ -607,7 +607,7 @@ TILOS:
 **Ág:** `feat/m7-expected-payout`
 
 ```
-Olvasd el: spec 20.2, 20.7, 23.3. Előfeltétel: a payout-motor (v2) és gateway adapter payout_reporting képesség.
+Olvasd el: spec 20.2, 20.7, 23.3. Előfeltétel: ~~a payout-motor (v2) és~~ gateway adapter payout_reporting képesség. **A tulajdonos 2026-12-26-án megválaszolta: a kapu (🔒 payout-motor v2) feloldva — MOST épül, kizárólag a Stripe-fiók kifizetési ütemezéséből (gateway-adapter `payout_reporting`), csak az admin UI-n, `/v1`-változtatás nélkül. A ventPay saját payout-motorja (v2) továbbra sincs megépítve, és nem is érintett.**
 
 TESZT ELŐBB:
 - a mező csak payout_reporting képességet deklaráló adapternél jelenik meg; különben rejtett, nem becsült
