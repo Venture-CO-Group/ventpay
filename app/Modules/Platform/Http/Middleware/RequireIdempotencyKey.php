@@ -308,7 +308,7 @@ final class RequireIdempotencyKey
 
     private function answerFromRecord(IdempotencyRecord $record, string $fingerprint): Response
     {
-        if ($record->requestHash !== $fingerprint) {
+        if (! hash_equals($record->requestHash, $fingerprint)) {
             return Problem::response(
                 422,
                 'idempotency-key-reused',

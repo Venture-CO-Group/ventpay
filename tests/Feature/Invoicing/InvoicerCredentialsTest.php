@@ -42,7 +42,7 @@ function invoicer_rejection(callable $write): string
     return 'none';
 }
 
-function szamlazz_ok(): string
+function credential_szamlazz_ok(): string
 {
     return '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres><szamlaszam>TEST-2026-1</szamlaszam>'
         .'<szamlanetto>31000</szamlanetto><szamlabrutto>31000</szamlabrutto><pdf>JVBERi0xLjQK</pdf></xmlszamlavalasz>';
@@ -88,7 +88,7 @@ beforeEach(function () {
     Http::fake(function (Request $request) {
         $this->bodies[] = $request->body();
 
-        return Http::response(szamlazz_ok());
+        return Http::response(credential_szamlazz_ok());
     });
     $this->replace = fn (string $account, string $key, string $reason = 'Rotating the key.') => app(InvoicerCredentials::class)->replace($account, 'agent_key', new Secret($key), $reason);
 });

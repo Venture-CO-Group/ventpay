@@ -335,9 +335,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/activate',
         'POST admin/connectors/gateways/{account}/resume',
+        'POST admin/connectors/gateways/{account}/secret',
+        'POST admin/connectors/gateways/{account}/secret/remove',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
+        'POST admin/connectors/invoicers/{account}/secret',
+        'POST admin/connectors/invoicers/{account}/secret/remove',
         'POST admin/connectors/invoicers/{account}/test',
         // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
         'POST admin/customer-notifications/{event}',
