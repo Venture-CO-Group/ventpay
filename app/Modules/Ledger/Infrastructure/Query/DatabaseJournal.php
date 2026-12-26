@@ -219,7 +219,7 @@ final readonly class DatabaseJournal implements Journal
      * would not see what it just wrote, and every test in this suite runs
      * inside one.
      */
-    private function settled(Builder $query, int $settledBelow, string $table = 'journal_entries'): void
+    public static function settled(Builder $query, int $settledBelow, string $table = 'journal_entries'): void
     {
         $query->whereNull($table.'.xact_id')
             ->orWhere($table.'.xact_id', '<', $settledBelow)

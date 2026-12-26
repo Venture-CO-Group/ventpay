@@ -221,10 +221,40 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
             return null;
         }
 
+        return $this->recorded($row);
+    }
+
+    public function forDocuments(array $billingDocumentIds): array
+    {
+        $ids = array_values(array_unique(array_filter($billingDocumentIds, fn (string $id): bool => Str::isUuid($id))));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $found = [];
+
+        foreach (array_chunk($ids, 1_000) as $chunk) {
+            $rows = $this->database->connection()
+                ->table('tax_determinations')
+                ->whereIn('billing_document_id', $chunk)
+                ->get();
+
+            foreach ($rows as $row) {
+                $found[(string) $row->billing_document_id] = $this->recorded($row);
+            }
+        }
+
+        return $found;
+    }
+
+    private function recorded(object $row): RecordedDetermination
+    {
         return new RecordedDetermination(
             treatment: TaxTreatment::from((string) $row->treatment),
             rateBps: (int) $row->rate_bps,
             reference: (string) $row->reference,
+            placeOfSupply: $row->place_of_supply === null ? null : trim((string) $row->place_of_supply),
         );
     }
 }

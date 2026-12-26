@@ -45,6 +45,9 @@ use App\Modules\Admin\Http\Controllers\NotificationsController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
+use App\Modules\Admin\Http\Controllers\ReportExportController;
+use App\Modules\Admin\Http\Controllers\ReportPeriodCloseController;
+use App\Modules\Admin\Http\Controllers\ReportsController;
 use App\Modules\Admin\Http\Controllers\RestoreAfterLostDisputeController;
 use App\Modules\Admin\Http\Controllers\RetentionController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
@@ -228,6 +231,24 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 Route::get('/step-up/{challenge}', [StepUpController::class, 'start'])->whereUuid('challenge')->name('step-up.start');
             });
             Route::get('/ledger', LedgerController::class)->name('ledger');
+            // M7.10: the accounting report ("Riportok"). Money, tax and fiscal
+            // serial numbers, so `finance` and above — the close and the file
+            // requests included. Reads of the report and of a file are GETs; the
+            // two writes carry an Idempotency-Key.
+            Route::middleware('admin.session:finance')->group(function (): void {
+                Route::get('/reports', ReportsController::class)->name('reports');
+                Route::middleware(['admin.tenant'])->group(function (): void {
+                    Route::get('/reports/exports/{export}', [ReportExportController::class, 'show'])->whereUuid('export')->name('reports.exports.show');
+                    Route::get('/reports/exports/{export}/download', [ReportExportController::class, 'download'])->whereUuid('export')
+                        ->middleware('signed:relative')->name('reports.exports.download');
+                });
+                Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                    Route::post('/reports/exports', [ReportExportController::class, 'store'])->name('reports.exports.store');
+                });
+                Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
+                    Route::post('/reports/periods/{period}/close', ReportPeriodCloseController::class)->name('reports.periods.close');
+                });
+            });
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
             Route::get('/tokens', TokensController::class)->defaults('list', 'tokens')->name('tokens');
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');

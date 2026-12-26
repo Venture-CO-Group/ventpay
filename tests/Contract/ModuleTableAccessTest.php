@@ -65,6 +65,8 @@ $ownership = [
     ],
     // U3: the operator's bell. Written by the Admin listener on an outbox alarm.
     'Admin' => ['admin_notifications', 'admin_saved_views', 'admin_exports'],
+    // M7.10: the accounting report's files, queued and finished.
+    'Reporting' => ['report_exports'],
     // ADR 0003: the wizard's own state machine and probe log.
     'Integrations' => ['integration_setups', 'integration_probes'],
 ];

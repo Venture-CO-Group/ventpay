@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Infrastructure;
 
-use App\Modules\Catalog\Domain\Contracts\Catalogue;
-use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
@@ -44,7 +42,7 @@ final readonly class CompositeRevenueReport implements RevenueReport
 
     public function __construct(
         private SubscriptionReportQuery $subscriptions,
-        private Catalogue $catalogue,
+        private ChargePrices $prices,
         private Currencies $currencies,
         private Fx $fx,
         private Ledger $ledger,
@@ -172,13 +170,11 @@ final readonly class CompositeRevenueReport implements RevenueReport
             return;
         }
 
-        $prices = $this->catalogue->pricesByIds(array_map(
-            fn (RecurringCharge $charge): string => $charge->priceId,
-            $charges,
-        ));
+        // What each charge was SOLD at (the phase's pin), not its list price.
+        $priced = $this->prices->forCharges($charges);
 
-        foreach ($charges as $charge) {
-            $price = $prices[$charge->priceId] ?? null;
+        foreach ($charges as $index => $charge) {
+            $price = $priced[$index] ?? null;
 
             if ($price === null) {
                 // The same rule as the unconvertible currencies: what is left
@@ -190,7 +186,7 @@ final readonly class CompositeRevenueReport implements RevenueReport
                 continue;
             }
 
-            if (! $this->isFixed($price->definition->model)) {
+            if (! $this->prices->isFixed($price->model)) {
                 // A metered or tiered charge has no monthly amount until the
                 // month is over. Counting it as zero understates the run rate
                 // silently; inventing a figure is worse. It is counted as a
@@ -237,13 +233,5 @@ final readonly class CompositeRevenueReport implements RevenueReport
                 $ending->add($line, $charge->interval, $charge->intervalCount);
             }
         }
-    }
-
-    /**
-     * Whether a monthly amount can be known before the month happens.
-     */
-    private function isFixed(PricingModel $model): bool
-    {
-        return $model === PricingModel::Flat || $model === PricingModel::PerUnit;
     }
 }

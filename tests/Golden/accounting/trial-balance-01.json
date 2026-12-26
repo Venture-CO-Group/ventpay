@@ -1,0 +1,34 @@
+{
+  "name": "Májusi főkönyvi kivonat: HUF számla, EUR számla, fordított adózás, helyesbítő — és egy júniusi tétel az ablakon kívül",
+  "source": "Kézzel, a 01/02/03/12-es főkönyvi aranymintákból összeállítva (tests/Golden/fixtures), NEM a kód kimenetéből. A számlák UUID-k, mert a főkönyv csak valódi bizonylat-azonosítót köt a sorhoz. Az EUR számlák árfolyama: 2026-05-01 → 387.505 (127,00 EUR = 49 213 Ft, largest remainder: 38 750 + 10 463), 2026-05-04 → 390.5 (100,00 EUR = 39 050 Ft). A kivonat az ablakban [2026-05-01, 2026-06-01) a számlánkénti Ft-összegek összege.",
+  "window": {"from": "2026-05-01T00:00:00+00:00", "to": "2026-06-01T00:00:00+00:00"},
+  "documents": {
+    "huf": "00000000-0000-4000-8000-0000000000a1",
+    "eur": "00000000-0000-4000-8000-0000000000a2",
+    "reverse_charge": "00000000-0000-4000-8000-0000000000a3",
+    "june": "00000000-0000-4000-8000-0000000000a4"
+  },
+  "fx": [
+    {"currency": "EUR", "rate": "387.505", "quote_date": "2026-05-01", "unit": 1},
+    {"currency": "EUR", "rate": "390.5", "quote_date": "2026-05-04", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "document": "huf", "payload": {"total_minor": 12700, "tax_minor": 2700, "currency": "HUF", "occurred_at": "2026-05-01T08:00:00+00:00"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-1", "amount_minor": 12700, "currency": "HUF", "occurred_at": "2026-05-01T09:00:00+00:00"}},
+    {"name": "psp_fee.observed", "payload": {"payment_id": "p-1", "fee_minor": 320, "currency": "HUF", "occurred_at": "2026-05-01T09:00:00+00:00"}},
+    {"name": "billing_document.finalized", "document": "eur", "payload": {"total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-05-01T10:00:00+00:00"}},
+    {"name": "billing_document.finalized", "document": "reverse_charge", "payload": {"total_minor": 10000, "tax_minor": 0, "currency": "EUR", "occurred_at": "2026-05-04T10:00:00+00:00"}},
+    {"name": "billing_document.credited", "document": "huf", "payload": {"total_minor": 12700, "tax_minor": 2700, "receivable_relief_minor": 12700, "refund_due_minor": 0, "currency": "HUF", "occurred_at": "2026-05-10T10:00:00+00:00"}},
+    {"name": "billing_document.finalized", "document": "june", "payload": {"total_minor": 6350, "tax_minor": 1350, "currency": "HUF", "occurred_at": "2026-06-02T10:00:00+00:00"}}
+  ],
+  "expected_trial_balance": {
+    "1100": {"debit": 12700, "credit": 320},
+    "1200": {"debit": 100963, "credit": 25400},
+    "2100": {"debit": 2700, "credit": 13163},
+    "4100": {"debit": 10000, "credit": 87800},
+    "5100": {"debit": 320, "credit": 0}
+  },
+  "expected_totals": {"debit": 126683, "credit": 126683},
+  "expected_vat_by_document": {"huf": 0, "eur": 10463},
+  "expected_revenue_by_document": {"huf": 0, "eur": 38750, "reverse_charge": 39050}
+}

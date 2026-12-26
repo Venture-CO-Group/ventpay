@@ -1,0 +1,298 @@
+<script setup lang="ts">
+import { Head, Link, router } from '@inertiajs/vue3'
+import { VtBadge, VtBanner, VtButton, VtCard, VtDataTable, VtEmptyState, VtPageHeader, VtModal, type VtDataColumn } from '@venture-co-group/ui'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { adminRequest, SignedOut } from '../Composables/adminRequest'
+import AdminLayout from '../Layouts/AdminLayout.vue'
+
+type TrialRow = { account: string; name: string; type: string; debit: string; credit: string }
+type VatBucketRow = { treatment: string; country: string | null; rate: string | null; net: string; vat: string; documents: number }
+type FiscalRow = { number: string; kind: string; issuedAt: string; document: string | null; total: string | null; tax: string | null; fiscal: boolean }
+type RunRow = { provider: string; from: string; until: string; currency: string; state: string; provider_total: string; recorded_total: string; ledger_total: string | null; openItems: number }
+type ExportRow = { id: string; period: string; format: string; status: string; createdAt: string }
+type PeriodChoice = { label: string; closed: boolean; ended: boolean }
+
+// Every figure arrives formatted by the server; the page adds nothing up.
+const props = defineProps<{
+  tenant: string | null
+  period?: string
+  periods?: PeriodChoice[]
+  provisional?: boolean
+  watermark?: string | null
+  livemode?: boolean
+  periodStatus?: { closed: boolean; ended: boolean; covered: boolean; coveredUntil: string | null; openItems: number; closable: boolean }
+  trialBalance?: { rows: TrialRow[]; totalDebit: string; totalCredit: string; balances: boolean; withheld: number }
+  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean; undeterminable: string[] }
+  nonBase?: { account: string; name: string; amount: string; kind: string }[]
+  fiscal?: FiscalRow[]
+  psp?: { fees: string; chargebacks: string; runs: RunRow[] }
+  payout?: { status: string }
+  exports?: ExportRow[]
+  formats?: string[]
+}>()
+
+const { t } = useI18n()
+
+const trialColumns = computed<VtDataColumn<TrialRow>[]>(() => [
+  { key: 'account', label: t('reports.account'), mono: true },
+  { key: 'name', label: t('reports.name') },
+  { key: 'debit', label: t('reports.debit'), align: 'right', mono: true },
+  { key: 'credit', label: t('reports.credit'), align: 'right', mono: true },
+])
+const vatColumns = computed<VtDataColumn<VatBucketRow & { key: string }>[]>(() => [
+  { key: 'treatment', label: t('reports.treatment') },
+  { key: 'country', label: t('reports.country') },
+  { key: 'rate', label: t('reports.rate'), align: 'right', mono: true },
+  { key: 'net', label: t('reports.net'), align: 'right', mono: true },
+  { key: 'vat', label: t('reports.vat'), align: 'right', mono: true },
+  { key: 'documents', label: t('reports.documents'), align: 'right', mono: true },
+])
+const nonBaseColumns = computed<VtDataColumn<{ account: string; name: string; amount: string; kind: string }>[]>(() => [
+  { key: 'account', label: t('reports.account'), mono: true },
+  { key: 'name', label: t('reports.name') },
+  { key: 'amount', label: t('reports.amount'), align: 'right', mono: true },
+  { key: 'kind', label: t('reports.why') },
+])
+const fiscalColumns = computed<VtDataColumn<FiscalRow>[]>(() => [
+  { key: 'number', label: t('reports.number'), mono: true },
+  { key: 'kind', label: t('reports.kind') },
+  { key: 'issuedAt', label: t('reports.issuedAt'), mono: true },
+  { key: 'total', label: t('reports.total'), align: 'right', mono: true },
+  { key: 'tax', label: t('reports.tax'), align: 'right', mono: true },
+])
+const runColumns = computed<VtDataColumn<RunRow & { key: string }>[]>(() => [
+  { key: 'provider', label: t('reports.provider') },
+  { key: 'from', label: t('reports.from'), mono: true },
+  { key: 'until', label: t('reports.until'), mono: true },
+  { key: 'provider_total', label: t('reports.providerTotal'), align: 'right', mono: true },
+  { key: 'recorded_total', label: t('reports.recordedTotal'), align: 'right', mono: true },
+  { key: 'ledger_total', label: t('reports.ledgerTotal'), align: 'right', mono: true },
+  { key: 'openItems', label: t('reports.openItems'), align: 'right', mono: true },
+])
+
+const vatRows = computed(() => (props.vat?.buckets ?? []).map((b, i) => ({ ...b, key: String(i) })))
+const runRows = computed(() => (props.psp?.runs ?? []).map((r, i) => ({ ...r, key: String(i) })))
+
+// --- Files -----------------------------------------------------------------
+type Poll = { status: 'queued' | 'ready' | 'failed' | 'expired'; download: string | null }
+
+const working = ref<string | null>(null)
+const failed = ref(false)
+const download = ref<string | null>(null)
+let timer: ReturnType<typeof setTimeout> | undefined
+
+onBeforeUnmount(() => {
+  if (timer !== undefined) clearTimeout(timer)
+})
+
+async function poll(url: string): Promise<void> {
+  try {
+    const answer = await adminRequest<Poll>('GET', url)
+
+    if (answer === null || answer.status === 'failed' || answer.status === 'expired') {
+      failed.value = true
+      working.value = null
+    } else if (answer.status === 'ready' && answer.download !== null) {
+      download.value = answer.download
+      working.value = null
+    } else {
+      timer = setTimeout(() => void poll(url), 2000)
+    }
+  } catch (e) {
+    if (e instanceof SignedOut) window.location.reload()
+    else {
+      failed.value = true
+      working.value = null
+    }
+  }
+}
+
+async function requestFile(format: string): Promise<void> {
+  working.value = format
+  failed.value = false
+  download.value = null
+
+  try {
+    const answer = await adminRequest<{ status: string; poll: string }>('POST', '/admin/reports/exports', {
+      body: { period: props.period, format },
+      write: true,
+    })
+
+    if (answer === null) {
+      failed.value = true
+      working.value = null
+    } else {
+      void poll(answer.poll)
+    }
+  } catch (e) {
+    if (e instanceof SignedOut) window.location.reload()
+    else {
+      failed.value = true
+      working.value = null
+    }
+  }
+}
+
+// --- Close -----------------------------------------------------------------
+const confirming = ref(false)
+const closing = ref(false)
+const closeFailed = ref(false)
+
+async function closePeriod(): Promise<void> {
+  closing.value = true
+  closeFailed.value = false
+
+  try {
+    const answer = await adminRequest<{ closed: boolean }>('POST', `/admin/reports/periods/${props.period}/close`, { write: true })
+
+    if (answer?.closed === true) {
+      confirming.value = false
+      router.reload()
+    } else {
+      closeFailed.value = true
+    }
+  } catch (e) {
+    if (e instanceof SignedOut) window.location.reload()
+    else closeFailed.value = true
+  } finally {
+    closing.value = false
+  }
+}
+</script>
+
+<template>
+  <AdminLayout>
+    <Head :title="t('nav.reports')" />
+
+    <VtPageHeader :title="t('nav.reports')" :description="t('reports.lede')" />
+
+    <VtEmptyState v-if="!tenant" :heading-level="2" :title="t('dashboard.pickTenant')" icon="building" />
+
+    <template v-else>
+      <!-- The same words the files carry: a provisional figure gets quoted as
+           the book of record unless the page says what it is. -->
+      <VtBanner v-if="provisional" tone="warning" role="status" class="rep__gap">{{ watermark }} — {{ t('notice.provisional') }}</VtBanner>
+      <VtBanner v-if="livemode === false" tone="info" role="status" class="rep__gap">{{ t('reports.testWorld') }}</VtBanner>
+
+      <nav class="rep__periods" :aria-label="t('reports.period')">
+        <VtButton
+          v-for="p in periods"
+          :key="p.label"
+          :as="Link"
+          :href="`/admin/reports?period=${p.label}`"
+          :variant="p.label === period ? 'primary' : 'secondary'"
+          size="sm"
+        >
+          {{ p.label }}
+        </VtButton>
+      </nav>
+
+      <VtCard :title="t('reports.close')" :heading-level="2" :aria-label="t('reports.close')">
+        <p class="rep__meta">
+          <VtBadge v-if="periodStatus?.closed" tone="neutral">{{ t('reports.closed') }}</VtBadge>
+          <VtBadge v-else-if="!periodStatus?.ended" tone="info">{{ t('reports.notEnded') }}</VtBadge>
+          <VtBadge v-else-if="periodStatus?.closable" tone="success">{{ t('reports.closable') }}</VtBadge>
+          <VtBadge v-else tone="warning">{{ t('reports.notReconciled', { open: periodStatus?.openItems ?? 0 }) }}</VtBadge>
+        </p>
+        <VtButton v-if="periodStatus?.closable" variant="primary" @click="confirming = true">{{ t('reports.closeAction') }}</VtButton>
+      </VtCard>
+
+      <VtCard :title="t('reports.files')" :heading-level="2" :aria-label="t('reports.files')">
+        <div class="rep__row">
+          <VtButton v-for="f in formats" :key="f" variant="secondary" icon="download" :loading="working === f" :disabled="working !== null" @click="requestFile(f)">
+            {{ f.toUpperCase() }}
+          </VtButton>
+          <VtButton v-if="download" as="a" variant="primary" icon="download" :href="download" download>{{ t('reports.download') }}</VtButton>
+        </div>
+        <VtBanner v-if="failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
+      </VtCard>
+
+      <VtCard :title="t('reports.trialBalance')" :heading-level="2" :flush="(trialBalance?.rows.length ?? 0) > 0" :aria-label="t('reports.trialBalance')">
+        <p v-if="!trialBalance?.rows.length" class="rep__meta">{{ t('reports.none') }}</p>
+        <template v-else>
+          <VtDataTable :columns="trialColumns" :rows="trialBalance.rows" row-key="account" role="region" :aria-label="t('reports.trialBalance')" />
+          <p class="rep__meta rep__pad">
+            {{ t('reports.totals', { debit: trialBalance.totalDebit, credit: trialBalance.totalCredit }) }}
+            <VtBadge :tone="trialBalance.balances ? 'success' : 'danger'">{{ trialBalance.balances ? t('reports.balances') : t('reports.unbalanced') }}</VtBadge>
+          </p>
+        </template>
+      </VtCard>
+
+      <VtCard :title="t('reports.vatAnalytics')" :heading-level="2" :flush="vatRows.length > 0" :aria-label="t('reports.vatAnalytics')">
+        <p v-if="!vatRows.length" class="rep__meta">{{ t('reports.none') }}</p>
+        <template v-else>
+          <VtDataTable :columns="vatColumns" :rows="vatRows" row-key="key" role="region" :aria-label="t('reports.vatAnalytics')">
+            <template #cell="{ row, column, value }">
+              <template v-if="column.key === 'treatment'">{{ t(`reports.treatments.${row.treatment}`) }}</template>
+              <template v-else>{{ value ?? '—' }}</template>
+            </template>
+          </VtDataTable>
+          <VtBanner v-for="id in vat?.undeterminable" :key="id" tone="warning" role="alert" class="rep__gap">{{ t('reports.baseUndeterminable', { document: id === '-' ? t('reports.noDocument') : id }) }}</VtBanner>
+          <p class="rep__meta rep__pad">
+            {{ t('reports.vatVsLedger', { vat: vat?.totalVat, ledger: vat?.ledgerVat }) }}
+            <VtBadge :tone="vat?.agrees ? 'success' : 'danger'">{{ vat?.agrees ? t('reports.agrees') : t('reports.differs') }}</VtBadge>
+          </p>
+        </template>
+      </VtCard>
+
+      <!-- Not a VAT base, and never in the table above: its own card. -->
+      <VtCard v-if="nonBase?.length" :title="t('reports.nonBaseTitle')" :heading-level="2" :flush="true" :aria-label="t('reports.nonBaseTitle')">
+        <VtDataTable :columns="nonBaseColumns" :rows="nonBase" row-key="account" role="region" :aria-label="t('reports.nonBaseTitle')">
+          <template #cell="{ row, column, value }">
+            <template v-if="column.key === 'kind'">{{ t(`reports.nonBaseKinds.${row.kind}`) }}</template>
+            <template v-else>{{ value ?? '—' }}</template>
+          </template>
+        </VtDataTable>
+        <p class="rep__meta rep__pad">{{ t('reports.nonBaseNote') }}</p>
+      </VtCard>
+
+      <VtCard :title="t('reports.fiscal')" :heading-level="2" :flush="(fiscal?.length ?? 0) > 0" :aria-label="t('reports.fiscal')">
+        <p v-if="!fiscal?.length" class="rep__meta">{{ t('reports.none') }}</p>
+        <VtDataTable v-else :columns="fiscalColumns" :rows="fiscal" row-key="number" role="region" :aria-label="t('reports.fiscal')" />
+      </VtCard>
+
+      <VtCard :title="t('reports.psp')" :heading-level="2" :flush="runRows.length > 0" :aria-label="t('reports.psp')">
+        <p class="rep__meta rep__pad">{{ t('reports.fees', { fees: psp?.fees, chargebacks: psp?.chargebacks }) }}</p>
+        <VtDataTable v-if="runRows.length" :columns="runColumns" :rows="runRows" row-key="key" role="region" :aria-label="t('reports.psp')" />
+        <p v-else class="rep__meta rep__pad">{{ t('reports.noRuns') }}</p>
+        <!-- Not a zero: nothing records a payout yet. -->
+        <VtBanner v-if="payout?.status === 'not_available'" tone="info" role="status">{{ t('reports.payoutNotAvailable') }}</VtBanner>
+      </VtCard>
+    </template>
+
+    <VtModal :open="confirming" :title="t('reports.closeConfirmTitle', { period })" @close="confirming = false">
+      <p class="rep__meta">{{ t('reports.closeConfirmBody') }}</p>
+      <VtBanner v-if="closeFailed" tone="danger" role="alert">{{ t('reports.closeFailed') }}</VtBanner>
+      <div class="rep__row">
+        <VtButton variant="ghost" @click="confirming = false">{{ t('reports.cancel') }}</VtButton>
+        <VtButton variant="primary" :loading="closing" :disabled="closing" @click="closePeriod">{{ t('reports.closeAction') }}</VtButton>
+      </div>
+    </VtModal>
+  </AdminLayout>
+</template>
+
+<style scoped>
+.rep__gap {
+  margin-block-end: var(--vt-space-4);
+}
+
+.rep__periods,
+.rep__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
+  margin-block-end: var(--vt-space-4);
+}
+
+.rep__meta {
+  margin: 0;
+  color: var(--vt-text-tertiary);
+  font: var(--vt-type-caption);
+}
+
+.rep__pad {
+  padding: var(--vt-space-3) var(--vt-space-4);
+}
+</style>

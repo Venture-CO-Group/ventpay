@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -16,6 +17,7 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\UnreportableCharge;
+use App\Modules\Reporting\Infrastructure\ChargePrices;
 use App\Modules\Reporting\Infrastructure\CompositeRevenueReport;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionReportQuery;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -285,7 +287,7 @@ it('a FEL NEM OLDHATÓ ár nem tűnik el csendben az ütemből', function () {
 
     $report = new CompositeRevenueReport(
         app(SubscriptionReportQuery::class),
-        $catalogue,
+        new ChargePrices($catalogue, app(PriceResolver::class), app(Currencies::class)),
         app(Currencies::class),
         app(Fx::class),
         app(Ledger::class),

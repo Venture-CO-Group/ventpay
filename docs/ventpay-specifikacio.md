@@ -1410,7 +1410,7 @@ Teljes előfizetés-motor, adómeghatározás, dunning, entitlement, token, ledg
 | Devizánkénti kimutatások (W5) | 20.12 |
 | Várható payout-dátum | payout-motor: v2 |
 
-A 23.2 „könyvelőprogram-szintű riportok" nem-cél a könyvelési riport M7-es felvételével feszültségben van: a riport a ledger kivonata, nem könyvelőprogram — a tulajdonosnak kell megerősítenie.
+A 23.2 „könyvelőprogram-szintű riportok" nem-cél a könyvelési riport M7-es felvételével feszültségben volt: a riport a ledger kivonata, nem könyvelőprogram. **Megválaszolva (tulajdonos, 2026-12-26): a teljes változat készül** — CSV/XLSX/PDF export, PSP-díj és payout egyeztetés, időszakzárás (HUMAN-QUEUE #186). A riport továbbra is a ledger olvasása; könyvelőprogram-funkció (főkönyvi írás, ellenszámlázás) nem épül.
 
 ### 23.3 v2 irány
 

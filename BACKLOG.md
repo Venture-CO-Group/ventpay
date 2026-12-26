@@ -290,7 +290,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
 | M7.8 | Connector-titok bevitel (`venture/kms`) | `feat/m7-connector-secrets` | 🟡 **M7.8a** (infrastruktúra, felület nélkül): `v1.45.0` (2026-12-26; ADR 0014; a tulajdonos jóváhagyta a `venture/kms`, `venture/crypto-core` függőséget és az `ext-ffi`-t, 2026-12-26 — #183). Következik **M7.8b**: a két titok-tábla, a credentials-szerződések és resolverek, a bemeneti ellenőrzések, az admin csak írható mezői, `import-env`, doksik. |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
-| M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
+| M7.10 | Könyvelési riport | `feat/m7-accounting-report` | ✅ teljes változat (`v1.52.0`, 2026-12-26; a spec 23.2a feszültség megválaszolva: HUMAN-QUEUE #186) |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
 | M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | ✅ `v1.51.0` (2026-12-26; a 🔒 payout-motor (v2) kapu feloldva a tulajdonos 2026-12-26-i döntésével, csak a Stripe-ütemezésből, csak admin UI, `/v1` nélkül; döntések: #185) |
 
@@ -556,7 +556,7 @@ TILOS:
 **Ág:** `feat/m7-accounting-report`
 
 ```
-Olvasd el: spec 11, 14, 20.12, 23.2. Előfeltétel: U2 (livemode), U12; a tulajdonos megerősítése a 23.2 nem-cél feszültségről.
+Olvasd el: spec 11, 14, 20.12, 23.2. Előfeltétel: U2 (livemode), U12. A 23.2 nem-cél feszültséget a tulajdonos 2026-12-26-án megválaszolta: a TELJES változat készül (CSV/XLSX/PDF, PSP-díj és payout egyeztetés, időszakzárás) — HUMAN-QUEUE #186.
 
 TESZT ELŐBB:
 - LEDGER_AUTHORITATIVE=false mellett minden kimenet (CSV/XLSX/PDF) "IDEIGLENES" vízjelet kap
@@ -577,6 +577,10 @@ TILOS:
 - float pénzen
 - a riport futtatása a `payments` queue-n (a riport nem terhelheti a fizetési sort)
 ```
+
+**Utólagos teendők (M7.10 review, 2026-12-26):**
+- **Nagy bérlők riportjai külön queue-kapcsolaton.** A riport-job időkorlátja `retry_after − 15` (jelenleg 75 s), mert a Redis-sor 90 s után újraküldi a még futó jobot. Egy nagy bérlő havi riportja ennél tovább tarthat: külön queue-kapcsolat (pl. `redis-reports`) nagyobb `retry_after`-rel és saját Horizon-felügyelővel, a job `$timeout`-ja ehhez igazodva.
+- **`source_event_type` oszlop a `journal_entries`-en** — a hosszú távú helyettesítője a leírás szerinti szabály-felismerésnek. A riport ma a bejegyzés `description`-jéből ismeri fel a szabályát (az ÁFA-alap, a visszaírás, az ismeretlen ÁFA-mozgás jelölése); a leírások egyediségét és az ÁFA-t mozgató szabályok listáját `tests/Contract/LedgerMappingDescriptionsTest` őrzi, de egy oszlop (a forrásesemény típusa) kiváltaná az átnevezési kockázatot. Migráció: a meglévő bejegyzések visszatöltése a leírásból.
 
 ### M7.11 — W5 devizánkénti kimutatások
 

@@ -389,7 +389,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + M7.3 (ADR 0008): the plan wizard's country-price step, set and remove.
     // + M7.2: the realtime channel authorisation.
     // + M7.8b (ADR 0014): the owner's secret entry and removal, per gateway and invoicer account (4).
-    expect($routes)->toHaveCount(107);
+    // + M7.10: the accounting report — the page, the export request/poll/download and the month close.
+    expect($routes)->toHaveCount(112);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
