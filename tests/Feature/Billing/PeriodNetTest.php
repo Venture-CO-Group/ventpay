@@ -129,3 +129,91 @@ it('ha az adó nem dönthető el (nincs cím), a period_net a kiírt összeg és
     expect($data['period_net_determined'])->toBeFalse()
         ->and($data['period_net']['amount_minor'])->toBe(16_000);
 });
+
+/**
+ * Owner decision 2026-12-26 (HUMAN-QUEUE #179 f): `period_total`, the GROSS the customer pays for
+ * the period, from the same document computation. Additive; `period_total_determined` mirrors
+ * `period_net_determined` but is also false for net-priced lines without an address, because
+ * the tax to add to them is just as undecided.
+ */
+function pn_round_half_away(int $numerator, int $denominator): int
+{
+    $quotient = intdiv(2 * abs($numerator) + $denominator, 2 * $denominator);
+
+    return $numerator < 0 ? -$quotient : $quotient;
+}
+
+it('csak nettó sorokon a period_total a nettó + az adó', function () {
+    $v1 = pn_version($this, 31_000, TaxBehavior::Exclusive);
+    $v2 = pn_version($this, 62_000, TaxBehavior::Exclusive);
+
+    $data = pn_preview($this, pn_subscription($this, $v1), $v2);
+
+    // net 16 000, tax 27% = 4 320.
+    expect($data['period_total']['amount_minor'])->toBe(16_000 + 4_320)
+        ->and($data['period_total']['currency'])->toBe('HUF')
+        ->and($data['period_total_determined'])->toBeTrue();
+});
+
+it('vegyes sorokon a period_total a bizonylat végösszege: nettó + bruttó + a nettó rész adója', function () {
+    $v1 = pn_version($this, 31_000, TaxBehavior::Exclusive);
+    $v2 = pn_version($this, 62_000, TaxBehavior::Inclusive);
+
+    $data = pn_preview($this, pn_subscription($this, $v1), $v2);
+
+    // N = -16 000, G = 32 000; T_n = -4 320, the gross part's tax is already inside G.
+    expect($data['period_total']['amount_minor'])->toBe(-16_000 + 32_000 + pn_round_half_away(-16_000 * 2_700, 10_000));
+});
+
+it('tulajdonság: a period_total mindig period_net + a bizonylat adója, bármilyen nettó/bruttó keverékre', function () {
+    mt_srand(20261226);
+
+    for ($i = 0; $i < 12; $i++) {
+        // The request in the previous round released the tenant binding.
+        $this->context->bind($this->tenant->id, Mode::Test);
+        Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+        $this->plan = $this->catalogue->createPlan('ventstudio', 'p'.$i, 'P'.$i)->id;
+        $b1 = mt_rand(0, 1) ? TaxBehavior::Inclusive : TaxBehavior::Exclusive;
+        $b2 = mt_rand(0, 1) ? TaxBehavior::Inclusive : TaxBehavior::Exclusive;
+        $v1 = pn_version($this, mt_rand(1_000, 90_000), $b1);
+        $v2 = pn_version($this, mt_rand(1_000, 90_000), $b2);
+
+        $data = pn_preview($this, pn_subscription($this, $v1), $v2);
+
+        $net = 0;
+        $gross = 0;
+
+        foreach ($data['lines'] as $line) {
+            $line['tax_behavior'] === 'inclusive'
+                ? $gross += $line['amount']['amount_minor']
+                : $net += $line['amount']['amount_minor'];
+        }
+
+        $taxAdded = pn_round_half_away($net * 2_700, 10_000);
+        $taxInside = pn_round_half_away($gross * 2_700, 12_700);
+
+        expect($data['period_net']['amount_minor'])->toBe($net + $gross - $taxInside)
+            ->and($data['period_total']['amount_minor'])->toBe($net + $gross + $taxAdded)
+            ->and($data['period_total']['amount_minor'])->toBe($data['period_net']['amount_minor'] + $taxAdded + $taxInside)
+            ->and($data['period_total'])->not->toHaveKey('amount')
+            ->and($data['period_total_determined'])->toBeTrue();
+    }
+});
+
+it('ha az adó nem dönthető el (nincs cím), a period_total null és a period_total_determined hamis — bruttó soroknál is, nettó soroknál is', function () {
+    foreach ([TaxBehavior::Inclusive, TaxBehavior::Exclusive] as $behavior) {
+        $this->context->bind($this->tenant->id, Mode::Test);
+        Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+        $this->plan = $this->catalogue->createPlan('ventstudio', 'u'.$behavior->value, 'U')->id;
+        $v1 = pn_version($this, 31_000, $behavior);
+        $v2 = pn_version($this, 62_000, $behavior);
+
+        $data = pn_preview($this, pn_subscription($this, $v1, withAddress: false), $v2);
+
+        expect($data['period_total'])->toBeNull()
+            ->and($data['period_total_determined'])->toBeFalse()
+            // The existing pair is untouched.
+            ->and($data['period_net']['amount_minor'])->toBe(16_000)
+            ->and($data['period_net_determined'])->toBe($behavior === TaxBehavior::Exclusive);
+    }
+});
