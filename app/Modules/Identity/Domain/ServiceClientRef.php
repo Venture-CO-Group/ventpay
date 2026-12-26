@@ -27,7 +27,20 @@ final readonly class ServiceClientRef
         public ?array $planAllowList,
         public CredentialStatus $credentialStatus,
         public ?Carbon $revokedAt = null,
+        // Owner of its prefix, or a read-only companion of the owner
+        // (`PrefixRole`). Last and defaulted, so every existing positional
+        // caller keeps meaning what it meant: an owner.
+        public PrefixRole $prefixRole = PrefixRole::Owner,
     ) {}
+
+    /**
+     * A read-only companion of the prefix's owner: it reads what the owner
+     * reads and never writes — the prefix guards refuse it as a writer.
+     */
+    public function isPrefixReader(): bool
+    {
+        return $this->prefixRole === PrefixRole::Reader;
+    }
 
     public function isRevoked(): bool
     {

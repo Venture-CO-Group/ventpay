@@ -3,6 +3,35 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
+
+Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not
+touched; no golden fixture changes. One expand-only migration. Decisions and the human step: HUMAN-QUEUE #184.
+
+### Added
+- **`ventpay:register-service-client … --reader`**: a strictly read-only client on a prefix another client of the tenant
+  already owns — ventSSO reading the licences of ventHub's `venthub:` customers (`GET /v1/customers/{ref}/licences`) to grant
+  app access after a subscription webhook. A reader sees exactly what the owner sees on read endpoints and never writes.
+  It may hold only `*.read` scopes (`ServiceScope::readOnly()`, derived from the names, so a new `*.write` scope is a write
+  the moment it exists), needs a live (not revoked) owner of the same prefix at registration (the owner row is locked, so a
+  concurrent revoke cannot slip between the check and the insert), and is audited like every registration
+  (`service_client.registered`, now with `prefix_role`).
+- **`service_clients.prefix_role`** (`owner` | `reader`, `not null default 'owner'`: every existing row is an owner) —
+  migration `2027_01_02_100000`. `service_clients_tenant_customer_ref_prefix_unique` now counts owners only (rebuilt under a
+  new name and swapped, same final name); CHECK constraints: a known role, a reader has a prefix, and every scope of a reader
+  is a string ending in `.read`. `down()` refuses while a reader shares a live prefix with its owner, rather than turning it
+  into a second owner.
+- `PrefixRole` (Identity domain) with `ceiling()`; `ServiceClientRef::$prefixRole` and `isPrefixReader()`;
+  `ServiceClients::register(…, PrefixRole $prefixRole = PrefixRole::Owner)`.
+
+### Changed
+- **Defence in depth, whatever a reader's row says:** `ServiceClientLookup` narrows a reader's granted scopes to the read ones
+  on every request, so a write scope can never reach `RequireScope`; the prefix guards of `Customers` (create, the "pin") and
+  `Merchants` refuse a reader as a writer (`external-ref-prefix-mismatch`).
+- `ServiceClients::prefixIsLive()` answers for owners only, the same rows the unique index counts: a person may not write
+  under a prefix only a reader still names, and the wizard may start a new owner on it.
+- Two owners on one prefix are still refused (`customer-ref-prefix-taken`); revoking the owner never promotes a reader.
+
 ## [1.45.1] — unreleased — link variables reach ventMail in t:variables
 
 Every live switch stays `false` (`VENTMAIL_ENABLED` was `false`, so no customer was hit); `/v1` is untouched; no migration;

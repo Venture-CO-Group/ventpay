@@ -691,9 +691,13 @@ final class DatabaseMerchants implements Merchants
         }
 
         if ($actor->type === 'service_client' && $actor->id !== null) {
-            $prefix = $this->serviceClients->find($actor->id)->customerRefPrefix;
+            $client = $this->serviceClients->find($actor->id);
+            $prefix = $client->customerRefPrefix;
 
-            if ($prefix === null || $given !== $prefix) {
+            // A read-only companion of the prefix's owner reads under it and
+            // never writes (`PrefixRole::Reader`, 2026-12-26): whatever its
+            // scopes say, it pins nothing under the prefix.
+            if ($prefix === null || $given !== $prefix || $client->isPrefixReader()) {
                 throw ExternalRefPrefixMismatch::forClient($actor->id);
             }
 
