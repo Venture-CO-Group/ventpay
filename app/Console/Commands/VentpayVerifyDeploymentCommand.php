@@ -15,13 +15,13 @@ use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Secrets\Secret;
 use App\Modules\Platform\Domain\Secrets\SecretBinding;
 use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Infrastructure\Secrets\PreloadProbe;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
-use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -392,27 +392,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             return null;
         }
 
-        $ffi = strtolower(trim((string) ini_get('ffi.enable')));
-
-        if (in_array($ffi, ['', '0', 'false', 'off', 'no'], true)) {
-            return "ffi.enable is '{$ffi}': php-fpm cannot use the crypto-core binding. Set ffi.enable=preload.";
-        }
-
-        $preload = (string) ini_get('opcache.preload');
-
-        if ($preload === '' || ! is_file($preload)) {
-            return 'opcache.preload is not set to a readable file: with ffi.enable=preload php-fpm would refuse the crypto-core binding and bind the Null sealer.';
-        }
-
-        $user = function_exists('posix_geteuid') ? (string) (posix_getpwuid(posix_geteuid())['name'] ?? '') : '';
-        $child = new Process([
-            PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.preload='.$preload,
-            ...($user === '' ? [] : ['-d', 'opcache.preload_user='.$user]),
-            '-r', 'exit(class_exists("Venture\\Crypto\\VentureCrypto", false) ? 0 : 3);',
-        ], timeout: 30);
-        $child->run();
-
-        return $child->isSuccessful() ? null : 'opcache.preload does not load the crypto-core binding (a PHP that preloads '.basename($preload).' does not have Venture\\Crypto\\VentureCrypto): php-fpm would bind the Null sealer.';
+        return (new PreloadProbe)->problem(
+            (string) ini_get('ffi.enable'),
+            (string) ini_get('opcache.preload'),
+            (string) ini_get('opcache.enable'),
+        );
     }
 
     private function merchantSecretsKeyIsUsable(): ?string

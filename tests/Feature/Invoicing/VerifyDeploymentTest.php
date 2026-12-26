@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
+use App\Modules\Platform\Infrastructure\Secrets\PreloadProbe;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
@@ -532,15 +533,43 @@ it('connector-secret KMS: a ring without a usable library FAILS the deployment c
         ->assertFailed();
 });
 
-it('connector-secret KMS: a ring with the library passes the sealer check; the php-fpm check names what it needs', function () {
+it('connector-secret KMS: a ring with the library passes the sealer check; the php-fpm check names the missing preload', function () {
+    if ((string) ini_get('opcache.preload') !== '') {
+        $this->markTestSkipped('opcache.preload is configured in this PHP (the dev image sets it): the failing branch cannot be shown here.');
+    }
+
     config()->set('ventpay.kms.keys', 'k1:'.base64_encode(hash('sha256', 'ventpay-verify-ring', true)));
     config()->set('ventpay.kms.active_kid', 'k1');
     config()->set('ventpay.kms.library', require_crypto_core());
     app()->forgetInstance(SecretSealer::class);
 
-    // The php-fpm half cannot pass in a test process (no preload is configured here): it must say what it found.
+    // The label of the php-fpm check contains "opcache.preload" itself, so only the concrete reason proves anything.
     $this->artisan('ventpay:verify-deployment')
         ->expectsOutputToContain('ok    connector-secret KMS (ADR 0014): the sealer is available')
-        ->expectsOutputToContain('opcache.preload')
+        ->expectsOutputToContain('opcache.preload is not set to a readable file')
         ->assertFailed();
+});
+
+it('connector-secret KMS: the php-fpm probe passes for the production preload file (a child PHP that preloads it finds the binding)', function () {
+    $probe = new PreloadProbe;
+
+    expect($probe->problem('preload', base_path('docker/prod/preload.php'), '1'))->toBeNull()
+        ->and($probe->problem('preload', base_path('docker/php/preload.php'), '1'))->toBeNull();
+});
+
+it('connector-secret KMS: the php-fpm probe fails for a preload that loads nothing, a missing file, ffi off and opcache off', function () {
+    $empty = tempnam(sys_get_temp_dir(), 'preload');
+    file_put_contents($empty, "<?php\n");
+
+    try {
+        $probe = new PreloadProbe;
+
+        expect($probe->problem('preload', $empty, '1'))->toContain('does not load the crypto-core binding')
+            ->and($probe->problem('preload', '/nonexistent/preload.php', '1'))->toContain('opcache.preload is not set to a readable file')
+            ->and($probe->problem('false', base_path('docker/prod/preload.php'), '1'))->toContain('ffi.enable')
+            ->and($probe->problem('preload', base_path('docker/prod/preload.php'), '0'))->toContain('opcache.enable is off')
+            ->and($probe->problem('preload', base_path('docker/prod/preload.php'), ''))->toContain('opcache.enable is off');
+    } finally {
+        unlink($empty);
+    }
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Console\Commands\VentpayRunOwnerMaintenanceCommand;
 use App\Modules\Platform\Application\Secrets\RewrapSealedSecrets;
 use App\Modules\Platform\Application\Secrets\WalksSealedColumns;
+use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -533,4 +534,42 @@ it('audits a row it cannot even bind under the row\'s own world, not always the 
     expect($audit)->toHaveCount(1)
         ->and($audit[0]->livemode)->toBeTrue()
         ->and(json_decode((string) $audit[0]->changes, true)['failed'])->toBe(1);
+});
+
+it('a failing audit between the two worlds of a batch never records the first world twice', function () {
+    $old = activate_kid('k0');
+    $tenant = probe_tenant('alpha');
+    probe_row($tenant, false, $old);
+    probe_row($tenant, true, $old);
+    $real = activate_kid('k1');
+
+    $real_audit = app(AuditLog::class);
+    $failing = new class($real_audit) implements AuditLog
+    {
+        public int $calls = 0;
+
+        public function __construct(private AuditLog $inner) {}
+
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if (++$this->calls === 2) {
+                throw new RuntimeException('the audit store is down');
+            }
+
+            $this->inner->record($action, $resourceType, $resourceId, $actor, $changes);
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void
+        {
+            $this->inner->recordChange($action, $resourceType, $resourceId, $actor, $before, $after);
+        }
+    };
+
+    $run = new RewrapSealedSecrets($real, app(SealedColumns::class), app(WalksSealedColumns::class), app(TenantContext::class), $failing);
+
+    expect(fn () => $run->run(PROBE_CONNECTION))->toThrow(RuntimeException::class, 'the audit store is down');
+
+    // One world was audited (once); the second world's audit is the one that failed — and nothing was recorded again.
+    expect($failing->calls)->toBe(2)
+        ->and($this->owner->table('audit_logs')->where('tenant_id', $tenant)->where('action', 'connector_secret.rewrapped')->count())->toBe(1);
 });

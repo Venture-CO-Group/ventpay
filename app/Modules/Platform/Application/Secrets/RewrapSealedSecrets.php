@@ -104,8 +104,7 @@ final class RewrapSealedSecrets
 
                         // After every batch, not at the end of the run: a run that dies later has still left its record.
                         if (! $dryRun) {
-                            $this->audit($tenantId, $pending, $toKid);
-                            $pending = [];
+                            $this->flush($tenantId, $pending, $toKid);
                         }
 
                         if ($progress !== null && $rows->isNotEmpty()) {
@@ -114,8 +113,8 @@ final class RewrapSealedSecrets
                     } while ($rows->count() === $this->batch);
                 } finally {
                     // An exception inside a batch: the rows of that batch already moved are audited all the same.
-                    if (! $dryRun && $pending !== []) {
-                        $this->audit($tenantId, $pending, $toKid);
+                    if (! $dryRun) {
+                        $this->flush($tenantId, $pending, $toKid);
                     }
                 }
             });
@@ -173,6 +172,20 @@ final class RewrapSealedSecrets
             ->update($update));
 
         return [$written === 1 ? 'rewrapped' : 'changed', $binding->world, $from];
+    }
+
+    /**
+     * Audits and empties the pending entries. Emptied FIRST: if the audit of one world fails, the `finally` of the
+     * caller finds nothing left to record a second time (a batch is never audited twice).
+     *
+     * @param  array<string, array{mode: Mode, from: array<string, int>, rewrapped: int, changed: int, failed: list<string>}>  $pending
+     */
+    private function flush(string $tenantId, array &$pending, string $toKid): void
+    {
+        $entries = $pending;
+        $pending = [];
+
+        $this->audit($tenantId, $entries, $toKid);
     }
 
     /**
