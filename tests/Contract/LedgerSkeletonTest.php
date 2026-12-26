@@ -55,6 +55,10 @@ const JOURNAL_ACCESS = [
     // alapján — a díj és az árfolyam magyarázatához. Nevesített oszlopok, írás
     // nélkül; a teszt ezt is kikényszeríti.
     'Ledger/Infrastructure/DatabaseSourcedEntries.php' => false,
+    // Olvasó (M7.10): a fizetendő ÁFA és a bevétel számlánként, a könyvelési
+    // riport ÁFA-bontásához. Összegző lekérdezés, írás nélkül; a teszt ezt is
+    // kikényszeríti.
+    'Ledger/Infrastructure/Query/DatabaseDocumentPostings.php' => false,
 ];
 
 it('a ledgerbe egyetlen belépési pont vezet', function () {

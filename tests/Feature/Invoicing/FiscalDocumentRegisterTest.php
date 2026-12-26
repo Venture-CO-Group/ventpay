@@ -58,12 +58,12 @@ it('a kiállított okiratokat a számlázó saját sorszámával adja, kiállít
 });
 
 it('csak a kiállított és számozott okirat kerül a listába, és csak az ablakból', function () {
-    $a = $this->createBillingDocument($this->tenant->id, 'HUF');
+    [$a, $b, $c, $d] = array_map(fn () => $this->createBillingDocument($this->tenant->id, 'HUF'), range(1, 4));
 
     register_fiscal($this, $a, 'invoice', 'issued', 'VP-2026-000010', '2026-05-31T23:59:59Z');
-    register_fiscal($this, $a, 'invoice', 'issued', 'VP-2026-000011', '2026-06-01T00:00:00Z');
-    register_fiscal($this, $a, 'invoice', 'failed', null, null);
-    register_fiscal($this, $a, 'invoice', 'pending', null, null);
+    register_fiscal($this, $b, 'invoice', 'issued', 'VP-2026-000011', '2026-06-01T00:00:00Z');
+    register_fiscal($this, $c, 'invoice', 'failed', null, null);
+    register_fiscal($this, $d, 'invoice', 'pending', null, null);
 
     $rows = app(FiscalDocumentRegister::class)->issuedBetween(Carbon::parse('2026-05-01T00:00:00Z'), Carbon::parse('2026-06-01T00:00:00Z'));
 

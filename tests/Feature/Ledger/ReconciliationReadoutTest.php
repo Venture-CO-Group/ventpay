@@ -48,13 +48,16 @@ function readout_item(object $test, string $runId, string $state = 'open'): void
         'id' => (string) Str::uuid(), 'tenant_id' => $test->tenant->id, 'reconciliation_run_id' => $runId,
         'type' => 'amount_mismatch', 'external_reference' => 'x', 'internal_reference' => 'y', 'provider_reference' => (string) Str::uuid(),
         'amount_minor' => 100, 'currency' => 'HUF', 'state' => $state,
+        'explanation' => $state === 'explained' ? 'a szolgáltató késve könyvelt' : null,
+        'explained_by' => $state === 'explained' ? 'sso|finance-1' : null,
+        'explained_at' => $state === 'explained' ? now() : null,
         'created_at' => now(), 'updated_at' => now(),
     ]);
 }
 
 it('a hónap lefedett, ha a lezárt futások hézag nélkül kiadják az egész ablakot', function () {
-    readout_run($this, '2026-05-01T00:00:00Z', '2026-05-16T00:00:00Z');
-    readout_run($this, '2026-05-16T00:00:00Z', '2026-06-01T00:00:00Z');
+    readout_run($this, '2026-05-01T00:00:00+02:00', '2026-05-16T00:00:00+02:00');
+    readout_run($this, '2026-05-16T00:00:00+02:00', '2026-06-01T00:00:00+02:00');
 
     $month = app(ReconciliationReadout::class)->forMonth(2026, 5);
 
@@ -67,17 +70,17 @@ it('a hónap lefedett, ha a lezárt futások hézag nélkül kiadják az egész 
 });
 
 it('hézag esetén nem lefedett, és megmondja, meddig ér a lefedettség', function () {
-    readout_run($this, '2026-05-01T00:00:00Z', '2026-05-10T00:00:00Z');
+    readout_run($this, '2026-05-01T00:00:00+02:00', '2026-05-10T00:00:00+02:00');
 
     $month = app(ReconciliationReadout::class)->forMonth(2026, 5);
 
     expect($month->covered)->toBeFalse()
         ->and($month->closable())->toBeFalse()
-        ->and($month->coveredUntil?->toIso8601String())->toBe('2026-05-10T00:00:00+00:00');
+        ->and($month->coveredUntil?->toIso8601String())->toBe('2026-05-09T22:00:00+00:00');
 });
 
 it('a nyitott tétel megakadályozza a zárhatóságot, a megmagyarázott nem', function () {
-    $run = readout_run($this, '2026-05-01T00:00:00Z', '2026-06-01T00:00:00Z');
+    $run = readout_run($this, '2026-05-01T00:00:00+02:00', '2026-06-01T00:00:00+02:00');
     readout_item($this, $run, 'open');
     readout_item($this, $run, 'explained');
 
@@ -89,7 +92,7 @@ it('a nyitott tétel megakadályozza a zárhatóságot, a megmagyarázott nem', 
 });
 
 it('a hibás futás nem fedi le a hónapot', function () {
-    readout_run($this, '2026-05-01T00:00:00Z', '2026-06-01T00:00:00Z', state: 'failed');
+    readout_run($this, '2026-05-01T00:00:00+02:00', '2026-06-01T00:00:00+02:00', state: 'failed');
 
     expect(app(ReconciliationReadout::class)->forMonth(2026, 5)->covered)->toBeFalse();
 });
@@ -99,7 +102,7 @@ it('a jövőbe nyúló futás nem fedi le azt, ami még meg sem történt', func
     Carbon::setTestNow(Carbon::parse('2026-06-05T10:00:00Z'));
     DB::table('reconciliation_runs')->insert([
         'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
-        'period_start' => '2026-06-01T00:00:00Z', 'period_end' => '2026-07-01T00:00:00Z', 'state' => 'completed',
+        'period_start' => '2026-06-01T00:00:00+02:00', 'period_end' => '2026-07-01T00:00:00+02:00', 'state' => 'completed',
         'provider_total_minor' => 0, 'recorded_total_minor' => 0, 'ledger_total_minor' => 0, 'currency' => 'HUF',
         'item_count' => 0, 'started_at' => '2026-06-05T10:00:00Z', 'finished_at' => '2026-06-05T10:00:00Z',
         'created_at' => now(), 'updated_at' => now(),
@@ -109,7 +112,7 @@ it('a jövőbe nyúló futás nem fedi le azt, ami még meg sem történt', func
 });
 
 it('a lezárt hónap lezártként jelenik meg', function () {
-    readout_run($this, '2026-05-01T00:00:00Z', '2026-06-01T00:00:00Z');
+    readout_run($this, '2026-05-01T00:00:00+02:00', '2026-06-01T00:00:00+02:00');
     app(App\Modules\Ledger\Domain\Contracts\Reconciliation::class)->close(2026, 5, 'sso|finance-1');
 
     $month = app(ReconciliationReadout::class)->forMonth(2026, 5);
