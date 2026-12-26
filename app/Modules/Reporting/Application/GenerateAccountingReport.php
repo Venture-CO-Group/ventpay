@@ -34,6 +34,11 @@ final class GenerateAccountingReport implements ShouldQueue
 
     public int $tries = 1;
 
+    /** A month of a big ledger is slow, not endless: a killed worker must not leave `queued` forever. */
+    public int $timeout = 300;
+
+    public bool $failOnTimeout = true;
+
     public function __construct(
         public readonly string $exportId,
         public readonly string $tenantId,
@@ -79,6 +84,25 @@ final class GenerateAccountingReport implements ShouldQueue
                 Log::warning('An accounting report failed.', ['export_id' => $export->id, 'exception' => $e::class]);
                 $disk->delete($path);
                 $exports->markFailed($export->id);
+            }
+        }, $this->mode);
+    }
+
+    /**
+     * A worker that died or timed out: the catch above never ran, so the row
+     * would stay `queued` and the screen would poll for ever. Mark it failed.
+     */
+    public function failed(Throwable $e): void
+    {
+        Log::warning('An accounting report job died.', ['export_id' => $this->exportId, 'exception' => $e::class]);
+
+        app(TenantContext::class)->runFor($this->tenantId, function (): void {
+            $exports = app(ReportExportJobs::class);
+            $export = $exports->findForJob($this->exportId);
+
+            if ($export !== null && $export->status === 'queued') {
+                $exports->markFailed($export->id);
+                Storage::disk('local')->delete(sprintf('reports/%s/%s/%s.%s', $this->tenantId, $this->mode->value, $export->id, $export->format->value));
             }
         }, $this->mode);
     }

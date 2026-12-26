@@ -16,4 +16,12 @@ use App\Modules\Ledger\Domain\Reconciliation\MonthReconciliation;
 interface ReconciliationReadout
 {
     public function forMonth(int $year, int $month): MonthReconciliation;
+
+    /**
+     * The months with a standing close (not reopened), as `YYYY-MM`, in ONE
+     * query — for a screen that marks twelve months at once.
+     *
+     * @return list<string>
+     */
+    public function closedMonths(): array;
 }

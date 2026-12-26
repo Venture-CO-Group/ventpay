@@ -520,6 +520,16 @@ final readonly class DatabaseReconciliation implements Reconciliation, Reconcili
         );
     }
 
+    public function closedMonths(): array
+    {
+        return $this->table('accounting_periods')
+            ->whereNull('reopened_at')
+            ->orderBy('year')->orderBy('month')
+            ->get(['year', 'month'])
+            ->map(fn (object $row): string => sprintf('%04d-%02d', (int) $row->year, (int) $row->month))
+            ->values()->all();
+    }
+
     public function isClosed(int $year, int $month): bool
     {
         return $this->standingClose($year, $month) !== null;

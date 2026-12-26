@@ -33,21 +33,21 @@ final class XlsxReportWriter implements ReportWriter
 
                 // The mark is the FIRST row of every sheet, above even the title.
                 if ($document->watermark !== null) {
-                    $writer->addRow(Row::fromValues([$document->watermark], $bold));
+                    $writer->addRow(Row::fromValues([self::defused($document->watermark)], $bold));
                 }
 
-                $writer->addRow(Row::fromValues([$document->title], $bold));
+                $writer->addRow(Row::fromValues([self::defused($document->title)], $bold));
 
                 foreach ($document->headerLines as $line) {
                     if ($line === $document->watermark) {
                         continue;
                     }
 
-                    $writer->addRow(Row::fromValues([$line]));
+                    $writer->addRow(Row::fromValues([self::defused($line)]));
                 }
 
                 $writer->addRow(Row::fromValues([]));
-                $writer->addRow(Row::fromValues($section->columns, $bold));
+                $writer->addRow(Row::fromValues(array_map(self::defused(...), $section->columns), $bold));
 
                 foreach ($section->rows as $row) {
                     $writer->addRow(new Row(array_map(

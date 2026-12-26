@@ -168,7 +168,7 @@ final class ReportDocumentBuilder
     private function run(ReconciliationRunRow $run, callable $t): array
     {
         // The run's own currency, as decimal text from integer arithmetic: 12.50 EUR
-        // is "12.50", never the raw minor unit "1250".
+        // is twelve-fifty as decimal text, never the raw minor unit.
         $currency = $this->currencies->get($run->currency);
         $minor = fn (int $amount): ReportCell => new ReportCell($this->plain(Money::of($amount, $currency)));
 

@@ -45,6 +45,7 @@ final class ReportsController
         ReconciliationReadout $reconciliation,
         ReportExports $exports,
         Tenants $tenants,
+        Currencies $currencies,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -56,7 +57,7 @@ final class ReportsController
         $subject = $identity instanceof SsoIdentity ? $identity->subject : '';
         $locale = MoneyDisplay::requestLocale();
 
-        return $scope->forTenant($tenantId, function () use ($request, $reports, $reconciliation, $exports, $tenants, $tenantId, $subject, $locale): Response {
+        return $scope->forTenant($tenantId, function () use ($request, $reports, $reconciliation, $exports, $tenants, $currencies, $tenantId, $subject, $locale): Response {
             $zone = $tenants->timezone();
             $months = $this->months($zone);
             $labels = array_map(fn (ReportPeriod $p): string => $p->label(), $months);
@@ -68,16 +69,18 @@ final class ReportsController
             $period = $period !== null && in_array($period->label(), $labels, true) ? $period : $this->latestEnded($months);
 
             $bundle = $reports->bundle($period);
+            // The selected month's readout is read once and reused; the other
+            // eleven months need only whether they are closed: one query.
             $status = $reconciliation->forMonth($period->year, $period->month);
+            $closed = array_flip($reconciliation->closedMonths());
 
             return Inertia::render('Reports', [
                 'tenant' => $tenantId,
                 'period' => $period->label(),
-                'periods' => array_map(function (ReportPeriod $p) use ($reconciliation): array {
-                    $month = $reconciliation->forMonth($p->year, $p->month);
-
-                    return ['label' => $p->label(), 'closed' => $month->closed, 'ended' => $p->hasEnded()];
-                }, $months),
+                'periods' => array_map(
+                    fn (ReportPeriod $p): array => ['label' => $p->label(), 'closed' => isset($closed[$p->label()]), 'ended' => $p->hasEnded()],
+                    $months,
+                ),
                 'provisional' => $bundle->meta->provisional,
                 'watermark' => $bundle->meta->watermark(),
                 'livemode' => $bundle->meta->livemode,
@@ -111,9 +114,9 @@ final class ReportsController
                         'state' => $run->state,
                         // The provider's, our recorded and the ledger's figure are
                         // in the run's own currency: shown as the server formats them.
-                        'provider_total' => $this->minor($run->providerTotalMinor, $run->currency, $locale),
-                        'recorded_total' => $this->minor($run->recordedTotalMinor, $run->currency, $locale),
-                        'ledger_total' => $run->ledgerTotalMinor === null ? null : $this->minor($run->ledgerTotalMinor, $run->currency, $locale),
+                        'provider_total' => $this->minor($currencies, $run->providerTotalMinor, $run->currency, $locale),
+                        'recorded_total' => $this->minor($currencies, $run->recordedTotalMinor, $run->currency, $locale),
+                        'ledger_total' => $run->ledgerTotalMinor === null ? null : $this->minor($currencies, $run->ledgerTotalMinor, $run->currency, $locale),
                         'openItems' => $run->openItems,
                     ], $bundle->psp->reconciliation->runs),
                 ],
@@ -200,14 +203,16 @@ final class ReportsController
             'totalVat' => Money::of($vat->totalVat(), $huf)->displayIn($locale),
             'ledgerNet' => $vat->ledgerNet->displayIn($locale),
             'ledgerVat' => $vat->ledgerVat->displayIn($locale),
+            // Revenue that is not a VAT base (exchange gain, other income): beside the breakdown, never in it.
+            'nonBase' => array_map(fn ($line): array => ['account' => $line->account, 'name' => $line->name, 'amount' => $line->amount->displayIn($locale)], $bundle->otherRevenue),
             // The breakdown against the ledger's own total, bit for bit.
             'agrees' => $vat->agreesWithLedger(),
         ];
     }
 
-    private function minor(int $amount, string $currency, string $locale): string
+    private function minor(Currencies $currencies, int $amount, string $currency, string $locale): string
     {
-        return Money::of($amount, app(Currencies::class)->get($currency))->displayIn($locale);
+        return Money::of($amount, $currencies->get($currency))->displayIn($locale);
     }
 
     /** Basis points as a percentage, by integers. */

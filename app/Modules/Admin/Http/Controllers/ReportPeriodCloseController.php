@@ -11,6 +11,7 @@ use App\Modules\Ledger\Domain\Contracts\ReconciliationReadout;
 use App\Modules\Ledger\Domain\Reconciliation\MonthNotReconciled;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -54,6 +55,10 @@ final class ReportPeriodCloseController
 
         try {
             $this->close->close($month->year, $month->month, $identity->subject);
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent close won between the check above and the insert:
+            // `accounting_periods_one_standing_close`. The month IS closed.
+            return Problem::response(422, 'period_already_closed', 'Period already closed', 'This month is already closed. Reopening is a separate, audited act.');
         } catch (MonthNotReconciled $e) {
             // Whatever the reason (a hole in the runs, an open difference), the
             // answer is the same: reconcile first. The detail is the Domain's.

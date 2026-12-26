@@ -33,7 +33,16 @@ use Illuminate\Support\Carbon;
  */
 final readonly class DatabaseSubscriptionReportQuery implements SubscriptionReportQuery
 {
-    /** What `latestPhase()` selects, as the select list of the item queries. */
+    /**
+     * What `latestPhase()` selects, as the select list of the item queries.
+     *
+     * THE PIN IS PER SUBSCRIPTION, NOT PER ITEM: `subscription_phases` carries
+     * one pinned price (country, source, amount) for the subscription, and every
+     * item of it is joined to the same phase. That is exact while a subscription
+     * has ONE item — which is what the catalogue sells today. A multi-item
+     * subscription needs the pin per item first; until then the reports would
+     * value the second item at the first's pin.
+     */
     private const PHASE_COLUMNS = [
         'phase.phase_plan_version_id', 'phase.phase_price_country', 'phase.phase_price_source',
         'phase.phase_price_amount_minor', 'phase.phase_price_currency', 'phase.phase_price_base_currency',

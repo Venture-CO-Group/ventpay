@@ -792,6 +792,7 @@ export default {
         vatVsLedger: 'ÁFA a bontás szerint {vat}, főkönyv {ledger}',
         agrees: 'Egyezik a főkönyvvel',
         differs: 'Eltér a főkönyvtől',
+        nonBase: 'Nem ÁFA-alap: {account} {name} {amount}',
         fiscal: 'Fiskális dokumentumok',
         number: 'Sorszám',
         kind: 'Fajta',

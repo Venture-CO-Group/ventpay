@@ -807,6 +807,7 @@ export default {
         vatVsLedger: 'VAT by breakdown {vat}, ledger {ledger}',
         agrees: 'Agrees with the ledger',
         differs: 'Differs from the ledger',
+        nonBase: 'Not a VAT base: {account} {name} {amount}',
         fiscal: 'Fiscal documents',
         number: 'Number',
         kind: 'Kind',

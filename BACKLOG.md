@@ -290,7 +290,7 @@ rögzítettek, a packetek teljes értékűek.
 | M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
 | M7.8 | Connector-titok bevitel (`venture/kms`) | `feat/m7-connector-secrets` | 🟡 **M7.8a** (infrastruktúra, felület nélkül): `v1.45.0` (2026-12-26; ADR 0014; a tulajdonos jóváhagyta a `venture/kms`, `venture/crypto-core` függőséget és az `ext-ffi`-t, 2026-12-26 — #183). Következik **M7.8b**: a két titok-tábla, a credentials-szerződések és resolverek, a bemeneti ellenőrzések, az admin csak írható mezői, `import-env`, doksik. |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
-| M7.10 | Könyvelési riport | `feat/m7-accounting-report` | ✅ teljes változat (`v1.50.0`, 2026-12-26; a spec 23.2a feszültség megválaszolva: HUMAN-QUEUE #186) |
+| M7.10 | Könyvelési riport | `feat/m7-accounting-report` | ✅ teljes változat (`v1.52.0`, 2026-12-26; a spec 23.2a feszültség megválaszolva: HUMAN-QUEUE #186) |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
 | M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | 🔒 payout-motor (v2) |
 

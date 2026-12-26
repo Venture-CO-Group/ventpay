@@ -16,6 +16,10 @@ use InvalidArgumentException;
  */
 final readonly class ReportPeriod
 {
+    private const FIRST_YEAR = 2000;
+
+    private const LAST_YEAR = 2999;
+
     public Carbon $from;
 
     public Carbon $to;
@@ -25,7 +29,7 @@ final readonly class ReportPeriod
         public int $month,
         public string $timezone,
     ) {
-        if ($month < 1 || $month > 12 || $year < 2000 || $year > 2999) {
+        if ($month < 1 || $month > 12 || $year < self::FIRST_YEAR || $year > self::LAST_YEAR) {
             throw new InvalidArgumentException("There is no accounting month {$year}-{$month}.");
         }
 
@@ -41,6 +45,11 @@ final readonly class ReportPeriod
     public static function parse(string $label, string $timezone): ?self
     {
         if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $label, $m) !== 1) {
+            return null;
+        }
+
+        // A label with a year the constructor refuses is not a month: null, not an exception.
+        if ((int) $m[1] < self::FIRST_YEAR || (int) $m[1] > self::LAST_YEAR) {
             return null;
         }
 

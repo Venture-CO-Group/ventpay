@@ -23,7 +23,7 @@ const props = defineProps<{
   livemode?: boolean
   periodStatus?: { closed: boolean; ended: boolean; covered: boolean; coveredUntil: string | null; openItems: number; closable: boolean }
   trialBalance?: { rows: TrialRow[]; totalDebit: string; totalCredit: string; balances: boolean; withheld: number }
-  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean }
+  vat?: { buckets: VatBucketRow[]; totalNet: string; totalVat: string; ledgerNet: string; ledgerVat: string; agrees: boolean; nonBase: { account: string; name: string; amount: string }[] }
   fiscal?: FiscalRow[]
   psp?: { fees: string; chargebacks: string; runs: RunRow[] }
   payout?: { status: string }
@@ -224,6 +224,10 @@ async function closePeriod(): Promise<void> {
           <p class="rep__meta rep__pad">
             {{ t('reports.vatVsLedger', { vat: vat?.totalVat, ledger: vat?.ledgerVat }) }}
             <VtBadge :tone="vat?.agrees ? 'success' : 'danger'">{{ vat?.agrees ? t('reports.agrees') : t('reports.differs') }}</VtBadge>
+          </p>
+          <!-- Revenue that is not a VAT base: beside the breakdown, never in it. -->
+          <p v-for="line in vat?.nonBase" :key="line.account" class="rep__meta rep__pad">
+            {{ t('reports.nonBase', { account: line.account, name: line.name, amount: line.amount }) }}
           </p>
         </template>
       </VtCard>

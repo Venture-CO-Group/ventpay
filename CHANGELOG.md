@@ -3,7 +3,7 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-## [1.50.0] — unreleased — M7.10 accounting report
+## [1.52.0] — unreleased — M7.10 accounting report
 
 Every live switch stays `false`; the ledger is not written (all reads); no existing golden fixture
 changes (one new: `tests/Golden/accounting/trial-balance-01.json`); `/v1` is untouched. One additive
