@@ -38,6 +38,7 @@ HUMAN-QUEUE #178 (e): the price resolution's third step.
   optional `fxPin`; `SubscriptionPhaseRef` an optional `fxPin`; `Subscriptions` gained
   `fxPinForChange()`. All additive; `DatabaseSubscriptions`, `DatabaseCancellationFlow` and
   `CheckoutSessionController` take the `PriceResolver`.
+
 ## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
 
 Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not
