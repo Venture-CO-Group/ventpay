@@ -3,7 +3,7 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-## [1.48.0] — unreleased — M7.8b: connector secrets from the admin
+## [1.49.0] — unreleased — M7.8b: connector secrets from the admin
 
 Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
 the feature is inert: the fields are closed with a reason and everything keeps working from the environment. ADR 0014;

@@ -1,6 +1,6 @@
 # ADR 0014 — Connector-titkok bevitele az admin felületről, a családi KMS-sel (`venture/kms`)
 
-**Állapot:** Elfogadva — az infrastruktúra az M7.8a packettel (`v1.45.0`, 2026-12-26) épül meg, a funkció (táblák, felület, kapcsolat-teszt, `import-env`, a merchant-kulcsok átvezetése) az M7.8b packettel (`v1.48.0`, 2026-12-26) · **Kapcsolódó:** spec 20.9, 21.2; HUMAN-QUEUE #22, #155, #183; ADR 0004, 0005, 0012 8. és 14.(f); `docs/pci-saq-a-eljaras.md` 3.4; ventTask ADR-0010/0019 (precedens); venture-kms `docs/sealed-secret-v2.md`
+**Állapot:** Elfogadva — az infrastruktúra az M7.8a packettel (`v1.45.0`, 2026-12-26) épül meg, a funkció (táblák, felület, kapcsolat-teszt, `import-env`, a merchant-kulcsok átvezetése) az M7.8b packettel (`v1.49.0`, 2026-12-26) · **Kapcsolódó:** spec 20.9, 21.2; HUMAN-QUEUE #22, #155, #183; ADR 0004, 0005, 0012 8. és 14.(f); `docs/pci-saq-a-eljaras.md` 3.4; ventTask ADR-0010/0019 (precedens); venture-kms `docs/sealed-secret-v2.md`
 **Érinti:** Platform (most), Payments, Invoicing, Admin (M7.8b), deploy
 
 ## Kontextus
@@ -207,7 +207,7 @@ Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja
 8. ✅ **Eldőntve:** a webhook-titkok és az Elavon-kulcsok tenantonkénti bevitele **nem része ennek a packetnek** — BACKLOG (a #23 routing miatt).
 9. ✅ **Eldőntve:** a `MerchantSecretBox` az M7.8b-ben átvezetésre kerül a KMS-re (lásd lent); a #155 (a) Encrypter-kivétel visszavonva (2026-12-26).
 
-## Az M7.8b hatóköre — ami megépült (`v1.48.0`)
+## Az M7.8b hatóköre — ami megépült (`v1.49.0`)
 
 - **Táblák.** `gateway_account_secrets` és `invoicer_account_secrets` (bérlő-RLS, `key_mode` = a világ CHECK-kel, összetett
   FK `(tenant_id, livemode, account_id)`), `invoicer_accounts.credential_source` (`env`|`kms`), a `gateway_accounts` CHECK-je
