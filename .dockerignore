@@ -34,3 +34,4 @@ docker-compose*.yml
 # Generated per environment: a developer machine's package manifest names dev-only
 # providers the release image does not have.
 bootstrap/cache/*.php
+storage/crypto-core

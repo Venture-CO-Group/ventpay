@@ -131,7 +131,7 @@ final class SendVentMailMessage implements ShouldQueue
                 // `t:*` side it keeps encrypted, wipes after the send and never echoes (v1.38.1,
                 // HUMAN-QUEUE #176). Its intake reads ONE `t:` field, `t:variables`, a JSON object of
                 // scalars (Mailgun's convention; ventMail MailgunPayload::parseRenderVariables) — a
-                // `t:<name>` field is silently dropped (v1.44.2).
+                // `t:<name>` field is silently dropped (v1.45.1).
                 if (self::isLink((string) $key)) {
                     $links[(string) $key] = $string;
 

@@ -115,7 +115,7 @@ nightly: ## a nightly mérések (tízezer előfizetés < 10 perc)
 	php -d memory_limit=1G ./vendor/bin/pest --group=nightly
 
 deploy-test:
-	shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh
+	shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh infra/crypto-core/*.sh
 	deploy/tests/deploy_test.sh
 
 audit:

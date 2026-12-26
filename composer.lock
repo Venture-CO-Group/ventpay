@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "632bcbf63f712c149e8a4d1d53ec75ce",
+    "content-hash": "ead1dbf0a315bcbdc902d603fb9b70f9",
     "packages": [
         {
             "name": "brick/math",
@@ -7197,6 +7197,86 @@
             "time": "2025-12-02T11:56:42+00:00"
         },
         {
+            "name": "venture/crypto-core",
+            "version": "v0.2.1",
+            "source": {
+                "type": "git",
+                "url": "git@github.com:Venture-CO-Group/venture-crypto-core.git",
+                "reference": "8c1c78f28e0182e2bc40fdb37928cfcfc2365b56"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/Venture-CO-Group/venture-crypto-core/zipball/8c1c78f28e0182e2bc40fdb37928cfcfc2365b56",
+                "reference": "8c1c78f28e0182e2bc40fdb37928cfcfc2365b56",
+                "shasum": ""
+            },
+            "require": {
+                "ext-ffi": "*",
+                "php": "^8.3"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Venture\\Crypto\\": "bindings/php/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "PHP-FFI binding of venture-crypto-core: XChaCha20-Poly1305 AEAD, HKDF-SHA256, Argon2id, key wrapping. The shared library is a release asset (see the README).",
+            "support": {
+                "source": "https://github.com/Venture-CO-Group/venture-crypto-core/tree/v0.2.1",
+                "issues": "https://github.com/Venture-CO-Group/venture-crypto-core/issues"
+            },
+            "time": "2026-11-28T23:03:53+00:00"
+        },
+        {
+            "name": "venture/kms",
+            "version": "v0.3.0",
+            "source": {
+                "type": "git",
+                "url": "git@github.com:Venture-CO-Group/venture-kms.git",
+                "reference": "407f24a3dfc4c130f0dc50c6606ee032a7c2df6b"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/Venture-CO-Group/venture-kms/zipball/407f24a3dfc4c130f0dc50c6606ee032a7c2df6b",
+                "reference": "407f24a3dfc4c130f0dc50c6606ee032a7c2df6b",
+                "shasum": ""
+            },
+            "require": {
+                "ext-ffi": "*",
+                "php": "^8.3",
+                "venture/crypto-core": "^0.2.1"
+            },
+            "require-dev": {
+                "ext-sodium": "*"
+            },
+            "suggest": {
+                "ext-sodium": "Only for the test differential (php/tests); php/src never calls libsodium"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Venture\\Kms\\": "php/src/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "php php/tests/run.php"
+                ]
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "PHP side of @venture-co-group/kms: SealedSecret v2 (docs/sealed-secret-v2.md) on the venture/crypto-core FFI binding. Byte-compatible with the TypeScript package and ventTask's envelope v2.",
+            "support": {
+                "source": "https://github.com/Venture-CO-Group/venture-kms/tree/v0.3.0",
+                "issues": "https://github.com/Venture-CO-Group/venture-kms/issues"
+            },
+            "time": "2026-12-26T13:09:11+00:00"
+        },
+        {
             "name": "vlucas/phpdotenv",
             "version": "v5.8.1",
             "source": {
@@ -10931,6 +11011,7 @@
     "platform": {
         "php": "^8.3",
         "ext-bcmath": "*",
+        "ext-ffi": "*",
         "ext-intl": "*"
     },
     "platform-dev": {},

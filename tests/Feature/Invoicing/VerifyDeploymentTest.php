@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
+use App\Modules\Platform\Infrastructure\Secrets\PreloadProbe;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
@@ -509,4 +511,65 @@ it('V7a: INVOICING_MERCHANT_LIVE csak CONNECT_LIVE mellett — az ellentmondás 
         ->expectsOutputToContain('INVOICING_MERCHANT_LIVE is on while CONNECT_LIVE is off')
         ->doesntExpectOutputToContain(substr($key, 7, 20))
         ->assertFailed();
+});
+
+it('connector-secret KMS: with no ring configured the check passes and asks nothing of the image (the default state)', function () {
+    config()->set('ventpay.kms.keys', null);
+    config()->set('ventpay.kms.library', null);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('connector-secret KMS (ADR 0014)')
+        ->assertSuccessful();
+});
+
+it('connector-secret KMS: a ring without a usable library FAILS the deployment check (the Null sealer would be bound silently)', function () {
+    config()->set('ventpay.kms.keys', 'k1:'.base64_encode(hash('sha256', 'ventpay-verify-ring', true)));
+    config()->set('ventpay.kms.active_kid', 'k1');
+    config()->set('ventpay.kms.library', '/nonexistent/libventure_crypto_core.so');
+    app()->forgetInstance(SecretSealer::class);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('VENTPAY_KMS_KEYS is set, but no sealer can be built')
+        ->assertFailed();
+});
+
+it('connector-secret KMS: a ring with the library passes the sealer check; the php-fpm check names the missing preload', function () {
+    if ((string) ini_get('opcache.preload') !== '') {
+        $this->markTestSkipped('opcache.preload is configured in this PHP (the dev image sets it): the failing branch cannot be shown here.');
+    }
+
+    config()->set('ventpay.kms.keys', 'k1:'.base64_encode(hash('sha256', 'ventpay-verify-ring', true)));
+    config()->set('ventpay.kms.active_kid', 'k1');
+    config()->set('ventpay.kms.library', require_crypto_core());
+    app()->forgetInstance(SecretSealer::class);
+
+    // The label of the php-fpm check contains "opcache.preload" itself, so only the concrete reason proves anything.
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('ok    connector-secret KMS (ADR 0014): the sealer is available')
+        ->expectsOutputToContain('opcache.preload is not set to a readable file')
+        ->assertFailed();
+});
+
+it('connector-secret KMS: the php-fpm probe passes for the production preload file (a child PHP that preloads it finds the binding)', function () {
+    $probe = new PreloadProbe;
+
+    expect($probe->problem('preload', base_path('docker/prod/preload.php'), '1'))->toBeNull()
+        ->and($probe->problem('preload', base_path('docker/php/preload.php'), '1'))->toBeNull();
+});
+
+it('connector-secret KMS: the php-fpm probe fails for a preload that loads nothing, a missing file, ffi off and opcache off', function () {
+    $empty = tempnam(sys_get_temp_dir(), 'preload');
+    file_put_contents($empty, "<?php\n");
+
+    try {
+        $probe = new PreloadProbe;
+
+        expect($probe->problem('preload', $empty, '1'))->toContain('does not load the crypto-core binding')
+            ->and($probe->problem('preload', '/nonexistent/preload.php', '1'))->toContain('opcache.preload is not set to a readable file')
+            ->and($probe->problem('false', base_path('docker/prod/preload.php'), '1'))->toContain('ffi.enable')
+            ->and($probe->problem('preload', base_path('docker/prod/preload.php'), '0'))->toContain('opcache.enable is off')
+            ->and($probe->problem('preload', base_path('docker/prod/preload.php'), ''))->toContain('opcache.enable is off');
+    } finally {
+        unlink($empty);
+    }
 });
