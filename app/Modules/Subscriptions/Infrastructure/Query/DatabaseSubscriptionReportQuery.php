@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Infrastructure\Query;
 
+use App\Modules\Catalog\Domain\FxPricePin;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionReportQuery;
 use App\Modules\Subscriptions\Domain\Query\RecurringCharge;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -31,6 +33,13 @@ use Illuminate\Support\Carbon;
  */
 final readonly class DatabaseSubscriptionReportQuery implements SubscriptionReportQuery
 {
+    /** What `latestPhase()` selects, as the select list of the item queries. */
+    private const PHASE_COLUMNS = [
+        'phase.phase_plan_version_id', 'phase.phase_price_country', 'phase.phase_price_source',
+        'phase.phase_price_amount_minor', 'phase.phase_price_currency', 'phase.phase_price_base_currency',
+        'phase.phase_price_fx_rate_ids', 'phase.phase_price_fx_quote_date',
+    ];
+
     public function __construct(private DatabaseManager $database) {}
 
     public function recurringCharges(): iterable
@@ -42,6 +51,7 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
             $rows = $this->database->connection()
                 ->table('subscription_items')
                 ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
+                ->leftJoinLateral($this->latestPhase(), 'phase')
                 ->whereIn('subscriptions.state', self::payingStates())
                 // Keyset, not offset: rows are inserted while a long report
                 // reads, and an offset page would shift under it — silently
@@ -57,6 +67,7 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
                     'subscriptions.billing_interval',
                     'subscriptions.interval_count',
                     'subscriptions.cancel_at_period_end',
+                    ...self::PHASE_COLUMNS,
                 ])
                 ->orderBy('subscription_items.id')
                 ->limit($chunk)
@@ -67,16 +78,7 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
             }
 
             foreach ($rows as $row) {
-                yield new RecurringCharge(
-                    subscriptionId: (string) $row->subscription_id,
-                    priceId: (string) $row->price_id,
-                    quantity: (int) $row->quantity,
-                    state: (string) $row->state,
-                    currency: (string) $row->currency,
-                    interval: (string) $row->billing_interval,
-                    intervalCount: (int) $row->interval_count,
-                    cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
-                );
+                yield $this->charge($row);
             }
 
             $after = (string) $rows->last()->id;
@@ -180,6 +182,7 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
         $rows = $this->database->connection()
             ->table('subscription_items')
             ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
+            ->leftJoinLateral($this->latestPhase(), 'phase')
             ->whereIn('subscription_items.subscription_id', $crossed->distinct())
             ->select([
                 'subscription_items.subscription_id',
@@ -190,22 +193,72 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
                 'subscriptions.billing_interval',
                 'subscriptions.interval_count',
                 'subscriptions.cancel_at_period_end',
+                ...self::PHASE_COLUMNS,
             ])
             ->orderBy('subscription_items.id')
             ->get();
 
         foreach ($rows as $row) {
-            yield new RecurringCharge(
-                subscriptionId: (string) $row->subscription_id,
-                priceId: (string) $row->price_id,
-                quantity: (int) $row->quantity,
-                state: (string) $row->state,
-                currency: (string) $row->currency,
-                interval: (string) $row->billing_interval,
-                intervalCount: (int) $row->interval_count,
-                cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
+            yield $this->charge($row);
+        }
+    }
+
+    /**
+     * The latest phase of the subscription an item belongs to — the one a
+     * subscription still running sells at, and the last one a churned
+     * subscription sold at. One lateral per statement, never one query per
+     * item.
+     */
+    private function latestPhase(): Builder
+    {
+        return $this->database->connection()
+            ->table('subscription_phases')
+            ->select([
+                'subscription_phases.plan_version_id as phase_plan_version_id',
+                'subscription_phases.price_country as phase_price_country',
+                'subscription_phases.price_source as phase_price_source',
+                'subscription_phases.price_amount_minor as phase_price_amount_minor',
+                'subscription_phases.price_currency as phase_price_currency',
+                'subscription_phases.price_base_currency as phase_price_base_currency',
+                'subscription_phases.price_fx_rate_ids as phase_price_fx_rate_ids',
+                'subscription_phases.price_fx_quote_date as phase_price_fx_quote_date',
+            ])
+            ->whereColumn('subscription_phases.subscription_id', 'subscriptions.id')
+            ->orderByDesc('subscription_phases.started_at')
+            ->orderByDesc('subscription_phases.ordinal')
+            ->limit(1);
+    }
+
+    private function charge(object $row): RecurringCharge
+    {
+        $pin = null;
+
+        if ($row->phase_price_source !== null) {
+            /** @var list<string> $rateIds */
+            $rateIds = json_decode((string) $row->phase_price_fx_rate_ids, true, 8, JSON_THROW_ON_ERROR);
+
+            $pin = new FxPricePin(
+                (int) $row->phase_price_amount_minor,
+                $rateIds,
+                substr((string) $row->phase_price_fx_quote_date, 0, 10),
+                (string) $row->phase_price_currency,
+                (string) $row->phase_price_base_currency,
             );
         }
+
+        return new RecurringCharge(
+            subscriptionId: (string) $row->subscription_id,
+            priceId: (string) $row->price_id,
+            quantity: (int) $row->quantity,
+            state: (string) $row->state,
+            currency: (string) $row->currency,
+            interval: (string) $row->billing_interval,
+            intervalCount: (int) $row->interval_count,
+            cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
+            planVersionId: $row->phase_plan_version_id === null ? null : (string) $row->phase_plan_version_id,
+            priceCountry: $row->phase_price_country === null ? null : trim((string) $row->phase_price_country),
+            fxPin: $pin,
+        );
     }
 
     private function crossings(Carbon $from, Carbon $to, bool $into): int

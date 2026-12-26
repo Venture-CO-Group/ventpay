@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Infrastructure;
 
-use App\Modules\Catalog\Domain\Contracts\Catalogue;
-use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
@@ -28,7 +26,7 @@ final readonly class CompositeMrrMovementReport implements MrrMovementReport
 {
     public function __construct(
         private SubscriptionReportQuery $subscriptions,
-        private Catalogue $catalogue,
+        private ChargePrices $prices,
         private Currencies $currencies,
         private Fx $fx,
     ) {}
@@ -64,19 +62,15 @@ final readonly class CompositeMrrMovementReport implements MrrMovementReport
             return $sum;
         }
 
-        // One catalogue read for the whole list, never one per charge.
-        $prices = $this->catalogue->pricesByIds(array_values(array_unique(array_map(
-            fn (RecurringCharge $charge): string => $charge->priceId,
-            $charges,
-        ))));
+        // What each charge was SOLD at (the phase's pin), not its list price.
+        $priced = $this->prices->forCharges($charges);
 
         $monthly = new MonthlyRecurringRevenue;
 
-        foreach ($charges as $charge) {
-            $price = $prices[$charge->priceId] ?? null;
+        foreach ($charges as $index => $charge) {
+            $price = $priced[$index] ?? null;
 
-            if ($price === null || $price->amount === null
-                || ! in_array($price->definition->model, [PricingModel::Flat, PricingModel::PerUnit], true)) {
+            if ($price === null || $price->amount === null || ! $this->prices->isFixed($price->model)) {
                 continue;
             }
 

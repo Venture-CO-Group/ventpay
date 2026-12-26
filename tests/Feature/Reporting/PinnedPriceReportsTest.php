@@ -185,6 +185,9 @@ it('a pin beolvasása nem kérdez újra árat csomagonként: a lekérdezésszám
         pin_subscribe($this, pin_customer('DE'), $version, 'EUR', 1);
     }
 
+    // Warm: the first call pays for caches (currencies, the tenant) that are not the report's.
+    app(RevenueReport::class)->asOf(Carbon::now());
+
     DB::flushQueryLog();
     DB::enableQueryLog();
     app(RevenueReport::class)->asOf(Carbon::now());
