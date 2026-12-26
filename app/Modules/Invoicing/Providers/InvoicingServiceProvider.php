@@ -18,6 +18,7 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerConnectionTest;
+use App\Modules\Invoicing\Domain\Contracts\InvoicerCredentials;
 use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\Contracts\MerchantBillingDetails;
 use App\Modules\Invoicing\Domain\Contracts\MerchantFiscalDocuments;
@@ -34,6 +35,7 @@ use App\Modules\Invoicing\Infrastructure\DatabaseInvoicePreviews;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerConnectionTest;
+use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerCredentials;
 use App\Modules\Invoicing\Infrastructure\DatabaseMerchantBillingDetails;
 use App\Modules\Invoicing\Infrastructure\DatabaseMerchantFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\DatabaseMerchantFiscalIssuance;
@@ -43,6 +45,10 @@ use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\ModeRoutingInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Secrets\SealedColumn;
+use App\Modules\Platform\Domain\Secrets\SealedColumns;
+use App\Modules\Platform\Domain\Secrets\SecretBinding;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
 
@@ -65,6 +71,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             InvoicerAccountSwitch::class => DatabaseInvoicerAccountSwitch::class,
             InvoicerConnectionTest::class => DatabaseInvoicerConnectionTest::class,
+            InvoicerCredentials::class => DatabaseInvoicerCredentials::class,
             Issuers::class => ConfigIssuers::class,
             InvoicePreviews::class => DatabaseInvoicePreviews::class,
             // Vemoa M3.4: a consumer app's customer's issued documents.
@@ -97,6 +104,36 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        // M7.8b (ADR 0014 9.): the rewrap and the key-status walk see this column.
+        $this->app->make(SealedColumns::class)->register(new SealedColumn(
+            table: 'invoicer_account_secrets',
+            column: 'sealed',
+            binding: fn (object $row): SecretBinding => new SecretBinding(
+                (string) $row->tenant_id,
+                Mode::fromLivemode((bool) $row->livemode),
+                SecretBinding::INVOICER,
+                (string) $row->account_id,
+                (string) $row->slot,
+            ),
+            columns: ['livemode', 'account_id', 'slot'],
+            kidColumn: 'kid',
+        ));
+
+        // ... and the merchants' agent keys (ADR 0014; HUMAN-QUEUE #155 (a) withdrawn): the row is its own account.
+        $this->app->make(SealedColumns::class)->register(new SealedColumn(
+            table: 'merchant_invoicer_accounts',
+            column: 'key_sealed',
+            binding: fn (object $row): SecretBinding => new SecretBinding(
+                (string) $row->tenant_id,
+                Mode::fromLivemode((bool) $row->livemode),
+                SecretBinding::INVOICER,
+                (string) $row->id,
+                'merchant_agent_key',
+            ),
+            columns: ['livemode'],
+            kidColumn: 'key_kid',
+        ));
 
         $this->issueOnFinalisation();
         $this->correctOnCreditNote();

@@ -44,6 +44,8 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  */
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     Carbon::setTestNow(Carbon::parse('2026-12-12T12:00:00Z'));
     config()->set('ventpay.invoicing.merchant.secrets_key', 'base64:'.base64_encode(random_bytes(32)));
     config()->set('ventpay.invoicing.merchant.driver', 'null');

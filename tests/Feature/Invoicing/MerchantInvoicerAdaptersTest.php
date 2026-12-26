@@ -44,6 +44,8 @@ const ADA_KEY = 'szamlazz-agent-kulcs-ELES-fiok-0123456789-abcdef';
 
 beforeEach(function () {
     Http::preventStrayRequests();
+    // M7.8b (ADR 0014): a merchant's agent key is sealed by the KMS; the double stands in for the ring.
+    bind_in_memory_sealer();
     config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
     config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
     config()->set('ventpay.invoicing.merchant.driver', 'szamlazz');

@@ -1309,9 +1309,13 @@ legyen. A tulajdonos ezt felülírhatja (akkor a `@venture-co-group/design` toke
 
 ### 21.2 Titkok
 
-Gateway és invoicer kulcsok kizárólag környezeti változóból, tenantonként a
-`gateway_accounts` / `invoicer_accounts` táblában **titkosítva** (`@venture/kms` envelope,
-per-tenant KEK). A titok soha nem olvasható vissza az admin felületen, csak cserélhető.
+Gateway és invoicer kulcsot a tulajdonos az admin felületről adhat meg fiókonként; a kulcs a
+`gateway_account_secrets` / `invoicer_account_secrets` táblában **pecsételve** áll (`venture/kms`
+SealedSecret v2, per-tenant KEK HKDF-fel, a kötés a bérlőt, a világot, a fiókot és a rekeszt
+tartalmazza). Feloldáskor a DB-beli titok nyer; env-kulcs csak annak a fióknak, amelynek még soha
+nem volt tárolt kulcsa (átmenetileg, `ventpay:secrets:import-env` után egy kiadásig). A tárolt, de
+nem nyitható kulcs fail-closed. A titok soha nem olvasható vissza az admin felületen, csak cserélhető
+vagy eltávolítható; értéke, hash-e és hossza sem auditba, sem naplóba nem kerül. ADR 0014.
 
 ### 21.3 Jogosultság
 

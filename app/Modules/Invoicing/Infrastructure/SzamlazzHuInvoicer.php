@@ -24,6 +24,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Secrets\CredentialUnavailable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
@@ -180,6 +181,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         private Http $http,
         private Currencies $currencies,
         private TenantContext $tenants,
+        private InvoicerCredentialResolver $credentials,
         #[SensitiveParameter] private ?string $merchantAgentKey = null,
     ) {}
 
@@ -190,7 +192,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
      */
     public function forMerchantKey(#[SensitiveParameter] string $agentKey): self
     {
-        return new self($this->http, $this->currencies, $this->tenants, $agentKey);
+        return new self($this->http, $this->currencies, $this->tenants, $this->credentials, $agentKey);
     }
 
     public function capabilities(): InvoicerCapabilities
@@ -1268,6 +1270,19 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         }
 
         $test = $this->inTestWorld();
+
+        // ADR 0014 6.: the active account's stored key wins; the environment key is for an account that never
+        // stored one; a stored key that will not open stops the issue — never a fall-back to the environment.
+        try {
+            $stored = $this->credentials->stored();
+        } catch (CredentialUnavailable) {
+            throw InvoicerUnavailable::because('the stored agent key of the active account cannot be used');
+        }
+
+        if ($stored !== null) {
+            return $this->escape(trim($stored->reveal()));
+        }
+
         $key = (string) Config::get($test ? 'ventpay.invoicing.szamlazz.test_agent_key' : 'ventpay.invoicing.szamlazz.agent_key');
 
         if (trim($key) === '') {

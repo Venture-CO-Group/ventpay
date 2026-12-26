@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayConnectionTest;
+use App\Modules\Payments\Domain\Contracts\GatewayCredentials;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
@@ -44,6 +45,7 @@ use App\Modules\Payments\Infrastructure\DatabaseDisputeLosses;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayConnectionTest;
+use App\Modules\Payments\Infrastructure\DatabaseGatewayCredentials;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayProviders;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayStopHistory;
@@ -73,6 +75,10 @@ use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Secrets\SealedColumn;
+use App\Modules\Platform\Domain\Secrets\SealedColumns;
+use App\Modules\Platform\Domain\Secrets\SecretBinding;
+use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -124,6 +130,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(GatewayAccountBrowse::class, DatabaseGatewayAccountBrowse::class);
         $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);
         $this->app->scoped(GatewayConnectionTest::class, DatabaseGatewayConnectionTest::class);
+        $this->app->scoped(GatewayCredentials::class, DatabaseGatewayCredentials::class);
         $this->app->scoped(GatewayStopHistory::class, DatabaseGatewayStopHistory::class);
         $this->app->scoped(DisputeLosses::class, DatabaseDisputeLosses::class);
         // Connect V2a (ADR 0012): merchants, on the deployment's gateway.
@@ -153,6 +160,21 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        // M7.8b (ADR 0014 9.): the rewrap and the key-status walk see this column.
+        $this->app->make(SealedColumns::class)->register(new SealedColumn(
+            table: 'gateway_account_secrets',
+            column: 'sealed',
+            binding: fn (object $row): SecretBinding => new SecretBinding(
+                (string) $row->tenant_id,
+                Mode::fromLivemode((bool) $row->livemode),
+                SecretBinding::GATEWAY,
+                (string) $row->account_id,
+                (string) $row->slot,
+            ),
+            columns: ['livemode', 'account_id', 'slot'],
+            kidColumn: 'kid',
+        ));
 
         RateLimiter::for('ventpay-pay-link', function (Request $request): array {
             // A key of its own, derived for this purpose from the app key.
