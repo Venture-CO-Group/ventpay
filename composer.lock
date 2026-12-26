@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2a71e05f6f97c6f7698b3f7dd1ece771",
+    "content-hash": "aa31110a218f2cd8be71ba1d19e56af4",
     "packages": [
         {
             "name": "brick/math",
@@ -7230,16 +7230,16 @@
         },
         {
             "name": "venture/kms",
-            "version": "dev-feat/sealed-secret-v2-php",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "git@github.com:Venture-CO-Group/venture-kms.git",
-                "reference": "1393ab6f326d3cd6e843dbf46d3ae164ec87406b"
+                "reference": "407f24a3dfc4c130f0dc50c6606ee032a7c2df6b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Venture-CO-Group/venture-kms/zipball/1393ab6f326d3cd6e843dbf46d3ae164ec87406b",
-                "reference": "1393ab6f326d3cd6e843dbf46d3ae164ec87406b",
+                "url": "https://api.github.com/repos/Venture-CO-Group/venture-kms/zipball/407f24a3dfc4c130f0dc50c6606ee032a7c2df6b",
+                "reference": "407f24a3dfc4c130f0dc50c6606ee032a7c2df6b",
                 "shasum": ""
             },
             "require": {
@@ -7269,10 +7269,10 @@
             ],
             "description": "PHP side of @venture-co-group/kms: SealedSecret v2 (docs/sealed-secret-v2.md) on the venture/crypto-core FFI binding. Byte-compatible with the TypeScript package and ventTask's envelope v2.",
             "support": {
-                "source": "https://github.com/Venture-CO-Group/venture-kms/tree/feat/sealed-secret-v2-php",
+                "source": "https://github.com/Venture-CO-Group/venture-kms/tree/v0.3.0",
                 "issues": "https://github.com/Venture-CO-Group/venture-kms/issues"
             },
-            "time": "2026-12-26T09:38:23+00:00"
+            "time": "2026-12-26T13:09:11+00:00"
         },
         {
             "name": "vlucas/phpdotenv",
@@ -11003,9 +11003,7 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {
-        "venture/kms": 20
-    },
+    "stability-flags": {},
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
@@ -11018,5 +11016,5 @@
     "platform-overrides": {
         "php": "8.3.0"
     },
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

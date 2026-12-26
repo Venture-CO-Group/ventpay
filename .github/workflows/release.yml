@@ -50,9 +50,8 @@ jobs:
           name: public-build
           path: public/build
 
-      # A tag is a release a person deploys: it is built from released dependencies only. venture/kms stays on a
-      # pull-request commit until its v0.3.0 tag exists (composer.json extra.ventpay-todo-kms-pin); master and
-      # pull-request builds may carry that pin, a v* tag may not (ADR 0014).
+      # A tag is a release a person deploys: it is built from released dependencies only. Master and pull-request
+      # builds may carry a dev pin while a dependency waits for its tag; a v* tag may not (ADR 0014).
       - name: No dev pin in a release
         if: startsWith(github.ref, 'refs/tags/v')
         run: php scripts/release-pins.php

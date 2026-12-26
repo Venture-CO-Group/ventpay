@@ -11,8 +11,8 @@ HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follow
 
 ### Added
 - **Dependencies (owner-approved, 2026-12-26):** `venture/crypto-core ^0.2.1` and `venture/kms` (Composer VCS repositories), `ext-ffi`.
-  `venture/kms` is pinned to the commit of venture-kms PR #6 (`dev-feat/sealed-secret-v2-php#1393ab6f…`) until its v0.3.0 tag exists;
-  `scripts/release-pins.php` fails a `v*` release (and says why) while any dev pin is present, and `release.yml` runs it before the build.
+  `venture/kms ^0.3.0` (the tag of venture-kms PR #6; the branch first carried a commit pin until the tag existed);
+  `scripts/release-pins.php` fails a `v*` release (and says why) if any dev pin is ever present, and `release.yml` runs it before the build.
 - **Image:** `ext-ffi`, crypto-core's pinned native library (`infra/crypto-core`: tag, commit and SHA-256 of every asset; the
   musl asset on the Alpine production image), `ffi.enable=preload` and an `opcache.preload` that loads the PHP binding only. The
   private package token is a BuildKit secret (`composer_auth`), never an ARG, ENV or layer. The dev image takes the same

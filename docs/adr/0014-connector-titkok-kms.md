@@ -124,6 +124,9 @@ Felület és titok-tábla nincs; élő kapcsoló nincs.
 
 ## A `venture/kms` függőség: fejlesztői pin, és ami kiadás előtt megállítja
 
+> **Állapot (2026-12-26):** a venture-kms PR #6 mergelve, a `v0.3.0` címke él, a `composer.json` `venture/kms: ^0.3.0`,
+> az `extra.ventpay-todo-kms-pin` törölve. Az alábbi a pin idejének leírása; a `release-pins.php` őr marad.
+
 A `venture/kms` PHP-kötése a venture-kms PR #6 (`feat/sealed-secret-v2-php`, 0.3.0), amely még nincs mergelve és
 címkézve (egy tulajdonosi secretre vár). Addig a `composer.json` a PR **teljes SHA-jára** pinneli
 (`dev-feat/sealed-secret-v2-php#1393ab6f…`), és az `extra.ventpay-todo-kms-pin` megnevezi a váltást. Egy ág mozog, egy címke
@@ -192,7 +195,7 @@ Master- és PR-buildet a pin nem állít meg. **Az őr a címkés kiadást fogja
 
 ## Nyitott kérdések (a tulajdonos dönti el; a buildet nem blokkolják)
 
-1. A `venture/kms` v0.3.0 címkézése és a `composer.json` váltása `^0.3.0`-ra (tulajdonosi lépés; a release-őr addig megállítja a címkés kiadást).
+1. ✅ A `venture/kms` v0.3.0 címkézése és a `composer.json` váltása `^0.3.0`-ra (2026-12-26).
 2. A gyökér-KEK: `set-secret.sh --generate k1`, majd **offline másolat** egy helyen, amit a tulajdonos választ. Csak az élő használatot blokkolja.
 3. Per-tenant KEK: HKDF-származtatott (megépült, nincs új tábla), vagy véletlen tenant-KEK a gyökér alá burkolva (tenantonkénti crypto-shred, plusz tábla).
 4. Az env-kulcsok sorsa az `import-env` után: maradjanak tartaléknak a saját tenanton (javasolt), vagy kerüljenek le.
