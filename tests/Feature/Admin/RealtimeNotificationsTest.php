@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Application\Realtime\NotificationBroadcast;
+use App\Modules\Admin\Application\Realtime\RealtimeSettings;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\Outbox;
@@ -11,8 +12,11 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Broadcasting\BroadcastEvent;
 use Illuminate\Broadcasting\PrivateChannel;
-use Illuminate\Contracts\Broadcasting\Factory as BroadcastingFactory;
+use Illuminate\Contracts\Queue\Queue as QueueContract;
+use Illuminate\Queue\Connectors\ConnectorInterface;
+use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -43,7 +47,7 @@ beforeEach(function () {
     $this->reverb = fn () => config()->set([
         'broadcasting.default' => 'reverb',
         'broadcasting.connections.reverb.key' => 'test-app-key',
-        'broadcasting.connections.reverb.secret' => 'test-app-secret',
+        'broadcasting.connections.reverb.secret' => 'test-app-secret-0123456789-abcdefghij',
         'broadcasting.connections.reverb.app_id' => '100001',
     ]);
 
@@ -69,7 +73,7 @@ it('authorises the own tenant and world with a signature over socket and channel
     $response = ($this->subscribe)($channel, ($this->session)())->assertOk();
 
     expect($response->json())->toBe([
-        'auth' => 'test-app-key:'.hash_hmac('sha256', "1234.5678:{$channel}", 'test-app-secret'),
+        'auth' => 'test-app-key:'.hash_hmac('sha256', "1234.5678:{$channel}", 'test-app-secret-0123456789-abcdefghij'),
     ]);
 });
 
@@ -191,9 +195,31 @@ it('announces nothing for a change that rolls back', function () {
 
 it('survives a queue that is down at the moment of commit: the caller transaction does not throw and the alarm stays', function () {
     ($this->reverb)();
-    $factory = Mockery::mock(BroadcastingFactory::class);
-    $factory->shouldReceive('queue')->andThrow(new RuntimeException('redis is down'));
-    $this->app->instance(BroadcastingFactory::class, $factory);
+
+    // The REAL broadcast manager: `broadcast()` goes through its `event()` and
+    // `queue()`; only the queue connection behind it is dead, as Redis is.
+    $pushes = new ArrayObject;
+    Queue::extend('dead-redis', fn () => new class($pushes) implements ConnectorInterface
+    {
+        public function __construct(private ArrayObject $pushes) {}
+
+        public function connect(array $config): QueueContract
+        {
+            return new class($this->pushes) extends SyncQueue
+            {
+                public function __construct(private ArrayObject $pushes) {}
+
+                public function push($job, $data = '', $queue = null)
+                {
+                    $this->pushes[] = $queue;
+
+                    throw new RuntimeException('redis is down');
+                }
+            };
+        }
+    });
+    config()->set(['queue.default' => 'dead-redis', 'queue.connections.dead-redis' => ['driver' => 'dead-redis']]);
+    $log = Log::spy();
     $afterwards = [];
 
     // The outer transaction is the caller's (the state change the alarm describes).
@@ -206,9 +232,14 @@ it('survives a queue that is down at the moment of commit: the caller transactio
         return 'committed';
     });
 
-    expect($result)->toBe('committed')
+    // The failing path really ran: the push was attempted, once, after the commit.
+    expect($pushes->getArrayCopy())->toBe(['default'])
+        ->and($result)->toBe('committed')
         ->and($afterwards)->toBe(['a later callback still ran'])
         ->and(DB::table('admin_notifications')->count())->toBe(1);
+
+    $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'announced in realtime')
+        && $context['exception'] === RuntimeException::class)->once();
 });
 
 it('carries an id, a kind and a time, and nothing from the event payload', function () {
@@ -302,7 +333,7 @@ it('tells the shell where to connect, with the channel of this session and no se
         ->where('shell.realtime.url', 'wss://pay.example.test/app')
         ->missing('shell.realtime.secret'));
 
-    expect($response->getContent())->not->toContain('test-app-secret');
+    expect($response->getContent())->not->toContain('test-app-secret-0123456789-abcdefghij');
 });
 
 it('builds the socket address from configuration, not from the Host header', function () {
@@ -330,3 +361,26 @@ it('offers no socket while Reverb has no key', function () {
     $this->withSession(($this->session)())->get('/admin')
         ->assertInertia(fn (AssertableInertia $page) => $page->where('shell.realtime', null));
 });
+
+it('offers no socket while the Reverb secret is shorter than 32 characters', function (string $secret, bool $on) {
+    ($this->reverb)();
+    config()->set('broadcasting.connections.reverb.secret', $secret);
+
+    expect(app(RealtimeSettings::class)->enabled())->toBe($on);
+
+    // A short secret never reaches the broadcast side either: no job for nobody.
+    Queue::fake();
+    ($this->alarm)();
+    $on ? Queue::assertPushed(BroadcastEvent::class) : Queue::assertNothingPushed();
+
+    $this->withSession(($this->session)())->get('/admin')
+        ->assertInertia(fn (AssertableInertia $page) => $on
+            ? $page->where('shell.realtime.key', 'test-app-key')
+            : $page->where('shell.realtime', null));
+})->with([
+    'empty' => ['', false],
+    'one short' => [str_repeat('s', 31), false],
+    'blanks around a short one' => ['  '.str_repeat('s', 20).'  ', false],
+    'exactly 32' => [str_repeat('s', 32), true],
+    'what set-secret.sh asks for' => [bin2hex(random_bytes(32)), true],
+]);

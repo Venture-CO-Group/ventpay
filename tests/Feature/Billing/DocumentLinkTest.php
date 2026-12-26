@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -616,6 +617,78 @@ it('az admin visszavonás ugyanazzal a kulccsal ismételve egyszer fut', functio
 
     expect(collect(dl_rows('audit_logs'))->where('action', 'document_link.revoked')->count())->toBe(1);
     $this->get('/p/invoice/'.$token)->assertNotFound();
+});
+
+/** The admin document page as a person of the given role, with the props the revoke button reads. */
+function dl_admin_page(string $documentId, string $role = 'finance'): TestResponse
+{
+    config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
+
+    return test()->withSession([
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        AdminScope::SESSION_KEY => test()->alpha->id,
+    ])->get("/admin/documents/{$documentId}");
+}
+
+it('az admin bizonylatoldal csak élő linknél kínálja a visszavonást', function () {
+    // No link was ever issued.
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('publicLink', ['live' => false])
+        ->where('linkRevoked', null));
+
+    dl_token();
+
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('publicLink', ['live' => true]));
+
+    // Another document's link is not this one's.
+    dl_admin_page($this->foreignDocument)->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('publicLink.live', false));
+});
+
+it('az admin bizonylatoldal és a visszavonás is pénzügyi szerepkört kér: a readonly és a support nem látja az élő linket, így gombot sem kap', function (string $role) {
+    dl_token();
+
+    // The page is `finance` as the route's own floor, exactly like the write behind the button;
+    // so the prop is the whole affordance and needs no role field of its own.
+    dl_admin_page($this->document, $role)->assertForbidden();
+    dl_admin_revoke($this->document, null, $role)->assertForbidden();
+})->with(['readonly', 'support']);
+
+it('az admin bizonylatoldal: visszavonás után és lejárat után nincs élő link, a visszavonás eredménye egyszer látszik', function () {
+    dl_token();
+
+    dl_admin_revoke($this->document)->assertRedirect("/admin/documents/{$this->document}");
+
+    // The redirect's own page carries the flash once, and the link is gone.
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('publicLink.live', false));
+
+    // A link past its 90 days is not live either (the page answers 404 for it).
+    dl_token();
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $page) => $page->where('publicLink.live', true));
+    Carbon::setTestNow(Carbon::parse('2026-03-10T09:00:00Z')->addDays(91));
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $page) => $page->where('publicLink.live', false));
+});
+
+it('az admin bizonylatoldal a visszavonás visszajelzését a redirect utáni oldalon adja, egyszer', function () {
+    dl_token();
+
+    $page = fn () => $this->withSession([
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
+        AdminScope::SESSION_KEY => $this->alpha->id,
+    ]);
+
+    config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
+    $page()->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+        ->followingRedirects()
+        ->post("/admin/documents/{$this->document}/public-link/revoke")
+        ->assertInertia(fn (AssertableInertia $inertia) => $inertia
+            ->where('linkRevoked', 1)
+            ->where('publicLink.live', false));
+
+    // Read once: the next visit has nothing to announce.
+    dl_admin_page($this->document)->assertInertia(fn (AssertableInertia $inertia) => $inertia->where('linkRevoked', null));
 });
 
 // ---------------------------------------------------------------- the notification

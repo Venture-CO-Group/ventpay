@@ -191,6 +191,19 @@ final readonly class DatabaseDocumentLinks implements DocumentLinks
         });
     }
 
+    public function hasLiveLink(string $billingDocumentId): bool
+    {
+        if (! Str::isUuid($billingDocumentId)) {
+            return false;
+        }
+
+        return $this->table()
+            ->where('billing_document_id', $billingDocumentId)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', Carbon::now())
+            ->exists();
+    }
+
     public function revokeForDocument(string $billingDocumentId, string $reason): int
     {
         if (! Str::isUuid($billingDocumentId)) {
