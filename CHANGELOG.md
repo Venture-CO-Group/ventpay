@@ -24,6 +24,7 @@ HUMAN-QUEUE #183, #155 (a) withdrawn.
 - Merchant invoicer agent keys are sealed by the KMS (`merchant_invoicer_accounts.key_sealed`); the old Encrypter form is read
   for one more release and never written. ADR 0005: replacing a connector secret is no step-up operation.
 - Environment keys stay as the fallback for ONE release after `import-env`; their removal is a later release.
+
 ## [1.46.0] — unreleased — the gross period total in the change preview
 
 Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
