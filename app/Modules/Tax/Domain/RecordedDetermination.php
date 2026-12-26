@@ -30,6 +30,12 @@ final readonly class RecordedDetermination
          * supply, which needs no basis beyond the rate itself.
          */
         public string $reference,
+        /**
+         * The country the supply was placed in (ISO 3166-1 alpha-2); null on a
+         * decision that could not place it (a manual review). Additive: it was
+         * recorded all along and only read back from M7.10 on.
+         */
+        public ?string $placeOfSupply = null,
     ) {
         // The column is a plain integer on Postgres — `unsignedInteger` does
         // not constrain there — and `rateLabel()` would print `-5.-5%` for

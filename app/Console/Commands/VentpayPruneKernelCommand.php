@@ -95,6 +95,7 @@ final class VentpayPruneKernelCommand extends Command
         // age is measured from creation, against the same window a finished
         // file lives for.
         $exportsStuckBefore = Date::now()->subHours((int) Config::get('ventpay.lists.export.file_hours', 24));
+        $reportsStuckBefore = Date::now()->subHours((int) Config::get('ventpay.reports.file_hours', 24));
 
         // A check the VIES cache may still serve must not be pruned from under
         // it: the determination citing it would then fail on its foreign key
@@ -297,10 +298,23 @@ final class VentpayPruneKernelCommand extends Command
                         ->whereIn('status', ['queued', 'failed'])
                         ->where('created_at', '<', $exportsStuckBefore)));
 
+            // The accounting report files (M7.10): the same sweep, the same
+            // rule — a finished file past its expiry, a stuck request, and the
+            // row only once the file is gone.
+            $reportExports = $connection->table('report_exports')
+                ->where('tenant_id', (string) $tenantId)
+                ->where(fn (Builder $query) => $query
+                    ->where('expires_at', '<', Date::now())
+                    ->orWhere(fn (Builder $stuck) => $stuck
+                        ->whereNull('expires_at')
+                        ->whereIn('status', ['queued', 'failed'])
+                        ->where('created_at', '<', $reportsStuckBefore)));
+
             if ($dryRun) {
-                $wouldDelete += $exports->count();
+                $wouldDelete += $exports->count() + $reportExports->count();
             } else {
                 $deletedExports += $this->sweepExports($connection, $exports->get(['id', 'path']), (string) $tenantId);
+                $deletedExports += $this->sweepExports($connection, $reportExports->get(['id', 'path']), (string) $tenantId, 'report_exports');
             }
 
             if ($dryRun) {
@@ -403,7 +417,7 @@ final class VentpayPruneKernelCommand extends Command
      *
      * @param  iterable<object>  $expired
      */
-    private function sweepExports(ConnectionInterface $connection, iterable $expired, string $tenantId): int
+    private function sweepExports(ConnectionInterface $connection, iterable $expired, string $tenantId, string $table = 'admin_exports'): int
     {
         $disk = Storage::disk('local');
         $deleted = 0;
@@ -412,6 +426,12 @@ final class VentpayPruneKernelCommand extends Command
             // A failed run may have left a half-written file with no path
             // recorded; the job writes to one place only.
             $path = is_string($export->path) && $export->path !== '' ? $export->path : "exports/{$tenantId}/{$export->id}.csv";
+
+            // A report file without a recorded path was never finished: the job
+            // deletes its own partial file, so there is none to look for.
+            if ($table === 'report_exports' && ! (is_string($export->path) && $export->path !== '')) {
+                $path = "reports/{$tenantId}/none/{$export->id}";
+            }
 
             try {
                 $disk->delete($path);
@@ -426,7 +446,7 @@ final class VentpayPruneKernelCommand extends Command
                 continue;
             }
 
-            $deleted += $connection->table('admin_exports')
+            $deleted += $connection->table($table)
                 ->where('tenant_id', $tenantId)
                 ->where('id', $export->id)
                 ->delete();

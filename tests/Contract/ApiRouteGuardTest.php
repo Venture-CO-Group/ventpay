@@ -231,6 +231,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // securityt: bérlőnként köt és utólag ad össze.
         'GET admin/platform',
         // M7.5 (ADR 0009): admin.session:finance — save offers and cancellation statistics.
+        // M7.10: the accounting report — `admin.session:finance`, `throttle:ventpay-admin`, `web`;
+        // the file link is signed and bound to the asker. Read-only.
+        'GET admin/reports',
+        'GET admin/reports/exports/{export}',
+        'GET admin/reports/exports/{export}/download',
         'GET admin/retention',
         // UI v2 U9: admin.session:owner, throttle:ventpay-admin, web — the per-role limits.
         'GET admin/settings/role-limits',
@@ -391,6 +396,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/notifications/{notification}/read',
         'POST admin/payments/export',
         'POST admin/payments/{payment}/refund',
+        // M7.10: the report file request and the month close (admin.session:finance, admin.tenant(.active), idempotency).
+        'POST admin/reports/exports',
+        'POST admin/reports/periods/{period}/close',
         // M7.5: the save-offer writes (admin.session:finance, admin.tenant(.active), idempotency).
         'POST admin/retention/offers',
         'POST admin/retention/offers/{offer}/deactivate',

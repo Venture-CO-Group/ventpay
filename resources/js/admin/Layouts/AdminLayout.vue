@@ -70,6 +70,8 @@ const groups: Group[] = [
       { key: 'documents', href: '/admin/documents', icon: 'file' },
       { key: 'dunning', href: '/admin/dunning', icon: 'refresh' },
       { key: 'ledger', href: '/admin/ledger', icon: 'book' },
+      // M7.10: the accounting report (trial balance, VAT, fiscal documents, close).
+      { key: 'reports', href: '/admin/reports', icon: 'file' },
       // Connect V6a: the merchants and the guests' payments to them, read-only.
       { key: 'merchants', href: '/admin/merchants', icon: 'briefcase' },
       { key: 'merchantPayments', href: '/admin/merchant-payments', icon: 'wallet' },

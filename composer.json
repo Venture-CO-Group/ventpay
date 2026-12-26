@@ -21,6 +21,7 @@
         "laravel/horizon": "^5.49",
         "laravel/reverb": "^1.11",
         "laravel/tinker": "^2.10.1",
+        "openspout/openspout": "^4.33",
         "venture/crypto-core": "^0.2.1",
         "venture/kms": "^0.3.0"
     },

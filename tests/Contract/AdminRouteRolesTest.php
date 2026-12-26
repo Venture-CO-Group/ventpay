@@ -64,6 +64,13 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
         'POST admin/developer/deliveries/{delivery}/replay' => 'owner',
         'GET admin/ledger' => 'finance',
+        // M7.10: a könyvelési riport — pénz, adó, fiskális sorszámok; a lezárás
+        // pénzügyi írás, ezért ugyanez a szerepkör.
+        'GET admin/reports' => 'finance',
+        'POST admin/reports/exports' => 'finance',
+        'GET admin/reports/exports/{export}' => 'finance',
+        'GET admin/reports/exports/{export}/download' => 'finance',
+        'POST admin/reports/periods/{period}/close' => 'finance',
         'GET admin/ledger/journal' => 'finance',
         // Vevő-értesítések (U10): olvasni `admin`, kapcsolni a tulajdonos.
         'GET admin/customer-notifications' => 'admin',

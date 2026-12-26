@@ -3,6 +3,22 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.50.0] — unreleased — M7.10 accounting report
+
+Every live switch stays `false`; the ledger is not written (all reads); no existing golden fixture
+changes (one new: `tests/Golden/accounting/trial-balance-01.json`); `/v1` is untouched. One additive
+migration (`report_exports`, tenant + mode policies). Owner decision 2026-12-26 (HUMAN-QUEUE #186):
+the FULL report, which also answers the spec 23.2a tension.
+
+- Admin "Riportok" (`/admin/reports`, `finance`+): trial balance, VAT analytics (rate / country / OSS /
+  reverse charge, parts sum bit-exactly to the ledger total), fiscal document list (the invoicer's own
+  numbers), provider fees and reconciliation runs, payouts reported as "not available".
+- Async CSV / XLSX / PDF export on the `default` queue; signed, owner-bound, expiring download;
+  **IDEIGLENES / PROVISIONAL** on every output while `LEDGER_AUTHORITATIVE=false`.
+- Month close from the screen over the existing `Reconciliation::close` (audited, append-only).
+- MRR, revenue and customer reports read the price pinned on the phase (#178 (g) + (e8)).
+- New dependency: `openspout/openspout ^4.33` (MIT).
+
 ## [1.48.0] — unreleased — per-tenant FX fallback price
 
 Every live switch stays `false` (a tenant's `fx_fallback_enabled` is a per-tenant setting, not a live

@@ -53,7 +53,7 @@ it('a sorok a főkönyvi számlatükör szerinti névvel és típussal jönnek',
 
     expect($byAccount['2100'])->toBe(['Fizetendő ÁFA', 'liability'])
         ->and($byAccount['4100'])->toBe(['Előfizetési bevétel', 'revenue'])
-        ->and(array_keys($byAccount))->toBe(['1100', '1200', '2100', '4100', '5100']);
+        ->and(array_map('strval', array_keys($byAccount)))->toBe(['1100', '1200', '2100', '4100', '5100']);
 });
 
 it('a júniusi ablak csak a júniusi tételt tartalmazza', function () {

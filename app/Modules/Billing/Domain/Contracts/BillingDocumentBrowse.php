@@ -35,6 +35,16 @@ interface BillingDocumentBrowse
     public function detail(string $documentId): ?DocumentRef;
 
     /**
+     * Many documents in one query — for a report that lists a period's fiscal
+     * documents beside their billing documents. Ids that are not this tenant's
+     * documents, and strings that are not ids at all, are absent.
+     *
+     * @param  list<string>  $documentIds
+     * @return array<string, DocumentRef> keyed by document id
+     */
+    public function byIds(array $documentIds): array;
+
+    /**
      * How many of this customer's documents are not yet settled — drafts and
      * open ones. What stands between a customer and being forgotten (M6.6):
      * an unsettled document would be collected from somebody the system can

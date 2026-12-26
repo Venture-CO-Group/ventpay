@@ -48,4 +48,16 @@ interface TaxDeterminations
      *                                    this document
      */
     public function forDocument(string $billingDocumentId): ?RecordedDetermination;
+
+    /**
+     * The determinations of many documents in ONE query — for a report over a
+     * period, which would otherwise ask once per document.
+     *
+     * Documents with none recorded are simply absent from the answer, and so
+     * is anything that is not a document id.
+     *
+     * @param  list<string>  $billingDocumentIds
+     * @return array<string, RecordedDetermination> keyed by billing document id
+     */
+    public function forDocuments(array $billingDocumentIds): array;
 }

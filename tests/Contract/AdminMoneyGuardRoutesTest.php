@@ -52,6 +52,8 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         'POST admin/catalog/token-packages/validate' => 'none',
         'POST admin/catalog/token-packages/{package}/publish' => 'guarded',
         // M7.5 (ADR 0009): a save offer hands out a coupon's discount — guarded like the coupons.
+        'POST admin/reports/exports' => 'unguarded',
+        'POST admin/reports/periods/{period}/close' => 'guarded',
         'POST admin/retention/offers' => 'guarded',
         'POST admin/retention/offers/{offer}/deactivate' => 'guarded',
         // U5: a mentett nézetek és a lista-exportok nem mozgatnak pénzt; kulcs kell

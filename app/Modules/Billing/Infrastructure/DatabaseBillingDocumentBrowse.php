@@ -126,6 +126,20 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
         return $row === null ? null : $this->rows->toRef($row);
     }
 
+    public function byIds(array $documentIds): array
+    {
+        $ids = array_values(array_unique(array_filter($documentIds, fn (string $id): bool => Str::isUuid($id))));
+        $found = [];
+
+        foreach (array_chunk($ids, 1_000) as $chunk) {
+            foreach ($this->database->connection()->table('billing_documents')->whereIn('id', $chunk)->get() as $row) {
+                $found[(string) $row->id] = $this->rows->toRef($row);
+            }
+        }
+
+        return $found;
+    }
+
     public function lines(string $documentId): array
     {
         if (! Str::isUuid($documentId)) {

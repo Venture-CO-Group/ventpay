@@ -73,7 +73,7 @@ it('a magyar betűk a WinAnsi-ban elérhető alakot kapják, a zárójel és a v
     $pdf = pdf_write(pdf_document(1));
 
     // Á = 0xC1, ő → õ = 0xF5, ű → û = 0xFB (the Latin-1 letters Hungarian print has always used).
-    expect($pdf)->toContain("Fizetend\xF5 \xC1FA (\xFBrlap) \\(a\\\\b\\)")
+    expect($pdf)->toContain("Fizetend\xF5 \xC1FA \\(\xFBrlap\\) \\(a\\\\b\\)")
         ->and($pdf)->toContain('/Encoding /WinAnsiEncoding');
 });
 

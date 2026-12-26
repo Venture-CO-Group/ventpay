@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Application\IssueMerchantFiscalDocuments;
 use App\Modules\Invoicing\Domain\Contracts\CustomerInvoices;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Contracts\FiscalDocumentRegister;
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
@@ -25,6 +26,7 @@ use App\Modules\Invoicing\Domain\Contracts\MerchantInvoicers;
 use App\Modules\Invoicing\Domain\Contracts\SearchFiscalDocuments;
 use App\Modules\Invoicing\Infrastructure\ConfigIssuers;
 use App\Modules\Invoicing\Infrastructure\DatabaseCustomerInvoices;
+use App\Modules\Invoicing\Infrastructure\DatabaseFiscalDocumentRegister;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
@@ -58,6 +60,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             SearchFiscalDocuments::class => DatabaseSearchFiscalDocuments::class,
             FiscalIssuance::class => DatabaseFiscalIssuance::class,
             FiscalRecords::class => DatabaseFiscalRecords::class,
+            FiscalDocumentRegister::class => DatabaseFiscalDocumentRegister::class,
             FiscalHealth::class => DatabaseFiscalHealth::class,
             InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             InvoicerAccountSwitch::class => DatabaseInvoicerAccountSwitch::class,

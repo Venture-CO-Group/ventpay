@@ -7,10 +7,14 @@ use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Application\AccountingReportRunner;
 use App\Modules\Reporting\Application\GenerateAccountingReport;
+use App\Modules\Reporting\Application\ReportFileWriter;
+use App\Modules\Reporting\Domain\Accounting\Export\ReportDocument;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportFormat;
 use App\Modules\Reporting\Domain\Accounting\ReportMeta;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
+use App\Modules\Reporting\Domain\Contracts\ReportExportJobs;
 use App\Modules\Reporting\Domain\Contracts\ReportExports;
+use App\Modules\Reporting\Domain\Contracts\ReportWriter;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -50,9 +54,9 @@ function export_generate(object $test, ReportFormat $format, string $subject = '
 
     (new GenerateAccountingReport($export->id, $test->tenant->id, Mode::Test))->handle(
         app(TenantContext::class),
-        app(App\Modules\Reporting\Domain\Contracts\ReportExportJobs::class),
+        app(ReportExportJobs::class),
         app(AccountingReportRunner::class),
-        app(App\Modules\Reporting\Application\ReportFileWriter::class),
+        app(ReportFileWriter::class),
     );
 
     $done = app(ReportExports::class)->find($subject, $export->id);
@@ -176,9 +180,9 @@ it('a második futás egy kész exporton semmit nem ír újra', function () {
 
     (new GenerateAccountingReport($id, $this->tenant->id, Mode::Test))->handle(
         app(TenantContext::class),
-        app(App\Modules\Reporting\Domain\Contracts\ReportExportJobs::class),
+        app(ReportExportJobs::class),
         app(AccountingReportRunner::class),
-        app(App\Modules\Reporting\Application\ReportFileWriter::class),
+        app(ReportFileWriter::class),
     );
 
     expect(Storage::disk('local')->get($path))->toBe('ÉRINTETLEN');
@@ -189,7 +193,7 @@ it('a lejárt exportot a takarítás törli, a fájlját is', function () {
 
     DB::table('report_exports')->where('id', $id)->update(['expires_at' => CarbonImmutable::now()->subMinute()]);
 
-    $paths = app(App\Modules\Reporting\Domain\Contracts\ReportExportJobs::class)->pruneExpired(CarbonImmutable::now());
+    $paths = app(ReportExportJobs::class)->pruneExpired(CarbonImmutable::now());
 
     expect($paths)->toBe([$path])->and(DB::table('report_exports')->count())->toBe(0);
 });
@@ -213,9 +217,9 @@ it('a hibázó generálás hibára állítja a sort, és nem hagy fájlt', funct
     $export = app(ReportExports::class)->request('sso|finance-1', new ReportPeriod(2026, 5, 'UTC'), ReportFormat::Csv, 'hu');
     Storage::fake('local');
 
-    $failing = new class implements App\Modules\Reporting\Domain\Contracts\ReportWriter
+    $failing = new class implements ReportWriter
     {
-        public function write(App\Modules\Reporting\Domain\Accounting\Export\ReportDocument $document, string $path): void
+        public function write(ReportDocument $document, string $path): void
         {
             throw new RuntimeException('disk full');
         }
@@ -223,9 +227,9 @@ it('a hibázó generálás hibára állítja a sort, és nem hagy fájlt', funct
 
     (new GenerateAccountingReport($export->id, $this->tenant->id, Mode::Test))->handle(
         app(TenantContext::class),
-        app(App\Modules\Reporting\Domain\Contracts\ReportExportJobs::class),
+        app(ReportExportJobs::class),
         app(AccountingReportRunner::class),
-        new App\Modules\Reporting\Application\ReportFileWriter(['csv' => $failing, 'xlsx' => $failing, 'pdf' => $failing]),
+        new ReportFileWriter(['csv' => $failing, 'xlsx' => $failing, 'pdf' => $failing]),
     );
 
     expect(app(ReportExports::class)->find('sso|finance-1', $export->id)?->status)->toBe('failed')

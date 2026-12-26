@@ -388,7 +388,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + M7.7 (ADR 0007): the withdrawal of a document's public link.
     // + M7.3 (ADR 0008): the plan wizard's country-price step, set and remove.
     // + M7.2: the realtime channel authorisation.
-    expect($routes)->toHaveCount(103);
+    // + M7.10: the accounting report — the page, the export request/poll/download and the month close.
+    expect($routes)->toHaveCount(108);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

@@ -6,12 +6,15 @@ namespace App\Modules\Ledger\Infrastructure;
 
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Ledger\Domain\Contracts\ReconciliationReadout;
 use App\Modules\Ledger\Domain\Reconciliation\MonthNotReconciled;
+use App\Modules\Ledger\Domain\Reconciliation\MonthReconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationDiagnostics;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationFinding;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationRunRow;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayProviders;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
@@ -50,7 +53,7 @@ use Throwable;
  * and next month opens on a figure that agrees with itself for no reason. So
  * the row stays, and stays open, until a person writes down why.
  */
-final readonly class DatabaseReconciliation implements Reconciliation
+final readonly class DatabaseReconciliation implements Reconciliation, ReconciliationReadout
 {
     public function __construct(
         private DatabaseManager $database,
@@ -465,6 +468,58 @@ final readonly class DatabaseReconciliation implements Reconciliation
         );
     }
 
+    public function forMonth(int $year, int $month): MonthReconciliation
+    {
+        // A month under way is READABLE — its report says how far it has got —
+        // only the close insists that it has ended.
+        if ($month < 1 || $month > 12 || $year < 2000) {
+            throw new InvalidArgumentException("There is no accounting month {$year}-{$month}.");
+        }
+
+        [$start, $end] = $this->monthWindow($year, $month);
+
+        $runs = $this->runs()
+            ->where('period_start', '<', $end)
+            ->where('period_end', '>', $start)
+            ->orderBy('period_start')->orderBy('currency')
+            ->get();
+
+        $open = $this->items()
+            ->where('state', 'open')
+            ->whereIn('reconciliation_run_id', $runs->pluck('id')->all())
+            ->selectRaw('reconciliation_run_id, count(*) as open')
+            ->groupBy('reconciliation_run_id')
+            ->pluck('open', 'reconciliation_run_id');
+
+        $rows = [];
+
+        foreach ($runs as $run) {
+            $rows[] = new ReconciliationRunRow(
+                provider: (string) $run->provider,
+                periodStart: Carbon::parse((string) $run->period_start)->utc(),
+                periodEnd: Carbon::parse((string) $run->period_end)->utc(),
+                currency: (string) $run->currency,
+                state: (string) $run->state,
+                providerTotalMinor: (int) $run->provider_total_minor,
+                recordedTotalMinor: (int) $run->recorded_total_minor,
+                ledgerTotalMinor: $run->ledger_total_minor === null ? null : (int) $run->ledger_total_minor,
+                openItems: (int) ($open[(string) $run->id] ?? 0),
+            );
+        }
+
+        $reached = $this->coveredUntil($start, $end);
+
+        return new MonthReconciliation(
+            year: $year,
+            month: $month,
+            closed: $this->isClosed($year, $month),
+            covered: $reached >= $end,
+            coveredUntil: $reached > $start ? $reached : null,
+            openItems: array_sum(array_map(fn (ReconciliationRunRow $r): int => $r->openItems, $rows)),
+            runs: $rows,
+        );
+    }
+
     public function isClosed(int $year, int $month): bool
     {
         return $this->standingClose($year, $month) !== null;
@@ -634,6 +689,35 @@ final readonly class DatabaseReconciliation implements Reconciliation
      */
     private function assertCovered(int $year, int $month, Carbon $start, Carbon $end): void
     {
+        $reached = $this->coveredUntil($start, $end);
+
+        if ($reached < $end) {
+            // Which kind of hole it is, because the answer decides what the
+            // operator does: a failed run is re-run, a missing one waited for.
+            $failed = $this->runs()
+                ->where('state', 'failed')
+                ->where('period_start', '<=', $reached)
+                ->where('period_end', '>', $reached)
+                ->value('failure_reason');
+
+            throw MonthNotReconciled::uncovered(
+                $year,
+                $month,
+                $reached,
+                $failed === null ? null : (string) $failed,
+            );
+        }
+    }
+
+    /**
+     * How far the completed runs reach from `$start` without a hole — `$end`
+     * or later when the whole window is covered. ONE rule for the close and
+     * for the report that says whether a close would be accepted: a second
+     * copy of it is how the report would say "ready" for a month the close
+     * then refuses.
+     */
+    private function coveredUntil(Carbon $start, Carbon $end): Carbon
+    {
         $covered = $this->runs()
             ->where('state', 'completed')
             ->where('period_start', '<', $end)
@@ -674,26 +758,11 @@ final readonly class DatabaseReconciliation implements Reconciliation
             }
 
             if ($reached >= $end) {
-                return;
+                return $reached;
             }
         }
 
-        if ($reached < $end) {
-            // Which kind of hole it is, because the answer decides what the
-            // operator does: a failed run is re-run, a missing one waited for.
-            $failed = $this->runs()
-                ->where('state', 'failed')
-                ->where('period_start', '<=', $reached)
-                ->where('period_end', '>', $reached)
-                ->value('failure_reason');
-
-            throw MonthNotReconciled::uncovered(
-                $year,
-                $month,
-                $reached,
-                $failed === null ? null : (string) $failed,
-            );
-        }
+        return $reached;
     }
 
     /**

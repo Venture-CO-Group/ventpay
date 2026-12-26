@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Ledger\Domain\Contracts\ReconciliationReadout;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -113,7 +114,7 @@ it('a jövőbe nyúló futás nem fedi le azt, ami még meg sem történt', func
 
 it('a lezárt hónap lezártként jelenik meg', function () {
     readout_run($this, '2026-05-01T00:00:00+02:00', '2026-06-01T00:00:00+02:00');
-    app(App\Modules\Ledger\Domain\Contracts\Reconciliation::class)->close(2026, 5, 'sso|finance-1');
+    app(Reconciliation::class)->close(2026, 5, 'sso|finance-1');
 
     $month = app(ReconciliationReadout::class)->forMonth(2026, 5);
 

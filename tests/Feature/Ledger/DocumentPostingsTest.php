@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Contracts\DocumentPostings;
 use App\Modules\Ledger\Domain\Contracts\Journal;
+use App\Modules\Ledger\Domain\Contracts\Ledger;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
+use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Ledger\Domain\Query\DocumentPosting;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
@@ -92,15 +97,15 @@ it('a számlánkénti összegek összege a főkönyvi kivonat ÁFA- és bevétel
 
 it('a bizonylat nélküli tétel külön, null azonosítójú sorba kerül, és az összeg így is bitre stimmel', function () {
     // A manual entry names no document.
-    $huf = new App\Modules\Platform\Domain\Money\Currency('HUF', 0);
-    $money = App\Modules\Platform\Domain\Money\Money::of(1_000, $huf);
+    $huf = new Currency('HUF', 0);
+    $money = Money::of(1_000, $huf);
 
-    app(App\Modules\Ledger\Domain\Contracts\Ledger::class)->post(new App\Modules\Ledger\Domain\JournalEntryDraft(
+    app(Ledger::class)->post(new JournalEntryDraft(
         description: 'bizonylat nélkül',
         currency: $huf,
         lines: [
-            App\Modules\Ledger\Domain\JournalLineDraft::debit('1100', $money, $money),
-            App\Modules\Ledger\Domain\JournalLineDraft::credit('2100', $money, $money),
+            JournalLineDraft::debit('1100', $money, $money),
+            JournalLineDraft::credit('2100', $money, $money),
         ],
         occurredAt: new DateTimeImmutable('2026-05-20T10:00:00+00:00'),
     ));

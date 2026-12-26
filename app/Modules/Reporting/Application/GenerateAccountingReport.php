@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Reporting\Application;
+
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Reporting\Domain\Contracts\ReportExportJobs;
+use Carbon\CarbonImmutable;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
+
+/**
+ * Generates one accounting report file (M7.10).
+ *
+ * SCALARS ONLY in the constructor (the queued-jobs contract test): the row
+ * `report_exports` carries the period, the format and the locale. The tenant
+ * and the world travel because a worker has none bound, and every statement
+ * — the file's too — runs inside `TenantContext::runFor()`.
+ *
+ * NEVER THE `payments` QUEUE (and the report queue is its own config key): a
+ * month-end report over a big ledger must not delay collecting money.
+ */
+final class GenerateAccountingReport implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable;
+
+    public int $tries = 1;
+
+    public function __construct(
+        public readonly string $exportId,
+        public readonly string $tenantId,
+        public readonly Mode $mode,
+    ) {
+        $this->onQueue((string) Config::get('ventpay.reports.queue', 'default'));
+    }
+
+    public function handle(
+        TenantContext $tenants,
+        ReportExportJobs $exports,
+        AccountingReportRunner $runner,
+        ReportFileWriter $files,
+    ): void {
+        $tenants->runFor($this->tenantId, function () use ($exports, $runner, $files): void {
+            $disk = Storage::disk('local');
+
+            foreach ($exports->pruneExpired(CarbonImmutable::now()) as $path) {
+                $disk->delete($path);
+            }
+
+            $export = $exports->findForJob($this->exportId);
+
+            // Gone, or already done: a redelivered message changes nothing.
+            if ($export === null || $export->status !== 'queued') {
+                return;
+            }
+
+            $path = sprintf('reports/%s/%s/%s.%s', $this->tenantId, $this->mode->value, $export->id, $export->format->value);
+
+            try {
+                $bundle = $runner->runMonth($this->tenantId, $export->year, $export->month, $this->mode);
+                $files->write((new ReportDocumentBuilder)->build($bundle, $export->locale), $export->format, $path);
+
+                $exports->markReady(
+                    $export->id,
+                    $path,
+                    CarbonImmutable::now()->addHours((int) Config::get('ventpay.reports.file_hours', 24)),
+                    $bundle->meta->provisional,
+                );
+            } catch (Throwable $e) {
+                // The class, never the message: a message can carry a bound value.
+                Log::warning('An accounting report failed.', ['export_id' => $export->id, 'exception' => $e::class]);
+                $disk->delete($path);
+                $exports->markFailed($export->id);
+            }
+        }, $this->mode);
+    }
+}
