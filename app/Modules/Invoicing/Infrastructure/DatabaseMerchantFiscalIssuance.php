@@ -1023,15 +1023,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
     private function invoicerFor(object $doc, object $account): Invoicer
     {
-        try {
-            $box = MerchantSecretBox::fromConfig();
-            $key = $box?->open(
-                MerchantSecretBinding::agentKey($this->tenants->id(), $this->tenants->mode()->isLive(), (string) $doc->merchant_id),
-                (string) $account->key_ciphertext,
-            );
-        } catch (MerchantSecretUnreadable|\InvalidArgumentException) {
-            $key = null;
-        }
+        $key = $this->container->make(MerchantKeyReader::class)->open($account, (string) $doc->merchant_id);
 
         // A key that cannot be opened is one the merchant must give again.
         if ($key === null) {

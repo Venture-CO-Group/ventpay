@@ -117,6 +117,21 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             kidColumn: 'kid',
         ));
 
+        // ... and the merchants' agent keys (ADR 0014; HUMAN-QUEUE #155 (a) withdrawn): the row is its own account.
+        $this->app->make(SealedColumns::class)->register(new SealedColumn(
+            table: 'merchant_invoicer_accounts',
+            column: 'key_sealed',
+            binding: fn (object $row): SecretBinding => new SecretBinding(
+                (string) $row->tenant_id,
+                Mode::fromLivemode((bool) $row->livemode),
+                SecretBinding::INVOICER,
+                (string) $row->id,
+                'merchant_agent_key',
+            ),
+            columns: ['livemode'],
+            kidColumn: 'key_kid',
+        ));
+
         $this->issueOnFinalisation();
         $this->correctOnCreditNote();
         $this->invoiceMerchantMoney();
