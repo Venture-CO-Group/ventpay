@@ -794,6 +794,7 @@ export default {
         vatVsLedger: 'ÁFA a bontás szerint {vat}, főkönyv {ledger}',
         agrees: 'Egyezik a főkönyvvel',
         differs: 'Eltér a főkönyvtől',
+        noDocument: '(nincs bizonylat)',
         baseUndeterminable: 'Az alap NEM MEGHATÁROZHATÓ a(z) {document} bizonylatnál: az ÁFA benne van, az alap a könyvelt (az ÁFA-visszaírás nem köthető bitre pontosan a leírt nettóhoz).',
         nonBaseTitle: 'Nem ÁFA-alapú bevétel',
         nonBaseNote: 'A fenti ÁFA-alaphoz nem adódik hozzá.',

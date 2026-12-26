@@ -81,12 +81,18 @@ final class GenerateAccountingReport implements ShouldQueue
                 $bundle = $runner->runMonth($this->tenantId, $export->year, $export->month, $this->mode);
                 $files->write(app(ReportDocumentBuilder::class)->build($bundle, $export->locale), $export->format, $path);
 
-                $exports->markReady(
+                $ready = $exports->markReady(
                     $export->id,
                     $path,
                     CarbonImmutable::now()->addHours((int) Config::get('ventpay.reports.file_hours', 24)),
                     $bundle->meta->provisional,
                 );
+
+                // The row was no longer `queued` (a duplicate delivery failed it while
+                // this run was writing): the file just written has no owner. Delete it.
+                if (! $ready) {
+                    $disk->delete($path);
+                }
             } catch (Throwable $e) {
                 // The class, never the message: a message can carry a bound value.
                 Log::warning('An accounting report failed.', ['export_id' => $export->id, 'exception' => $e::class]);

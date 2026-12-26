@@ -28,7 +28,8 @@ interface ReportExportJobs
 
     public function findForJob(string $id): ?ReportExport;
 
-    public function markReady(string $id, string $path, CarbonImmutable $expiresAt, bool $provisional): void;
+    /** False when the row is no longer `queued` (a duplicate delivery failed it): the caller then owns a file nobody tracks. */
+    public function markReady(string $id, string $path, CarbonImmutable $expiresAt, bool $provisional): bool;
 
     public function markFailed(string $id): void;
 

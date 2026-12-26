@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Application;
 
+use App\Modules\Ledger\Domain\Contracts\DocumentPostings;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationRunRow;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
@@ -100,7 +101,7 @@ final class ReportDocumentBuilder
         $rows[] = [new ReportCell($t('vat.ledger')), $blank, $blank, $this->huf($vat->ledgerNet), $this->huf($vat->ledgerVat), $blank];
         // Loud: a document whose VAT was reversed but whose base cannot be tied to it.
         foreach ($vat->undeterminable as $documentId) {
-            $rows[] = [new ReportCell($t('vat.undeterminable', ['document' => $documentId])), $blank, $blank, $blank, $blank, $blank];
+            $rows[] = [new ReportCell($t('vat.undeterminable', ['document' => $documentId === DocumentPostings::NO_DOCUMENT ? $t('vat.no_document') : $documentId])), $blank, $blank, $blank, $blank, $blank];
         }
 
         $rows[] = [new ReportCell($t('vat.difference')), $blank, $blank, new ReportCell((string) $vat->netDifference(), $vat->netDifference()), new ReportCell((string) $vat->vatDifference(), $vat->vatDifference()), $blank];

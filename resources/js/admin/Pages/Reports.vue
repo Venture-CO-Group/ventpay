@@ -228,7 +228,7 @@ async function closePeriod(): Promise<void> {
               <template v-else>{{ value ?? '—' }}</template>
             </template>
           </VtDataTable>
-          <VtBanner v-for="id in vat?.undeterminable" :key="id" tone="warning" role="alert" class="rep__gap">{{ t('reports.baseUndeterminable', { document: id }) }}</VtBanner>
+          <VtBanner v-for="id in vat?.undeterminable" :key="id" tone="warning" role="alert" class="rep__gap">{{ t('reports.baseUndeterminable', { document: id === '-' ? t('reports.noDocument') : id }) }}</VtBanner>
           <p class="rep__meta rep__pad">
             {{ t('reports.vatVsLedger', { vat: vat?.totalVat, ledger: vat?.ledgerVat }) }}
             <VtBadge :tone="vat?.agrees ? 'success' : 'danger'">{{ vat?.agrees ? t('reports.agrees') : t('reports.differs') }}</VtBadge>

@@ -73,7 +73,40 @@ final readonly class DatabaseDocumentPostings implements DocumentPostings
 
     public function vatBaseUndeterminable(Carbon $from, Carbon $to, ?int $settledBelow = null): array
     {
-        return $this->reversalAdjustments($from, $to, $settledBelow)['undeterminable'];
+        $flagged = array_merge(
+            $this->reversalAdjustments($from, $to, $settledBelow)['undeterminable'],
+            $this->unknownVatMovements($from, $to, $settledBelow),
+        );
+        $flagged = array_values(array_unique($flagged));
+        sort($flagged);
+
+        return $flagged;
+    }
+
+    /**
+     * The documents whose output VAT moved in an entry NO known rule booked:
+     * not a VAT rule (its net line gives the base) and not a reversal rule. A
+     * manual posting, `reverse()` and a description that matches nothing land
+     * here — counting their VAT as VAT without a base, silently, is the error.
+     *
+     * @return list<string>
+     */
+    private function unknownVatMovements(Carbon $from, Carbon $to, ?int $settledBelow): array
+    {
+        $known = array_column($this->vatRules(), 'description');
+
+        foreach ($this->mappings() as $mapping) {
+            if ($mapping['writtenOffBy'] !== null) {
+                $known[] = $mapping['description'];
+            }
+        }
+
+        return $this->scoped($from, $to, $settledBelow)
+            ->where('journal_lines.account_code', self::OUTPUT_VAT)
+            ->whereNotIn('journal_entries.description', array_values(array_unique($known)))
+            ->distinct()->pluck('journal_entries.billing_document_id')
+            ->map(fn (mixed $id): string => $id === null ? self::NO_DOCUMENT : (string) $id)
+            ->unique()->values()->all();
     }
 
     public function vatBaseTotal(Carbon $from, Carbon $to, ?int $settledBelow = null): int

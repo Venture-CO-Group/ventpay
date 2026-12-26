@@ -19,6 +19,9 @@ use Illuminate\Support\Carbon;
  */
 interface DocumentPostings
 {
+    /** The marker in `vatBaseUndeterminable()` for VAT movements that name no billing document. */
+    public const NO_DOCUMENT = '-';
+
     /**
      * Credits less debits on the output VAT account, per document.
      *
@@ -64,7 +67,10 @@ interface DocumentPostings
     /**
      * Documents whose VAT base CANNOT be determined for the window: the VAT was
      * reversed, but the written-off net cannot be tied to that reversal exactly
-     * (a partial or repeated reversal, or no write-off entry on the document).
+     * (a partial or repeated reversal, or no write-off entry on the document) —
+     * and documents carrying a 2100 movement that no known VAT rule booked (a
+     * manual posting, a reversal, a description that matches nothing); a movement
+     * with no document at all is marked `NO_DOCUMENT`.
      * Their VAT stays in the figures and their base is left as booked — flagged,
      * never invented.
      *

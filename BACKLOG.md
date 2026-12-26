@@ -578,6 +578,10 @@ TILOS:
 - a riport futtatása a `payments` queue-n (a riport nem terhelheti a fizetési sort)
 ```
 
+**Utólagos teendők (M7.10 review, 2026-12-26):**
+- **Nagy bérlők riportjai külön queue-kapcsolaton.** A riport-job időkorlátja `retry_after − 15` (jelenleg 75 s), mert a Redis-sor 90 s után újraküldi a még futó jobot. Egy nagy bérlő havi riportja ennél tovább tarthat: külön queue-kapcsolat (pl. `redis-reports`) nagyobb `retry_after`-rel és saját Horizon-felügyelővel, a job `$timeout`-ja ehhez igazodva.
+- **`source_event_type` oszlop a `journal_entries`-en** — a hosszú távú helyettesítője a leírás szerinti szabály-felismerésnek. A riport ma a bejegyzés `description`-jéből ismeri fel a szabályát (az ÁFA-alap, a visszaírás, az ismeretlen ÁFA-mozgás jelölése); a leírások egyediségét és az ÁFA-t mozgató szabályok listáját `tests/Contract/LedgerMappingDescriptionsTest` őrzi, de egy oszlop (a forrásesemény típusa) kiváltaná az átnevezési kockázatot. Migráció: a meglévő bejegyzések visszatöltése a leírásból.
+
 ### M7.11 — W5 devizánkénti kimutatások
 
 **Ág:** `feat/m7-currency-statements`
