@@ -15,6 +15,9 @@ use Tests\Concerns\RefreshesSchema;
 uses(RefreshesSchema::class, PostsAccountingFixtures::class);
 
 /**
+ * (A trial-balance-03 fixture helyett, amely a leírás+megtérülés esetén kétszeres
+ * alapot rögzített; lásd az új fixture `source` mezőjét.)
+ *
  * Aranyminta (M7.10): az ÁFA-alap BEJEGYZÉSENKÉNT, a forrásesemény szerint
  * áll elő — nem számlakód szerint. Token-csomag eladása (2300 a nettó), a
  * tokenfogyasztás (4200) nem alap, a megtérülés csak ÁFA-visszaállítással az.
@@ -25,7 +28,7 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'golden-base', 'name' => 'Golden base', 'timezone' => 'UTC']);
     app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
 
-    $this->scenario = $this->accountingFixture('trial-balance-03-vat-base.json');
+    $this->scenario = $this->accountingFixture('trial-balance-04-vat-base-symmetric.json');
     $this->postAccountingFixture($this->scenario, $this->tenant->id);
     $this->period = new ReportPeriod(2026, 5, 'UTC');
     $this->bundle = app(AccountingReports::class)->bundle($this->period);
@@ -84,4 +87,11 @@ it('a nem alap bevétel külön sor: a tokenfogyasztás előlegként már adózo
     }
 
     expect($lines)->toBe($this->scenario['expected_non_vat_revenue']);
+});
+
+it('a leírt, majd megtérült számla egy alapot és egy ÁFÁ-t ad, a részleges visszaírás pedig jelölt', function () {
+    $vat = $this->bundle->vat;
+    $names = array_flip($this->scenario['documents']);
+
+    expect(array_map(fn (string $id): string => $names[$id], $vat->undeterminable))->toBe($this->scenario['expected_undeterminable']);
 });

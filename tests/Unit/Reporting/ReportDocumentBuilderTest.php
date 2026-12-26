@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Domain\Query\DocumentPosting;
 use App\Modules\Ledger\Domain\Reconciliation\MonthReconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationRunRow;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -168,4 +169,24 @@ it('a nem ÁFA-alapú bevétel saját szakasz, nem az ÁFA-tábla Nettó oszlop�
 
     expect($text)->toContain('4200')->toContain('already taxed')
         ->and($text)->toContain('4900')->toContain('1000')->toContain('5000');
+});
+
+it('a nem meghatározható alapú bizonylat hangosan jelölt az ÁFA-szakaszban, az ÁFA marad', function () {
+    $huf = new Currency('HUF', 0);
+    $id = '00000000-0000-4000-8000-0000000000e1';
+
+    $vat = VatAnalytics::build([new DocumentPosting($id, 1_700)], [new DocumentPosting($id, 10_000)], [], Money::of(1_700, $huf), Money::of(10_000, $huf), $huf, [$id]);
+
+    $bundle = new AccountingReportBundle(
+        new ReportMeta(new ReportPeriod(2026, 5, 'UTC'), true, false, false, Carbon::parse('2026-06-02T08:00:00Z')),
+        new TrialBalance([], Money::of(0, $huf), Money::of(0, $huf), false),
+        $vat,
+        [],
+        new PspReconciliationReport(Money::of(0, $huf), Money::of(0, $huf), new MonthReconciliation(2026, 5, false, true, Carbon::parse('2026-06-01T00:00:00Z'), 0, [])),
+    );
+
+    $document = builder_under_test()->build($bundle, 'en');
+    $text = implode("\n", array_map(fn (array $row) => implode('|', array_map(fn ($c) => $c->text, $row)), $document->sections[1]->rows));
+
+    expect($text)->toContain('BASE NOT DETERMINABLE')->toContain($id)->toContain('1700');
 });

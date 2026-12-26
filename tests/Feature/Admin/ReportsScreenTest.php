@@ -338,3 +338,11 @@ it('csak az egyedi zárási index ütközése period_already_closed, bármi más
 
     ($this->post)('/admin/reports/periods/2026-05/close')->assertStatus(500);
 });
+
+it('a képernyő a nem meghatározható alapú bizonylatot is kimondja', function () {
+    config()->set('ventpay.live.ledger_authoritative', true);
+
+    $props = $this->withSession(($this->sessionAs)())->get('/admin/reports?period=2026-05')->assertOk()->viewData('page')['props'];
+
+    expect($props['vat'])->toHaveKey('undeterminable')->and($props['vat']['undeterminable'])->toBe([]);
+});
