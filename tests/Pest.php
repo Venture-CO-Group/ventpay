@@ -183,3 +183,38 @@ function allow_return_origins(string $tenantId, array $origins = ['https://vemoa
         $mode ?? Mode::Test,
     );
 }
+
+/**
+ * The crypto-core shared library the KAT tests load, or null when this machine
+ * has none (a developer checkout, the zero-credentials CI job).
+ *
+ * The suite is green without it — the Null sealer path is tested everywhere —
+ * but a job that is SUPPOSED to have it (the CI quality job fetches the pinned,
+ * checksummed release) sets VENTPAY_REQUIRE_CRYPTO_CORE, and then a missing
+ * library fails the KAT tests instead of skipping them: a gate that silently
+ * stops running is not a gate.
+ */
+function crypto_core_library(): ?string
+{
+    $path = getenv('CRYPTO_CORE_LIBRARY');
+
+    return is_string($path) && $path !== '' && is_file($path) ? $path : null;
+}
+
+/** Call at the top of a test that needs the real library; returns its path. */
+function require_crypto_core(): string
+{
+    $path = crypto_core_library();
+
+    if ($path !== null) {
+        return $path;
+    }
+
+    $required = getenv('VENTPAY_REQUIRE_CRYPTO_CORE');
+
+    if (is_string($required) && $required !== '' && $required !== '0') {
+        throw new RuntimeException('VENTPAY_REQUIRE_CRYPTO_CORE is set but CRYPTO_CORE_LIBRARY names no file: the known-answer tests would not run.');
+    }
+
+    test()->markTestSkipped('No CRYPTO_CORE_LIBRARY here (the Null-sealer tests still run).');
+}

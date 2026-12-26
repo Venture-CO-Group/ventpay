@@ -14,3 +14,4 @@ auth.json
 .claude/state/
 /test-results/
 /playwright-report/
+/storage/crypto-core

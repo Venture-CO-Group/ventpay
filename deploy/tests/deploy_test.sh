@@ -614,6 +614,94 @@ expect "onboarding edge site: /m/onboarding/{token} redacted in every spelling" 
 expect "onboarding edge site: other paths untouched" \
     'keeps "$CADDY_ONBOARD" /m/onboardings /admin /up /robots.txt'
 
+# The family KMS root key ring (M7.8a, ADR 0014): written here and nowhere else.
+echo "set-secret.sh --generate and the KMS ring (M7.8a)"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+setup
+printf 'PAYMENTS_LIVE=false\nVENTPAY_KMS_KEYS=\nVENTPAY_KMS_ACTIVE_KID=\nOTHER=keep\n' >"$APP_DIR/.env"
+out="$("$SET" --generate k1 </dev/null 2>&1)" || true
+RING1="$(sed -n 's/^VENTPAY_KMS_KEYS=//p' "$APP_DIR/.env")"
+KEY1="${RING1#k1:}"
+expect "--generate writes the first key — 32 random bytes in base64 — and makes it the active kid" '[[ "$RING1" =~ ^k1:[A-Za-z0-9+/]{43}=$ ]] && [ "$(printf %s "$KEY1" | base64 -d | wc -c | tr -d " ")" = 32 ] && grep -qx "VENTPAY_KMS_ACTIVE_KID=k1" "$APP_DIR/.env"'
+expect "--generate prints nothing secret: not the key, not any base64 of key length" '! grep -qF "$KEY1" <<<"$out" && ! grep -Eq "[A-Za-z0-9+/]{40,}" <<<"$out" && grep -q "k1" <<<"$out"'
+expect "--generate leaves the other lines alone and the file private" 'grep -qx "OTHER=keep" "$APP_DIR/.env" && grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env" && [ "$(mode_of "$APP_DIR/.env")" = 600 ]'
+expect "--generate leaves no temporary file behind" '[ -z "$(ls -A "$APP_DIR" | grep -E "^\.env\.")" ]'
+"$SET" --generate k2 </dev/null >/dev/null 2>&1 || true
+RING2="$(sed -n 's/^VENTPAY_KMS_KEYS=//p' "$APP_DIR/.env")"
+KEY2="${RING2##*,k2:}"
+expect "a second --generate appends: the first entry stays byte for byte, the new key differs" '[[ "$RING2" == "$RING1,k2:"* ]] && [ "$KEY2" != "$KEY1" ] && [[ "$KEY2" =~ ^[A-Za-z0-9+/]{43}=$ ]]'
+expect "a second --generate does NOT move the active kid (activation is a separate, deliberate step)" 'grep -qx "VENTPAY_KMS_ACTIVE_KID=k1" "$APP_DIR/.env"'
+rc=0; "$SET" --generate k2 </dev/null >/dev/null 2>&1 || rc=$?
+expect "--generate refuses a kid that is already in the ring, changing nothing" '[ "$rc" -ne 0 ] && [ "$(sed -n "s/^VENTPAY_KMS_KEYS=//p" "$APP_DIR/.env")" = "$RING2" ]'
+for bad in K1 k-1 "a b" "k;1" abcdefghijklmnopq; do
+    rc=0; "$SET" --generate "$bad" </dev/null >/dev/null 2>&1 || rc=$?
+    expect "--generate refuses the kid '$bad'" '[ "$rc" -ne 0 ] && [ "$(sed -n "s/^VENTPAY_KMS_KEYS=//p" "$APP_DIR/.env")" = "$RING2" ]'
+done
+rc=0; "$SET" --generate </dev/null >/dev/null 2>&1 || rc=$?
+expect "--generate needs a kid" '[ "$rc" -ne 0 ]'
+rc=0; "$SET" --generate --clear k3 </dev/null >/dev/null 2>&1 || rc=$?
+expect "--generate cannot be combined with --clear" '[ "$rc" -ne 0 ]'
+rc=0; "$SET" --generate k3 extra </dev/null >/dev/null 2>&1 || rc=$?
+expect "--generate takes exactly the kid" '[ "$rc" -ne 0 ] && ! grep -q "k3:" "$APP_DIR/.env"'
+rc=0; printf '%s\n' "should-not-be-read" | "$SET" --generate k4 >/dev/null 2>&1 || rc=$?
+expect "--generate never reads the key from stdin: the key is generated here, from /dev/urandom" '[ "$rc" -eq 0 ] && ! grep -q "should-not-be-read" "$APP_DIR/.env"'
+teardown
+
+setup
+printf 'VENTPAY_KMS_KEYS=\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+KA="$(head -c 32 /dev/urandom | base64)"; KB="$(head -c 32 /dev/urandom | base64)"
+printf 'k1:%s\n' "$KA" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1
+expect "VENTPAY_KMS_KEYS accepts a ring of kid:base64 pairs" 'grep -qx "VENTPAY_KMS_KEYS=k1:$KA" "$APP_DIR/.env"'
+printf 'k1:%s,k2:%s\n' "$KA" "$KB" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1
+expect "and a longer ring that keeps every entry already there" 'grep -qx "VENTPAY_KMS_KEYS=k1:$KA,k2:$KB" "$APP_DIR/.env"'
+rc=0; printf 'k2:%s\n' "$KB" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses a ring that drops an entry: every secret sealed under it would be lost" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=k1:$KA,k2:$KB" "$APP_DIR/.env"'
+rc=0; printf 'k1:%s,k2:%s\n' "$KB" "$KA" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses to change the key behind an existing kid" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=k1:$KA,k2:$KB" "$APP_DIR/.env"'
+KC="$(head -c 32 /dev/urandom | base64)"
+rc=0; printf 'k1:%s,k2:%s,k3:%s,k1:%s\n' "$KA" "$KB" "$KC" "$KC" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses a kid that appears twice" '[ "$rc" -ne 0 ] && ! grep -q "k3:" "$APP_DIR/.env"'
+rc=0; printf 'k1:%s,k2:%s,k3:%s\n' "$KA" "$KB" "$KA" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses the same key under two kids: a rotation in name only" '[ "$rc" -ne 0 ] && ! grep -q "k3:" "$APP_DIR/.env"'
+for bad in "k1:short" "k1:$(printf 'x%.0s' $(seq 1 44))" "K1:$KA" "k1 $KA" "$KA" "k1:$(head -c 24 /dev/urandom | base64)"; do
+    rc=0; printf '%s\n' "$bad" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+    expect "refuses a ring entry of the wrong shape ($(printf %.12s "$bad")…)" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=k1:$KA,k2:$KB" "$APP_DIR/.env"'
+done
+ZERO="$(head -c 32 /dev/zero | base64)"
+printf 'VENTPAY_KMS_KEYS=\n' >"$APP_DIR/.env"
+rc=0; printf 'k1:%s\n' "$ZERO" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "refuses an all-zero key" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=" "$APP_DIR/.env"'
+teardown
+
+setup
+printf 'VENTPAY_KMS_KEYS=k1:%s,k2:%s\nVENTPAY_KMS_ACTIVE_KID=k1\n' "$(head -c 32 /dev/urandom | base64)" "$(head -c 32 /dev/urandom | base64)" >"$APP_DIR/.env"
+printf 'k2\n' | "$SET" VENTPAY_KMS_ACTIVE_KID >/dev/null 2>&1
+expect "VENTPAY_KMS_ACTIVE_KID activates a kid that is in the ring" 'grep -qx "VENTPAY_KMS_ACTIVE_KID=k2" "$APP_DIR/.env"'
+rc=0; printf 'k9\n' | "$SET" VENTPAY_KMS_ACTIVE_KID >/dev/null 2>&1 || rc=$?
+expect "refuses an active kid that is not in the ring (nothing could be sealed)" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_ACTIVE_KID=k2" "$APP_DIR/.env"'
+rc=0; printf 'K2\n' | "$SET" VENTPAY_KMS_ACTIVE_KID >/dev/null 2>&1 || rc=$?
+expect "refuses an active kid of the wrong shape" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_ACTIVE_KID=k2" "$APP_DIR/.env"'
+printf 'VENTPAY_KMS_KEYS=\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+rc=0; printf 'k1\n' | "$SET" VENTPAY_KMS_ACTIVE_KID >/dev/null 2>&1 || rc=$?
+expect "refuses an active kid while the ring is empty" '[ "$rc" -ne 0 ]'
+teardown
+
+# The ring already in .env is validated before it is compared or appended to: a damaged file is never built upon.
+setup
+KZ="$(head -c 32 /dev/urandom | base64)"
+for damaged in "k1:short" "k1:$KZ,k1:$KZ" "k1 $KZ" "K1:$KZ"; do
+    printf 'VENTPAY_KMS_KEYS=%s\nVENTPAY_KMS_ACTIVE_KID=\n' "$damaged" >"$APP_DIR/.env"
+    rc=0; "$SET" --generate k2 </dev/null >/dev/null 2>&1 || rc=$?
+    expect "--generate refuses to append to a damaged ring already in .env ($(printf '%.8s' "$damaged")…)" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=$damaged" "$APP_DIR/.env"'
+done
+printf 'VENTPAY_KMS_KEYS=k1:short\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+rc=0; printf 'k1:short,k2:%s\n' "$KZ" | "$SET" VENTPAY_KMS_KEYS >/dev/null 2>&1 || rc=$?
+expect "and says the existing ring is the problem, changing nothing, when a full ring is set over it" '[ "$rc" -ne 0 ] && grep -qx "VENTPAY_KMS_KEYS=k1:short" "$APP_DIR/.env"'
+printf 'VENTPAY_KMS_KEYS=k1:short\nVENTPAY_KMS_ACTIVE_KID=\n' >"$APP_DIR/.env"
+msg="$(printf 'k1:%s\n' "$KZ" | "$SET" VENTPAY_KMS_KEYS 2>&1 >/dev/null || true)"
+expect "the refusal names the existing ring in .env" 'printf %s "$msg" | grep -q "already in .env"'
+teardown
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -49,19 +49,35 @@ jobs:
       DB_PASSWORD: ''
       DB_OWNER_USERNAME: ventpay
       DB_OWNER_PASSWORD: ''
+      # ADR 0014: the pinned, checksum-verified crypto-core release (fetched below), so the known-answer tests of
+      # the connector-secret KMS run on Linux. This is the one job that must have it: without it those tests
+      # FAIL instead of skipping — the zero-credentials job below is the one that proves the suite needs none.
+      CRYPTO_CORE_LIBRARY: ${{ github.workspace }}/storage/crypto-core/libventure_crypto_core.so
+      VENTPAY_REQUIRE_CRYPTO_CORE: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
           # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
           ini-values: zend.exception_ignore_args=1
           coverage: pcov
 
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
+
+      # ADR 0014: the linux/glibc asset of the pinned release; fetch.sh refuses a download that does not match
+      # the SHA-256 in infra/crypto-core/SHA256SUMS. The token reaches curl on stdin, never its command line.
+      - name: crypto-core library
+        env:
+          GITHUB_TOKEN: ${{ secrets.VENTURE_PACKAGES_TOKEN }}
+        run: infra/crypto-core/fetch.sh libventure_crypto_core-linux-x86_64-gnu.so "$CRYPTO_CORE_LIBRARY"
 
       - name: Pint
         run: ./vendor/bin/pint --test
@@ -122,11 +138,15 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
           # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
           ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
 
       - name: Development secrets
@@ -184,10 +204,14 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
           ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
 
       # As the infra does it: the owner is an ordinary role that may create
@@ -272,11 +296,15 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
           # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
           ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
 
       # ventpay:install builds .env from the example and generates development
@@ -332,11 +360,15 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
           # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
           ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
 
       - name: Database role
@@ -365,6 +397,9 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # The development image fetches crypto-core's library when it is given the token (ADR 0014).
+          secrets: |
+            composer_auth={"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}
 
   deploy-scripts:
     name: Deploy scripts (shellcheck + stubbed docker)
@@ -372,7 +407,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: shellcheck
-        run: shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh
+        run: shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh infra/crypto-core/*.sh
       - name: deploy/tests/deploy_test.sh
         run: deploy/tests/deploy_test.sh
 
@@ -384,8 +419,12 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
-          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl, ffi
       - name: Composer install
+        env:
+          # venture/kms and venture/crypto-core are private VCS repositories (ADR 0014): the package token
+          # reads them, in this step only. It is no credential of the application — the suite needs none.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}'
         run: composer install --prefer-dist --no-progress --no-interaction
       - name: composer audit
         run: composer audit
@@ -452,3 +491,6 @@ jobs:
           push: false
           cache-from: type=gha,scope=prod
           cache-to: type=gha,mode=max,scope=prod
+          # venture/kms and venture/crypto-core (private VCS) and crypto-core's native library (ADR 0014).
+          secrets: |
+            composer_auth={"github-oauth":{"github.com":"${{ secrets.VENTURE_PACKAGES_TOKEN }}"}}
