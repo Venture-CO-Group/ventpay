@@ -145,7 +145,7 @@ it('küldés után a link-értékű változók (`*_url`) kikerülnek a sorból �
     ));
 
     // v1.38.1 (ventMail review): a link-valued variable is not a `v:` field — ventMail keeps `t:` encrypted,
-    // wipes it after the send and echoes it into no event, log API or webhook. v1.44.2: ventMail's intake reads
+    // wipes it after the send and echoes it into no event, log API or webhook. v1.45.1: ventMail's intake reads
     // ONE `t:` field, `t:variables`, a JSON object (Mailgun's convention); a `t:<name>` field is dropped.
     Http::assertSent(function (Request $request): bool {
         $variables = json_decode((string) $request['t:variables'], true);

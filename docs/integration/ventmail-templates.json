@@ -3,7 +3,7 @@
   "notes": [
     "The ventMail stored templates ventPay sends, by stored name (HUMAN-QUEUE #99, #127). A test (tests/Contract/VentMailTemplateManifestTest.php) holds this list equal to the template keys and variables in the code.",
     "Variables are sent as `v:<name>` fields; a null variable is not sent at all.",
-    "Exception (v1.38.1, HUMAN-QUEUE #176): a link-valued variable — every name ending in `_url` in a notification (`card_update_url` since v1.38.1, `document_url` since v1.39.0), the same key rule as the API log redaction — is a bearer capability and is sent inside the single `t:variables` field (a JSON object, name => string value; v1.44.2 — ventMail's intake reads no other `t:` field, `t:<name>` is silently dropped), never as `v:<name>`: ventMail keeps `t:variables` encrypted, wipes them after the send and echoes them into no event, log API or webhook. The template renders it under the same name. The manifest has no per-variable transport flag, so this note is the agreement. The operator alert's `admin_url` is the public admin base URL, not a capability, and stays `v:`.",
+    "Exception (v1.38.1, HUMAN-QUEUE #176): a link-valued variable — every name ending in `_url` in a notification (`card_update_url` since v1.38.1, `document_url` since v1.39.0), the same key rule as the API log redaction — is a bearer capability and is sent inside the single `t:variables` field (a JSON object, name => string value; v1.45.1 — ventMail's intake reads no other `t:` field, `t:<name>` is silently dropped), never as `v:<name>`: ventMail keeps `t:variables` encrypted, wipes them after the send and echoes them into no event, log API or webhook. The template renders it under the same name. The manifest has no per-variable transport flag, so this note is the agreement. The operator alert's `admin_url` is the public admin base URL, not a capability, and stays `v:`.",
     "ventMail's own copy of the ventPay set lives in the ventMail repo (docs/integration/manifests/ventpay.json); this file is the sender's side of the same agreement."
   ],
   "templates": [
@@ -16,7 +16,7 @@
       "variables": {
         "billing_document_id": "string — the billing document the failed payment belongs to",
         "failure_code": "string|null — the closed failure code; not sent when there is none",
-        "card_update_url": "string|null — the customer's hosted card update link (/p/card/{token}, M7.6): single use, 72 hours; a bearer address, sent inside `t:variables` (v1.38.1, v1.44.2) — put it in the body only, never the subject; null when the dunning has no subscription to update a card for"
+        "card_update_url": "string|null — the customer's hosted card update link (/p/card/{token}, M7.6): single use, 72 hours; a bearer address, sent inside `t:variables` (v1.38.1, v1.45.1) — put it in the body only, never the subject; null when the dunning has no subscription to update a card for"
       }
     },
     {
