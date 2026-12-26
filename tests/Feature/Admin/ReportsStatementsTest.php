@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Application\GenerateCurrencyStatement;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -114,7 +115,8 @@ it('a kész kimutatás az M7.10 aláírt, igénylőhöz kötött linkjén tölth
 
     expect($status['status'])->toBe('ready')
         ->and($file->headers->get('Content-Disposition'))->toContain('currency-statement-EUR-2026-05.csv')
-        ->and($file->streamedContent())->toContain('227.00');
+        ->and($file->streamedContent())->toContain('227.00')
+        ->and(json_encode(DB::table('audit_logs')->where('action', 'report_export.downloaded')->value('changes'), JSON_THROW_ON_ERROR))->toContain('EUR');
 
     $this->withSession(($this->sessionAs)('sso-bela'))->get($status['download'])->assertNotFound();
 });
@@ -127,4 +129,18 @@ it('a képernyő a saját legutóbbi kimutatás-fájljait külön listán mutatj
     expect($props['statementExports'])->toHaveCount(1)
         ->and($props['statementExports'][0])->toMatchArray(['currency' => 'EUR', 'period' => '2026-05', 'format' => 'csv', 'status' => 'queued'])
         ->and($props['exports'])->toBe([]);
+});
+
+it('ha a sorba állítás nem sikerül, 503 és elbukott sor, nem 500 és halott sor', function () {
+    $original = app(Dispatcher::class);
+    $dispatcher = Mockery::mock(Dispatcher::class);
+    $dispatcher->shouldReceive('dispatch')->andThrow(new RuntimeException('redis is down'));
+    $this->app->instance(Dispatcher::class, $dispatcher);
+
+    ($this->post)(['period' => '2026-05', 'currency' => 'EUR', 'format' => 'csv'])->assertStatus(503)->assertJson(['status' => 'failed']);
+
+    expect(DB::table('report_exports')->value('status'))->toBe('failed');
+
+    $this->app->instance(Dispatcher::class, $original);
+    ($this->post)(['period' => '2026-05', 'currency' => 'EUR', 'format' => 'csv'])->assertStatus(202);
 });

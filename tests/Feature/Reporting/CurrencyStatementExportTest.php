@@ -15,6 +15,8 @@ use App\Modules\Reporting\Domain\Contracts\CurrencyStatementExports;
 use App\Modules\Reporting\Domain\Contracts\ReportExportJobs;
 use App\Modules\Reporting\Domain\Contracts\ReportExports;
 use App\Modules\Reporting\Domain\Contracts\ReportWriter;
+use App\Modules\Reporting\Domain\StatementCouldNotBeQueued;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -80,18 +82,78 @@ it('a mentés idempotens: ugyanaz a kérés ugyanazt a sort adja, egy sorba áll
     Queue::assertPushed(GenerateCurrencyStatement::class, 1);
 });
 
-it('a kész, le nem járt fájlra ugyanaz a kérés a kész sort adja, újragenerálás nélkül', function () {
+it('a kész sort NEM használja újra: az új kérés új fájl, mert a főkönyv közben változhatott', function () {
     $first = ($this->request)();
     ($this->generate)($first->id);
     Queue::fake();
 
     $again = ($this->request)();
 
-    expect($again->id)->toBe($first->id)->and($again->status)->toBe('ready');
+    expect($again->id)->not->toBe($first->id)->and($again->status)->toBe('queued');
+    Queue::assertPushed(GenerateCurrencyStatement::class, 1);
+});
+
+it('a friss, sorban álló sort újra felhasználja, az elakadt (régi) sort elbukottnak jelöli és újat készít', function () {
+    $stuck = ($this->request)();
+
+    // Within the job timeout (+ margin) the twin is still plausibly running: reused.
+    DB::table('report_exports')->where('id', $stuck->id)->update(['created_at' => now()->subSeconds(30)]);
+    expect(($this->request)()->id)->toBe($stuck->id);
+
+    // Long past it the worker is gone: the row is failed, the key is free, a fresh row is queued.
+    DB::table('report_exports')->where('id', $stuck->id)->update(['created_at' => now()->subMinutes(10)]);
+    Queue::fake();
+    $fresh = ($this->request)();
+
+    expect($fresh->id)->not->toBe($stuck->id)->and($fresh->status)->toBe('queued')
+        ->and(DB::table('report_exports')->where('id', $stuck->id)->value('status'))->toBe('failed')
+        ->and(DB::table('report_exports')->where('status', 'queued')->count())->toBe(1);
+    Queue::assertPushed(GenerateCurrencyStatement::class, 1);
+});
+
+it('ha a sorba állítás dob, a sor elbukottnak jelölt, a hívó értelmes kivételt kap, és a kérés megismételhető', function () {
+    $original = app(Dispatcher::class);
+    $dispatcher = Mockery::mock(Dispatcher::class);
+    $dispatcher->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('redis is down'));
+    $this->app->instance(Dispatcher::class, $dispatcher);
+
+    expect(fn () => ($this->request)())->toThrow(StatementCouldNotBeQueued::class);
+
+    expect(DB::table('report_exports')->count())->toBe(1)
+        ->and(DB::table('report_exports')->value('status'))->toBe('failed');
+
+    // The dead row does not hold the key: once the queue is back the same request works.
+    $this->app->forgetInstance(Dispatcher::class);
+    $this->app->forgetInstance(CurrencyStatementExports::class);
+    $this->app->instance(Dispatcher::class, $original);
+    Queue::fake();
+
+    expect(($this->request)()->status)->toBe('queued');
+});
+
+it('a verseny: az első keresés üres, de az iker közben bekerült — az iker sorát kapja, második audit és második sorba állítás nélkül', function () {
+    $raced = false;
+
+    DB::listen(function ($query) use (&$raced): void {
+        if ($raced || ! str_contains($query->sql, 'report_exports') || ! str_starts_with(strtolower($query->sql), 'select')) {
+            return;
+        }
+
+        $raced = true;
+        $twin = app(ReportExportJobs::class)->insert('sso|fin', 2026, 5, ReportFormat::Csv, 'hu', 'EUR');
+        $this->twinId = $twin->id;
+    });
+
+    $export = ($this->request)();
+
+    expect($raced)->toBeTrue()
+        ->and($export->id)->toBe($this->twinId)
+        ->and(DB::table('report_exports')->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'currency_statement.requested')->count())->toBe(0);
     Queue::assertNothingPushed();
 });
 
-it('más deviza, formátum, nyelv, időszak vagy igénylő más sor; az elbukott és a lejárt újra kérhető', function () {
+it('más deviza, formátum, nyelv, időszak vagy igénylő más sor; az elbukott újra kérhető', function () {
     $base = ($this->request)();
     $ids = [
         ($this->request)('HUF')->id,
@@ -106,11 +168,6 @@ it('más deviza, formátum, nyelv, időszak vagy igénylő más sor; az elbukott
     app(ReportExportJobs::class)->markFailed($base->id);
     $retry = ($this->request)();
     expect($retry->id)->not->toBe($base->id);
-
-    ($this->generate)($retry->id);
-    DB::table('report_exports')->where('id', $retry->id)->update(['expires_at' => now()->subMinute()]);
-
-    expect(($this->request)()->id)->not->toBe($retry->id);
 });
 
 it('a sorban futó azonos kérés egyedi indexen ütközik, nem kettőződik', function () {

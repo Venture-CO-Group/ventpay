@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Domain\Contracts\Journal;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -98,4 +99,20 @@ it('az üres főkönyvre üres kimutatás jön, nem hiba', function () {
     $bundle = app(CurrencyStatements::class)->forPeriod(new ReportPeriod(2026, 5, 'UTC'));
 
     expect($bundle->statements)->toBe([])->and($bundle->withheld)->toBeFalse();
+});
+
+it('a visszatartott jelzés a nyitót is lefedi: az ablak eleje nyitott, nem az időszak kezdete', function () {
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $period = new ReportPeriod(2026, 5, 'UTC');
+
+    $real = app(Journal::class);
+    $journal = Mockery::mock(Journal::class);
+    $journal->shouldReceive('settledBelow')->andReturn($real->settledBelow());
+    // An entry from BEFORE the period that is still unsettled moves the opening: it must be reported.
+    $journal->shouldReceive('withheld')->once()
+        ->with(null, Mockery::on(fn ($to): bool => $to->equalTo($period->to)), Mockery::type('int'))
+        ->andReturn(true);
+    $this->app->instance(Journal::class, $journal);
+
+    expect(app(CurrencyStatements::class)->forPeriod($period)->withheld)->toBeTrue();
 });
