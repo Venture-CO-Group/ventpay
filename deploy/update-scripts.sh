@@ -61,6 +61,10 @@ for f in "${FILES[@]}"; do
     fi
 done
 
+# compose.prod.yml's `ops` reads meili.env (the Meilisearch master key, M7.1): present, even if empty,
+# before any one-off container runs with the new compose file.
+[ -f "$APP_DIR/meili.env" ] || (umask 077 && : >"$APP_DIR/meili.env")
+
 for f in "${FILES[@]}"; do
     mv -f "$staging/$f" "$APP_DIR/$f"
 done

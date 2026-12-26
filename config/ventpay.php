@@ -81,6 +81,40 @@ return [
         'ventsso_issuer' => env('VENTSSO_ISSUER'),
     ],
 
+    /*
+     * The admin search (ADR 0010, ADR 0013).
+     *
+     * `driver` picks who answers the customer part of the palette: `postgres`
+     * (the default, row level security does the scoping) or `meilisearch`.
+     * It is a driver choice, not a live switch: with Meilisearch unset, down
+     * or unreachable the Postgres search answers, so the whole suite and a
+     * deployment run on zero credentials. Never changed from code.
+     */
+    'search' => [
+        'driver' => env('SEARCH_DRIVER', 'postgres'),
+
+        'meilisearch' => [
+            'host' => env('MEILISEARCH_HOST'),
+            // The application's key: RESTRICTED to `<prefix>-customers-*` and to search, documents
+            // add/get/delete, indexes.create, settings.update and tasks.get (`ventpay:create-search-key`). Only from
+            // the environment (set-secret.sh on the server).
+            'key' => env('MEILISEARCH_KEY'),
+            // The MASTER key. Present only in the ops container (meili.env), read by the one-off
+            // `ventpay:create-search-key` and nothing else: it never reaches an app container.
+            'master_key' => env('MEILISEARCH_MASTER_KEY'),
+            // Seconds. The palette waits for this, then falls back to Postgres.
+            'timeout' => (float) env('MEILISEARCH_TIMEOUT', 1.5),
+            // Index uids are `<prefix>-customers-<tenant uuid>-<test|live>`.
+            'index_prefix' => env('MEILISEARCH_INDEX_PREFIX', 'ventpay'),
+            // Documents per request when (re)indexing.
+            'batch' => 200,
+            // The reindex waits for its last write task before it sweeps: poll every this many
+            // milliseconds, give up (and fail the reindex) after this many seconds.
+            'task_poll_ms' => 250,
+            'task_wait_seconds' => 30,
+        ],
+    ],
+
     'tenancy' => [
         // Every table with a tenant_id belongs here; a contract test fails if
         // one is missing, because a table outside this list has no policy.
@@ -2205,6 +2239,10 @@ return [
             // Token sales go live (owner decision D8, 2026-10-28): money in,
             // no tokens out is a customer waiting — mailed too (#88).
             'token_order.paid_not_credited',
+            // The search index's sync job gave up (M7.1): a forgotten customer may still be in the index.
+            'search.sync_failed',
+            // The daily reindex could not finish (a task failed or timed out): nothing was swept.
+            'search.reindex_failed',
             // The Elavon capture watchdog (owner decision 2026-11-05, option A):
             // a renewal on the books as paid whose money may never come.
             'payment.mit_uncaptured',

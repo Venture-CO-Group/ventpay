@@ -1,6 +1,6 @@
 # ADR 0010 — Admin kereső és parancspaletta
 
-**Állapot:** Elfogadva (2026-10-14) — Postgres-kereső most (U3); Meilisearch: M7 BACKLOG
+**Állapot:** Elfogadva (2026-10-14) — Postgres-kereső most (U3); Meilisearch: M7.1, lásd ADR 0013
 **Kapcsolódó:** `docs/plans/ui-v2.md` D4, D8, U1, U3, U5; HUMAN-QUEUE #115, #132; ADR 0002, ADR 0004; v1.3.3 (admin rate limit)
 **Érinti:** Admin, Customers, Payments, Billing, Invoicing, Subscriptions
 

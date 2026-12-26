@@ -176,6 +176,10 @@ final class DatabasePayments implements Payments
             changes: ['customer_id' => $customerId, 'brand' => $brand, 'last_four' => $lastFour],
         );
 
+        // The search index finds a customer by a card's last four (M7.1): the
+        // customer's id, nothing about the card.
+        $this->outbox->record(new OutboxEvent('payment_method.stored', ['customer_id' => $customerId]));
+
         return $this->methodFrom($this->table('payment_methods')->where('id', $id)->first());
     }
 
@@ -1419,6 +1423,9 @@ final class DatabasePayments implements Payments
             actor: $this->actors->actor(),
             changes: ['reason' => $reason],
         );
+
+        // The card's last four leave the search index (M7.1): the customer's id only.
+        $this->outbox->record(new OutboxEvent('payment_method.detached', ['customer_id' => $method->customerId]));
 
         // V6b: the platform card is the source of every clone of it on a merchant's
         // account (#169 (b)); without the card there is no consent for those either —

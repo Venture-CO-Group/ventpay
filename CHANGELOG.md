@@ -3,10 +3,10 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
-## [Unreleased] — the ventHub customer API
+## [1.43.0] — unreleased — the ventHub customer API
 
 Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
-Decisions and the human steps: HUMAN-QUEUE #180.
+Decisions and the human steps: HUMAN-QUEUE #181.
 
 ### Added
 - **`GET /v1/customers/{customer}/licences`** and **`GET /v1/customers/{customer}/spend?months=6`** (new scope
@@ -26,6 +26,84 @@ Decisions and the human steps: HUMAN-QUEUE #180.
   organisation id); and when the tenant has a return-origin allow-list (`tenant_return_urls`), `success_url` and
   `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
 - OpenAPI and `sdk/ventpay-v1.ts` regenerated.
+
+## [1.42.1] — unreleased — M7.1.1: the reindex waits for the index
+
+Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
+Follow-up to the M7.1 security review.
+
+### Fixed
+- **`ventpay:reindex-search` swept on a stale view.** Meilisearch answers a write 202 and applies it later, so the sweep
+  could read the index before the last put had landed, and a document for a customer forgotten in between survived until
+  the next daily reindex. The reindex now waits for its last write task (`GET /tasks/{uid}`, `task_poll_ms` 250,
+  `task_wait_seconds` 30) before it sweeps. A task that failed, was cancelled or did not finish in time is a reindex
+  failure: logged (ids and the exception class only), the new `search.reindex_failed` operator alert (mailed), a
+  non-zero exit, and NO sweep for that tenant and world; the others still run.
+- A tenant with no customers has no index; its search no longer logs the "did not answer" warning. `SearchIndexMissing`
+  is logged at `debug` with its own message; the Postgres fallback and the (absent) breaker are unchanged.
+- `NullInvoicer` reads its PDF fixture without the `@` operator (`is_readable` first).
+
+### Changed
+- The scoped key of `ventpay:create-search-key` also carries `tasks.get`. A key made with `v1.42.0` lacks it: rotate once
+  (`--replace`, `set-secret.sh MEILISEARCH_KEY`, deploy — HUMAN-QUEUE #180). Until then the reindex fails loudly (403 on
+  the task poll) instead of sweeping.
+- `CustomerSearchIndex::put()` returns the last task id; new `awaitTask()`. ADR 0013 updated.
+
+### Tests
+- `FakeMeilisearch` has an async mode (`async($polls)`, `failTasks()`, `stallTasks()`, `settle()`): writes apply only when
+  the task is polled enough. The race test (a customer forgotten while the put is queued) fails on `v1.42.0` and passes
+  now; failed and timed-out tasks; the command's log and alert; the no-op of the command and the schedule filter without the
+  Meilisearch driver (nothing is sent).
+
+### Docs
+- HUMAN-QUEUE #180: the key-rotation window (`--replace` deletes the old key at once: search falls back to Postgres and
+  sync jobs get 401 until `set-secret.sh` and the redeploy; the daily reindex heals it). `docs/elesitesi-lepesek.md`
+  2.1: the held merchant storno needs a person; BACKLOG: a command to release or discard it.
+
+## [1.42.0] — unreleased — M7.1: the Meilisearch customer index
+
+Every live switch stays `false` (the search driver is a driver choice, not a switch); `/v1` is untouched; no migration;
+the ledger and the golden fixtures are not touched. With nothing configured the Postgres search answers, as before.
+
+### Added
+- **`SEARCH_DRIVER=postgres|meilisearch`** (`ventpay.search.*`, default `postgres`). Meilisearch answers only when it is
+  selected AND `MEILISEARCH_HOST` and `MEILISEARCH_KEY` are set; unset, down or slow, the Postgres search answers (a
+  warning without the query). The whole suite runs with zero credentials (`Http::preventStrayRequests`; the tests use
+  `Tests\Support\FakeMeilisearch`, an in-memory server behind `Http::fake`, so the REAL adapter is what runs).
+- **Isolation, three layers** (ADR 0013): one index per tenant and world (`<prefix>-customers-<tenant>-<test|live>`, named
+  by the server from the bound context — no client parameter can name another); a mandatory server-built filter on
+  `tenant_id` and `livemode` plus a per-hit check; and a read-back through the RLS-bound connection, so the index only
+  FINDS ids and what is shown (and whether a customer is forgotten) comes from Postgres. Proved with a negative control: a
+  fake that ignores both the index and the filter still yields no foreign tenant or other-world hit.
+- **The indexer** follows the outbox: `customer.created`, `customer.forgotten`, `payment_method.stored`,
+  `payment_method.detached` (ids only; not webhook-deliverable) → `SyncCustomerSearchDocument` on the new **`search`**
+  queue (supervisor `ventpay-search`, in `worker-io`; never `payments`). The job reads the customer's current state, so a
+  repeat or late delivery converges; a forgotten or deleted customer is removed.
+- **`ventpay:reindex-search [--tenant=] [--mode=]`**: idempotent, upserts from Postgres and removes what Postgres does not
+  have, never empties an index first, runs under RLS tenant by tenant and world by world.
+- **No card data in the index**: `CustomerSearchDocument` has no field for a number, an expiry, a token or a country; a card
+  is a brand and exactly four digits. The four digits are searched as a filter, not as text; a Luhn-valid number typed into
+  the palette never leaves the system.
+- **Deploy** (off by default): a `meilisearch` service in `deploy/compose.data.yml` behind the `search` profile
+  (`getmeili/meilisearch:v1.11`, 512 MB, no published port, `MEILI_ENV=production`, empty key = does not start);
+  `deploy.sh` adds the profile only with `SEARCH_DRIVER=meilisearch` in `.env`; `init-env.sh` and
+  `production.env.example` carry `SEARCH_DRIVER=postgres`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY=`;
+  `set-secret.sh MEILISEARCH_KEY` is the only way the key arrives. Enabling it is an owner step (HUMAN-QUEUE #180).
+- **ADR 0013** — the isolation choice (index per tenant and world, not tenant tokens), the indexing, GDPR removal, backup
+  (derived data: reindex), deploy. ADR 0010's Meilisearch conditions are met by it.
+
+- **Review round (PR #185):** the reindex sweeps against a fresh Postgres read AFTER its writes (a customer forgotten
+  mid-reindex does not come back); the application runs on a RESTRICTED Meilisearch key created by
+  `ventpay:create-search-key` with the master key (`meili.env`, ops and the meilisearch container only; `set-secret.sh
+  MEILISEARCH_MASTER_KEY`); a missing index (404) falls back to Postgres with a warning, not an empty list; a cache
+  circuit breaker (30 s) after a failure; the sync job's final failure raises `search.sync_failed`; a daily
+  `ventpay:reindex-search` (03:40, only with the driver on, application connection); the Luhn guard covers a card number
+  anywhere in the text. HUMAN-QUEUE #180 now carries the key steps and the rollback with the volume's removal.
+
+### Changed
+- `DatabaseCustomers` records `customer.created` / `customer.forgotten`, `DatabasePayments` `payment_method.stored` /
+  `payment_method.detached` in the outbox (customer id only). The relay publishes them like any event; nothing but the
+  search indexer listens, and only when Meilisearch is enabled.
 
 ## [1.41.0] — unreleased — M7.4: price `tax_behavior` (gross / net)
 
