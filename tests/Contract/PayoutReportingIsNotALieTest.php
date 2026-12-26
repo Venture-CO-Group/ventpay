@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\PayoutReporting;
+use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -20,17 +21,20 @@ uses(RefreshesSchema::class);
  * deklarálja, azt az olvasó soha nem kérdezi meg. Mindkettő a „hazug
  * képesség-deklaráció", amit a `GatewayCapabilitiesAreLoadBearingTest` is őriz.
  */
-it('a payout_reporting deklarációja és a PayoutReporting megvalósítása együtt jár', function (string $driver, bool $expected) {
+it('a payout_reporting deklarációja és a PayoutReporting megvalósítása együtt jár, minden adapternél', function (string $driver) {
     $gateway = payout_gateway_for($driver);
 
-    expect($gateway->capabilities()->supports('payout_reporting'))->toBe($expected)
-        ->and($gateway instanceof PayoutReporting)->toBe($expected);
-})->with([
-    ['null', false],
-    ['stripe', true],
-    ['simplepay', false],
-    ['elavon', false],
-]);
+    expect($gateway->capabilities()->supports('payout_reporting'))->toBe($gateway instanceof PayoutReporting);
+})->with(fn (): array => array_keys(GatewayFactory::ADAPTERS));
+
+it('ma egyedül a Stripe deklarálja és valósítja meg', function () {
+    $declaring = array_values(array_filter(
+        array_keys(GatewayFactory::ADAPTERS),
+        fn (string $driver): bool => payout_gateway_for($driver)->capabilities()->supports('payout_reporting'),
+    ));
+
+    expect($declaring)->toBe(['stripe']);
+});
 
 function payout_gateway_for(string $driver): PaymentGateway
 {

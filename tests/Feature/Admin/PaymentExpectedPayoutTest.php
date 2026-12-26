@@ -26,6 +26,7 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
  * időbélyeg nincs, és kitalálni nem szabad.
  */
 beforeEach(function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-20 12:00:00', 'UTC'));
     $this->withoutVite();
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
@@ -100,6 +101,24 @@ it('a többi lépésnek nincs expectedOn mezője értékkel', function () {
     $rail = $this->withSession($this->session)->get('/admin/payments/'.$id)->viewData('page')['props']['rail'];
 
     expect($rail[0]['expectedOn'])->toBeNull()->and($rail[1]['expectedOn'])->toBeNull();
+});
+
+it('múltbeli várható nap nem jelenik meg (gyorsítótárból maradt dátum sem)', function () {
+    $id = ($this->payment)();
+    ($this->readerAnswers)('2026-06-20');
+
+    $rail = $this->withSession($this->session)->get('/admin/payments/'.$id)->viewData('page')['props']['rail'];
+
+    expect(array_column($rail, 'key'))->toBe(['created', 'succeeded']);
+});
+
+it('a mai nap még megjelenik', function () {
+    $id = ($this->payment)();
+    ($this->readerAnswers)('2026-12-20');
+
+    $rail = $this->withSession($this->session)->get('/admin/payments/'.$id)->viewData('page')['props']['rail'];
+
+    expect(array_column($rail, 'key'))->toBe(['created', 'succeeded', 'paid_out']);
 });
 
 it('képesség nélküli adapternél a mező rejtett: nincs paid_out lépés, nem becsült', function () {

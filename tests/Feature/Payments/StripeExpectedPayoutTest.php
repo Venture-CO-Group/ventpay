@@ -7,6 +7,7 @@ use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,7 @@ uses(RefreshesSchema::class);
  *
  * Fixtúra-azonosítók szándékosan üresek: nem valódi objektumok.
  */
-function payout_intent(?int $availableOn, string $reference = 'pi_payout_probe'): array
+function payout_intent(?int $availableOn, string $reference = 'pi_payout_probe', string $status = 'pending'): array
 {
     return [
         'id' => $reference,
@@ -34,7 +35,7 @@ function payout_intent(?int $availableOn, string $reference = 'pi_payout_probe')
             'balance_transaction' => $availableOn === null ? 'txn_payout_probe' : [
                 'id' => 'txn_payout_probe',
                 'available_on' => $availableOn,
-                'status' => 'pending',
+                'status' => $status,
             ],
         ],
     ];
@@ -51,6 +52,9 @@ function payout_day(string $date): int
 }
 
 beforeEach(function () {
+    // Pinned: the fixtures' dates are real calendar days, and the adapter
+    // refuses a day that is already past.
+    Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', 'UTC'));
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     app(TenantContext::class)->bind($this->tenant->id, Mode::Test);
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
@@ -66,8 +70,9 @@ beforeEach(function () {
     // 2026-12-17 is a Thursday. One fake for the whole test, reading what the
     // helper sets: stubs registered later never win over earlier ones.
     $this->availableOn = payout_day('2026-12-17');
+    $this->status = 'pending';
     $this->schedule = ['interval' => 'daily'];
-    $this->intent = fn () => Http::response(payout_intent($this->availableOn));
+    $this->intent = fn () => Http::response(payout_intent($this->availableOn, status: $this->status));
     $this->account = fn () => Http::response(payout_account($this->schedule));
     Http::fake([
         'api.stripe.com/v1/payment_intents/*' => fn () => ($this->intent)(),
@@ -164,4 +169,85 @@ it('másik objektumról szóló válaszra null', function () {
 it('útvonalba nem illő hivatkozásnál null és nincs hívás', function () {
     expect($this->gateway->expectedPayout('../account'))->toBeNull();
     Http::assertNothingSent();
+});
+
+it('múltbeli napot nem mutat: az öreg fizetésre nincs „várható” dátum', function () {
+    // A June payment opened in December must not read "expected: June 20".
+    expect(($this->expected)(payout_day('2026-06-18'), ['interval' => 'weekly', 'weekly_anchor' => 'saturday']))->toBeNull()
+        ->and(($this->expected)(payout_day('2026-12-01'), ['interval' => 'daily']))->toBeNull();
+});
+
+it('a mai nap és a jövő még mutatható, a számolt nap dönt, nem az available_on', function () {
+    expect(($this->expected)(payout_day('2026-12-10'), ['interval' => 'daily']))->toBe('2026-12-10')
+        // available_on past, but the schedule's next payout day (Fri 12-11) is ahead.
+        ->and(($this->expected)(payout_day('2026-12-08'), ['interval' => 'weekly', 'weekly_anchor' => 'friday']))->toBe('2026-12-11')
+        ->and(($this->expected)(payout_day('2027-03-01'), ['interval' => 'daily']))->toBe('2027-03-01');
+});
+
+it('nem pending balance transactionnél nincs dátum', function (string $status) {
+    $this->status = $status;
+
+    expect(($this->expected)(payout_day('2026-12-17'), ['interval' => 'daily']))->toBeNull();
+})->with(['available', 'unknown', '']);
+
+it('egyik új hívás sem megy Stripe-Account fejléccel', function () {
+    ($this->expected)(payout_day('2026-12-17'), ['interval' => 'daily']);
+
+    Http::assertSentCount(2);
+    Http::assertNotSent(fn (Request $r): bool => $r->hasHeader('Stripe-Account'));
+});
+
+it('időtúllépésnél null, nem kivétel', function () {
+    $this->intent = fn () => throw new ConnectionException('timed out');
+
+    expect($this->gateway->expectedPayout('pi_payout_probe'))->toBeNull();
+});
+
+it('az olvasó útvonal rövid időkorlátja konfigurációból jön', function () {
+    expect(config('ventpay.payments.expected_payout_timeout_seconds'))->toBe(3)
+        ->and(config('ventpay.payments.expected_payout_connect_timeout_seconds'))->toBe(2);
+});
+
+it('a payoutDay invariánsai véletlen bemeneteken', function () {
+    mt_srand(712);
+    $weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    $start = Carbon::parse('2026-12-10', 'UTC')->getTimestamp();
+
+    for ($i = 0; $i < 400; $i++) {
+        $available = Carbon::createFromTimestampUTC($start + mt_rand(0, 4 * 365) * 86_400)->startOfDay();
+        $kind = mt_rand(0, 2);
+
+        if ($kind === 0) {
+            $schedule = ['interval' => 'daily'];
+        } elseif ($kind === 1) {
+            $anchor = $weekdays[mt_rand(0, 6)];
+            $schedule = ['interval' => 'weekly', 'weekly_anchor' => $anchor];
+        } else {
+            $anchor = mt_rand(1, 31);
+            $schedule = ['interval' => 'monthly', 'monthly_anchor' => $anchor];
+        }
+
+        $got = ($this->expected)($available->getTimestamp(), $schedule);
+
+        expect($got)->not->toBeNull();
+
+        $day = Carbon::parse((string) $got, 'UTC');
+
+        expect($day->gte($available))->toBeTrue()
+            ->and($day->lt($available->copy()->addDays(32)))->toBeTrue();
+
+        if ($kind === 0) {
+            expect($day->equalTo($available))->toBeTrue();
+        }
+
+        if ($kind === 1) {
+            expect(strtolower($day->englishDayOfWeek))->toBe($anchor)
+                ->and($day->lt($available->copy()->addDays(7)))->toBeTrue();
+        }
+
+        if ($kind === 2) {
+            // The anchor day, or the month's last day when the month is shorter.
+            expect($day->day)->toBe(min($anchor, $day->daysInMonth));
+        }
+    }
 });

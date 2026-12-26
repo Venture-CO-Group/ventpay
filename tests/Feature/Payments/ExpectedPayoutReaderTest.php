@@ -99,6 +99,7 @@ it('nem sikeres vagy hivatkozás nélküli fizetésnél null, hívás nélkül',
 ]);
 
 it('Stripe-on a dátumot visszakérdezi, és rövid ideig gyorsítótárból adja', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', 'UTC'));
     config()->set('ventpay.payments.driver', 'stripe');
     config()->set('ventpay.live.payments', false);
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
@@ -110,7 +111,7 @@ it('Stripe-on a dátumot visszakérdezi, és rövid ideig gyorsítótárból adj
     Http::fake([
         'api.stripe.com/v1/payment_intents/*' => Http::response([
             'id' => 'pi_reader_probe',
-            'latest_charge' => ['balance_transaction' => ['available_on' => Carbon::parse('2026-12-17', 'UTC')->getTimestamp()]],
+            'latest_charge' => ['balance_transaction' => ['status' => 'pending', 'available_on' => Carbon::parse('2026-12-17', 'UTC')->getTimestamp()]],
         ]),
         'api.stripe.com/v1/account' => Http::response(['settings' => ['payouts' => ['schedule' => ['interval' => 'daily']]]]),
     ]);
@@ -126,4 +127,75 @@ it('Stripe-on a dátumot visszakérdezi, és rövid ideig gyorsítótárból adj
 
 it('a gyorsítótár TTL-je konfigurációból jön, nem kódból', function () {
     expect(config('ventpay.payments.expected_payout_cache_seconds'))->toBeInt()->toBeGreaterThan(0);
+});
+
+function reader_stripe_world(object $test, bool $fresh = true): void
+{
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => app(TenantContext::class)->id(), 'provider' => 'stripe',
+        'external_account_id' => 'acct_probe', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+function reader_fake(array $intent): void
+{
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/*' => Http::response($intent),
+        'api.stripe.com/v1/account' => Http::response(['settings' => ['payouts' => ['schedule' => ['interval' => 'daily']]]]),
+    ]);
+}
+
+it('két bérlő ugyanazzal a fizetés-azonosítóval nem osztozik gyorsítótár-találaton', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', 'UTC'));
+    reader_stripe_world($this);
+    reader_fake(['id' => 'pi_reader_probe', 'latest_charge' => ['balance_transaction' => ['status' => 'pending', 'available_on' => Carbon::parse('2026-12-17', 'UTC')->getTimestamp()]]]);
+
+    $payment = ($this->payment)();
+    $this->reader->forPayment($payment);
+    Http::assertSentCount(2);
+
+    $other = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($other->id, Mode::Test);
+    reader_stripe_world($this);
+
+    expect(app(GatewayExpectedPayouts::class)->forPayment($payment)?->on->toDateString())->toBe('2026-12-17');
+    Http::assertSentCount(4);
+});
+
+it('a két világ ugyanazzal a fizetés-azonosítóval nem osztozik gyorsítótár-találaton', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', 'UTC'));
+    reader_stripe_world($this);
+    reader_fake(['id' => 'pi_reader_probe', 'latest_charge' => ['balance_transaction' => ['status' => 'pending', 'available_on' => Carbon::parse('2026-12-17', 'UTC')->getTimestamp()]]]);
+
+    $payment = ($this->payment)();
+    expect($this->reader->forPayment($payment))->not->toBeNull();
+
+    // Same tenant, the live world: no live credential, so nothing is asked —
+    // and the test world's cached day must not answer for it.
+    app(TenantContext::class)->bind($this->tenant->id, Mode::Live);
+
+    expect(app(GatewayExpectedPayouts::class)->forPayment($payment))->toBeNull();
+});
+
+it('a „nincs válasz” gyorsítótár kb. 60 másodpercig él, utána újra kérdez', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-10 12:00:00', 'UTC'));
+    reader_stripe_world($this);
+    Http::fake(['api.stripe.com/*' => Http::response(['error' => ['type' => 'api_error']], 500)]);
+
+    $payment = ($this->payment)();
+
+    expect($this->reader->forPayment($payment))->toBeNull();
+    Http::assertSentCount(1);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(30));
+    expect($this->reader->forPayment($payment))->toBeNull();
+    Http::assertSentCount(1);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(40));
+    expect($this->reader->forPayment($payment))->toBeNull();
+    Http::assertSentCount(2);
 });
