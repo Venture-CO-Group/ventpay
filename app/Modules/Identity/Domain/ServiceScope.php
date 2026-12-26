@@ -66,6 +66,23 @@ enum ServiceScope: string
     }
 
     /**
+     * The scopes a read-only client (`PrefixRole::Reader`) may hold: exactly
+     * the `*.read` ones — every route behind one changes nothing a customer
+     * owns (`subscriptions.read`'s POST preview computes, it does not write).
+     * Derived from the names rather than listed, so a new `*.write` scope is
+     * a write the moment it exists, never one somebody forgot to add here.
+     *
+     * @return list<string>
+     */
+    public static function readOnly(): array
+    {
+        return array_values(array_filter(
+            self::values(),
+            fn (string $scope): bool => str_ends_with($scope, '.read'),
+        ));
+    }
+
+    /**
      * @return list<string>
      */
     public static function values(): array
