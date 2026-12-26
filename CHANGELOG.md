@@ -3,6 +3,46 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.48.0] — unreleased — per-tenant FX fallback price
+
+Every live switch stays `false` (a tenant's `fx_fallback_enabled` is a per-tenant setting, not a live
+switch, and defaults to off); the ledger is not touched; no golden fixture changes; `/v1` is untouched
+(`PriceSource` is not exposed there). Two additive migrations. Owner decision 2026-12-26 on
+HUMAN-QUEUE #178 (e): the price resolution's third step.
+
+### Added
+- **MNB-derived fallback price** (`DatabasePriceResolver`, ADR 0008 4.): for a tenant with
+  `fx_fallback_enabled`, a plan version with no price in the requested currency is priced from its
+  price in the tenant's base currency (`tenants.default_currency`) by the Fx module's `Fx::convert`
+  (the rate valid today in Budapest, as the Fx module defines it — the day's quotation or the newest
+  before it, refused past `ventpay.fx.max_stale_days`). One rounding, half up, in the target
+  currency's minor unit, in bcmath (the existing converter; no float). Source `PriceSource::FxDerived`.
+  Fixed-amount models only (flat, per_unit, package); tiered and metered, no rate, an unknown
+  currency, the base currency itself and a result that rounds to zero are all `PriceNotAvailable`.
+  A country override does not apply to a derived price.
+- **Pinned on the phase** (`subscription_phases.price_source`, `price_amount_minor`,
+  `price_currency`, `price_base_currency`, `price_fx_rate_ids`, `price_fx_quote_date`; all-or-nothing,
+  NULL-safe CHECK; the pin carries the base currency it was converted from, so a later change of the
+  tenant's base currency cannot re-read it): written when the phase opens
+  (creation, immediate and scheduled change), inherited by a seat change, never rewritten — a rate
+  move or the tenant switching the fallback off cannot change a running price. Every consumer (billing
+  run in advance and in arrears, proration, change preview, cancellation page, customer account
+  report, checkout) hands the phase's `FxPricePin` to `PriceResolver::resolve()` and gets exactly the
+  pinned amount, asking no rate. A scheduled change derives at the rate of the day it takes effect
+  (`PriceResolver::resolve(..., $onDate)`), not of a late sweep's day; a same-version scheduled seat
+  change inherits the pin and needs neither a rate nor the switch. The audit rows of `subscription.created`, `.changed_now`,
+  `.quantity_changed` and `.schedule_applied` carry the source, amount and rate ids.
+- **`tenant_settings`** (tenant-scoped, FORCE RLS; no row reads as off) and the Platform contract
+  `TenantSettings` (also `baseCurrency()`).
+- **`ventpay:set-tenant-fx-fallback {tenant} {on|off}`** — audited (`tenant.fx_fallback_changed`),
+  idempotent (setting the current state writes nothing). There is no tenant settings screen.
+
+### Changed
+- `PriceResolver::resolve()` takes an optional sixth argument (`?FxPricePin`), `ResolvedPrice` an
+  optional `fxPin`; `SubscriptionPhaseRef` an optional `fxPin`; `Subscriptions` gained
+  `fxPinForChange()`. All additive; `DatabaseSubscriptions`, `DatabaseCancellationFlow` and
+  `CheckoutSessionController` take the `PriceResolver`.
+
 ## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
 
 Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not

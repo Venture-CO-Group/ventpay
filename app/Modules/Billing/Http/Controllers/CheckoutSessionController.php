@@ -7,7 +7,7 @@ namespace App\Modules\Billing\Http\Controllers;
 use App\Http\Problem\Problem;
 use App\Modules\Billing\Application\SubscriptionCheckouts;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
-use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\Pricing\SeatQuantity;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
@@ -34,7 +34,7 @@ final class CheckoutSessionController
         private readonly SubscriptionCheckouts $checkouts,
         private readonly Checkouts $cards,
         private readonly Customers $customers,
-        private readonly Catalogue $catalogue,
+        private readonly PriceResolver $prices,
         private readonly TenantReturnOrigins $returnOrigins,
     ) {}
 
@@ -108,7 +108,12 @@ final class CheckoutSessionController
             // Asked first, and on its own: the catalogue's "no such price" is
             // the only refusal that becomes this answer, and nothing is
             // written before it — no customer, no address.
-            $price = $this->catalogue->priceFor($validated['plan_version_id'], $currency, $interval, $intervalCount);
+            //
+            // Through the resolver: a currency the plan has no price in is a
+            // 422 unless the tenant switched the MNB-derived fallback on
+            // (HUMAN-QUEUE #178 (e)), in which case the subscription this
+            // checkout creates derives and pins the same price.
+            $price = $this->prices->resolve($validated['plan_version_id'], $currency, $interval, $intervalCount)->price;
         } catch (InvalidArgumentException) {
             return Problem::response(
                 status: 422,

@@ -40,4 +40,19 @@ final readonly class PriceRef
             'amount' => $amount,
         ]);
     }
+
+    /**
+     * The same price in another currency at a derived amount (HUMAN-QUEUE #178
+     * (e)). The id stays the base price's — there is no row of the other
+     * currency, and a subscription's item points at the price it was derived from.
+     */
+    public function inCurrency(Money $amount): self
+    {
+        return new self(...[
+            ...get_object_vars($this),
+            'currency' => $amount->currency->code,
+            'definition' => $this->definition->inCurrency($amount),
+            'amount' => $amount,
+        ]);
+    }
 }

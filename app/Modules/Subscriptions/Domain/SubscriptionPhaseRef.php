@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain;
 
+use App\Modules\Catalog\Domain\FxPricePin;
 use Illuminate\Support\Carbon;
 
 /**
@@ -37,5 +38,14 @@ final readonly class SubscriptionPhaseRef
          * a customer's evidence moving never re-prices a running subscription.
          */
         public ?string $priceCountry = null,
+        /**
+         * The MNB-derived price this stretch was sold at, pinned when the phase
+         * opened (HUMAN-QUEUE #178 (e)), or null — the catalogue's price.
+         *
+         * Handed to the price resolver by every consumer, so no resolution on
+         * this phase ever asks a rate: the market and the tenant's switch move
+         * the NEXT phase's price, never this one's.
+         */
+        public ?FxPricePin $fxPin = null,
     ) {}
 }

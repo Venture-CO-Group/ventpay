@@ -18,6 +18,7 @@ use App\Modules\Payments\Infrastructure\GatewayCustomerReferences;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantReturnOrigins;
+use App\Modules\Platform\Domain\Contracts\TenantSettings;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
@@ -931,4 +932,30 @@ it('előtag nélküli customer_ref a hívó SAJÁT előtagját kapja — ventHub
 
     $this->context->bind($this->tenant->id, Mode::Test);
     expect(app(Customers::class)->externalRefOf((string) $response->json('data.customer_id')))->toBe('ventmail:org_01HXYZ');
+});
+
+it('bekapcsolt MNB-fallback mellett a devizaár nélküli kérés 201 és a fázison rögzít; kikapcsoltan 422', function () {
+    config()->set('ventpay.fx.provider', 'mnb');
+    config()->set('ventpay.live.fx', true);
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.00', 'quote_date' => '2026-10-13',
+        'source' => 'mnb', 'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['currency' => 'EUR']), $this->tenant->id)
+        ->assertStatus(422);
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(TenantSettings::class)->setFxFallbackEnabled(true);
+    $this->context->forget();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(['currency' => 'EUR']), $this->tenant->id)
+        ->assertCreated();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $phase = DB::table('subscription_phases')->first();
+
+    // 5 990 Ft / 400 = 14.975 EUR → 14.98 (half up)
+    expect($phase->price_source)->toBe('fx_derived')->and((int) $phase->price_amount_minor)->toBe(1_498);
 });

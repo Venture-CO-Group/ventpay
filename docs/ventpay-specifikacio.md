@@ -340,7 +340,7 @@ a devizás bizonylat-kiállítás **leáll**, nem becsül.
 
 ### 7.4 A multi-currency modell — döntés
 
-*Ár-feloldás: ADR 0008. Az országszintű felülírás megvalósítva (M7.3, `v1.40.0`): a futó előfizetés országát a fázis nyitásakor rögzítjük, a megújítás önmagában nem áraz újra. A `tax_behavior` még nem implementált (M7.4).*
+*Ár-feloldás: ADR 0008. Az MNB-fallback (`fx_fallback_enabled`, bérlőnként) megvalósítva (`v1.48.0`, HUMAN-QUEUE #178 (e)): a származtatott ár a fázison rögzül, a `derived=true` a `price_source = 'fx_derived'`. Az országszintű felülírás megvalósítva (M7.3, `v1.40.0`): a futó előfizetés országát a fázis nyitásakor rögzítjük, a megújítás önmagában nem áraz újra. A `tax_behavior` még nem implementált (M7.4).*
 
 > **Ez a nyitott döntés le van zárva, felülírható.** A választás: **fix per-deviza katalógus
 > az elsődleges, MNB konverzió a másodlagos.**
