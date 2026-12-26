@@ -19,6 +19,14 @@ the ledger is not touched; no golden fixture changes.
   `tests/Contract/VentMailLinkVariablesFieldTest.php` and `VentMailMailerTest`. `docs/integration/ventmail-templates.json`
   and HUMAN-QUEUE #176 describe the new shape.
 
+### Upgrade notes
+- **Mails sent with ventMail on between v1.38.1 and v1.44.1 had no working link**: ventMail dropped the `t:card_update_url`
+  field, and the dunning template fell back to its "sign in to your account" text. In production `VENTMAIL_ENABLED` was off, so
+  no such mail went out there.
+- **A `pending` mail row queued before this deploy and retried after it** carries the same `Idempotency-Key` with a different
+  body; ventMail refuses that (`IdempotencyKeyReused`) and the row ends `failed`. With `VENTMAIL_ENABLED` off there are no such
+  rows; where it was on, check `mail_dispatches` for `pending` rows before deploying and let them drain first.
+
 ## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
 
 Every live switch stays `false`; `/v1` is untouched; no migration; the ledger is not touched; no golden fixture changes.

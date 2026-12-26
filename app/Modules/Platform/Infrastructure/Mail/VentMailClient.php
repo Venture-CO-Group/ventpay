@@ -38,7 +38,9 @@ final class VentMailClient implements MailTransport
     /**
      * @param  array<string, string>  $fields  the request body — `from`, `to`,
      *                                         `subject`, `template` and any
-     *                                         `v:*` variables
+     *                                         `v:*` variables, and `t:variables`
+     *                                         (a JSON object of the link-valued
+     *                                         variables — never logged)
      * @return array{id: ?string, status: ?string}
      *
      * @throws MailRefused a 4xx that is ventMail declining the request
