@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\DocumentLinks\DocumentCustomerNotice;
 use App\Modules\Dunning\Domain\DunningCustomerNotice;
 use App\Modules\Platform\Application\Mail\SendVentMailMessage;
 use App\Modules\Platform\Domain\Contracts\Mailer;
@@ -143,11 +144,18 @@ it('küldés után a link-értékű változók (`*_url`) kikerülnek a sorból �
         data: ['billing_document_id' => 'doc-1', 'failure_code' => 'card_unusable', 'card_update_url' => 'https://pay.example.test/p/card/example-link'],
     ));
 
-    // v1.38.1 (ventMail review): a link-valued variable goes as a `t:` field — ventMail keeps those
-    // encrypted, wipes them after the send and echoes them into no event, log API or webhook.
-    Http::assertSent(fn (Request $request): bool => $request['t:card_update_url'] === 'https://pay.example.test/p/card/example-link'
-        && ! array_key_exists('v:card_update_url', $request->data())
-        && $request['v:billing_document_id'] === 'doc-1');
+    // v1.38.1 (ventMail review): a link-valued variable is not a `v:` field — ventMail keeps `t:` encrypted,
+    // wipes it after the send and echoes it into no event, log API or webhook. v1.45.1: ventMail's intake reads
+    // ONE `t:` field, `t:variables`, a JSON object (Mailgun's convention); a `t:<name>` field is dropped.
+    Http::assertSent(function (Request $request): bool {
+        $variables = json_decode((string) $request['t:variables'], true);
+
+        return $variables === ['card_update_url' => 'https://pay.example.test/p/card/example-link']
+            && ! array_key_exists('t:card_update_url', $request->data())
+            && ! array_key_exists('v:card_update_url', $request->data())
+            && $request['v:billing_document_id'] === 'doc-1'
+            && $request['v:failure_code'] === 'card_unusable';
+    });
 
     $row = DB::table('mail_dispatches')->first();
 
@@ -521,4 +529,81 @@ it('a dunning értesítés pontosan a ventMail sablon három változóját küld
 
     expect($linked->subject)->toBeNull()
         ->and($linked->data['card_update_url'])->toBe('https://pay.example.test/p/card/example-link');
+});
+
+it('t:variables is a JSON object of string values: several links, booleans cast, slashes and unicode unescaped', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send(new MailMessage(
+        to: 'anna@example.test',
+        subject: null,
+        template: 'ventpay.test',
+        data: ['a_url' => 'https://pay.example.test/p/x/é', 'b_url' => 'https://pay.example.test/p/y', 'flag' => true],
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        $raw = (string) $request['t:variables'];
+
+        return $raw === '{"a_url":"https://pay.example.test/p/x/é","b_url":"https://pay.example.test/p/y"}'
+            && $request['v:flag'] === 'true';
+    });
+});
+
+it('no link variable, no t:variables field', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send($this->message);
+
+    Http::assertSent(fn (Request $request): bool => ! array_key_exists('t:variables', $request->data())
+        && $request['v:failure_code'] === 'insufficient_funds');
+});
+
+it('the document_ready notice carries document_url inside t:variables', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    app(Mailer::class)->send(DocumentCustomerNotice::message(
+        'anna@example.test', 'doc-1', 'VEM-2026-1', 'https://pay.example.test/p/invoice/example-link', 'k-doc-1', 'customer:1',
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        $variables = json_decode((string) $request['t:variables'], true);
+
+        return $request['template'] === 'ventpay.invoice.document_ready'
+            && $variables === ['document_url' => 'https://pay.example.test/p/invoice/example-link']
+            && ! array_key_exists('t:document_url', $request->data())
+            && $request['v:document_number'] === 'VEM-2026-1';
+    });
+});
+
+it('a link never appears in a v: field nor in any log line', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'MISSING_RECIPIENT']], 400)]);
+
+    /** @var list<MessageLogged> $logged */
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
+        $logged[] = $event;
+    });
+
+    app(Mailer::class)->send(new MailMessage(
+        to: 'anna@example.test',
+        subject: null,
+        template: 'ventpay.dunning.customer_action_required',
+        data: ['billing_document_id' => 'doc-1', 'card_update_url' => 'https://pay.example.test/p/card/example-link'],
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        foreach ($request->data() as $name => $value) {
+            if (str_starts_with((string) $name, 'v:') && str_contains((string) $value, 'example-link')) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+
+    expect($logged)->not->toBeEmpty();
+
+    foreach ($logged as $entry) {
+        expect($entry->message.json_encode($entry->context, JSON_THROW_ON_ERROR))->not->toContain('example-link');
+    }
 });
