@@ -137,3 +137,19 @@ it('az arányosítási sor sémája a tényleges mezőneveket hordozza', functio
         ->and(array_keys($result['properties']))->toContain('period_net')
         ->not->toContain('net');
 });
+
+it('a ProrationResult additívan kapja a period_total párt, a meglévő mezők változatlanok', function () {
+    $result = openapi()['components']['schemas']['ProrationResult'];
+
+    // The shipped contract, frozen: nothing here may be renamed or dropped, nor become newly required.
+    expect($result['required'])->toBe(['lines', 'period_net', 'period_net_determined', 'amount_basis', 'discounts_apply'])
+        ->and(array_keys($result['properties']))->toContain(
+            'amount_basis', 'discounts_apply', 'lines', 'period_net', 'period_net_determined',
+            'period_total', 'period_total_determined',
+        )
+        ->and($result['properties']['period_net']['allOf'][0]['$ref'])->toBe('#/components/schemas/Money')
+        ->and($result['properties']['period_net_determined']['type'])->toBe('boolean')
+        ->and($result['properties']['period_total']['nullable'] ?? false)->toBeTrue()
+        ->and(json_encode($result['properties']['period_total'], JSON_UNESCAPED_SLASHES))->toContain('#/components/schemas/Money')
+        ->and($result['properties']['period_total_determined']['type'])->toBe('boolean');
+});

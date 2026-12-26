@@ -4435,6 +4435,31 @@ components:
             Additív (M7.4). Hamis, ha egy bruttó sor adója még nem dönthető el
             (pl. nincs számlázási cím): ekkor a `period_net` a sorok kiírt
             összege, nem adó nélküli érték. Nettó soroknál mindig igaz.
+        period_total:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: >
+            Additív (tulajdonosi döntés, 2026-12-26). A BRUTTÓ összeg, amit a vevő
+            a periódus arányosítási soraiért fizet: a bizonylat nettója plusz a
+            teljes adója, ugyanazzal a bizonylat-számítással, amit a számlázási
+            futás használ (csoportonként egy kerekítés). Bruttó (`inclusive`)
+            soroknál az adó a kiírt árban benne van, nettó soroknál rákerül. A
+            kliens pénzt nem számol: ezt kell kiírni. `null`, ha az adó még nem
+            dönthető el (pl. nincs számlázási cím) — ilyenkor a
+            `period_total_determined` hamis. Ugyanúgy a lista árból számol, mint a
+            `period_net`: élő kedvezménynél (`discounts_apply`) NEM a fizetendő
+            összeg.
+            Szándékos, hogy a `period_net`-tel vett különbsége megmutatja az
+            alkalmazott adót a hívó saját vevőjére: ugyanezt az információt a hívó
+            számlája is mutatja.
+        period_total_determined:
+          type: boolean
+          description: >
+            Additív. Igaz, ha a `period_total` ki van számolva; hamis, ha az adó még
+            nem dönthető el, és a `period_total` `null`. A `period_net_determined`-del
+            ellentétben nettó soroknál is hamis lehet, mert a rájuk kerülő adó is
+            eldöntetlen.
     ProrationLine:
       type: object
       required:

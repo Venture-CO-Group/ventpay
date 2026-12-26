@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Proration\PeriodFigures;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
@@ -70,13 +71,18 @@ final class PhaseProrationPlanner implements ProrationPlanner
         return $this->coupons->grantsFor($subscriptionId) !== [];
     }
 
-    public function periodNet(string $subscriptionId, ProrationResult $result): array
+    /**
+     * An empty line list answers zero and determined without asking the tax engine: nothing to tax.
+     */
+    public function periodFigures(string $subscriptionId, ProrationResult $result): PeriodFigures
     {
         $listed = $result->net();
 
-        if (! array_filter($result->lines, fn ($line): bool => $line->taxBehavior->isInclusive())) {
-            return [$listed, true];
+        if ($result->lines === []) {
+            return new PeriodFigures($listed, true, $listed);
         }
+
+        $hasGross = array_filter($result->lines, fn ($line): bool => $line->taxBehavior->isInclusive()) !== [];
 
         $periodEnd = array_reduce($result->lines, fn (?Carbon $latest, $line): Carbon => $latest === null || $line->periodEnd->greaterThan($latest) ? $line->periodEnd : $latest);
 
@@ -94,7 +100,17 @@ final class PhaseProrationPlanner implements ProrationPlanner
             withoutNetwork: true,
         );
 
-        return [$assessed->subtotal($listed), $assessed->decision !== null];
+        $decided = $assessed->decision !== null;
+
+        return new PeriodFigures(
+            // Net-priced lines are their own net: nothing is extracted, so an undecided tax does not
+            // make their net undetermined (the pre-existing `period_net_determined` semantics).
+            $hasGross ? $assessed->subtotal($listed) : $listed,
+            ! $hasGross || $decided,
+            // The document's net plus all of its tax: for gross lines the tax is inside `$listed`
+            // already and is added back to the extracted net, for net lines it is added on top.
+            $decided ? $assessed->subtotal($listed)->plus($assessed->tax) : null,
+        );
     }
 
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult

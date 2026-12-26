@@ -217,7 +217,7 @@ final class SubscriptionPreviewController
     private function toArray(ProrationResult $result, string $subscriptionId): array
     {
         // The TAX-FREE net, whatever the lines' price behaviour (M7.4).
-        [$net, $determined] = $this->planner->periodNet($subscriptionId, $result);
+        $figures = $this->planner->periodFigures($subscriptionId, $result);
 
         return [
             // Specifikáció 10.3: the discount is its own document line, not a
@@ -255,10 +255,16 @@ final class SubscriptionPreviewController
             // this number, so a consumer that prints it as "we will deduct
             // this now" is wrong from the second change onwards. The name says
             // which of the two it is, because /v1 freezes.
-            'period_net' => $net->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'period_net' => $figures->net->toArrayLocalized(MoneyDisplay::requestLocale()),
             // Additive (M7.4): false only when a gross line's tax cannot be decided yet (no billing
             // address); `period_net` is then the lines as listed.
-            'period_net_determined' => $determined,
+            'period_net_determined' => $figures->netDetermined,
+            // Additive (HUMAN-QUEUE #179 f): the GROSS the customer pays for the period — the document's
+            // net plus all of its tax, from the same computation the billing run uses. `null` with
+            // `period_total_determined: false` while the tax cannot be decided (no billing address, ...);
+            // unlike `period_net_determined` this also covers net-priced lines, whose tax is just as open.
+            'period_total' => $figures->total?->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'period_total_determined' => $figures->total !== null,
         ];
     }
 }

@@ -3,6 +3,27 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.46.0] — unreleased — the gross period total in the change preview
+
+Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
+`/v1` is extended, never changed: two additive fields on the plan-change preview. Owner decision
+2026-12-26 on HUMAN-QUEUE #179 (f).
+
+### Added
+- **`period_total` and `period_total_determined` on the change preview** (`ProrationResult`, also
+  under `proration` in the change response). `period_total` is the GROSS the customer pays for the
+  period's proration lines: the document's net plus all of its tax, from the same calculator the
+  billing run uses (one rounding per net/gross group) — a consumer never computes money. Same
+  `Money` shape as `period_net`. When the tax cannot be decided yet (no billing address, ...) it is
+  `null` and `period_total_determined` is `false`; unlike `period_net_determined` this also holds
+  for net-priced lines, whose added tax is just as open. Like `period_net` it works from list
+  price, so it is not the sum due while `discounts_apply` is true. `period_net` and
+  `period_net_determined` are unchanged. OpenAPI and `sdk/ventpay-v1.ts` updated (generated).
+
+### Changed
+- `ProrationPlanner::periodNet()` became `periodFigures()` (internal Domain contract, one
+  implementation, one caller), returning both figures from a single tax assessment.
+
 ## [1.45.1] — unreleased — link variables reach ventMail in t:variables
 
 Every live switch stays `false` (`VENTMAIL_ENABLED` was `false`, so no customer was hit); `/v1` is untouched; no migration;
