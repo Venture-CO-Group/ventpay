@@ -80,6 +80,12 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // unguarded; a visszaengedés és a számlázófiók-aktiválás mindkettő
         // ÚJ pénzmozgást vagy ÚJ fiskális sorszámtartományt nyit — guarded.
         'POST admin/connectors/gateways/{account}/stop' => 'unguarded',
+        // M7.8b (ADR 0014): entering a key puts an account back into service — guarded; removing one only
+        // takes it out, and stays reachable on an offboarded tenant — unguarded.
+        'POST admin/connectors/gateways/{account}/secret' => 'guarded',
+        'POST admin/connectors/gateways/{account}/secret/remove' => 'unguarded',
+        'POST admin/connectors/invoicers/{account}/secret' => 'guarded',
+        'POST admin/connectors/invoicers/{account}/secret/remove' => 'unguarded',
 
         // Egy vevő-értesítés kapcsolója (U10): nem mozgat pénzt, és a kikapcsolás
         // kivezetett bérlőn is elérhető maradjon — unguarded.

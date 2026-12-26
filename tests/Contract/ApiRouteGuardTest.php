@@ -60,7 +60,8 @@ it('minden állapotváltoztató /v1 route idempotencia-kulcsot követel', functi
 
         // `idempotency:no-store` counts: the key is still required and still
         // claimed; only a response carrying a bearer link is not memoised.
-        $keyed = array_intersect(['idempotency', 'idempotency:no-store'], $route->gatherMiddleware()) !== [];
+        // `idempotency:keyed-body` too: the key is required, and the body's digest is keyed (ADR 0014).
+        $keyed = array_intersect(['idempotency', 'idempotency:no-store', 'idempotency:keyed-body'], $route->gatherMiddleware()) !== [];
 
         if ($changesState && ! $keyed) {
             $unguarded[] = $route->methods()[0].' '.$route->uri();
@@ -335,9 +336,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/connectors/fx/test',
         'POST admin/connectors/gateways/{account}/activate',
         'POST admin/connectors/gateways/{account}/resume',
+        'POST admin/connectors/gateways/{account}/secret',
+        'POST admin/connectors/gateways/{account}/secret/remove',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/gateways/{account}/test',
         'POST admin/connectors/invoicers/{account}/activate',
+        'POST admin/connectors/invoicers/{account}/secret',
+        'POST admin/connectors/invoicers/{account}/secret/remove',
         'POST admin/connectors/invoicers/{account}/test',
         // Egy értesítés be/ki kapcsolása (U10): tulajdonos, Idempotency-Key, audit.
         'POST admin/customer-notifications/{event}',

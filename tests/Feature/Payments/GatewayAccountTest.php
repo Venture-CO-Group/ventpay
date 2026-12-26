@@ -78,10 +78,9 @@ it('ismeretlen szolgáltatót nem fogad el', function () {
     expect(fn () => gateway_account(['provider' => 'barion']))->toThrow(QueryException::class);
 });
 
-it('a hitelesítő forrása csak env lehet — a kms még nem él', function () {
-    // A CHECK az a hely, ahol a következő ember megtudja, hogy a `kms`
-    // felvétele nem konfigurációs apróság: HUMAN-QUEUE #22.
-    expect(fn () => gateway_account(['credential_source' => 'kms']))->toThrow(QueryException::class);
+it('a hitelesítő forrása env vagy kms lehet — a kms az M7.8b óta él (ADR 0014)', function () {
+    // The `kms` source arrived with the sealed secret tables (HUMAN-QUEUE #22, #183); anything else is still refused.
+    expect(fn () => gateway_account(['credential_source' => 'kms']))->not->toThrow(QueryException::class);
     expect(fn () => gateway_account(['credential_source' => 'database']))->toThrow(QueryException::class);
 });
 

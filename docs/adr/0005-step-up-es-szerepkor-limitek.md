@@ -37,8 +37,9 @@ küszöb felett a step-up nála is kötelező. A napi limit értéke nyitott.
 **Összegfüggetlen műveletek.** Ezek összegtől függetlenül mindig step-upot kérnek, ugyanazzal a
 kötéssel (művelet, törzs-hash, `Idempotency-Key`, mód) és ugyanúgy fail-closed (`step_up_unavailable`,
 amíg a ventSSO step-up nem él):
-- connector-titok cseréje (M7.8);
 - szerepkör- és tagság-írás (M7.9).
+
+*(Módosítva 2026-12-26, ADR 0014 12.: a connector-titok cseréje **nem** step-up művelet — tulajdonosi döntés; a védelme `owner` szerep, bemeneti őrök és audit.)*
 
 Ezek a packetek a step-up infrastruktúrára épülnek, nem építenek külön megoldást.
 

@@ -11,11 +11,15 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Fx\Domain\Contracts\FxSourceCheck;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
+use App\Modules\Invoicing\Domain\Contracts\InvoicerCredentials;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\Contracts\GatewayCredentials;
 use App\Modules\Payments\Domain\GatewayAccountView;
 use App\Modules\Payments\Domain\StopInterval;
+use App\Modules\Platform\Domain\Contracts\SecretSealer;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Secrets\CredentialStatus;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -24,8 +28,8 @@ use Inertia\Response;
  * Connectors (specifikáció 20.1, 2.4): provider accounts, the invoicer and the
  * live switches. READ ONLY, and `owner`.
  *
- * No secret is shown because none is stored: credentials come from the
- * environment until the KMS is live (HUMAN-QUEUE #22). The spec's "gateway
+ * No secret is ever shown: a stored one is sealed and write-only (ADR 0014),
+ * the screen says whether one is set, when and by whom. The spec's "gateway
  * toggle" has no column to toggle, and switching the active invoicer switches
  * the fiscal serial range — both are owner decisions (HUMAN-QUEUE #71), not
  * screens.
@@ -39,14 +43,20 @@ final class ConnectorsController
         InvoicerAccountBrowse $invoicers,
         Tenants $tenants,
         FxSourceCheck $fx,
+        GatewayCredentials $gatewayCredentials,
+        InvoicerCredentials $invoicerCredentials,
+        SecretSealer $sealer,
         Request $request,
     ): Response {
         $identity = $request->session()->get(RequireAdminSession::SESSION_KEY);
         $tenantId = $scope->sessionTenant();
 
-        [$gatewayRows, $invoicerRows, $tenantOffboarded] = $tenantId === null
-            ? [[], [], false]
-            : $scope->forTenant($tenantId, fn (): array => [$gateways->all(), $invoicers->all(), $tenants->isOffboarded()]);
+        [$gatewayRows, $invoicerRows, $tenantOffboarded, $statuses] = $tenantId === null
+            ? [[], [], false, []]
+            : $scope->forTenant($tenantId, fn (): array => [
+                $gateways->all(), $invoicers->all(), $tenants->isOffboarded(),
+                $gatewayCredentials->statuses() + $invoicerCredentials->statuses(),
+            ]);
 
         return Inertia::render('Connectors', [
             'tenant' => $tenantId,
@@ -92,6 +102,19 @@ final class ConnectorsController
             // The index guarantees AT MOST one active invoicer, not one: a tenant
             // whose only account was deactivated can invoice nothing.
             'hasActiveInvoicer' => $invoicerRows !== [] && array_filter($invoicerRows, fn (InvoicerAccountView $i): bool => $i->active) !== [],
+            // ADR 0014: write-only. Per account: where the credential comes from, and — when one is stored — when and
+            // by whom it was last changed. No value, no hash, no length. `available` false (no ring, no library): the
+            // entry forms are closed and say why; everything keeps working from the environment.
+            'secrets' => [
+                'available' => $sealer->available(),
+                'reason' => $sealer->unavailableReason(),
+                'accounts' => array_map(fn (CredentialStatus $c): array => [
+                    'source' => $c->source,
+                    'set' => $c->set,
+                    'setAt' => $c->setAt?->toDateTimeString(),
+                    'setBy' => $c->setBy,
+                ], $statuses),
+            ],
             'switches' => $switches->all(),
             // The test's own answer, shown once (UI v2 U8): which connector,
             // and an outcome code the screen translates.

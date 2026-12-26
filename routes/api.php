@@ -135,8 +135,12 @@ Route::prefix('v1')
 
             // Connect V7a (ADR 0012 8.): the merchant's own invoicer. The key
             // is write-only, under a scope of its own.
+            // The PUT carries the key in its body: the idempotency store keeps a keyed digest of it, not a plain hash
+            // (ADR 0014; behaviour unchanged for the caller).
+            Route::middleware(['scope:merchants.invoicer.write', 'idempotency:keyed-body'])
+                ->put('{merchant}/invoicer', [MerchantInvoicerController::class, 'update']);
+
             Route::middleware(['scope:merchants.invoicer.write', 'idempotency'])->group(function (): void {
-                Route::put('{merchant}/invoicer', [MerchantInvoicerController::class, 'update']);
                 Route::delete('{merchant}/invoicer', [MerchantInvoicerController::class, 'destroy']);
                 Route::post('{merchant}/invoicer/test', [MerchantInvoicerController::class, 'test']);
             });
