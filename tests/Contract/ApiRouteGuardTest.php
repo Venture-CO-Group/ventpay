@@ -404,6 +404,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // M7.10: the report file request and the month close (admin.session:finance, admin.tenant(.active), idempotency).
         'POST admin/reports/exports',
         'POST admin/reports/periods/{period}/close',
+        // M7.11: a currency statement file request (admin.session:finance, admin.tenant, idempotency).
+        'POST admin/reports/statements',
         // M7.5: the save-offer writes (admin.session:finance, admin.tenant(.active), idempotency).
         'POST admin/retention/offers',
         'POST admin/retention/offers/{offer}/deactivate',

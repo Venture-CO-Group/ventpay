@@ -22,7 +22,7 @@ final readonly class DatabaseReportExports implements ReportExportJobs
         private TenantContext $tenants,
     ) {}
 
-    public function insert(string $adminSubject, int $year, int $month, ReportFormat $format, string $locale): ReportExport
+    public function insert(string $adminSubject, int $year, int $month, ReportFormat $format, string $locale, ?string $currency = null): ReportExport
     {
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -37,12 +37,13 @@ final readonly class DatabaseReportExports implements ReportExportJobs
             'period_month' => $month,
             'format' => $format->value,
             'locale' => $locale,
+            'currency' => $currency,
             'status' => 'queued',
             'created_at' => $now,
             'updated_at' => $now,
         ]);
 
-        return new ReportExport($id, $adminSubject, $year, $month, $format, $locale, 'queued', null, null, CarbonImmutable::parse($now));
+        return new ReportExport($id, $adminSubject, $year, $month, $format, $locale, 'queued', null, null, CarbonImmutable::parse($now), $currency);
     }
 
     public function find(string $adminSubject, string $id): ?ReportExport
@@ -53,10 +54,40 @@ final readonly class DatabaseReportExports implements ReportExportJobs
         return $export !== null && $export->adminSubject === $adminSubject ? $export : null;
     }
 
+    public function reusableStatement(string $adminSubject, string $currency, int $year, int $month, ReportFormat $format, string $locale, CarbonImmutable $now): ?ReportExport
+    {
+        $row = $this->table()
+            ->where('admin_subject', $adminSubject)
+            ->where('currency', $currency)
+            ->where('period_year', $year)
+            ->where('period_month', $month)
+            ->where('format', $format->value)
+            ->where('locale', $locale)
+            ->where(fn (Builder $q) => $q
+                ->where('status', 'queued')
+                ->orWhere(fn (Builder $ready) => $ready->where('status', 'ready')->where('expires_at', '>', $now)))
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->first();
+
+        return $row === null ? null : $this->export($row);
+    }
+
     public function recent(string $adminSubject, int $limit): array
+    {
+        return $this->listFor($adminSubject, $limit, statements: false);
+    }
+
+    public function recentStatements(string $adminSubject, int $limit): array
+    {
+        return $this->listFor($adminSubject, $limit, statements: true);
+    }
+
+    /** @return list<ReportExport> */
+    private function listFor(string $adminSubject, int $limit, bool $statements): array
     {
         return $this->table()
             ->where('admin_subject', $adminSubject)
+            ->when($statements, fn (Builder $q) => $q->whereNotNull('currency'), fn (Builder $q) => $q->whereNull('currency'))
             ->orderByDesc('created_at')->orderByDesc('id')
             ->limit(max(1, min($limit, 50)))
             ->get()
@@ -117,6 +148,7 @@ final readonly class DatabaseReportExports implements ReportExportJobs
             path: $row->path === null ? null : (string) $row->path,
             expiresAt: $row->expires_at === null ? null : CarbonImmutable::parse((string) $row->expires_at),
             createdAt: CarbonImmutable::parse((string) $row->created_at),
+            currency: $row->currency === null ? null : trim((string) $row->currency),
         );
     }
 

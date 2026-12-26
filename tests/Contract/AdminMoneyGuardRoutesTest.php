@@ -54,6 +54,8 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
         // M7.10: the report file request moves no money — it queues a read (unguarded, keyed);
         // the month close is a finance write behind admin.tenant.active (guarded).
         'POST admin/reports/exports' => 'unguarded',
+        // M7.11: a currency statement request queues a read as well (unguarded, keyed).
+        'POST admin/reports/statements' => 'unguarded',
         'POST admin/reports/periods/{period}/close' => 'guarded',
         // M7.5 (ADR 0009): a save offer hands out a coupon's discount — guarded like the coupons.
         'POST admin/retention/offers' => 'guarded',

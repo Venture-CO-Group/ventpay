@@ -3,6 +3,27 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.53.0] — unreleased — M7.11 per-currency statements
+
+Every live switch stays `false`; the ledger is not written (all reads); **no existing golden fixture
+changes** (one new: `tests/Golden/accounting/currency-statement-01.json`); `/v1`, OpenAPI and the SDK are
+untouched (admin UI only); no new dependency. One additive migration (`report_exports.currency` + a
+partial unique index + a format check). Decisions and open questions: HUMAN-QUEUE #187. HUMAN-QUEUE #178
+(b) records the owner's 2026-12-26 decision: a country price takes effect at the next phase opening.
+
+- Admin "Riportok": a "Devizánkénti kimutatások" section — per currency and month, per ledger account:
+  opening + debits − credits = closing, in the currency the entries were BOOKED in (never converted; the
+  forint equivalent is not part of it), formatted by the server. Opening and closing of a currency sum to
+  zero; one period's closing is the next one's opening, bit for bit (one horizon, integer arithmetic,
+  overflow throws).
+- Async CSV and PDF (`POST /admin/reports/statements`, `finance`+, `Idempotency-Key`) on the `default` queue,
+  never `payments`; saving is idempotent (the same asker, currency, month, format and language gets the
+  queued or still-valid ready row back); M7.10's signed, owner-bound, expiring download; file on the local
+  disk with `TODO ventVault`; **IDEIGLENES / PROVISIONAL** on every output while `LEDGER_AUTHORITATIVE=false`.
+- Ledger Domain: new read-only `CurrencyPositions` Query (`journal_lines` per currency and account).
+  Reporting Domain: `CurrencyStatements`, `CurrencyStatementExports`.
+- Property-based test over HUF (exponent 0), EUR, USD, GBP.
+
 ## [1.52.0] — unreleased — M7.10 accounting report
 
 Every live switch stays `false`; the ledger is not written (all reads); no existing golden fixture

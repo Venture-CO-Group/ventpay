@@ -70,8 +70,9 @@ final class GenerateAccountingReport implements ShouldQueue
 
             $export = $exports->findForJob($this->exportId);
 
-            // Gone, or already done: a redelivered message changes nothing.
-            if ($export === null || $export->status !== 'queued') {
+            // Gone, or already done: a redelivered message changes nothing. A
+            // statement row (M7.11) is another job's: never turned into a month report.
+            if ($export === null || $export->status !== 'queued' || $export->currency !== null) {
                 return;
             }
 

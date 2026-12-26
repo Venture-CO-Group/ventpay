@@ -836,6 +836,17 @@ export default {
         ledgerTotal: 'Ledger total',
         openItems: 'Open items',
         payoutNotAvailable: 'Payout reconciliation is not available: no payout data is recorded yet.',
+        statements: {
+            title: 'Statements by currency',
+            note: 'Each statement is in the currency the entries were booked in, never converted. Debit minus credit: a credit balance is negative.',
+            opening: 'Opening',
+            debits: 'Debits',
+            credits: 'Credits',
+            closing: 'Closing',
+            totals: 'Opening {opening}, debits {debits}, credits {credits}, closing {closing}',
+            none: 'No balance or movement in any currency.',
+            withheld: 'Some entries of this period are still being settled; check again shortly.',
+        },
     },
     ledger: {
         balances: 'Balances by account',

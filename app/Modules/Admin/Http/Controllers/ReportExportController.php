@@ -86,7 +86,7 @@ final class ReportExportController
 
         return $disk->download(
             $found->path,
-            'accounting-report-'.$found->periodLabel().'.'.$found->format->value,
+            ($found->currency === null ? 'accounting-report-' : 'currency-statement-'.$found->currency.'-').$found->periodLabel().'.'.$found->format->value,
             ['Content-Type' => $found->format->mime(), 'Cache-Control' => 'private, no-store'],
         );
     }

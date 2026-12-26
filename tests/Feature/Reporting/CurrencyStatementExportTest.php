@@ -6,13 +6,15 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Application\GenerateCurrencyStatement;
+use App\Modules\Reporting\Application\ReportFileWriter;
+use App\Modules\Reporting\Domain\Accounting\Export\ReportDocument;
 use App\Modules\Reporting\Domain\Accounting\Export\ReportFormat;
 use App\Modules\Reporting\Domain\Accounting\ReportMeta;
 use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
 use App\Modules\Reporting\Domain\Contracts\CurrencyStatementExports;
-use App\Modules\Reporting\Domain\Contracts\CurrencyStatements;
 use App\Modules\Reporting\Domain\Contracts\ReportExportJobs;
 use App\Modules\Reporting\Domain\Contracts\ReportExports;
+use App\Modules\Reporting\Domain\Contracts\ReportWriter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -206,7 +208,14 @@ it('a másik világ munkása a sort nem látja, és nem ír fájlt', function ()
 
 it('a hibázó generálás hibára állítja a sort, és nem hagy fájlt', function () {
     $export = ($this->request)();
-    $this->app->bind(CurrencyStatements::class, fn () => throw new RuntimeException('boom with 22700'));
+    $failing = new class implements ReportWriter
+    {
+        public function write(ReportDocument $document, string $path): void
+        {
+            throw new RuntimeException('disk full');
+        }
+    };
+    $this->app->instance(ReportFileWriter::class, new ReportFileWriter(['csv' => $failing, 'pdf' => $failing]));
 
     ($this->generate)($export->id);
 

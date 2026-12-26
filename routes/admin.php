@@ -18,6 +18,7 @@ use App\Modules\Admin\Http\Controllers\ConnectorTestController;
 use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CouponWizardController;
+use App\Modules\Admin\Http\Controllers\CurrencyStatementController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomerNotificationsController;
 use App\Modules\Admin\Http\Controllers\CustomerNotificationWritesController;
@@ -244,6 +245,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 });
                 Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                     Route::post('/reports/exports', [ReportExportController::class, 'store'])->name('reports.exports.store');
+                    // M7.11: a per-currency statement file; polled and fetched on the export routes above.
+                    Route::post('/reports/statements', [CurrencyStatementController::class, 'store'])->name('reports.statements.store');
                 });
                 Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                     Route::post('/reports/periods/{period}/close', ReportPeriodCloseController::class)->name('reports.periods.close');

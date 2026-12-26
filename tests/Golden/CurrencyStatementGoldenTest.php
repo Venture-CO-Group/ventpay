@@ -43,7 +43,11 @@ it('minden hónap minden devizájának minden sora bitre egyezik az aranymintáv
         }
     }
 
-    expect($actual)->toBe($this->scenario['expected'][$label])
+    // Order of currencies is the statement's (alphabetical); the golden file's is not meaning.
+    $expected = $this->scenario['expected'][$label];
+    ksort($expected);
+
+    expect($actual)->toBe($expected)
         ->and($bundle->withheld)->toBeFalse();
 
     foreach ($bundle->statements as $statement) {

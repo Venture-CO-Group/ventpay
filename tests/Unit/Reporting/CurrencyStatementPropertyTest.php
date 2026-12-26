@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Money\AmountOutOfRange;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\Statement\CurrencyStatement;
@@ -126,4 +127,4 @@ it('a túlcsordulás kivétel, nem csendes körbefordulás', function () {
     $huf = new Currency('HUF', 0);
 
     (new StatementLine('1200', 'n', 'asset', Money::of(PHP_INT_MAX, $huf), Money::of(1, $huf), Money::zero($huf)))->closing();
-})->throws(Throwable::class);
+})->throws(AmountOutOfRange::class);

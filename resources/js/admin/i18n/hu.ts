@@ -821,6 +821,17 @@ export default {
         ledgerTotal: 'Főkönyvi összeg',
         openItems: 'Nyitott tételek',
         payoutNotAvailable: 'A kifizetés-egyeztetés nem elérhető: kifizetési adat még nincs rögzítve.',
+        statements: {
+            title: 'Devizánkénti kimutatások',
+            note: 'Minden kimutatás abban a devizában készül, amelyben a tételeket könyvelték, átváltás nélkül. Terhelés mínusz jóváírás: a jóváírási egyenleg negatív.',
+            opening: 'Nyitó',
+            debits: 'Terhelés',
+            credits: 'Jóváírás',
+            closing: 'Záró',
+            totals: 'Nyitó {opening}, terhelés {debits}, jóváírás {credits}, záró {closing}',
+            none: 'Egyik devizában sincs egyenleg vagy mozgás.',
+            withheld: 'Az időszak egyes tételei még rendeződnek; nézze meg újra hamarosan.',
+        },
     },
     ledger: {
         balances: 'Egyenlegek számlánként',
