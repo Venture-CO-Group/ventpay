@@ -8,6 +8,7 @@ use App\Modules\Customers\Application\SyncCustomerSearchDocument;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\Contracts\SearchCustomers;
 use App\Modules\Customers\Domain\Search\SearchIndexMissing;
+use App\Modules\Customers\Domain\Search\SearchIndexUnavailable;
 use App\Modules\Platform\Domain\Alerts\OperatorAlert;
 use App\Modules\Platform\Domain\Contracts\OperatorAlerts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -17,7 +18,9 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Support\FakeMeilisearch;
 
@@ -72,7 +75,7 @@ it('az újraindexelés a törölt ügyfél dokumentumát akkor is kiveszi, ha az
     expect($meili->idsIn($this->uid))->toBe([]);
 });
 
-it('hiányzó index (404) a keresésnél nem csendes üres lista: a Postgres válaszol, figyelmeztetéssel', function () {
+it('hiányzó index (404) a keresésnél nem csendes üres lista: a Postgres válaszol, debug szintű külön üzenettel, figyelmeztetés nélkül', function () {
     ($this->useMeilisearch)();
     Log::spy();
 
@@ -81,7 +84,10 @@ it('hiányzó index (404) a keresésnél nem csendes üres lista: a Postgres vá
 
     expect(($this->hits)('kov'))->toBe([$id]);
 
-    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $m, array $ctx) => $ctx === ['exception' => SearchIndexMissing::class]);
+    // A tenant with no customers has no index: that is a state, not a fault, and
+    // it must not read as "the search index did not answer" in the log.
+    Log::shouldHaveReceived('debug')->once()->withArgs(fn (string $m, array $ctx) => $ctx === ['exception' => SearchIndexMissing::class] && ! str_contains($m, 'did not answer'));
+    Log::shouldNotHaveReceived('warning');
     // One tenant's missing index is not the service being down: no breaker.
     expect(Cache::has('search.breaker.meilisearch'))->toBeFalse();
 });
@@ -182,7 +188,7 @@ it('a szűkített kulcsot a parancs a master kulccsal hozza létre, és csak a k
     expect($request['path'])->toBe('/keys')
         ->and($request['auth'])->toBe('Bearer '.FakeMeilisearch::MASTER)
         ->and($request['body']['indexes'])->toBe(['ventpay-customers-*'])
-        ->and($request['body']['actions'])->toEqualCanonicalizing(['search', 'documents.add', 'documents.get', 'documents.delete', 'indexes.create', 'settings.update'])
+        ->and($request['body']['actions'])->toEqualCanonicalizing(['search', 'documents.add', 'documents.get', 'documents.delete', 'indexes.create', 'settings.update', 'tasks.get'])
         ->and($request['body']['expiresAt'])->toBeNull();
 });
 
@@ -211,4 +217,104 @@ it('az alkalmazás kulcsa nem tud kulcsot kezelni, a master kulcsot pedig a kere
     app(ReindexCustomerSearch::class)->handle($this->tenant->id, Mode::Test);
 
     expect(collect($meili->requests)->pluck('auth')->unique()->all())->toBe(['Bearer '.FakeMeilisearch::KEY]);
+});
+
+// --- M7.1.1: the sweep waits for the index to have applied the writes -------------------------
+
+it('az újraindexelés megvárja az aszinkron írásokat: az elfelejtett ügyfél dokumentuma nem marad meg', function () {
+    Sleep::fake();
+    config()->set('ventpay.search.meilisearch.task_poll_ms', 0);
+    $meili = ($this->useMeilisearch)()->async(3);
+
+    $keep = $this->customers->create('Marad Anna', 'anna@example.test')->id;
+    $forgotten = $this->customers->create('Felejtő Béla', 'bela@example.test')->id;
+
+    // The put is accepted (202) and not yet applied when the customer is forgotten.
+    $meili->afterTheFirstWrite(fn () => app(ForgetCustomer::class)->handle($forgotten));
+
+    app(ReindexCustomerSearch::class)->handle($this->tenant->id, Mode::Test);
+
+    // Whatever the server still had queued lands now; the sweep must already have seen it.
+    $meili->settle();
+
+    expect($meili->idsIn($this->uid))->toBe([$keep]);
+});
+
+it('az újraindexelés a söprés előtt a legutolsó task kész állapotát kérdezi, és közben alszik', function () {
+    Sleep::fake();
+    config()->set('ventpay.search.meilisearch.task_poll_ms', 50);
+    $meili = ($this->useMeilisearch)()->async(3);
+    $this->customers->create('Marad Anna', 'anna@example.test');
+
+    app(ReindexCustomerSearch::class)->handle($this->tenant->id, Mode::Test);
+
+    $paths = array_column($meili->requests, 'path');
+    $firstPoll = array_search(true, array_map(fn (string $p) => str_starts_with($p, '/tasks/'), $paths), true);
+    $fetch = array_search("/indexes/{$this->uid}/documents/fetch", $paths, true);
+
+    expect($meili->taskPolls())->toHaveCount(3)
+        ->and($firstPoll)->toBeLessThan($fetch);
+    Sleep::assertSleptTimes(2);
+});
+
+it('a elbukott task újraindexelési hiba: nincs söprés elavult nézet alapján', function () {
+    Sleep::fake();
+    config()->set('ventpay.search.meilisearch.task_poll_ms', 0);
+    $meili = ($this->useMeilisearch)()->async()->failTasks();
+    $this->customers->create('Marad Anna', 'anna@example.test');
+
+    expect(fn () => app(ReindexCustomerSearch::class)->handle($this->tenant->id, Mode::Test))
+        ->toThrow(SearchIndexUnavailable::class);
+
+    expect(array_filter($meili->requests, fn (array $r) => str_contains($r['path'], '/documents/fetch') || $r['method'] === 'DELETE'))->toBe([]);
+});
+
+it('az időtúllépő task is újraindexelési hiba, korlátos számú lekérdezéssel', function () {
+    Sleep::fake();
+    config()->set('ventpay.search.meilisearch.task_poll_ms', 100);
+    config()->set('ventpay.search.meilisearch.task_wait_seconds', 1);
+    $meili = ($this->useMeilisearch)()->async()->stallTasks();
+    $this->customers->create('Marad Anna', 'anna@example.test');
+
+    expect(fn () => app(ReindexCustomerSearch::class)->handle($this->tenant->id, Mode::Test))
+        ->toThrow(SearchIndexUnavailable::class);
+
+    expect($meili->taskPolls())->toHaveCount(10)
+        ->and(array_filter($meili->requests, fn (array $r) => str_contains($r['path'], '/documents/fetch')))->toBe([]);
+});
+
+it('a parancs a bukott újraindexelést naplózza, riaszt, és hibával tér vissza', function () {
+    Sleep::fake();
+    config()->set('ventpay.search.meilisearch.task_poll_ms', 0);
+    ($this->useMeilisearch)()->async()->failTasks();
+    $this->customers->create('Marad Anna', 'anna@example.test');
+    Log::spy();
+
+    $alerts = Mockery::mock(OperatorAlerts::class);
+    $alerts->shouldReceive('raise')->once()->withArgs(fn (OperatorAlert $a) => $a->kind === OperatorAlert::OUTBOX_ALARM
+        && $a->name === 'search.reindex_failed'
+        && $a->tenantId === $this->tenant->id
+        && $a->mode === 'test');
+    $this->app->instance(OperatorAlerts::class, $alerts);
+
+    $this->artisan('ventpay:reindex-search', ['--tenant' => $this->tenant->id, '--mode' => 'test'])->assertFailed();
+
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $ctx) => ($ctx['exception'] ?? null) === SearchIndexUnavailable::class
+        && ! str_contains(json_encode($ctx), 'anna'));
+    expect(config('ventpay.alerts.mail_alarms'))->toContain('search.reindex_failed');
+});
+
+it('Meilisearch driver nélkül a parancs és az ütemezés szűrője igazi no-op: semmi nem megy ki a hálózatra', function () {
+    Http::fake();
+    config()->set('ventpay.search.driver', 'postgres');
+    config()->set('ventpay.search.meilisearch.host', FakeMeilisearch::HOST);
+    config()->set('ventpay.search.meilisearch.key', FakeMeilisearch::KEY);
+    $this->customers->create('Marad Anna', 'anna@example.test');
+
+    $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'ventpay:reindex-search'));
+    expect($event->filtersPass(app()))->toBeFalse();
+
+    $this->artisan('ventpay:reindex-search')->expectsOutputToContain('not configured')->assertSuccessful();
+
+    Http::assertNothingSent();
 });

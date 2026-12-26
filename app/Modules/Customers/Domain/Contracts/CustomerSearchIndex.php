@@ -27,10 +27,21 @@ interface CustomerSearchIndex
 
     /**
      * @param  list<CustomerSearchDocument>  $documents  all of one tenant and world
+     * @return int|null the id of the last write task the index accepted (it applies the write LATER),
+     *                  or null when there was nothing to write
      *
      * @throws SearchIndexUnavailable
      */
-    public function put(string $tenantId, Mode $mode, array $documents): void;
+    public function put(string $tenantId, Mode $mode, array $documents): ?int;
+
+    /**
+     * Waits, bounded, until a task `put()` returned has been applied. A task that failed or
+     * did not finish in time is an error: a caller about to read the index back must never
+     * do it on a stale view.
+     *
+     * @throws SearchIndexUnavailable
+     */
+    public function awaitTask(int $taskUid): void;
 
     /**
      * @throws SearchIndexUnavailable

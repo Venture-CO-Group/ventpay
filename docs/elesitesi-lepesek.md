@@ -203,6 +203,27 @@ bemásolni.
 - A token-lánc könyvelési pontjai: #82 ✅, #87 ✅, #88 ✅ (`v1.20.0`, D8), #89.
 - A visszakérdezéssel megtalált okirat jelentett összege: #96 (a).
 
+### 2.1 Megtartott merchant-sztornó (`merchant_invoice.storno_held_over_correction`) — kézi lépés kell
+
+**Mi ez.** A merchant-bizonylat sztornója a SZÜLŐ EGÉSZÉT érvényteleníti. Ha a szülőn függő vagy kiállított
+helyesbítő áll (kézi javítás vagy régebbi kiadás útján — a kód maga nem hoz létre ilyet), a sztornó NEM megy ki: a
+helyesbítő ugyanazt az összeget másodszor venné le. A sor `pending` marad, `attempts = 0` (nem fogy kísérlet),
+a söprés minden futáskor újra ellenőrzi, és bizonylatonként EGYSZER operátori riasztás megy (`merchant_invoice.storno_held_over_correction`,
+a bizonylat és a szülő azonosítójával, a `mail_alarms` listán). Magától NEM oldódik meg, amíg a szülőn a helyesbítő áll, és
+a `ventpay:reopen-merchant-invoice` nem segít (az csak `failed`/`abandoned` sort vesz vissza).
+
+**Teendő (ember dönt, pénzügyi/könyvelői jóváhagyással).**
+1. A riasztás azonosítóiból: a sztornó sora (`merchant_fiscal_documents.id`), a szülője (`parent_document_id`) és a szülő
+   `pending`/`issued` helyesbítői (`kind = correction`). Rögzítsd, mi a szülő tényleges állapota a számlázóban
+   (Számlázz.hu felület) — ez az igazság, nem a ventPay sora.
+2. Döntsd el a könyvelővel, mi a cél: **(a)** a teljes bizonylat érvénytelenítése — ekkor a szülő összegét a sztornó a
+   számlázóban a helyesbítővel együtt kell, hogy értelmezze, ezt a könyvelő mondja meg; **(b)** a helyesbítő marad és a
+   sztornó fölösleges — ekkor a sztornót nem szabad kiküldeni.
+3. A ventPay-ban ma NINCS parancs a megtartott sztornó feloldására vagy elvetésére (nem találtunk ilyet, és nem
+   találunk ki kézi SQL-t): a sort a csomag gazdája kezeli — kérj javítást a BACKLOG „megtartott sztornó feloldása”
+   tétele szerint. **Addig a sort ne piszkáld az adatbázisban**: a fiskális lánc sorai audit alatt állnak.
+4. Amíg nincs döntés, a megtartás a biztonságos állapot: semmi nem kerül ki a számlázóba, a főkönyvet nem érinti.
+
 ## 3. `FX_LIVE` — élesítve a D1 szerint (2026-10-28)
 
 - ✅ Az MNB hívási forma (`http`, kiugrás-őrrel), és a szünnap: üres nap, a `FX_MAX_STALE_DAYS` alapértéke 5 (húsvét, karácsony): #5.

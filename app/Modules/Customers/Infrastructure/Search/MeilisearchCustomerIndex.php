@@ -15,6 +15,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -56,14 +57,16 @@ final class MeilisearchCustomerIndex implements CustomerSearchIndex
             && $this->key() !== '';
     }
 
-    public function put(string $tenantId, Mode $mode, array $documents): void
+    public function put(string $tenantId, Mode $mode, array $documents): ?int
     {
         if ($documents === []) {
-            return;
+            return null;
         }
 
         $uid = $this->uid($tenantId, $mode);
         $this->ensure($uid);
+
+        $last = null;
 
         foreach (array_chunk($documents, max(1, (int) Config::get('ventpay.search.meilisearch.batch', 200))) as $chunk) {
             $rows = [];
@@ -77,8 +80,36 @@ final class MeilisearchCustomerIndex implements CustomerSearchIndex
                 $rows[] = $document->toArray();
             }
 
-            $this->send('POST', "/indexes/{$uid}/documents", $rows);
+            $task = $this->send('POST', "/indexes/{$uid}/documents", $rows)->json('taskUid');
+            $last = is_int($task) ? $task : $last;
         }
+
+        return $last;
+    }
+
+    public function awaitTask(int $taskUid): void
+    {
+        $pollMs = max(0, (int) Config::get('ventpay.search.meilisearch.task_poll_ms', 250));
+        $attempts = max(1, (int) ceil(((float) Config::get('ventpay.search.meilisearch.task_wait_seconds', 30)) * 1000 / max(1, $pollMs)));
+
+        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            $status = (string) $this->send('GET', "/tasks/{$taskUid}")->json('status', '');
+
+            if ($status === 'succeeded') {
+                return;
+            }
+
+            // The status only: a failed task's error can quote the document.
+            if ($status === 'failed' || $status === 'canceled') {
+                throw new SearchIndexUnavailable("A search index task ended as {$status}.");
+            }
+
+            if ($attempt < $attempts) {
+                Sleep::usleep($pollMs * 1000);
+            }
+        }
+
+        throw new SearchIndexUnavailable('A search index task did not finish in time.');
     }
 
     public function remove(string $tenantId, Mode $mode, string $customerId): void

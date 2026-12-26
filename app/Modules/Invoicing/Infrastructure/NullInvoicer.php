@@ -184,7 +184,8 @@ final class NullInvoicer implements Invoicer
         }
 
         $path = resource_path('fixtures/null-invoice.pdf');
-        $bytes = @file_get_contents($path);
+        // is_readable first: no error suppression operator, no PHP warning in a test run.
+        $bytes = is_readable($path) ? file_get_contents($path) : false;
 
         if ($bytes === false) {
             throw new RuntimeException("The null invoicer's PDF fixture is missing: {$path}");

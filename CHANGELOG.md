@@ -58,6 +58,39 @@ need no credential, and without Reverb the notification centre polls exactly as 
 - No new live switch, nothing flipped from code. Enabling Reverb in production is the owner's server-capacity decision (D8,
   HUMAN-QUEUE #181).
 
+## [1.42.1] — unreleased — M7.1.1: the reindex waits for the index
+
+Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
+Follow-up to the M7.1 security review.
+
+### Fixed
+- **`ventpay:reindex-search` swept on a stale view.** Meilisearch answers a write 202 and applies it later, so the sweep
+  could read the index before the last put had landed, and a document for a customer forgotten in between survived until
+  the next daily reindex. The reindex now waits for its last write task (`GET /tasks/{uid}`, `task_poll_ms` 250,
+  `task_wait_seconds` 30) before it sweeps. A task that failed, was cancelled or did not finish in time is a reindex
+  failure: logged (ids and the exception class only), the new `search.reindex_failed` operator alert (mailed), a
+  non-zero exit, and NO sweep for that tenant and world; the others still run.
+- A tenant with no customers has no index; its search no longer logs the "did not answer" warning. `SearchIndexMissing`
+  is logged at `debug` with its own message; the Postgres fallback and the (absent) breaker are unchanged.
+- `NullInvoicer` reads its PDF fixture without the `@` operator (`is_readable` first).
+
+### Changed
+- The scoped key of `ventpay:create-search-key` also carries `tasks.get`. A key made with `v1.42.0` lacks it: rotate once
+  (`--replace`, `set-secret.sh MEILISEARCH_KEY`, deploy — HUMAN-QUEUE #180). Until then the reindex fails loudly (403 on
+  the task poll) instead of sweeping.
+- `CustomerSearchIndex::put()` returns the last task id; new `awaitTask()`. ADR 0013 updated.
+
+### Tests
+- `FakeMeilisearch` has an async mode (`async($polls)`, `failTasks()`, `stallTasks()`, `settle()`): writes apply only when
+  the task is polled enough. The race test (a customer forgotten while the put is queued) fails on `v1.42.0` and passes
+  now; failed and timed-out tasks; the command's log and alert; the no-op of the command and the schedule filter without the
+  Meilisearch driver (nothing is sent).
+
+### Docs
+- HUMAN-QUEUE #180: the key-rotation window (`--replace` deletes the old key at once: search falls back to Postgres and
+  sync jobs get 401 until `set-secret.sh` and the redeploy; the daily reindex heals it). `docs/elesitesi-lepesek.md`
+  2.1: the held merchant storno needs a person; BACKLOG: a command to release or discard it.
+
 ## [1.42.0] — unreleased — M7.1: the Meilisearch customer index
 
 Every live switch stays `false` (the search driver is a driver choice, not a switch); `/v1` is untouched; no migration;
