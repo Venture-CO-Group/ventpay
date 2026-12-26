@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\Contracts\CardUpdateLinks;
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\DisputeLosses;
+use App\Modules\Payments\Domain\Contracts\ExpectedPayouts;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
@@ -59,6 +60,7 @@ use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
 use App\Modules\Payments\Infrastructure\FactoryGatewayAccountRegistration;
 use App\Modules\Payments\Infrastructure\FactoryNotificationFeeds;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
+use App\Modules\Payments\Infrastructure\GatewayExpectedPayouts;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCharges;
 use App\Modules\Payments\Infrastructure\GatewayMerchantCheckouts;
@@ -120,6 +122,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(CardUpdateLinks::class, DatabaseCardUpdateLinks::class);
         $this->app->scoped(PaymentBrowse::class, DatabasePaymentBrowse::class);
         $this->app->scoped(PaymentDetails::class, DatabasePaymentDetails::class);
+        // M7.12: the expected payout day, read from the gateway's own schedule.
+        $this->app->scoped(ExpectedPayouts::class, GatewayExpectedPayouts::class);
         $this->app->scoped(SearchPayments::class, DatabaseSearchPayments::class);
         $this->app->scoped(GatewayAccountBrowse::class, DatabaseGatewayAccountBrowse::class);
         $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);

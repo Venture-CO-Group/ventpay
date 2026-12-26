@@ -633,6 +633,7 @@ export default {
         rail: 'Money rail',
         railLabel: 'Steps of this payment',
         railUnknownTime: 'time unknown',
+        expectedOn: 'expected {date}',
         step: {
             created: 'Created',
             requires_action: 'Customer action needed',
@@ -641,6 +642,7 @@ export default {
             canceled: 'Cancelled',
             refunded: 'Refunded',
             disputed: 'Disputed',
+            paid_out: 'Paid out (expected)',
         },
         stepState: { done: 'done', current: 'in progress', pending: 'not reached yet', failed: 'did not go through' },
         card: 'Card',

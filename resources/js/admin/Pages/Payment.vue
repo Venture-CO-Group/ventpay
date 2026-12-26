@@ -38,7 +38,9 @@ type Dispute = {
   resolvedAt: string | null
 }
 
-type RailStepProp = { key: string; state: VtMoneyRailStep['state']; at: string | null }
+// `expectedOn` is the gateway's expected day, already formatted by the server
+// (M7.12); present only on a step whose time is not known yet.
+type RailStepProp = { key: string; state: VtMoneyRailStep['state']; at: string | null; expectedOn: string | null }
 type CardProp = { brand: string | null; lastFour: string | null; expiry: string | null; detached: boolean }
 type FeesProp = { psp: string | null; net: string | null; dispute: string | null }
 type FxProp = { currency: string; unit: number; rate: string; source: string; quoteDate: string }
@@ -88,7 +90,11 @@ const railSteps = computed<VtMoneyRailStep[]>(() =>
     key: step.key,
     label: t(`payment.step.${step.key}`),
     state: step.state,
-    at: step.at ? formatInstant(step.at, locale.value) : t('payment.railUnknownTime'),
+    at: step.at
+      ? formatInstant(step.at, locale.value)
+      : step.expectedOn
+        ? t('payment.expectedOn', { date: step.expectedOn })
+        : t('payment.railUnknownTime'),
   })),
 )
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\ExpectedPayouts;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentDetails;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
@@ -31,6 +32,7 @@ final readonly class DatabasePaymentDetails implements PaymentDetails
         private PaymentRows $rows,
         private PaymentBrowse $browse,
         private OutboxMoments $moments,
+        private ExpectedPayouts $payouts,
     ) {}
 
     public function forCustomer(string $customerId, int $limit = 50): array
@@ -86,6 +88,15 @@ final readonly class DatabasePaymentDetails implements PaymentDetails
         }
 
         $steps[] = $this->outcome($payment, $attempts, $recorded);
+
+        // M7.12: only with a date the gateway's own schedule gave. Without
+        // the capability (or without an answer) the step is absent — hidden,
+        // not estimated.
+        $payout = $payment->state === PaymentState::Succeeded ? $this->payouts->forPayment($payment) : null;
+
+        if ($payout !== null) {
+            $steps[] = new RailStep(RailStep::PAID_OUT, RailStepState::Pending, null, $payout->on);
+        }
 
         if ($refunds !== []) {
             $steps[] = $this->refundStep($refunds);

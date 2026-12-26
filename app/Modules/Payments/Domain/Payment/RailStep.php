@@ -30,9 +30,18 @@ final readonly class RailStep
 
     public const DISPUTED = 'disputed';
 
+    /**
+     * Money leaving for the merchant's bank (M7.12). Only ever present with a
+     * date the gateway's own schedule gave; never a stored fact — the payout
+     * engine (v2) does not exist, so `at` stays null.
+     */
+    public const PAID_OUT = 'paid_out';
+
     public function __construct(
         public string $key,
         public RailStepState $state,
         public ?Carbon $at,
+        /** The day the gateway expects this step, when `at` is not known yet. */
+        public ?Carbon $expectedOn = null,
     ) {}
 }

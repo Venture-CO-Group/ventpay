@@ -611,6 +611,10 @@ return [
         ],
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
+        // M7.12: how long an expected payout day read from the gateway is
+        // kept (seconds). The provider's schedule changes rarely.
+        'expected_payout_cache_seconds' => (int) env('EXPECTED_PAYOUT_CACHE_SECONDS', 3600),
+
         // The consent a card saved on the hosted checkout carries
         // (HUMAN-QUEUE #119, specifikáció 12.3): shown on the provider's page
         // above the button, word for word, and recorded as the mandate. A new wording is a new version, never an edit — a mandate

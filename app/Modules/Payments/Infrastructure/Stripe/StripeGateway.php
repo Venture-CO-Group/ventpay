@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\ConnectEventSource;
 use App\Modules\Payments\Domain\Contracts\ConnectGateway;
 use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Contracts\PayoutReporting;
 use App\Modules\Payments\Domain\Gateway\AccountSessionRequest;
 use App\Modules\Payments\Domain\Gateway\AccountSessionResult;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
@@ -25,6 +26,7 @@ use App\Modules\Payments\Domain\Gateway\ConnectedAccountState;
 use App\Modules\Payments\Domain\Gateway\ConnectedAccountUpdate;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\EmbeddedComponentSources;
+use App\Modules\Payments\Domain\Gateway\ExpectedPayout;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -74,7 +76,7 @@ use RuntimeException;
  * the refusal vocabulary in {@see StripeErrorMapper}; this class is the shape
  * of the conversation.
  */
-final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedCheckoutGateway, PaymentGateway, TestModeCapable
+final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedCheckoutGateway, PaymentGateway, PayoutReporting, TestModeCapable
 {
     use ReadsPayloadDepth;
 
@@ -1394,6 +1396,113 @@ final class StripeGateway implements ConnectEventSource, ConnectGateway, HostedC
             // one the reconciliation must not invent a counterpart for.
             default => BalanceTransactionType::Other,
         };
+    }
+
+    /**
+     * When Stripe will pay a settled charge out (M7.12).
+     *
+     * TWO READ-BACKS, NO ARITHMETIC OF OURS. The balance transaction's
+     * `available_on` is the day Stripe documents as the one its net funds
+     * become available in the balance; the account's own
+     * `settings.payouts.schedule` says which day an available balance is then
+     * paid out. The date is the first payout day of the schedule on or after
+     * `available_on`:
+     *
+     * - `daily`: that very day;
+     * - `weekly`: the next `weekly_anchor` weekday;
+     * - `monthly`: the next `monthly_anchor` day, the last day of a shorter
+     *   month (Stripe: anchors 29-31 pay out on a short month's last day);
+     * - `manual`, or any schedule this adapter does not know: null. A manual
+     *   account pays out when its owner says, and a date for that would be
+     *   an invention.
+     *
+     * `delay_days` is NOT added: the minimum delay is already inside
+     * `available_on`, and adding it again would be the double count that
+     * makes a date confidently wrong. The day is the one the payout is
+     * created; the bank's own days after it are the bank's.
+     *
+     * Never from a webhook payload (4. tiltás): both objects are fetched.
+     */
+    public function expectedPayout(string $paymentReference): ?ExpectedPayout
+    {
+        if (preg_match('/^pi_[A-Za-z0-9_]+$/', $paymentReference) !== 1) {
+            return null;
+        }
+
+        $intent = $this->client->get('payment_intents/'.$paymentReference, [
+            'expand' => ['latest_charge.balance_transaction'],
+        ]);
+
+        if ($this->client->failureIn($intent, $this->errors) !== null || ($intent['id'] ?? null) !== $paymentReference) {
+            return null;
+        }
+
+        $charge = $intent['latest_charge'] ?? null;
+        $balanceTransaction = is_array($charge) ? ($charge['balance_transaction'] ?? null) : null;
+
+        // A string id is an unexpanded object: Stripe has not given the date.
+        if (! is_array($balanceTransaction) || ! is_int($balanceTransaction['available_on'] ?? null)) {
+            return null;
+        }
+
+        $account = $this->client->get('account', []);
+
+        if ($this->client->failureIn($account, $this->errors) !== null) {
+            return null;
+        }
+
+        $settings = $account['settings'] ?? null;
+        $payouts = is_array($settings) ? ($settings['payouts'] ?? null) : null;
+        $schedule = is_array($payouts) ? ($payouts['schedule'] ?? null) : null;
+
+        if (! is_array($schedule)) {
+            return null;
+        }
+
+        $day = $this->payoutDay(Carbon::createFromTimestampUTC($balanceTransaction['available_on'])->startOfDay(), $schedule);
+
+        return $day === null ? null : new ExpectedPayout($day);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $schedule
+     */
+    private function payoutDay(Carbon $availableOn, array $schedule): ?Carbon
+    {
+        switch ($schedule['interval'] ?? null) {
+            case 'daily':
+                return $availableOn;
+
+            case 'weekly':
+                $weekdays = ['sunday' => 0, 'monday' => 1, 'tuesday' => 2, 'wednesday' => 3, 'thursday' => 4, 'friday' => 5, 'saturday' => 6];
+                $anchor = $schedule['weekly_anchor'] ?? null;
+
+                if (! is_string($anchor) || ! isset($weekdays[$anchor])) {
+                    return null;
+                }
+
+                return $availableOn->copy()->addDays(($weekdays[$anchor] - $availableOn->dayOfWeek + 7) % 7);
+
+            case 'monthly':
+                $anchor = $schedule['monthly_anchor'] ?? null;
+
+                if (! is_int($anchor) || $anchor < 1 || $anchor > 31) {
+                    return null;
+                }
+
+                $thisMonth = $availableOn->copy()->startOfMonth();
+                $candidate = $thisMonth->copy()->addDays(min($anchor, $thisMonth->daysInMonth) - 1);
+
+                if ($candidate->lt($availableOn)) {
+                    $nextMonth = $thisMonth->copy()->addMonthNoOverflow();
+                    $candidate = $nextMonth->copy()->addDays(min($anchor, $nextMonth->daysInMonth) - 1);
+                }
+
+                return $candidate;
+
+            default:
+                return null;
+        }
     }
 
     public function checkConnection(): ConnectionOutcome

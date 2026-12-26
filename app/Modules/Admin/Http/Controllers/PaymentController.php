@@ -140,6 +140,9 @@ final class PaymentController
                 'key' => $step->key,
                 'state' => $step->state->value,
                 'at' => $step->at?->toIso8601String(),
+                // M7.12: the gateway's expected day, formatted here — the page
+                // computes nothing. Null for every step but `paid_out`.
+                'expectedOn' => $step->expectedOn?->copy()->locale($locale)->isoFormat('LL'),
             ], $found['rail']),
             // Brand, last four and the expiry the provider reported (D1) —
             // nothing that names the account at the provider.

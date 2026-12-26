@@ -63,12 +63,20 @@ beforeEach(function () {
 
     $this->gateway = app(StripeGateway::class);
 
-    // 2026-12-17 is a Thursday.
+    // 2026-12-17 is a Thursday. One fake for the whole test, reading what the
+    // helper sets: stubs registered later never win over earlier ones.
+    $this->availableOn = payout_day('2026-12-17');
+    $this->schedule = ['interval' => 'daily'];
+    $this->intent = fn () => Http::response(payout_intent($this->availableOn));
+    $this->account = fn () => Http::response(payout_account($this->schedule));
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/*' => fn () => ($this->intent)(),
+        'api.stripe.com/v1/account' => fn () => ($this->account)(),
+    ]);
+
     $this->expected = function (int $availableOn, array $schedule, string $reference = 'pi_payout_probe'): ?string {
-        Http::fake([
-            'api.stripe.com/v1/payment_intents/*' => Http::response(payout_intent($availableOn)),
-            'api.stripe.com/v1/account' => Http::response(payout_account($schedule)),
-        ]);
+        $this->availableOn = $availableOn;
+        $this->schedule = $schedule;
 
         return $this->gateway->expectedPayout($reference)?->on->toDateString();
     };
@@ -133,40 +141,27 @@ it('visszakérdez: a kibontott balance transactiont és a fiókot olvassa, nem w
 });
 
 it('nem kibontott vagy hiányzó balance transactionnél null, és a fiókot sem kérdezi', function () {
-    Http::fake([
-        'api.stripe.com/v1/payment_intents/*' => Http::response(payout_intent(null)),
-        'api.stripe.com/v1/account' => Http::response(payout_account(['interval' => 'daily'])),
-    ]);
+    $this->intent = fn () => Http::response(payout_intent(null));
 
     expect($this->gateway->expectedPayout('pi_payout_probe'))->toBeNull();
     Http::assertSentCount(1);
 });
 
 it('hibás válasznál null, nem kivétel és nem találgatás', function (string $which) {
-    Http::fake([
-        'api.stripe.com/v1/payment_intents/*' => $which === 'intent'
-            ? Http::response(['error' => ['type' => 'api_error']], 500)
-            : Http::response(payout_intent(payout_day('2026-12-17'))),
-        'api.stripe.com/v1/account' => $which === 'account'
-            ? Http::response(['error' => ['type' => 'api_error']], 500)
-            : Http::response(payout_account(['interval' => 'daily'])),
-    ]);
+    $broken = fn () => Http::response(['error' => ['type' => 'api_error']], 500);
+
+    $which === 'intent' ? $this->intent = $broken : $this->account = $broken;
 
     expect($this->gateway->expectedPayout('pi_payout_probe'))->toBeNull();
 })->with(['intent', 'account']);
 
 it('másik objektumról szóló válaszra null', function () {
-    Http::fake([
-        'api.stripe.com/v1/payment_intents/*' => Http::response(payout_intent(payout_day('2026-12-17'), 'pi_somebody_else')),
-        'api.stripe.com/v1/account' => Http::response(payout_account(['interval' => 'daily'])),
-    ]);
+    $this->intent = fn () => Http::response(payout_intent(payout_day('2026-12-17'), 'pi_somebody_else'));
 
     expect($this->gateway->expectedPayout('pi_payout_probe'))->toBeNull();
 });
 
 it('útvonalba nem illő hivatkozásnál null és nincs hívás', function () {
-    Http::fake();
-
     expect($this->gateway->expectedPayout('../account'))->toBeNull();
     Http::assertNothingSent();
 });
