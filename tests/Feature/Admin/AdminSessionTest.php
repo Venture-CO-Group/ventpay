@@ -388,7 +388,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // + M7.7 (ADR 0007): the withdrawal of a document's public link.
     // + M7.3 (ADR 0008): the plan wizard's country-price step, set and remove.
     // + M7.2: the realtime channel authorisation.
-    expect($routes)->toHaveCount(103);
+    // + M7.8b (ADR 0014): the owner's secret entry and removal, per gateway and invoicer account (4).
+    expect($routes)->toHaveCount(107);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
@@ -402,6 +403,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
             match (true) {
                 $route->uri() === 'admin/platform' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform'],
                 str_ends_with($route->uri(), '/test') && str_starts_with($route->uri(), 'admin/connectors') => ['throttle:ventpay-admin', 'throttle:ventpay-admin-connection-test'],
+                // Entering a key asks the provider (the identity read and the connection test): the same bucket.
+                str_ends_with($route->uri(), '/secret') && str_starts_with($route->uri(), 'admin/connectors') => ['throttle:ventpay-admin', 'throttle:ventpay-admin-connection-test'],
                 // The command palette's search (UI v2 U3, ADR 0010): its own bucket.
                 $route->uri() === 'admin/search' => ['throttle:ventpay-admin', 'throttle:ventpay-admin-search'],
                 default => ['throttle:ventpay-admin'],

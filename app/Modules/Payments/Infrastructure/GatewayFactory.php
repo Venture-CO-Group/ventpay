@@ -52,7 +52,9 @@ final class GatewayFactory
         $adapter = self::ADAPTERS[$driver] ?? null;
         $testMode = $adapter !== null
             && is_a($adapter, TestModeCapable::class, true)
-            && $adapter::configuredForTestMode();
+            && ($adapter::configuredForTestMode()
+                // A test key the tenant stored itself (ADR 0014) proves the test world just as the environment's does.
+                || $this->container->make(GatewayCredentialResolver::class)->holdsTestKey($driver));
 
         if (! $testMode) {
             LiveSwitch::guard($driver, 'ventpay.live.payments', 'PAYMENTS_LIVE');

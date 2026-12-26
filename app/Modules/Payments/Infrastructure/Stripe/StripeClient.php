@@ -56,6 +56,7 @@ final class StripeClient
         private readonly HttpFactory $http,
         private readonly TenantContext $tenants,
         private readonly GatewayAccounts $accounts,
+        private readonly StripeCredentials $credentials,
     ) {}
 
     /**
@@ -104,10 +105,13 @@ final class StripeClient
         // The check also requires the tenant's account to be on record at all.
         // That is deliberate: charging through an account nobody wrote down is
         // how the reconciliation in M2.4 finds money it cannot attribute.
-        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+        // The key is resolved ONCE per call (a stored key is a database read and a KMS open): the world check
+        // runs inside, on every call (ADR 0004 §9), and the same value goes out.
+        $secret = $this->secret();
+        $this->accounts->assertUsable('stripe', $this->world()->isLive());
 
         $response = $this->http
-            ->withToken($this->secret())
+            ->withToken($secret)
             ->withHeaders($this->onAccount($onAccount) + [
                 'Idempotency-Key' => $this->scopedKey($endpoint, $idempotencyKey),
                 // Pinned: Stripe changes response shapes between versions, and
@@ -186,11 +190,12 @@ final class StripeClient
         // call a provider account nobody wrote down" stops being a rule the
         // moment there is a second way out of the building — and the next
         // caller inherits the hole, not the rule.
-        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+        $secret = $this->secret();
+        $this->accounts->assertUsable('stripe', $this->world()->isLive());
 
         try {
             $response = $this->http
-                ->withToken($this->secret())
+                ->withToken($secret)
                 ->withHeaders($this->onAccount($onAccount) + ['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
                 ->get(self::BASE.ltrim($path, '/'), $query);
 
@@ -285,7 +290,7 @@ final class StripeClient
     {
         // The key is the bound world's, and its prefix is checked against
         // that world on every call (ADR 0004 §9) — not only at boot.
-        StripeKeyGuard::secretFor($this->world());
+        $this->credentials->secretFor($this->world());
 
         return $this->world()->value;
     }
@@ -307,7 +312,7 @@ final class StripeClient
 
     private function secret(): string
     {
-        return StripeKeyGuard::secretFor($this->world());
+        return $this->credentials->secretFor($this->world());
     }
 
     /**

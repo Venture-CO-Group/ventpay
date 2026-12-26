@@ -64,6 +64,10 @@ final class InvoicerFactory
             return (string) Config::get('ventpay.invoicing.driver', 'null');
         }
 
-        return trim((string) Config::get('ventpay.invoicing.szamlazz.test_agent_key', '')) === '' ? 'null' : 'szamlazz';
+        // A key of the environment, or one the owner stored for the active account (ADR 0014): either proves
+        // the test world has an account of its own to issue on.
+        return trim((string) Config::get('ventpay.invoicing.szamlazz.test_agent_key', '')) !== '' || app(InvoicerCredentialResolver::class)->holdsTestKey()
+            ? 'szamlazz'
+            : 'null';
     }
 }

@@ -122,6 +122,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->map(TenantOffboarded::class, fn (TenantOffboarded $e) => new ConflictHttpException($e->getMessage(), $e));
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
 
+        // ADR 0014: a connector secret typed into a form never comes back as `old()` input, whatever fails.
+        $exceptions->dontFlash(['api_key', 'agent_key']);
+
         $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);
 
         // A database error, WITHOUT what it was bound to (HUMAN-QUEUE #69). A

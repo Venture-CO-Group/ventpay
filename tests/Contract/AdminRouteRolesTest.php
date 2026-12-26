@@ -60,6 +60,11 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // a gateway új terheléseinek kapcsolója és a számlázófiók váltása.
         'POST admin/connectors/gateways/{account}/resume' => 'owner',
         'POST admin/connectors/gateways/{account}/stop' => 'owner',
+        // M7.8b (ADR 0014): the owner's write-only secret entry and removal.
+        'POST admin/connectors/gateways/{account}/secret' => 'owner',
+        'POST admin/connectors/gateways/{account}/secret/remove' => 'owner',
+        'POST admin/connectors/invoicers/{account}/secret' => 'owner',
+        'POST admin/connectors/invoicers/{account}/secret/remove' => 'owner',
         'POST admin/connectors/gateways/{account}/activate' => 'owner',
         'POST admin/connectors/invoicers/{account}/activate' => 'owner',
         'POST admin/developer/deliveries/{delivery}/replay' => 'owner',
