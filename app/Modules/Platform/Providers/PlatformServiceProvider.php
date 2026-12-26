@@ -165,10 +165,15 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      * Once per process, not once per request. A critical line that arrives a
      * few thousand times a minute gets filtered within a fortnight, and then
      * the critical lines that matter are filtered with it.
+     *
+     * Not in the Reverb relay: that container is an internet-facing WebSocket
+     * parser that deliberately gets no payments, invoicing or fx environment
+     * (deploy/compose.prod.yml), so "null" there is true by design and says
+     * nothing about the deployment. It handles no money and issues no document.
      */
     public function warnAboutNullDriversInProduction(): void
     {
-        if (self::$warnedAboutNullDrivers || ! $this->app->environment('production')) {
+        if (self::$warnedAboutNullDrivers || ! $this->app->environment('production') || $this->runsAsRealtimeRelay()) {
             return;
         }
 
@@ -184,6 +189,18 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Log::critical('ventPay is running with null drivers in production: '.implode(', ', $null).
                 '. No money moves and no fiscal document is issued.');
         }
+    }
+
+    /**
+     * The `reverb` role of the production image runs exactly `artisan reverb:start`
+     * (docker/prod/entrypoint.sh): the command is the second word of the console
+     * argv, never anything a web request can write.
+     */
+    private function runsAsRealtimeRelay(): bool
+    {
+        $argv = $_SERVER['argv'] ?? [];
+
+        return $this->app->runningInConsole() && is_array($argv) && ($argv[1] ?? null) === 'reverb:start';
     }
 
     public function boot(): void

@@ -1486,6 +1486,22 @@ export default {
         submit: 'Jóváíró bizonylat kiállítása',
         done: 'A {amount} összegű jóváíró bizonylat kiállítva.',
     },
+    publicLink: {
+        open: 'Nyilvános link visszavonása…',
+        confirmTitle: 'Visszavonod a nyilvános linket?',
+        confirmBody: 'Az ügyfél által kapott link azonnal megszűnik működni: az oldal és a PDF is „nem található” választ ad. Utána új link kérhető.',
+        cancel: 'Mégse',
+        confirm: 'Link visszavonása',
+        toast: {
+            done: 'A nyilvános link visszavonva.',
+            nothing: 'Nem maradt élő link, amit vissza lehetett volna vonni.',
+            forbidden: 'Nincs jogosultságod a link visszavonásához.',
+            missing: 'A bizonylat nem található.',
+            signedOut: 'A munkamenet lejárt. Jelentkezz be újra.',
+            busy: 'Ugyanez a kérés még feldolgozás alatt van. Próbáld újra egy pillanat múlva.',
+            failed: 'A linket nem sikerült visszavonni. Semmi sem változott; próbáld újra.',
+        },
+    },
     restoreDialog: {
         open: 'Előfizetés visszaállítása…',
         title: 'Visszaállítás elvesztett vita után',

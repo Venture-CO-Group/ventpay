@@ -110,11 +110,13 @@ it('a Reverb opcionális, profilhoz kötött, korlátozott, nem publikál portot
     expect(array_keys($environment))->toEqualCanonicalizing([
         'APP_ENV', 'APP_DEBUG', 'APP_URL', 'LOG_CHANNEL', 'LOG_LEVEL',
         'CACHE_STORE', 'SESSION_DRIVER', 'QUEUE_CONNECTION',
-        'REVERB_APP_ID', 'REVERB_APP_KEY', 'REVERB_APP_SECRET', 'REVERB_APP_MAX_CONNECTIONS',
+        'REVERB_APP_ID', 'REVERB_APP_KEY', 'REVERB_APP_SECRET', 'REVERB_APP_MAX_CONNECTIONS', 'REVERB_APP_RATE_LIMITING_ENABLED',
     ])
         ->and($environment['CACHE_STORE'])->toBe('array')
         ->and($environment['SESSION_DRIVER'])->toBe('array')
-        ->and($environment['QUEUE_CONNECTION'])->toBe('sync');
+        ->and($environment['QUEUE_CONNECTION'])->toBe('sync')
+        // Rate limiting stays ON unless the .env says otherwise: an empty value falls back to true.
+        ->and($environment['REVERB_APP_RATE_LIMITING_ENABLED'])->toBe('${REVERB_APP_RATE_LIMITING_ENABLED:-true}');
 
     // And none of the application's secrets, by name — nor the owner's.
     foreach (array_keys($environment) as $name) {

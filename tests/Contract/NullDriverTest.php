@@ -279,3 +279,54 @@ it('a figyelmeztetés processzenként egyszer szól', function () {
     $warned = new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers');
     $warned->setValue(null, false);
 });
+
+it('a reverb szerepben nem szól a Null driverekről: ott szándékosan nincs driver-env', function () {
+    // The reverb container is an internet-facing relay with no payments, invoicing or fx
+    // environment at all (deploy/compose.prod.yml): every boot would log a CRITICAL
+    // for something that is true by design, and the line that matters would be filtered with it.
+    $argv = $_SERVER['argv'] ?? null;
+    $_SERVER['argv'] = ['artisan', 'reverb:start', '--host=0.0.0.0', '--port=8080'];
+    app()->detectEnvironment(fn (): string => 'production');
+    Log::spy();
+
+    try {
+        (new PlatformServiceProvider(app()))->warnAboutNullDriversInProduction();
+    } finally {
+        $_SERVER['argv'] = $argv;
+    }
+
+    Log::shouldNotHaveReceived('critical');
+    // Not a once-per-process "spent" flag either: the role is the reason, not the latch.
+    expect((new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers'))->getValue())->toBeFalse();
+})->after(function () {
+    app()->detectEnvironment(fn (): string => 'testing');
+
+    $warned = new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers');
+    $warned->setValue(null, false);
+});
+
+it('minden más szerepben és parancsnál továbbra is szól', function (array $argv) {
+    (new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers'))->setValue(null, false);
+    $before = $_SERVER['argv'] ?? null;
+    $_SERVER['argv'] = $argv;
+    app()->detectEnvironment(fn (): string => 'production');
+    Log::spy();
+
+    try {
+        (new PlatformServiceProvider(app()))->warnAboutNullDriversInProduction();
+    } finally {
+        $_SERVER['argv'] = $before;
+    }
+
+    Log::shouldHaveReceived('critical')->once();
+})->with([
+    'horizon' => [['artisan', 'horizon']],
+    'scheduler' => [['artisan', 'schedule:work']],
+    'an empty argv (no console command)' => [[]],
+    'a command that merely mentions reverb' => [['artisan', 'about', 'reverb:start']],
+])->after(function () {
+    app()->detectEnvironment(fn (): string => 'testing');
+
+    $warned = new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers');
+    $warned->setValue(null, false);
+});

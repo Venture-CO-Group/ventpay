@@ -1520,6 +1520,22 @@ export default {
         submit: 'Issue credit note',
         done: 'Credit note of {amount} issued.',
     },
+    publicLink: {
+        open: 'Revoke public link…',
+        confirmTitle: 'Revoke the public link?',
+        confirmBody: 'The link the customer received stops working at once: the page and the PDF answer "not found". A new link can be requested afterwards.',
+        cancel: 'Cancel',
+        confirm: 'Revoke link',
+        toast: {
+            done: 'The public link was revoked.',
+            nothing: 'There was no live link left to revoke.',
+            forbidden: 'You are not allowed to revoke this link.',
+            missing: 'This document was not found.',
+            signedOut: 'Your session has ended. Sign in again.',
+            busy: 'The same request is still being processed. Try again in a moment.',
+            failed: 'The link could not be revoked. Nothing was changed; try again.',
+        },
+    },
     restoreDialog: {
         open: 'Restore subscription…',
         title: 'Restore after a lost dispute',

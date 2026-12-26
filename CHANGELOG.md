@@ -40,6 +40,44 @@ HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follow
   is bound by FORCE RLS per tenant.
 - `scripts/license-check.php` allows the family's own `venture/kms` and `venture/crypto-core` (an exact list) under their declared `proprietary` licence.
 
+## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
+
+Every live switch stays `false`; `/v1` is untouched; no migration; the ledger is not touched; no golden fixture changes.
+One additive Domain query (`DocumentLinks::hasLiveLink`), one admin page prop. HUMAN-QUEUE #181 (k) corrected.
+
+### Fixed
+- **The reverb role no longer logs a CRITICAL "running with null drivers in production" at every boot.** The relay
+  container deliberately gets no payments, invoicing or fx environment, so the line was true by design and trained the
+  reader to filter the one that matters. `PlatformServiceProvider::warnAboutNullDriversInProduction()` now stays silent when the
+  process is `artisan reverb:start` (the entrypoint's own command); every other role and command still warns, once per process.
+- **`REVERB_APP_RATE_LIMITING_ENABLED` now reaches the reverb container** (`deploy/compose.prod.yml`): it was in `init-env.sh`
+  and `production.env.example` but not in the service's `environment:`, so the `.env` value had no effect. Passed as
+  `${REVERB_APP_RATE_LIMITING_ENABLED:-true}`: rate limiting stays ON by default, and an empty value (the example file) is on too.
+  The contract test's closed key list is extended and pins the default.
+- **A typo in `REVERB_APP_RATE_LIMITING_ENABLED` no longer switches the rate limit off** (`config/reverb.php`): `FILTER_VALIDATE_BOOLEAN`
+  turned `ture` or `enabled` into `false`; now only an explicit false (`false`, `0`, `off`, `no`) disables it (`FILTER_NULL_ON_FAILURE ?? true`).
+- **`DocumentLinks::hasLiveLink()` counts the expiry second as live**, like the public page does (`expires_at >= now`).
+- **nesbot/carbon 3.17.0** (GHSA-3hfg-7jjg-93f8, low; #191, lockfile only).
+- **`RealtimeSettings::enabled()` requires a secret of at least 32 characters** (as `set-secret.sh` asks): a shorter one keeps
+  realtime off (the bell polls), queues no broadcast and offers the shell no socket.
+- **HUMAN-QUEUE #181 (k)**: the rollback note gave the wrong reason. The instruction stands (`BROADCAST_CONNECTION=null` before
+  rolling back below v1.43.0); the reason is that the rollback runs with the NEW `deploy.sh` and `compose.prod.yml`, which would start
+  the old image with the `reverb` command its entrypoint does not know.
+
+### Added
+- **Admin: "Revoke public link" on the document page** (`Document.vue`, M7.7, was HUMAN-QUEUE #177 (h)): a confirmation dialog,
+  one Idempotency-Key per intention (renewed only after the write went through), a success toast (the redirect's flash,
+  read once; "nothing live left" is a calm info toast, not an error) and an error toast per refusal status instead of Inertia's raw error
+  modal; `@venture-co-group/ui` components and tokens only; strings in `en` and `hu`. Shown only while a link is live: new page props
+  `publicLink.live` (not revoked, inside its 90 days — `DocumentLinks::hasLiveLink`) and `linkRevoked`. The page and the write are both
+  `finance`, so no separate role prop is needed.
+
+### Tests
+- `RealtimeNotificationsTest`: the "queue is down at commit" test now keeps the REAL `BroadcastManager` and makes the queue
+  push throw (a `Queue::extend` driver), asserts the push was attempted once and the warning logged. Reverting the broadcast into the
+  old transaction/try, or out of `afterCommit`, turns it red (both mutations checked).
+- New: the 32-character secret, the reverb-role warning, the compose rate-limit key, the revoke-button props, `tests/js/publicLinkRevoke.test.ts`, `ReverbRateLimitConfigTest` (a typo keeps the limit on).
+
 ## [1.44.0] — unreleased — the ventHub customer API
 
 Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
