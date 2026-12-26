@@ -346,3 +346,24 @@ it('a képernyő a nem meghatározható alapú bizonylatot is kimondja', functio
 
     expect($props['vat'])->toHaveKey('undeterminable')->and($props['vat']['undeterminable'])->toBe([]);
 });
+
+it('ha a sor közben már nem queued, a most megírt fájlt a job törli, és nem lesz ready', function () {
+    $id = ($this->post)('/admin/reports/exports', ['period' => '2026-05', 'format' => 'csv'])->json('id');
+    $real = app(ReportExportJobs::class);
+    $export = $real->findForJob($id);
+
+    // The row was failed by a duplicate delivery while this run was still writing.
+    $this->mock(ReportExportJobs::class)
+        ->shouldReceive('pruneExpired')->andReturn([])
+        ->shouldReceive('findForJob')->andReturn($export)
+        ->shouldReceive('markReady')->once()->andReturn(false)
+        ->shouldReceive('markFailed')->never();
+
+    (new GenerateAccountingReport($id, $this->tenant->id, Mode::Test))->handle(
+        app(TenantContext::class), app(ReportExportJobs::class), app(AccountingReportRunner::class), app(ReportFileWriter::class),
+    );
+
+    $path = sprintf('reports/%s/test/%s.csv', $this->tenant->id, $id);
+
+    expect(Storage::disk('local')->exists($path))->toBeFalse();
+});
