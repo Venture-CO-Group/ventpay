@@ -3,6 +3,30 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.45.1] — unreleased — link variables reach ventMail in t:variables
+
+Every live switch stays `false` (`VENTMAIL_ENABLED` was `false`, so no customer was hit); `/v1` is untouched; no migration;
+the ledger is not touched; no golden fixture changes.
+
+### Fixed
+- **Link-valued mail variables (`card_update_url`, M7.6; `document_url`, M7.7) now reach the rendered ventMail mail.**
+  `SendVentMailMessage` sent each as its own `t:<name>` form field, but ventMail's intake
+  (`MailgunPayload::parseRenderVariables`) reads exactly one `t:` field, `t:variables`, a JSON object of scalar values
+  (Mailgun's convention) and silently drops any other. All link variables are now collected into that one field
+  (`json_encode`, `JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE`, string values, bool →
+  `'true'`/`'false'` as before); non-link variables stay `v:<name>`; no link variable, no `t:variables` field. The JSON
+  is never logged (the client logs no request fields) and the link still never appears in a `v:` field. Pinned by
+  `tests/Contract/VentMailLinkVariablesFieldTest.php` and `VentMailMailerTest`. `docs/integration/ventmail-templates.json`
+  and HUMAN-QUEUE #176 describe the new shape.
+
+### Upgrade notes
+- **Mails sent with ventMail on between v1.38.1 and v1.44.1 had no working link**: ventMail dropped the `t:card_update_url`
+  field, and the dunning template fell back to its "sign in to your account" text. In production `VENTMAIL_ENABLED` was off, so
+  no such mail went out there.
+- **A `pending` mail row queued before this deploy and retried after it** carries the same `Idempotency-Key` with a different
+  body; ventMail refuses that (`IdempotencyKeyReused`) and the row ends `failed`. With `VENTMAIL_ENABLED` off there are no such
+  rows; where it was on, check `mail_dispatches` for `pending` rows before deploying and let them drain first.
+
 ## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
 
 Every live switch stays `false` and none is added. `/v1` is untouched; no migration, no table, no route. The whole suite and a
