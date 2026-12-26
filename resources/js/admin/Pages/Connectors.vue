@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/vue3'
 import { VtBadge, VtBanner, VtButton, VtCard, VtEmptyState, VtField, VtKeyValue, VtModal, VtPageHeader, VtTextarea } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ConnectorSecretForm, { type SecretStatus } from '../Components/Connectors/ConnectorSecretForm.vue'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
 type Gateway = {
@@ -12,8 +13,8 @@ type Gateway = {
   active: boolean
   displayName: string
   livemode: boolean
-  // Where the credential comes from: 'env' until the KMS is live.
-  credentialSource: 'env'
+  // Where the credential comes from: the environment, or a key the owner entered (sealed by the KMS).
+  credentialSource: 'env' | 'kms'
   webhookConfigured: boolean
   verifiedAt: string | null
   // Switched off for new charges by the owner (HUMAN-QUEUE #71 b).
@@ -50,7 +51,7 @@ const props = defineProps<{
   hasActiveInvoicer: boolean
   drivers: { payments: string; invoicing: string }
   // The last owner write, confirmed on the screen (HUMAN-QUEUE #71).
-  written: 'gateway_stopped' | 'gateway_resumed' | 'gateway_activated' | 'invoicer_activated' | null
+  written: 'gateway_stopped' | 'gateway_resumed' | 'gateway_activated' | 'invoicer_activated' | 'secret_replaced' | 'secret_replaced_untested' | 'secret_removed' | null
   // HUMAN-QUEUE #80 review (PR #100), (4): disables RESUME and ACTIVATE —
   // STOP stays enabled, it is not a guarded write (it only ever stops).
   tenantOffboarded: boolean
@@ -59,6 +60,8 @@ const props = defineProps<{
   fx: Fx
   family: { ventmail: boolean; ventvault: boolean }
   tested: Tested | null
+  // ADR 0014: write-only connector keys. `available` is false while the key ring is not usable.
+  secrets: { available: boolean; reason: string | null; accounts: Record<string, SecretStatus> }
 }>()
 
 const { t } = useI18n()
@@ -205,6 +208,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="resultFor('gateway', g.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('gateway', g.id)}`) }) }}</p>
               <p v-if="testRefused('gateway', g.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
             </div>
+            <ConnectorSecretForm v-if="canManage" kind="gateway" :account-id="g.id" :available="secrets.available" :status="secrets.accounts[g.id] ?? null" :disabled="tenantOffboarded" />
             <form v-if="canManage" class="con__form" @submit.prevent="submitGateway(g)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('gateway', g.id).reason" required>
                 <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" :disabled="resumeDisabled(g)" />
@@ -255,7 +259,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               </div>
             </div>
             <div class="con__facts">
-              <VtKeyValue :label="t('connectors.credentials')">{{ t('connectors.source.env') }}</VtKeyValue>
+              <VtKeyValue :label="t('connectors.credentials')">{{ t(`connectors.source.${secrets.accounts[i.id]?.source ?? 'env'}`) }}</VtKeyValue>
               <VtKeyValue :label="t('connectors.verified')">{{ i.verifiedAt ? t('connectors.verifiedAt', { date: i.verifiedAt }) : t('connectors.unverified') }}</VtKeyValue>
             </div>
             <div class="con__test">
@@ -267,6 +271,7 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
               <p v-if="resultFor('invoicer', i.id)" class="con__meta" role="status">{{ t('connectors.test.result', { outcome: t(`connectors.test.outcome.${resultFor('invoicer', i.id)}`) }) }}</p>
               <p v-if="testRefused('invoicer', i.id)" class="con__warn">{{ t('connectors.test.refused') }}</p>
             </div>
+            <ConnectorSecretForm v-if="canManage" kind="invoicer" :account-id="i.id" :available="secrets.available" :status="secrets.accounts[i.id] ?? null" :disabled="tenantOffboarded" />
             <form v-if="canManage && !i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
                 <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)" />

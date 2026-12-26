@@ -155,8 +155,11 @@ bemásolni.
 - Stripe fiók, éles kulcsok, a HUF-összegkezelés ellenőrzése: #2.
 - ✅ A Stripe-fixture-ök újrarögzítése sandboxból: #21 — kész (`v1.16.0`, 2026-10-16; a vita időzítése, #34, és a bukott visszatérítés, #37, mérve).
 - A vita pénzmozgásának időzítése éles fiókon: #34.
-- A per-tenant gateway-kulcsok (`@venture/kms`), vagy kimondott elfogadás, hogy addig egy
-  telepítési kulcs marad: #22. A saját fiókos bérlőhöz kapcsolódó tétel: #27.
+- A per-tenant gateway-kulcsok (`@venture/kms`): **kód kész (M7.8b, `v1.49.0`, ADR 0014)** — a tulajdonos az adminból adja meg a
+  kulcsot, fiókonként, csak írhatóan. Az élő használathoz emberi lépések: a gyűrű (`set-secret.sh --generate k1`, a gyűrű
+  offline másolata), a deploy, majd az `ops`-ból `ventpay:secrets:import-env <bérlő> --mode=test` (és élesben `--mode=live`, csak a
+  jóváhagyott kapcsoló után), majd a `ventpay:secrets:migrate-merchant-keys`. Az env-kulcsok még egy kiadásig tartalékok, aztán
+  kivezetésre kerülnek. **Visszagörgetési megjegyzés:** a migrációk bővítők, a régi image ignorálja őket; de a kiadás UTÁN, gyűrűvel írt merchant-kulcsnak nincs régi formája, ezért a régi image-en az nem nyílik (fail-closed `NotConfigured`, a merchantot újra kell kérni a kulcsra). A `--clear-legacy` után ne görgess vissza. A saját fiókos bérlőhöz kapcsolódó tétel: #27.
 
 **Kód- és folyamatpontok**
 - A 3DS `action_url` és a `client_secret` a kimenő webhookban: #25, #90.
@@ -198,7 +201,7 @@ bemásolni.
 - A vevő adószáma a számlán: #78.
 - A tételszöveg, az egycélú utalvány: #84.
 - **Döntés:** a saját nyilatkozatú, nem uniós cím ma 0% ÁFA-t ad: #46.
-- **Döntés:** a számlázófiók-váltás a #22-ig maradjon-e címke: #95 (a).
+- **Döntés:** a számlázófiók-váltás a #22-ig maradjon-e címke: #95 (a). *(A kulcs az M7.8b óta fiókonként él — a címke feloldása a BACKLOG-ban.)*
 - **Adótanácsadói megerősítés:** döntési fa, kulcstábla, OSS, fordított adózás: #4, #45, #75.
 - A token-lánc könyvelési pontjai: #82 ✅, #87 ✅, #88 ✅ (`v1.20.0`, D8), #89.
 - A visszakérdezéssel megtalált okirat jelentett összege: #96 (a).

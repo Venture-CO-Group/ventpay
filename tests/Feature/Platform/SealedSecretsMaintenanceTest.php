@@ -68,6 +68,11 @@ beforeEach(function () {
     $this->owner->statement('grant select, update on '.PROBE_TABLE.' to '.PROBE_ROLE);
     $this->owner->statement('grant select on tenants to '.PROBE_ROLE);
 
+    // The real columns the modules register (M7.8b) are walked too: the probe role may read them, bound by every policy.
+    foreach (app(SealedColumns::class)->all() as $registered) {
+        $this->owner->statement(sprintf('grant select, update on %s to %s', $registered->table, PROBE_ROLE));
+    }
+
     config(['ventpay.kms.library' => $library ?? '', 'ventpay.kms.keys' => probe_ring_spec(), 'ventpay.kms.active_kid' => 'k0']);
     app()->forgetInstance(SecretSealer::class);
 

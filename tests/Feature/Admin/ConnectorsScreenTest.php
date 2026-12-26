@@ -229,7 +229,7 @@ it('canManage csak az ownernek igaz — a finance csak olvas és tesztel', funct
     }
 });
 
-it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcsolót egyik sem billent', function () {
+it('a connectorok alatt PONTOSAN a tulajdonos írásai és a tesztek vannak — élő kapcsolót egyik sem billent', function () {
     // A képernyő a HUMAN-QUEUE #71 döntéséig csak olvasott. Azóta a gateway új
     // terhelései leállíthatók/visszaengedhetők, és a számlázófiók váltható
     // (tulajdonosi döntés, 2026-09-28) — más írás nincs, és élő kapcsoló
@@ -245,13 +245,19 @@ it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcs
 
     // UI v2 U8 added the three "connection tests" (`/test`): a harmless read
     // each, `finance` and up — they write an outcome, never a switch.
+    // M7.8b (ADR 0014, owner decision 2026-12-26) added the owner's write-only
+    // secret entry and removal, per account: a sealed key, never a switch.
     expect($writes)->toBe([
         'admin/connectors/fx/test',
         'admin/connectors/gateways/{account}/activate',
         'admin/connectors/gateways/{account}/resume',
+        'admin/connectors/gateways/{account}/secret',
+        'admin/connectors/gateways/{account}/secret/remove',
         'admin/connectors/gateways/{account}/stop',
         'admin/connectors/gateways/{account}/test',
         'admin/connectors/invoicers/{account}/activate',
+        'admin/connectors/invoicers/{account}/secret',
+        'admin/connectors/invoicers/{account}/secret/remove',
         'admin/connectors/invoicers/{account}/test',
     ]);
 });

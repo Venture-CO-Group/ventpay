@@ -84,4 +84,16 @@ interface MerchantInvoicers
      * @return array<string, int>
      */
     public function keyIdCounts(): array;
+
+    /**
+     * ADR 0014 (HUMAN-QUEUE #155 (a) withdrawn): every key of the bound tenant and world still in the Encrypter's
+     * form is opened with the old secrets key and sealed with the KMS. The old form stays (a rollback) unless
+     * `$clearLegacy`, which empties it where — and only where — the KMS form opens. One that cannot be opened is
+     * left exactly as it is and counted.
+     *
+     * @return array{migrated: int, cleared: int, unreadable: int, unreadable_merchant_ids: list<string>}
+     *
+     * @throws InvoicerKeyStorageUnavailable when the KMS has no usable ring
+     */
+    public function migrateKeysToKms(bool $clearLegacy): array;
 }

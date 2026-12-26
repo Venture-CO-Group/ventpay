@@ -91,6 +91,18 @@ final class StripeKeyGuard
             );
         }
 
+        return self::assertWorld($mode, $secret, $slot);
+    }
+
+    /**
+     * The per-call world check on a key from ANY source — the environment's or
+     * a stored one (ADR 0014 7.): the key is refused unless it is a key of the
+     * world it is read for, and a live key unless PAYMENTS_LIVE is on.
+     *
+     * @throws RuntimeException never naming the key
+     */
+    public static function assertWorld(Mode $mode, string $secret, string $slot = 'the stored key'): string
+    {
         if ($mode->isLive() && Config::get('ventpay.live.payments') !== true) {
             throw new RuntimeException('The live Stripe key is not used while PAYMENTS_LIVE=false.');
         }

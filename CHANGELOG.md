@@ -3,6 +3,35 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.49.0] — unreleased — M7.8b: connector secrets from the admin
+
+Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
+the feature is inert: the fields are closed with a reason and everything keeps working from the environment. ADR 0014;
+HUMAN-QUEUE #183, #155 (a) withdrawn.
+
+### Added
+- `gateway_account_secrets`, `invoicer_account_secrets` (tenant RLS, world CHECK, composite FK to the account),
+  `invoicer_accounts.credential_source`; `GatewayCredentials` / `InvoicerCredentials` (Domain) and their resolvers:
+  the stored key wins, the environment is the fallback for an account that never stored one, a stored key that will not
+  open fails closed.
+- The connectors screen: write-only key entry per account (owner only), "set / not set", last change and actor, removal;
+  live key in test mode and a key of another world are refused at input; Stripe keys are checked with one identity read;
+  the connection test runs after the write; audit `connector_secret.replaced|removed|rejected` without any value.
+- `ventpay:secrets:import-env` and `ventpay:secrets:migrate-merchant-keys [--clear-legacy]`.
+- `Idempotency-Key` mode `keyed-body`: the same key with another body is refused; also on `PUT /v1/merchants/{id}/invoicer` (behaviour unchanged for the caller).
+- The secret entry shares the `ventpay-admin-connection-test` throttle bucket (each call reaches a provider).
+
+### Changed
+- Merchant invoicer agent keys are sealed by the KMS (`merchant_invoicer_accounts.key_sealed`) when the key ring is usable; while it is
+  not (production before HUMAN-QUEUE #183 (c)) a write falls back to the old Encrypter form, as before. The old form is read for one more release.
+  Rolling back after keys were written with a ring leaves those keys unopenable on the old image (fail-closed). ADR 0005: replacing a connector secret is no step-up operation.
+- Environment keys stay as the fallback for ONE release after `import-env`; their removal is a later release.
+
+### Upgrade note
+- `PUT /v1/merchants/{id}/invoicer` now fingerprints its request with a keyed digest of the body (the key travels in it). An `Idempotency-Key`
+  stored BEFORE the deploy that is retried identically within the idempotency window gets `422 idempotency-key-reused`, because the fingerprint
+  formula changed. Nothing is written twice; the caller sends the request again with a fresh key.
+
 ## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
 
 Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not

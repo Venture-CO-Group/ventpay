@@ -44,6 +44,8 @@ final class RequireIdempotencyKey
     ) {}
 
     /**
+     * `$mode === 'keyed-body'` stores a keyed digest of the request body instead of a plain hash (ADR 0014).
+     *
      * `$mode === 'no-store'` is the one opt-out this middleware has (ADR
      * 0003 "Titkok"): the signing-key reveal's response carries a secret
      * that must never be written to the idempotency store, memoised and
@@ -62,8 +64,8 @@ final class RequireIdempotencyKey
         // definition, and a typo in `idempotency:no-stor` must fail loudly
         // at the route, not silently fall through to the ordinary
         // memoising behaviour on every request the route ever serves.
-        if ($mode !== null && $mode !== 'no-store') {
-            throw new InvalidArgumentException("Unknown idempotency mode '{$mode}'; the only one is 'no-store'.");
+        if ($mode !== null && ! in_array($mode, ['no-store', 'keyed-body'], true)) {
+            throw new InvalidArgumentException("Unknown idempotency mode '{$mode}'; the modes are 'no-store' and 'keyed-body'.");
         }
 
         if (! in_array($request->method(), self::STATE_CHANGING, true)) {
@@ -94,7 +96,7 @@ final class RequireIdempotencyKey
         }
 
         $operation = $this->operation($request);
-        $fingerprint = $this->fingerprint($request);
+        $fingerprint = $this->fingerprint($request, $mode === 'keyed-body');
 
         // The operation is part of the fingerprint: reusing a key for a
         // different operation is a conflict, not a second operation.
@@ -230,7 +232,7 @@ final class RequireIdempotencyKey
      * unreadable through php://input, so hashing the raw body gave every upload
      * the hash of the empty string.
      */
-    private function fingerprint(Request $request): string
+    private function fingerprint(Request $request, bool $keyedBody = false): string
     {
         $query = $request->query();
         ksort($query);
@@ -249,6 +251,13 @@ final class RequireIdempotencyKey
             $input = $request->post();
             ksort($input);
             $body = (string) json_encode($input);
+        }
+
+        // `keyed-body` (ADR 0014): the body carries a secret. The store keeps an HMAC under a key derived from the
+        // application key, so what it holds cannot be matched against guesses of the secret — yet the same secret
+        // still gives the same digest, and another one a different digest (the key-reuse 422).
+        if ($keyedBody) {
+            $body = hash_hmac('sha256', $body, hash_hmac('sha256', 'ventpay-idempotency-secret-body-v1', (string) config('app.key')));
         }
 
         return hash('sha256', (string) json_encode([
@@ -299,7 +308,7 @@ final class RequireIdempotencyKey
 
     private function answerFromRecord(IdempotencyRecord $record, string $fingerprint): Response
     {
-        if ($record->requestHash !== $fingerprint) {
+        if (! hash_equals($record->requestHash, $fingerprint)) {
             return Problem::response(
                 422,
                 'idempotency-key-reused',

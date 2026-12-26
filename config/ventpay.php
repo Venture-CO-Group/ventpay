@@ -253,6 +253,9 @@ return [
             'card_update_links',
             // M7.7 (ADR 0007): the public document links.
             'document_links',
+            // M7.8b (ADR 0014): connector secrets, sealed.
+            'gateway_account_secrets',
+            'invoicer_account_secrets',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -346,6 +349,8 @@ return [
         'mode_attribute_tables' => [
             'gateway_accounts',
             'invoicer_accounts',
+            'gateway_account_secrets',
+            'invoicer_account_secrets',
             'service_clients',
             'audit_logs',
         ],
