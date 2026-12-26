@@ -390,7 +390,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // M7.8b (ADR 0014): the owner enters a connector key — write-only, never shown again. `keyed-body`:
             // the idempotency store keeps a keyed digest of the request, not a plain hash of a secret. Replacing a
             // key puts an account back into service, so an offboarded tenant is refused; removing one is not guarded.
-            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency:keyed-body'])->group(function (): void {
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency:keyed-body', 'throttle:ventpay-admin-connection-test'])->group(function (): void {
                 Route::post('/connectors/gateways/{account}/secret', [ConnectorSecretsController::class, 'replaceGateway'])->whereUuid('account')->name('connectors.gateway.secret');
                 Route::post('/connectors/invoicers/{account}/secret', [ConnectorSecretsController::class, 'replaceInvoicer'])->whereUuid('account')->name('connectors.invoicer.secret');
             });
