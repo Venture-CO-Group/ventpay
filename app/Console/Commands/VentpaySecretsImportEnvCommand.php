@@ -33,10 +33,13 @@ final class VentpaySecretsImportEnvCommand extends Command
 {
     use ChoosesMode;
 
+    /** @var array<string, string> provider name => the kind of account it is */
+    private const PROVIDERS = ['stripe' => 'gateway', 'szamlazz' => 'invoicer'];
+
     /** @var string */
     protected $signature = 'ventpay:secrets:import-env
         {tenant : The tenant slug whose accounts the environment keys belong to}
-        {--provider= : stripe or szamlazz (both by default)}
+        {--provider= : A provider name (the gateway or the invoicer; both by default)}
         {--mode= : test or live (required once live payments are on)}
         {--reason= : The reason recorded with the change}';
 
@@ -53,10 +56,10 @@ final class VentpaySecretsImportEnvCommand extends Command
             return self::FAILURE;
         }
 
-        $providers = $this->option('provider') === null || $this->option('provider') === '' ? ['stripe', 'szamlazz'] : [(string) $this->option('provider')];
+        $providers = $this->option('provider') === null || $this->option('provider') === '' ? array_keys(self::PROVIDERS) : [(string) $this->option('provider')];
 
-        if (array_diff($providers, ['stripe', 'szamlazz']) !== []) {
-            $this->components->error("--provider must be 'stripe' or 'szamlazz'.");
+        if (array_diff($providers, array_keys(self::PROVIDERS)) !== []) {
+            $this->components->error('--provider must name the gateway or the invoicer: '.implode(' or ', array_keys(self::PROVIDERS)).'.');
 
             return self::FAILURE;
         }
@@ -75,9 +78,9 @@ final class VentpaySecretsImportEnvCommand extends Command
 
         $tenants->runFor($tenant->id, function () use ($providers, $mode, $reason, $gateways, $invoicers, &$failed): void {
             foreach ($providers as $provider) {
-                $failed = ($provider === 'stripe'
-                    ? $this->importStripe($mode, $reason, $gateways)
-                    : $this->importSzamlazz($mode, $reason, $invoicers)) || $failed;
+                $failed = (self::PROVIDERS[$provider] === 'gateway'
+                    ? $this->importGateway($provider, $mode, $reason, $gateways)
+                    : $this->importInvoicer($provider, $mode, $reason, $invoicers)) || $failed;
             }
         }, $mode);
 
@@ -85,19 +88,19 @@ final class VentpaySecretsImportEnvCommand extends Command
     }
 
     /** @return bool whether something was refused */
-    private function importStripe(Mode $mode, string $reason, GatewayCredentials $gateways): bool
+    private function importGateway(string $provider, Mode $mode, string $reason, GatewayCredentials $gateways): bool
     {
         $key = trim((string) Config::get($mode->isLive() ? 'ventpay.payments.stripe.live_secret' : 'ventpay.payments.stripe.secret', ''));
-        $account = DB::table('gateway_accounts')->where('provider', 'stripe')->where('livemode', $mode->isLive())->first(['id', 'credential_source']);
+        $account = DB::table('gateway_accounts')->where('provider', $provider)->where('livemode', $mode->isLive())->first(['id', 'credential_source']);
 
         return $this->import('gateway', $account, $key, $reason, fn (string $id, Secret $secret) => $gateways->replace($id, GatewayCredentials::API_KEY, $secret, $reason), 'gateway_account_secrets');
     }
 
     /** @return bool whether something was refused */
-    private function importSzamlazz(Mode $mode, string $reason, InvoicerCredentials $invoicers): bool
+    private function importInvoicer(string $provider, Mode $mode, string $reason, InvoicerCredentials $invoicers): bool
     {
         $key = trim((string) Config::get($mode->isLive() ? 'ventpay.invoicing.szamlazz.agent_key' : 'ventpay.invoicing.szamlazz.test_agent_key', ''));
-        $account = DB::table('invoicer_accounts')->where('provider', 'szamlazz')->where('livemode', $mode->isLive())->where('active', true)->first(['id', 'credential_source']);
+        $account = DB::table('invoicer_accounts')->where('provider', $provider)->where('livemode', $mode->isLive())->where('active', true)->first(['id', 'credential_source']);
 
         return $this->import('invoicer', $account, $key, $reason, fn (string $id, Secret $secret) => $invoicers->replace($id, InvoicerCredentials::AGENT_KEY, $secret, $reason), 'invoicer_account_secrets');
     }

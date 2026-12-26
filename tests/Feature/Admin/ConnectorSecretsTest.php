@@ -220,8 +220,9 @@ it('(P13) the idempotency store keeps a KEYED digest of a secret request, never 
     $keys = [];
     foreach (['base64:'.base64_encode(str_repeat('a', 32)), 'base64:'.base64_encode(str_repeat('b', 32))] as $appKey) {
         config()->set('app.key', $appKey);
-        ($this->put)(($this->gatewayPath)(), $this->goodBody);
-        $keys[] = DB::table('idempotency_keys')->orderByDesc('created_at')->value('request_hash');
+        $key = (string) Str::uuid();
+        ($this->put)(($this->gatewayPath)(), $this->goodBody, key: $key);
+        $keys[] = DB::table('idempotency_keys')->where('key', $key)->value('request_hash');
     }
 
     expect($keys[0])->not->toBe($keys[1]);
