@@ -222,7 +222,7 @@ it('(P13) the idempotency store keeps a KEYED digest of a secret request, never 
         config()->set('app.key', $appKey);
         $key = (string) Str::uuid();
         ($this->put)(($this->gatewayPath)(), $this->goodBody, key: $key);
-        $keys[] = DB::table('idempotency_keys')->where('key', $key)->value('request_hash');
+        $keys[] = DB::table('idempotency_keys')->where('idempotency_key', $key)->value('request_hash');
     }
 
     expect($keys[0])->not->toBe($keys[1]);
