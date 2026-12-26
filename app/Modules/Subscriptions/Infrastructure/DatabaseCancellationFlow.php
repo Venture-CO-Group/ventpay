@@ -6,6 +6,7 @@ namespace App\Modules\Subscriptions\Infrastructure;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\Contracts\PriceResolver;
 use App\Modules\Catalog\Domain\Coupons\CouponNotApplicable;
 use App\Modules\Catalog\Domain\Coupons\CouponTerms;
 use App\Modules\Platform\Domain\Audit\AuditActor;
@@ -66,6 +67,7 @@ final class DatabaseCancellationFlow implements CancellationFlow
         private readonly Tenants $tenant,
         private readonly Subscriptions $subscriptions,
         private readonly Catalogue $catalogue,
+        private readonly PriceResolver $prices,
         private readonly Coupons $coupons,
         private readonly Reasons $reasons,
         private readonly AuditLog $audit,
@@ -500,18 +502,24 @@ final class DatabaseCancellationFlow implements CancellationFlow
             return ClosingCharge::None;
         }
 
-        $versions = array_map(
-            fn ($phase): string => $phase->planVersionId,
-            $this->subscriptions->phasesIn($subscription->id, $subscription->currentPeriodStart, $subscription->currentPeriodEnd),
-        );
+        // The version's derived price, if its phase carries one (HUMAN-QUEUE
+        // #178 (e)): a model question, but an FX-derived phase has no price row
+        // in the subscription's currency to ask the catalogue about.
+        $pins = [];
 
-        foreach (array_unique([$subscription->planVersionId, ...$versions]) as $versionId) {
-            $usage = $this->catalogue->priceFor(
+        foreach ($this->subscriptions->phasesIn($subscription->id, $subscription->currentPeriodStart, $subscription->currentPeriodEnd) as $phase) {
+            $pins[$phase->planVersionId] = $phase->fxPin;
+        }
+
+        foreach (array_unique([$subscription->planVersionId, ...array_keys($pins)]) as $versionId) {
+            $usage = $this->prices->resolve(
                 $versionId,
                 $subscription->currency,
                 $subscription->billingInterval,
                 $subscription->intervalCount,
-            )->definition->model->isUsageBased();
+                null,
+                $pins[$versionId] ?? null,
+            )->price->definition->model->isUsageBased();
 
             if ($usage) {
                 return ClosingCharge::Usage;

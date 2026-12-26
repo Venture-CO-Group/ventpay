@@ -100,6 +100,21 @@ final readonly class PriceDefinition
     }
 
     /**
+     * The same price in another currency at a derived amount (HUMAN-QUEUE #178
+     * (e)) — an FX-derived price. Fixed-unit models only, for the reason
+     * `withAmount()` gives: a tier table or a usage price has no single amount
+     * to convert, and converting each tier would be a second pricing model.
+     */
+    public function inCurrency(Money $amount): self
+    {
+        if (! $this->model->isOverridable()) {
+            throw new InvalidArgumentException("A '{$this->model->value}' price has no single amount to convert.");
+        }
+
+        return new self(...[...get_object_vars($this), 'currency' => $amount->currency, 'amount' => $amount]);
+    }
+
+    /**
      * The tier table has to be ordered, gapless and closed at exactly one end.
      * Every one of those is a wrong invoice if it slips through.
      */

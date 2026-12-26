@@ -169,12 +169,14 @@ final class PhaseProrationPlanner implements ProrationPlanner
         // quantity /change refuses is not priced. Every change, not only a
         // seat-only one (HUMAN-QUEUE #172, v1.34.1): a flat or metered price
         // carries one, and an omitted quantity inherits the seats it has.
-        SeatQuantity::assertAllowed($this->catalogue->priceFor(
+        SeatQuantity::assertAllowed($this->prices->resolve(
             $planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        )->definition, $quantity ?? $this->subscriptions->quantityOf($subscriptionId));
+            null,
+            $this->subscriptions->fxPinForChange($subscriptionId, $planVersionId),
+        )->price->definition, $quantity ?? $this->subscriptions->quantityOf($subscriptionId));
 
         // Both sides, the same as changeNow() asks before it writes.
         //
@@ -187,12 +189,14 @@ final class PhaseProrationPlanner implements ProrationPlanner
         // refused the same request. The missing test, not the missing need,
         // was what the measurement found.
         foreach ([$planVersionId, $subscription->planVersionId] as $version) {
-            $this->assertProratable($this->catalogue->priceFor(
+            $this->assertProratable($this->prices->resolve(
                 $version,
                 $subscription->currency,
                 $subscription->billingInterval,
                 $subscription->intervalCount,
-            ));
+                null,
+                $this->subscriptions->fxPinForChange($subscriptionId, $version),
+            )->price);
         }
 
         $phases = $this->phases($subscription);
@@ -210,6 +214,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // The pin the written phase would get, from the rule the change
             // itself asks — so the preview prices the phase it is previewing.
             priceCountry: $this->subscriptions->priceCountryForChange($subscriptionId, $planVersionId),
+            // A seat change keeps the derived price its phase carries; another
+            // version is derived afresh when priced (HUMAN-QUEUE #178 (e)).
+            fxPin: $this->subscriptions->fxPinForChange($subscriptionId, $planVersionId),
         );
 
         return $this->prorateAcross($subscription, [...$phases, $hypothetical], $this->currentPeriod($subscription));
@@ -482,6 +489,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
             $subscription->billingInterval,
             $subscription->intervalCount,
             $phase->priceCountry,
+            $phase->fxPin,
         )->price;
 
         if (! $price->definition->model->isProratableByDay() || $price->amount === null) {
