@@ -9,6 +9,10 @@ Every live switch stays `false` and none is added. `/v1` is untouched; no migrat
 bare install need no credential and no native library: without them the Null sealer is bound and nothing is sealed. ADR 0014;
 HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follows.
 
+### Fixed
+- **The production image pins phpredis 6.3.0** (`redis-6.3.0` in `Dockerfile`): the 6.4.0 PECL release made
+  `install-php-extensions` configure the `phpser` serializer, whose header the image lacks, and every fresh image build failed.
+
 ### Added
 - **Dependencies (owner-approved, 2026-12-26):** `venture/crypto-core ^0.2.1` and `venture/kms` (Composer VCS repositories), `ext-ffi`.
   `venture/kms ^0.3.0` (the tag of venture-kms PR #6; the branch first carried a commit pin until the tag existed);
