@@ -9,7 +9,7 @@ info:
     kliens kérdezze vissza az erőforrást, és NE küldje újra új kulccsal: az első kérés lefuthatott.
     A hibaformátum RFC 7807. A lapozás cursor alapú.
 servers:
-  - url: https://ventpay.app/v1
+  - url: https://pay.ventureco.app/v1
 paths:
   /entitlements:
     get:
