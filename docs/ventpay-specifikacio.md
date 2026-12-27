@@ -1055,7 +1055,7 @@ kezdés esetén február 28/29, majd vissza 31-re — nem „mindig a 28.".
 
 ## 18. API kontraktus
 
-Base: `https://ventpay.app/v1` · OpenAPI: `docs/openapi/ventpay-v1.yaml` (a `@venture/sdk`
+Base: `https://pay.ventureco.app/v1` · OpenAPI: `docs/openapi/ventpay-v1.yaml` (a `@venture/sdk`
 ebből generálódik, szerződéses teszt őrzi a szinkront).
 
 Auth: ventSSO JWT, `aud: ventpay`. Család app: `client_credentials`, scope-olva.
