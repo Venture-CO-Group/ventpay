@@ -355,8 +355,9 @@ paths:
         '409':
           description: >
             A váltás nem a jelenlegi periódusba esik (`period-not-current`),
-            vagy az előfizetés szünetel (`subscription-paused`). A `/change`
-            ugyanerre a két helyzetre ugyanezt válaszolja: a preview soha nem
+            az előfizetés szünetel (`subscription-paused`), vagy a kért csomag
+            másik terméké (`plan-of-another-product`). A `/change`
+            ugyanezekre a helyzetekre ugyanezt válaszolja: a preview soha nem
             ad árat olyan váltásra, amit a `/change` elutasítana.
           content:
             application/problem+json:
@@ -468,8 +469,9 @@ paths:
         '409':
           description: >
             Az előfizetés közben elmozdult, a periódus már lezárult
-            (`period-not-current`), vagy az előfizetés szünetel
-            (`subscription-paused`). Szüneteltetés alatt áll az óra, tehát
+            (`period-not-current`), a kért csomag másik terméké
+            (`plan-of-another-product`: másik termékre új checkout kell), vagy
+            az előfizetés szünetel (`subscription-paused`). Szüneteltetés alatt áll az óra, tehát
             nincs futó periódus, amibe a váltás beletartozna — előbb vissza
             kell térni belőle.
           content:
@@ -1737,7 +1739,7 @@ paths:
                   data: { $ref: '#/components/schemas/CheckoutSession' }
         '409':
           description: >
-            `subscription-already-held` — a vevőnek fut előfizetése (csomagváltás:
+            `subscription-already-held` — a vevőnek fut előfizetése ugyanarra a termékre (csomagváltás:
             `/subscriptions/{subscription}/change`, kártyacsere:
             `/billing-portal-sessions`), vagy `gateway-takes-no-new-charges`.
           content:
@@ -4244,7 +4246,7 @@ components:
             active: { type: boolean }
     CustomerLicence:
       type: object
-      required: [app, state, seats_used, seats_total, monthly_huf, kind, currency]
+      required: [app, state, seats_used, seats_total, monthly_huf, kind, currency, livemode]
       properties:
         app: { type: string, description: 'A termék kulcsa (a ventHub katalóguskulcsa, pl. `ventdocs`).' }
         state: { type: string, enum: [trialing, active, past_due] }
@@ -4253,6 +4255,7 @@ components:
         monthly_huf: { type: integer, nullable: true, description: 'Listaár egy hónapra, forintban, MNB-árfolyamon.' }
         kind: { type: string, enum: [paid, included] }
         currency: { type: string, minLength: 3, maxLength: 3, description: 'Az előfizetés saját devizája.' }
+        livemode: { type: boolean, description: 'Hamis: teszt világ, valódi fizetés nélkül — hozzáférést nem alapozhat meg.' }
     Problem:
       type: object
       description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.

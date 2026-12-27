@@ -29,6 +29,7 @@ use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
+use App\Modules\Subscriptions\Domain\PlanOfAnotherProduct;
 use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -1710,6 +1711,8 @@ final class DatabaseSubscriptions implements Subscriptions
             );
         }
 
+        $this->assertSameProduct($subscriptionId, (string) $row->plan_version_id, $planVersionId);
+
         if ($state->hasDocumentForPeriod()
             && $subscription->currentPeriodEnd->lessThanOrEqualTo(Date::now())) {
             // Only where the period is invoiced. A trial longer than one
@@ -1953,6 +1956,15 @@ final class DatabaseSubscriptions implements Subscriptions
         }
     }
 
+    private function assertSameProduct(string $subscriptionId, string $from, string $to): void
+    {
+        $products = $this->catalogue->productKeysOf([$from, $to]);
+
+        if (($products[$from] ?? null) !== ($products[$to] ?? null)) {
+            throw PlanOfAnotherProduct::make($subscriptionId, $to);
+        }
+    }
+
     private function currentQuantity(string $subscriptionId): int
     {
         $quantity = $this->table('subscription_phases')
@@ -1974,6 +1986,8 @@ final class DatabaseSubscriptions implements Subscriptions
                 "Plan version {$planVersionId} is not published, so nothing can be scheduled onto it."
             );
         }
+
+        $this->assertSameProduct($subscriptionId, (string) $row->plan_version_id, $planVersionId);
 
         // The boundary as every reader sees it. Nothing is written to the
         // subscription here — a request to schedule something for later has no

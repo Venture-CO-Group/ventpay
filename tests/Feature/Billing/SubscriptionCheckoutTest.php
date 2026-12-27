@@ -600,6 +600,35 @@ it('futó előfizetés mellé nem indít másodikat: 409', function () {
     expect($started['subscription_id'])->toBeString();
 });
 
+it('másik termékre futó előfizetés mellett is indít és aktivál — termékenként egy fut (ventHub, 2026-12-27)', function () {
+    checkout_provider();
+    $first = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->json('data');
+    checkout_provider('complete');
+    checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
+    app(RelayOutbox::class)->handle();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+    $version = $catalogue->draftVersion($catalogue->createPlan('venttask', 'pro', 'Pro')->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(2_990, $huf));
+    $task = $catalogue->publish($version->id)->id;
+    $this->context->forget();
+
+    checkout_provider();
+    $second = checkout_request('/v1/checkout-sessions', checkout_body(['plan_version_id' => $task]), $this->tenant->id)
+        ->assertCreated()->json('data');
+    checkout_provider('complete');
+    checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be02', 'object' => 'checkout.session']);
+    app(RelayOutbox::class)->handle();
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    $subscriptions = app(Subscriptions::class);
+
+    expect($subscriptions->find((string) $first['subscription_id'])->state)->toBe(SubscriptionState::Active)
+        ->and($subscriptions->find((string) $second['subscription_id'])->state)->toBe(SubscriptionState::Active);
+});
+
 it('a kérés hibáit a fogyasztó app nyelvén mondja: nincs ár, nincs név, nincs scope, nincs kulcs', function () {
     checkout_provider();
 

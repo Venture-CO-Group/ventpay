@@ -27,6 +27,16 @@ partial unique index + a format check). Decisions and open questions: HUMAN-QUEU
 
 ## [Unreleased]
 
+- A plan change stays inside the subscription's product: `/preview`, `/change`, the seat-and-plan `PATCH` and a
+  scheduled change answer 409 `plan-of-another-product`. Without it a change could leave a customer with two
+  running subscriptions to one product, which the checkout refuses.
+- `ventpay:seed-venthub-catalog`: ventHub's plans (ventSuite and ten single apps, 32 plans, monthly and yearly,
+  net EUR; owner decision 2026-12-27) on the `venthub` tenant; prints ventHub's `BILLING_PLANS_JSON`.
+- `POST /v1/checkout-sessions`: one running subscription per PRODUCT instead of per customer, so an
+  organisation can hold ventMail and ventTask side by side. The same product still answers 409
+  `subscription-already-held`; a tenant that sells one product sees no change.
+- `GET /v1/customers/{customer}/licences`: additive `livemode`. ventSSO grants access only on `true`.
+
 - `/health` and `/up` in the Venture family's health format (`application/health+json`, read by
   ventHub). `/health`: `status` `pass`/`warn`/`fail`, `version` (the release tag, `null` for a `dev`
   build) and `checks` per component — `database`, `cache` (Redis), plus `queue` (Horizon, when the

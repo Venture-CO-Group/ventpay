@@ -8,7 +8,8 @@ use App\Modules\Platform\Domain\Problem\Conflict;
 use RuntimeException;
 
 /**
- * A checkout for a customer who already holds a running subscription.
+ * A checkout for a customer who already holds a running subscription to the
+ * same product.
  *
  * Changing plans is `/v1/subscriptions/{id}/change`, and replacing a card is
  * the card page; a second subscription next to the first would bill both.

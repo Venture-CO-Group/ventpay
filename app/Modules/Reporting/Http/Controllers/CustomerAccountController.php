@@ -7,6 +7,7 @@ namespace App\Modules\Reporting\Http\Controllers;
 use App\Http\Problem\Problem;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Reporting\Domain\Contracts\CustomerAccountReport;
 use App\Modules\Reporting\Domain\CustomerAccount\CustomerLicence;
 use App\Modules\Reporting\Domain\CustomerAccount\SpendNotConvertible;
@@ -35,6 +36,7 @@ final class CustomerAccountController
     public function __construct(
         private readonly Customers $customers,
         private readonly CustomerAccountReport $report,
+        private readonly TenantContext $tenants,
     ) {}
 
     public function licences(string $customer): JsonResponse
@@ -55,6 +57,9 @@ final class CustomerAccountController
                 'monthly_huf' => $licence->monthlyHuf,
                 'kind' => $licence->kind,
                 'currency' => $licence->currency,
+                // Additive (2026-12-27): false is a test-card subscription. A
+                // reader that hands out access must not act on it (ventSSO).
+                'livemode' => $this->tenants->mode()->isLive(),
             ], $this->report->licences($found->id, Carbon::now())),
         ]));
     }
