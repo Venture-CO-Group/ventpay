@@ -3,6 +3,13 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [Unreleased] — ventWatch catalogue
+
+- `php artisan ventpay:seed-ventwatch-catalog`: ventWatch's five plans (Civil, Starter, Growth, Business, Agency)
+  on the `ventwatch` tenant, net EUR, yearly (12 x the site's monthly figure) and, for Starter/Growth/Business,
+  monthly; the 15 entitlement keys ventWatch reads. Idempotent; a drifted plan is reported, never changed.
+  Data only: no migration, no `/v1` change, no new dependency.
+
 ## [1.53.0] — unreleased — M7.11 per-currency statements
 
 Every live switch stays `false`; the ledger is not written (all reads); **no existing golden fixture
