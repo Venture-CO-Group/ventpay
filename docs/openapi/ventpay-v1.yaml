@@ -25,6 +25,13 @@ paths:
         `product` nélkül az ügyfél EGY, nyertes előfizetése a válasz. Ha egy
         ügyfél több app előfizetését tartja, az app a `product` paraméterrel
         CSAK a saját termékéét kérdezi le.
+        Megszakadt fizetés: a be nem fejezett checkout előfizetése
+        `status: incomplete`, lejárva `incomplete_expired`, `access: revoked`
+        (a `plan` ilyenkor is kitöltött).
+
+        Plan-engedélylistás hívó 404-et (`customer-not-found`) kap arra az
+        ügyfélre, akinek a válaszadó planja nincs a listáján — akkor is, ha az
+        a saját termékének egy újonnan felvett planja.
       operationId: getEntitlements
       security:
         - serviceToken: [entitlements.read]
@@ -45,14 +52,17 @@ paths:
             200, `access: revoked`, `status: none` — az ismeretlen ügyfél
             továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is
             visz, az `etag` pedig termékenként más. Elírt termékkulcs is
-            `revoked`-ot ad. Plan-engedélylistás hívó csak olyan termékről
+            `revoked`-ot ad. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64
+            karakter; más 422. Plan-engedélylistás hívó csak olyan termékről
             kérdezhet, amelynek van publikált planja a listáján; másról 404,
             az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő
-            bármely termékéről kérdezhet. Üres érték 422.
+            bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader`
+            a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422.
           schema:
             type: string
             minLength: 1
-            maxLength: 120
+            maxLength: 64
+            pattern: '^[a-z0-9_-]+$'
         - name: If-None-Match
           in: header
           required: false

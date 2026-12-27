@@ -173,7 +173,12 @@ it('answers 404 for an unknown or foreign customer', function (string $reference
 
 it('refuses an empty or malformed product instead of ignoring it', function (string $query) {
     product_get('customer_ref=venthub:org_1&'.$query)->assertStatus(422);
-})->with(['product=', 'product[]=ventwatch', 'product='.str_repeat('a', 121)]);
+})->with([
+    'product=', 'product[]=ventwatch', 'product='.str_repeat('a', 65),
+    // Not the catalogue's key shape, invalid UTF-8 included: 422, never 500.
+    'product=%FF', 'product=vent%FFwatch', 'product=%C3%28', 'product=VentWatch', 'product=vent%20watch',
+    'product=ventwatch%3Ax', 'product=vent%00watch',
+]);
 
 it('changes the product etag with the product subscription, through the relay', function () {
     $before = product_get('customer_ref=venthub:org_1&product=ventwatch')->json('etag');
@@ -304,3 +309,20 @@ it('tells a consumer about a non-winning subscription through subscription.chang
         ->and(array_map(fn (string $line): string => Str::after($line, ' '), $events))
         ->toBe(['subscription.changed', 'subscription.changed']);
 });
+
+it('answers revoked with the plan filled in for an abandoned checkout', function (SubscriptionState $state) {
+    in_test_world(function () use ($state) {
+        $customer = app(Customers::class)->create('Félbehagyó Kft.', null, 'venthub:org_abandoned')->id;
+        $id = app(Subscriptions::class)->create(customerId: $customer, planVersionId: $this->watch['version'], currency: 'EUR')->id;
+
+        if (app(Subscriptions::class)->find($id)->state !== $state) {
+            app(Subscriptions::class)->transition($id, $state, 'teszt');
+        }
+    });
+
+    product_get('customer_ref=venthub:org_abandoned&product=ventwatch')
+        ->assertOk()
+        ->assertJsonPath('status', $state->value)
+        ->assertJsonPath('access', 'revoked')
+        ->assertJsonPath('plan', 'starter');
+})->with([SubscriptionState::Incomplete, SubscriptionState::IncompleteExpired]);

@@ -3,12 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\PriceOverrides;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
@@ -120,3 +122,175 @@ it('bérlő nélkül nem hoz létre semmit', function () {
 
     expect(Tenant::query()->where('slug', 'venthub')->exists())->toBeFalse();
 });
+
+/*
+ * Production ran the first definition of the ventWatch plans (2026-12-27): the reviewed prices, two limits.
+ * `--revise-limits` moves them to the full set by publishing a NEW version.
+ */
+
+/** @return array<string, string> tier => version id */
+function venthub_old_watch_plans(string $tenantId, int $growthMonthly = 46_800): array
+{
+    return app(TenantContext::class)->runFor($tenantId, function () use ($growthMonthly) {
+        $catalogue = app(Catalogue::class);
+        $eur = app(Currencies::class)->get('EUR');
+        $versions = [];
+
+        foreach ([
+            'starter' => ['Starter', 348_000, 34_800, 3, 10_000],
+            'growth' => ['Growth', 468_000, $growthMonthly, 10, 50_000],
+            'business' => ['Business', 708_000, 70_800, 30, 250_000],
+        ] as $tier => [$name, $year, $month, $topics, $mentions]) {
+            $version = $catalogue->draftVersion($catalogue->createPlan('ventwatch', $tier, $name)->id);
+            $catalogue->addPrice($version->id, $eur, 'year', PricingModel::Flat, Money::of($year, $eur));
+            $catalogue->addPrice($version->id, $eur, 'month', PricingModel::Flat, Money::of($month, $eur));
+            $catalogue->setFeature($version->id, 'topics.max', $topics);
+            $catalogue->setFeature($version->id, 'mentions.monthly', $mentions);
+            $versions[$tier] = $catalogue->publish($version->id)->id;
+        }
+
+        return $versions;
+    }, Mode::Test);
+}
+
+/** @return array{plans: int, versions: int, prices: int, audit: int} */
+function venthub_catalog_counts(string $tenantId): array
+{
+    return app(TenantContext::class)->runFor($tenantId, fn () => [
+        'plans' => DB::table('plans')->count(),
+        'versions' => DB::table('plan_versions')->count(),
+        'prices' => DB::table('prices')->count(),
+        'audit' => DB::table('audit_logs')->count(),
+    ], Mode::Test);
+}
+
+it('a --revise-limits nélkül a régi ventWatch csomagot jelenti és nem nyúl hozzá', function () {
+    $tenant = venthub_tenant();
+    $old = venthub_old_watch_plans($tenant->id);
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog'))->toBe(1)
+        ->and(Artisan::output())->toContain('ventwatch/starter: other limits')->not->toContain('BILLING_PLANS_JSON=');
+
+    app(TenantContext::class)->runFor($tenant->id, function () use ($old) {
+        foreach ($old as $version) {
+            expect(app(Catalogue::class)->currentVersion(app(Catalogue::class)->version($version)->planId)?->id)->toBe($version);
+        }
+    }, Mode::Test);
+});
+
+it('a --revise-limits új verziót publikál azonos árakkal, a régit érintetlenül hagyja, auditálva', function () {
+    $tenant = venthub_tenant();
+    $old = venthub_old_watch_plans($tenant->id);
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true]))->toBe(0);
+    $output = Artisan::output();
+    $rows = venthub_rows();
+
+    expect($output)->toContain('Replace ventHub\'s BILLING_PLANS_JSON')->toContain('ventwatch/growth: new version 2');
+
+    app(TenantContext::class)->runFor($tenant->id, function () use ($old, $rows, $output) {
+        $catalogue = app(Catalogue::class);
+
+        foreach ($old as $tier => $oldId) {
+            $new = $catalogue->currentVersion($catalogue->version($oldId)->planId);
+            $listed = array_unique(array_column(array_filter($rows, fn ($r) => [$r['app'], $r['tier']] === ['ventwatch', $tier]), 'id'));
+
+            expect($new?->version)->toBe(2)
+                ->and(array_values($listed))->toBe([$new->id])
+                ->and($output)->toContain($new->id)
+                ->and($catalogue->featuresFor($new->id))->toHaveCount(15)
+                ->and($catalogue->featuresFor($oldId))->toHaveCount(2);
+
+            foreach (['month', 'year'] as $interval) {
+                expect($catalogue->priceFor($new->id, 'EUR', $interval)->amount?->amountMinor)
+                    ->toBe($catalogue->priceFor($oldId, 'EUR', $interval)->amount?->amountMinor);
+            }
+
+            expect(DB::table('audit_logs')->where('action', 'plan_version.published')->where('resource_id', $new->id)->exists())->toBeTrue();
+        }
+    }, Mode::Test);
+
+    // A second run finds nothing to do.
+    $after = venthub_catalog_counts($tenant->id);
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true]))->toBe(0)
+        ->and(Artisan::output())->not->toContain('new version')->not->toContain('Replace ventHub')
+        ->and(venthub_catalog_counts($tenant->id))->toBe($after);
+});
+
+it('egyetlen elutasított csomagnál a --revise-limits semmit nem ír', function (Closure $spoil, string $why) {
+    $tenant = venthub_tenant();
+    venthub_old_watch_plans($tenant->id, $why === 'another month price' ? 1_000 : 46_800);
+    app(TenantContext::class)->runFor($tenant->id, fn () => $spoil(app(Catalogue::class)), Mode::Test);
+    $before = venthub_catalog_counts($tenant->id);
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain("ventwatch/growth: {$why}")->not->toContain('BILLING_PLANS_JSON=')
+        // Not even the plans that do not exist yet.
+        ->and(venthub_catalog_counts($tenant->id))->toBe($before);
+})->with([
+    'another price' => [fn () => null, 'another month price'],
+    // A new version would silently drop what was added by hand.
+    'an extra price' => [fn () => venthub_growth_version(function (Catalogue $catalogue, string $version) {
+        $huf = app(Currencies::class)->get('HUF');
+        $catalogue->addPrice($version, $huf, 'month', PricingModel::Flat, Money::of(190_000, $huf));
+    }), 'prices beyond the reviewed ones'],
+    'a country price' => [fn () => venthub_growth_version(fn () => null, countryPrice: true), 'prices beyond the reviewed ones'],
+]);
+
+it('a --revise-limits egy tranzakció: félúton elbukva semmi nem marad', function () {
+    $tenant = venthub_tenant();
+    venthub_old_watch_plans($tenant->id);
+    $before = venthub_catalog_counts($tenant->id);
+    $published = 0;
+
+    DB::listen(function (QueryExecuted $query) use (&$published) {
+        // The third publish of the run fails, after two went through.
+        if (str_starts_with($query->sql, 'update "plan_versions"') && ++$published === 3) {
+            throw new RuntimeException('publish down');
+        }
+    });
+
+    expect(fn () => Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true]))->toThrow(RuntimeException::class, 'publish down')
+        ->and(venthub_catalog_counts($tenant->id))->toBe($before);
+});
+
+it('a --dry-run felsorolja a változást és semmit nem ír', function () {
+    $tenant = venthub_tenant();
+    venthub_old_watch_plans($tenant->id);
+    $before = venthub_catalog_counts($tenant->id);
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true, '--dry-run' => true]))->toBe(0)
+        ->and(Artisan::output())
+        ->toContain('ventwatch/starter: would publish a new version')
+        ->toContain('sources.tier: none -> 2')
+        ->toContain('ventmail/starter: would create')
+        ->not->toContain('BILLING_PLANS_JSON=')
+        ->and(venthub_catalog_counts($tenant->id))->toBe($before);
+});
+
+/**
+ * A hand-made change on ventwatch/growth: a newer published version with the reviewed EUR prices and old limits,
+ * plus whatever `$extra` adds to it.
+ */
+function venthub_growth_version(Closure $extra, bool $countryPrice = false): void
+{
+    $catalogue = app(Catalogue::class);
+    $eur = app(Currencies::class)->get('EUR');
+    $planId = (string) DB::table('plans')->join('products', 'products.id', '=', 'plans.product_id')
+        ->where('products.key', 'ventwatch')->where('plans.key', 'growth')->value('plans.id');
+    $version = $catalogue->draftVersion($planId);
+    $catalogue->addPrice($version->id, $eur, 'year', PricingModel::Flat, Money::of(468_000, $eur));
+    $catalogue->addPrice($version->id, $eur, 'month', PricingModel::Flat, Money::of(46_800, $eur));
+    $catalogue->setFeature($version->id, 'topics.max', 10);
+
+    if ($countryPrice) {
+        // A draft has no `priceFor()`, so the id is read directly.
+        $price = (string) DB::table('prices')->where('plan_version_id', $version->id)->where('billing_interval', 'month')->value('id');
+        app(PriceOverrides::class)->set($price, 'RO', Money::of(30_000, $eur));
+    } else {
+        $extra($catalogue, $version->id);
+    }
+
+    $catalogue->publish($version->id);
+}

@@ -46,7 +46,10 @@ final class EntitlementController
             'customer_ref' => ['required', 'string', 'max:255'],
             // `required` once present: an empty `product=` must not silently
             // answer with whichever product wins.
-            'product' => ['sometimes', 'required', 'string', 'max:120'],
+            // The catalogue's own key shape (`PlanController`), which also
+            // keeps bytes that are not UTF-8 away from the database. `\z`,
+            // not `$`: `$` lets a trailing newline through.
+            'product' => ['sometimes', 'required', 'string', 'max:64', 'regex:/^[a-z0-9_-]+\z/'],
         ]);
 
         $product = $validated['product'] ?? null;

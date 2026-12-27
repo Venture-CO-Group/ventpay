@@ -111,6 +111,22 @@ Ezért egy több termékes bérlőn (`venthub`):
   a ventHubé mellett. A szűrő az ügyfélre szűr, termékre nem: a többi app
   eseményeit is megkapod.
 
+Amit a lekérdezés adhat, és kezelni kell:
+
+- **Megszakadt fizetés:** `status: incomplete`, lejárva `incomplete_expired`,
+  `access: revoked`. A `plan` ilyenkor is kitöltött, ezért az `access` dönt,
+  nem a `plan` megléte.
+- **Plan-engedélylistás hívó:** 404 `customer-not-found` arra az ügyfélre,
+  akinek a planja nincs a listán. Új csomag felvétele után a listát is frissíteni
+  kell, különben az új csomag vevője 404.
+
+Ajánlott regisztráció egy appnak: csak olvasó társ-kliens a SAJÁT terméke
+plan-azonosítóival:
+`ventpay:register-service-client venthub <client-id> --prefix=venthub
+--scope=entitlements.read --reader --plan=<plan-id> … --attest`. A
+plan-azonosító a planhez tartozik, új verzió (például `--revise-limits`) nem
+változtatja meg.
+
 Ismert hiány: a `subscription.created` payloadja nem visz `customer_ref`-et,
 tehát egy azonnal próbaidővel induló, nem nyertes előfizetésről csak
 `customer_id` érkezik. Ugyanígy egy nem nyertes előfizetés megújulása (a

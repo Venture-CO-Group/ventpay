@@ -13,7 +13,8 @@ recorded in `PHASE.md`.
 - `ventpay:seed-venthub-catalog`: the three ventWatch plans now carry the full limit set (15 keys), prices
   unchanged. Production ran the earlier definition (2026-12-27), so there the three are reported as `other limits`
   and left untouched until it is run with `--revise-limits`, which publishes a new version with the same prices and
-  the reviewed limits. The version ids change: ventHub's `BILLING_PLANS_JSON` has to be replaced.
+  the reviewed limits (all plans or none; `--dry-run` lists the changes first). The version ids change: ventHub's
+  `BILLING_PLANS_JSON` has to be replaced. Existing subscriptions stay on their version.
 
 ## [1.54.0] — 2026-12-27 — ventHub's catalogue, one subscription per product
 
