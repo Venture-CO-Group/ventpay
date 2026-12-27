@@ -355,8 +355,9 @@ paths:
         '409':
           description: >
             A váltás nem a jelenlegi periódusba esik (`period-not-current`),
-            vagy az előfizetés szünetel (`subscription-paused`). A `/change`
-            ugyanerre a két helyzetre ugyanezt válaszolja: a preview soha nem
+            az előfizetés szünetel (`subscription-paused`), vagy a kért csomag
+            másik terméké (`plan-of-another-product`). A `/change`
+            ugyanezekre a helyzetekre ugyanezt válaszolja: a preview soha nem
             ad árat olyan váltásra, amit a `/change` elutasítana.
           content:
             application/problem+json:
@@ -468,8 +469,9 @@ paths:
         '409':
           description: >
             Az előfizetés közben elmozdult, a periódus már lezárult
-            (`period-not-current`), vagy az előfizetés szünetel
-            (`subscription-paused`). Szüneteltetés alatt áll az óra, tehát
+            (`period-not-current`), a kért csomag másik terméké
+            (`plan-of-another-product`: másik termékre új checkout kell), vagy
+            az előfizetés szünetel (`subscription-paused`). Szüneteltetés alatt áll az óra, tehát
             nincs futó periódus, amibe a váltás beletartozna — előbb vissza
             kell térni belőle.
           content:

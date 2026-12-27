@@ -23,6 +23,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
+use App\Modules\Subscriptions\Domain\PlanOfAnotherProduct;
 use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -148,6 +149,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
             throw new InvalidArgumentException(
                 "Plan version {$planVersionId} is not published, so nothing can move onto it."
             );
+        }
+
+        $products = $this->catalogue->productKeysOf([$subscription->planVersionId, $planVersionId]);
+
+        if (($products[$subscription->planVersionId] ?? null) !== ($products[$planVersionId] ?? null)) {
+            // The refusal changeNow() makes, in the same place.
+            throw PlanOfAnotherProduct::make($subscriptionId, $planVersionId);
         }
 
         // The same plan version is a seat-only change (v1.33.0) — priced by the

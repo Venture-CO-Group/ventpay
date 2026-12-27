@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: cdbcce2f065e4153292a6feb74cb386bc9b543fd520fb616a010bcac8e026972
+// Source: 904653db3ef315c036dd3a6f1f2e217ac274e331af828666a0d555478db32548
 
-export const VENTPAY_OPENAPI_SHA256 = 'cdbcce2f065e4153292a6feb74cb386bc9b543fd520fb616a010bcac8e026972'
+export const VENTPAY_OPENAPI_SHA256 = '904653db3ef315c036dd3a6f1f2e217ac274e331af828666a0d555478db32548'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
