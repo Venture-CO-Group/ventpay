@@ -10,10 +10,12 @@ recorded in `PHASE.md`.
   is 200 `revoked`; the answer then also carries `product` and `livemode`, and has its own ETag. A plan-listed
   service client may only ask about products on its list (404 otherwise). Without `product` the answer, its bytes
   and its ETag are unchanged. A product-scoped read records no snapshot and emits no `entitlement.changed`.
+- `GET /v1/entitlements`: a `customer_ref` that is not UTF-8, or holds a NUL byte, is 422 instead of 500.
 - `ventpay:seed-venthub-catalog`: the three ventWatch plans now carry the full limit set (15 keys, daily YouTube
   units 100 / 300 / 1 000), prices unchanged. Production ran the earlier definition (2026-12-27), so there the three are reported as `other limits`
   and left untouched until it is run with `--revise-limits`, which publishes a new version with the same prices and
-  the reviewed limits (all plans or none; `--dry-run` lists the changes first). The version ids change: ventHub's
+  the reviewed limits (all plans or none; `--dry-run` lists the changes first; a plan with an unpublished draft
+  newer than its current version is refused). The version ids change: ventHub's
   `BILLING_PLANS_JSON` has to be replaced. Existing subscriptions stay on their version.
 
 ## [1.54.0] — 2026-12-27 — ventHub's catalogue, one subscription per product

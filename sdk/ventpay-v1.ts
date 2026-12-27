@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 75a984b09be8bf3d69d29075116cab1bc95818c0ace4b909d74b34622bd2b623
+// Source: 631ef78eb0c740f90922a33ac39d9c1a17b7d4c079503ea9bf3f8cd1c43a267d
 
-export const VENTPAY_OPENAPI_SHA256 = '75a984b09be8bf3d69d29075116cab1bc95818c0ace4b909d74b34622bd2b623'
+export const VENTPAY_OPENAPI_SHA256 = '631ef78eb0c740f90922a33ac39d9c1a17b7d4c079503ea9bf3f8cd1c43a267d'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -637,7 +637,7 @@ export interface Money {
 
 /** Path and query parameters of `getEntitlements`. */
 export interface GetEntitlementsParams {
-  /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. */
+  /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. Érvénytelen UTF-8 vagy NUL bájt 422. */
   customer_ref: string
   /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64 karakter; más 422. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader` a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422. */
   product?: string

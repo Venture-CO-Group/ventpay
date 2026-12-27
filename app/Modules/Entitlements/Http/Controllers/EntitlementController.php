@@ -43,7 +43,8 @@ final class EntitlementController
     public function show(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'customer_ref' => ['required', 'string', 'max:255'],
+            // UTF-8 without NUL: the database refuses anything else, as a 500.
+            'customer_ref' => ['required', 'string', 'max:255', 'regex:/^[^\x00]*\z/u'],
             // `required` once present: an empty `product=` must not silently
             // answer with whichever product wins.
             // The catalogue's own key shape (`PlanController`), which also

@@ -326,3 +326,10 @@ it('answers revoked with the plan filled in for an abandoned checkout', function
         ->assertJsonPath('access', 'revoked')
         ->assertJsonPath('plan', 'starter');
 })->with([SubscriptionState::Incomplete, SubscriptionState::IncompleteExpired]);
+
+it('refuses a customer_ref the database cannot read with 422, never 500', function (string $query) {
+    product_get($query)->assertStatus(422);
+})->with([
+    'customer_ref=%FF', 'customer_ref=venthub%3A%FF', 'customer_ref=venthub%3Ao%00rg',
+    'customer_ref=%FF&product=ventwatch', 'customer_ref=venthub%3Ao%00rg&product=ventwatch',
+]);

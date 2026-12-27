@@ -39,7 +39,9 @@ paths:
         - name: customer_ref
           in: query
           required: true
-          description: A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`.
+          description: >
+            A fogyasztó app saját hivatkozása az ügyfélre, például
+            `ventstudio:tenant_42`. Érvénytelen UTF-8 vagy NUL bájt 422.
           schema:
             type: string
             maxLength: 255

@@ -44,7 +44,8 @@ use InvalidArgumentException;
  * only the limits differ, a new version with the same prices and the reviewed
  * limits is published. The published version is not touched and its
  * subscriptions stay on it; the version ids ventHub sells change. All or
- * nothing: one refused plan and nothing is written.
+ * nothing: one refused plan and nothing is written. A plan with an unpublished
+ * draft newer than its current version is refused too.
  */
 final class VentpaySeedVenthubCatalogCommand extends Command
 {
@@ -198,6 +199,10 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             $problems = [];
             $pending = [];
 
+            if ($revise) {
+                $this->lockPlans();
+            }
+
             // Everything is judged before anything is written.
             foreach (self::PLANS as $product => $plans) {
                 foreach ($plans as $tier => $terms) {
@@ -205,7 +210,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
                     $problem = $planId === null ? null : $this->differs($catalogue, $planId, $terms);
 
                     if ($problem === self::OTHER_LIMITS && $revise) {
-                        $problem = $this->holdsMore($planId) ? 'prices beyond the reviewed ones' : null;
+                        $problem = $this->unrevisable((string) $planId);
                         $pending["{$product}/{$tier}"] = $problem === null;
                     }
 
@@ -261,6 +266,10 @@ final class VentpaySeedVenthubCatalogCommand extends Command
         if ($problems !== []) {
             // Nothing to paste: a list with holes would quietly stop selling a plan.
             $this->components->error('Not as reviewed, left untouched; a price change is a new version made in the admin: '.implode('; ', $problems));
+
+            if ($dryRun && $revise) {
+                $this->output->writeln('The real run would write nothing.');
+            }
 
             return self::FAILURE;
         }
@@ -327,6 +336,32 @@ final class VentpaySeedVenthubCatalogCommand extends Command
         }
 
         return $lines;
+    }
+
+    /**
+     * Held until the transaction ends, in one order so that two runs cannot deadlock: a draft made in the admin
+     * meanwhile waits for its plan row (its foreign key), so what was judged is what gets written over.
+     */
+    private function lockPlans(): void
+    {
+        DB::table('plans')
+            ->whereIn('product_id', DB::table('products')->whereIn('key', array_keys(self::PLANS))->select('id'))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id']);
+    }
+
+    /** Why a plan whose limits differ may not get a new version, or null when it may. */
+    private function unrevisable(string $planId): ?string
+    {
+        $draft = app(CatalogueBrowse::class)->plan($planId)?->plan->draftVersion;
+
+        if ($draft !== null) {
+            // Publishing over it would silently undo, say, a price change waiting in the admin.
+            return "an unpublished draft (version {$draft}) is waiting";
+        }
+
+        return $this->holdsMore($planId) ? 'prices beyond the reviewed ones' : null;
     }
 
     /**
