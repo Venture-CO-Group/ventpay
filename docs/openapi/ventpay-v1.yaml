@@ -1737,7 +1737,7 @@ paths:
                   data: { $ref: '#/components/schemas/CheckoutSession' }
         '409':
           description: >
-            `subscription-already-held` — a vevőnek fut előfizetése (csomagváltás:
+            `subscription-already-held` — a vevőnek fut előfizetése ugyanarra a termékre (csomagváltás:
             `/subscriptions/{subscription}/change`, kártyacsere:
             `/billing-portal-sessions`), vagy `gateway-takes-no-new-charges`.
           content:
@@ -4244,7 +4244,7 @@ components:
             active: { type: boolean }
     CustomerLicence:
       type: object
-      required: [app, state, seats_used, seats_total, monthly_huf, kind, currency]
+      required: [app, state, seats_used, seats_total, monthly_huf, kind, currency, livemode]
       properties:
         app: { type: string, description: 'A termék kulcsa (a ventHub katalóguskulcsa, pl. `ventdocs`).' }
         state: { type: string, enum: [trialing, active, past_due] }
@@ -4253,6 +4253,7 @@ components:
         monthly_huf: { type: integer, nullable: true, description: 'Listaár egy hónapra, forintban, MNB-árfolyamon.' }
         kind: { type: string, enum: [paid, included] }
         currency: { type: string, minLength: 3, maxLength: 3, description: 'Az előfizetés saját devizája.' }
+        livemode: { type: boolean, description: 'Hamis: teszt világ, valódi fizetés nélkül — hozzáférést nem alapozhat meg.' }
     Problem:
       type: object
       description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.

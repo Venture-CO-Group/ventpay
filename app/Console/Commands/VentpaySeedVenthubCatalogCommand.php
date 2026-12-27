@@ -1,0 +1,255 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console\Commands;
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\Mode;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+/**
+ * What ventHub sells (owner decision 2026-12-27: the prices on ventureco.app are
+ * confirmed): the ventSuite packages and the single apps, on the `venthub`
+ * tenant, net, in euro only — a price in another currency is a decision, never
+ * a conversion.
+ *
+ * One published version per plan with two prices: `month`, and `year` = twelve
+ * times the landing's "per month, paid yearly" price. The product key is
+ * ventHub's catalogue key, because that is what `/v1/customers/{}/licences`
+ * answers with and what ventSSO maps to a client. Per-person, per-site and
+ * per-domain plans are per unit: the subscription's quantity is the count.
+ *
+ * Not here, on purpose: ventSign's packs (one-time, not a subscription), the
+ * free plans (nothing to bill), extra people/brands and the 15 % set discount
+ * (not modelled yet), ventWatch's NGO and agency plans (agreed by hand).
+ *
+ * Idempotent: an existing plan is never changed — it is checked against the
+ * terms below and reported when it differs, and the command exits non-zero. A
+ * price change is a NEW version, made by a person in the admin.
+ */
+final class VentpaySeedVenthubCatalogCommand extends Command
+{
+    /** @var string */
+    protected $signature = 'ventpay:seed-venthub-catalog
+        {--json : Print only the BILLING_PLANS_JSON value for ventHub}';
+
+    /** @var string */
+    protected $description = 'Seed ventHub\'s plans (ventSuite and the single apps, monthly and yearly, net EUR) and print BILLING_PLANS_JSON';
+
+    private const TENANT = 'venthub';
+
+    private const CURRENCY = 'EUR';
+
+    /**
+     * product key => tier => [name, unit (null: one flat fee), € a month paid yearly, € a month paid monthly, limits]
+     *
+     * @var array<string, array<string, array{string, string|null, int, int, array<string, int|null>}>>
+     */
+    private const PLANS = [
+        'ventsuite' => [
+            'start' => ['Start', null, 219, 263, ['people.max' => 3, 'signatures.monthly' => 25]],
+            'team' => ['Team', null, 449, 539, ['people.max' => 10, 'signatures.monthly' => 100]],
+            'business' => ['Business', null, 999, 1199, ['people.max' => 25, 'signatures.monthly' => 500]],
+        ],
+        'ventpost' => [
+            'solo' => ['Solo', null, 39, 47, ['brands.max' => 1, 'channels.max' => 8, 'people.max' => 1, 'ai_drafts.monthly' => 30]],
+            'team' => ['Team', null, 59, 71, ['brands.max' => 3, 'channels.max' => 24, 'people.max' => 3, 'ai_drafts.monthly' => 150]],
+            'agency' => ['Agency', null, 109, 131, ['brands.max' => 10, 'channels.max' => 80, 'people.max' => 10, 'ai_drafts.monthly' => 500]],
+        ],
+        'ventmail' => [
+            'starter' => ['Starter', null, 19, 23, ['contacts.max' => 1_000, 'emails.monthly' => 10_000, 'domains.max' => 1]],
+            'growth' => ['Growth', null, 69, 83, ['contacts.max' => 5_000, 'emails.monthly' => 50_000, 'domains.max' => 5]],
+            'scale' => ['Scale', null, 119, 143, ['contacts.max' => 10_000, 'emails.monthly' => 100_000, 'domains.max' => null]],
+        ],
+        'venturl' => [
+            'starter' => ['Starter', null, 8, 10, ['links.monthly' => 500, 'qr_codes.monthly' => 50, 'domains.max' => 1]],
+            'growth' => ['Growth', null, 29, 35, ['links.monthly' => 3_000, 'qr_codes.monthly' => 500, 'domains.max' => 3]],
+            'business' => ['Business', null, 89, 107, ['links.monthly' => 20_000, 'qr_codes.monthly' => 5_000, 'domains.max' => 10]],
+        ],
+        'ventwatch' => [
+            'starter' => ['Starter', null, 290, 348, ['topics.max' => 3, 'mentions.monthly' => 10_000]],
+            'growth' => ['Growth', null, 390, 468, ['topics.max' => 10, 'mentions.monthly' => 50_000]],
+            'business' => ['Business', null, 590, 708, ['topics.max' => 30, 'mentions.monthly' => 250_000]],
+        ],
+        'ventstudio' => [
+            'site' => ['Site', 'site', 29, 35, ['storage_gb.per_unit' => 10]],
+            'business' => ['Business', 'site', 49, 59, ['storage_gb.per_unit' => 50, 'editors.per_unit' => 5]],
+            'shop' => ['Shop', 'site', 59, 71, ['storage_gb.per_unit' => 100, 'editors.per_unit' => 5]],
+        ],
+        'ventcookie' => [
+            'basic' => ['Basic', 'domain', 8, 10, ['page_views.per_unit_monthly' => 100_000, 'scan_pages.max' => 600]],
+            'pro' => ['Pro', 'domain', 19, 23, ['page_views.per_unit_monthly' => 300_000, 'scan_pages.max' => 4_000]],
+            'ultimate' => ['Ultimate', 'domain', 39, 47, ['page_views.per_unit_monthly' => null, 'scan_pages.max' => 8_000]],
+        ],
+        'venttask' => [
+            'team' => ['Team', 'person', 6, 8, ['projects.max' => null, 'guests.max' => 10, 'storage_gb.per_unit' => 10]],
+            'business' => ['Business', 'person', 11, 14, ['projects.max' => null, 'guests.max' => null, 'storage_gb.per_unit' => 50]],
+        ],
+        'ventdocs' => [
+            'personal' => ['Personal', null, 6, 8, ['people.max' => 1]],
+            'team' => ['Team', 'person', 9, 11, []],
+            'business' => ['Business', 'person', 11, 14, []],
+        ],
+        'ventvault' => [
+            'personal' => ['Personal', null, 3, 4, ['people.max' => 1, 'storage_gb.max' => 200]],
+            'team' => ['Team', 'person', 5, 6, ['storage_gb.per_unit' => 200]],
+            'business' => ['Business', 'person', 9, 11, ['storage_gb.per_unit' => 500]],
+        ],
+        'ventpass' => [
+            'personal' => ['Personal', null, 3, 4, ['people.max' => 1, 'storage_gb.max' => 1]],
+            'team' => ['Team', 'person', 5, 6, ['people.max' => 50]],
+            'business' => ['Business', 'person', 9, 11, []],
+        ],
+    ];
+
+    public function handle(Catalogue $catalogue, TenantContext $tenants, Currencies $currencies): int
+    {
+        // Never created here: ventHub's and ventSSO's service clients are already bound to this tenant's id, and a
+        // second `venthub` would be a catalogue nobody sells from.
+        $tenant = Tenant::query()->where('slug', self::TENANT)->first();
+
+        if ($tenant === null) {
+            $this->components->error('There is no venthub tenant.');
+
+            return self::FAILURE;
+        }
+
+        // The catalogue is shared by both worlds (owner decision, 2026-10-14); test is the one that always exists.
+        [$rows, $problems] = $tenants->runFor($tenant->id, function () use ($catalogue, $currencies): array {
+            $eur = $currencies->get(self::CURRENCY);
+            $rows = [];
+            $problems = [];
+
+            foreach (self::PLANS as $product => $plans) {
+                foreach ($plans as $tier => $terms) {
+                    $planId = $this->planId($product, $tier);
+                    $problem = $planId === null ? null : $this->differs($catalogue, $planId, $terms);
+
+                    if ($problem !== null) {
+                        $problems[] = "{$product}/{$tier}: {$problem}";
+
+                        continue;
+                    }
+
+                    $versionId = $planId === null
+                        ? $this->seed($catalogue, $eur, $product, $tier, $terms)
+                        : (string) $catalogue->currentVersion($planId)?->id;
+
+                    foreach (['year', 'month'] as $interval) {
+                        $rows[] = ['id' => $versionId, 'app' => $product, 'tier' => $tier, 'label' => $terms[0], 'currency' => self::CURRENCY, 'interval' => $interval]
+                            + ($terms[1] === null ? [] : ['unit' => $terms[1]]);
+                    }
+                }
+            }
+
+            return [$rows, $problems];
+        }, Mode::Test);
+
+        if ($problems !== []) {
+            // Nothing to paste: a list with holes would quietly stop selling a plan.
+            $this->components->error('Not as reviewed, left untouched; a price change is a new version made in the admin: '.implode('; ', $problems));
+
+            return self::FAILURE;
+        }
+
+        $json = json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+
+        if ((bool) $this->option('json')) {
+            $this->output->writeln($json, 32); // OUTPUT_RAW: a label is never read as console markup
+
+            return self::SUCCESS;
+        }
+
+        $this->components->info(sprintf('%d plans ready on tenant venthub (%s).', intdiv(count($rows), 2), $tenant->id));
+        $this->output->writeln('BILLING_PLANS_JSON='.$json, 32);
+
+        return self::SUCCESS;
+    }
+
+    private function planId(string $product, string $tier): ?string
+    {
+        $id = DB::table('plans')->join('products', 'products.id', '=', 'plans.product_id')
+            ->where('products.key', $product)->where('plans.key', $tier)->value('plans.id');
+
+        return $id === null ? null : (string) $id;
+    }
+
+    /**
+     * @param  array{string, string|null, int, int, array<string, int|null>}  $terms
+     */
+    private function seed(Catalogue $catalogue, Currency $eur, string $product, string $tier, array $terms): string
+    {
+        return DB::transaction(function () use ($catalogue, $eur, $product, $tier, $terms): string {
+            $version = $catalogue->draftVersion($catalogue->createPlan($product, $tier, $terms[0])->id);
+
+            foreach (self::prices($terms) as $interval => $minor) {
+                $catalogue->addPrice($version->id, $eur, $interval, self::model($terms), Money::of($minor, $eur));
+            }
+
+            foreach ($terms[4] as $feature => $limit) {
+                $catalogue->setFeature($version->id, $feature, $limit);
+            }
+
+            return $catalogue->publish($version->id)->id;
+        });
+    }
+
+    /**
+     * Why an existing plan is not the reviewed one, or null when it is.
+     *
+     * @param  array{string, string|null, int, int, array<string, int|null>}  $terms
+     */
+    private function differs(Catalogue $catalogue, string $planId, array $terms): ?string
+    {
+        $version = $catalogue->currentVersion($planId);
+
+        if ($version === null) {
+            return 'exists but has no published version';
+        }
+
+        foreach (self::prices($terms) as $interval => $minor) {
+            try {
+                $price = $catalogue->priceFor($version->id, self::CURRENCY, $interval);
+            } catch (InvalidArgumentException) {
+                return "no {$interval} EUR price";
+            }
+
+            if ($price->definition->model !== self::model($terms) || $price->amount?->amountMinor !== $minor) {
+                return "another {$interval} price";
+            }
+        }
+
+        $features = $catalogue->featuresFor($version->id);
+        $reviewed = $terms[4];
+        ksort($features);
+        ksort($reviewed);
+
+        return $features === $reviewed ? null : 'other limits';
+    }
+
+    /**
+     * @param  array{string, string|null, int, int, array<string, int|null>}  $terms
+     * @return array{month: int, year: int} in cents
+     */
+    private static function prices(array $terms): array
+    {
+        return ['month' => $terms[3] * 100, 'year' => $terms[2] * 12 * 100];
+    }
+
+    /**
+     * @param  array{string, string|null, int, int, array<string, int|null>}  $terms
+     */
+    private static function model(array $terms): PricingModel
+    {
+        return $terms[1] === null ? PricingModel::Flat : PricingModel::PerUnit;
+    }
+}

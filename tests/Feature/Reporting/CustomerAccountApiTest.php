@@ -158,7 +158,7 @@ it('a szervezet licenceit adja appkulccsal, forintban, a jogosultságot nem adó
     // Per seat: three seats at 1 990 Ft.
     expect($data['ventdocs'])->toBe([
         'app' => 'ventdocs', 'state' => 'active', 'seats_used' => null, 'seats_total' => 3,
-        'monthly_huf' => 5_970, 'kind' => 'paid', 'currency' => 'HUF',
+        'monthly_huf' => 5_970, 'kind' => 'paid', 'currency' => 'HUF', 'livemode' => false,
     ]);
     // 25,00 EUR at the MNB's 400: converted here, once.
     expect($data['ventsign']['monthly_huf'])->toBe(10_000)

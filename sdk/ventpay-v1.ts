@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: cd994aef4a28fdef16f901502272cb1bf7d0c23b1410e785ec95764472f25a40
+// Source: cdbcce2f065e4153292a6feb74cb386bc9b543fd520fb616a010bcac8e026972
 
-export const VENTPAY_OPENAPI_SHA256 = 'cd994aef4a28fdef16f901502272cb1bf7d0c23b1410e785ec95764472f25a40'
+export const VENTPAY_OPENAPI_SHA256 = 'cdbcce2f065e4153292a6feb74cb386bc9b543fd520fb616a010bcac8e026972'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -382,6 +382,8 @@ export interface CustomerLicence {
   kind: 'paid' | 'included'
   /** Az előfizetés saját devizája. */
   currency: string
+  /** Hamis: teszt világ, valódi fizetés nélkül — hozzáférést nem alapozhat meg. */
+  livemode: boolean
 }
 
 /** RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet. */

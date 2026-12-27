@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Application;
 
 use App\Modules\Billing\Domain\Checkout\SubscriptionAlreadyHeld;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
@@ -40,6 +41,7 @@ final readonly class SubscriptionCheckouts
         private Checkouts $checkouts,
         private DatabaseManager $database,
         private TenantContext $tenants,
+        private Catalogue $catalogue,
     ) {}
 
     public function start(
@@ -72,7 +74,7 @@ final readonly class SubscriptionCheckouts
                 return $this->subscriptions->find($this->subscriptionOf($earlier->clientReference) ?? '');
             }
 
-            foreach ($this->subscriptions->forCustomer($customerId) as $held) {
+            foreach ($this->ofSameProduct($customerId, $planVersionId) as $held) {
                 if ($held->state === SubscriptionState::Incomplete) {
                     // An earlier page nobody finished. It is left behind, not
                     // kept alongside: finished late, it activates nothing.
@@ -122,8 +124,8 @@ final readonly class SubscriptionCheckouts
 
             // The same lock `start()` takes, and the same question asked
             // again: a page finished while another subscription of the
-            // customer's is already running activates nothing — two running
-            // subscriptions are two charges every period.
+            // customer's to the same product is already running activates
+            // nothing — two running ones are two charges every period.
             $this->customers->lock($subscription->customerId);
             $subscription = $this->subscriptions->find($subscriptionId);
 
@@ -142,7 +144,7 @@ final readonly class SubscriptionCheckouts
                 return false;
             }
 
-            foreach ($this->subscriptions->forCustomer($subscription->customerId) as $held) {
+            foreach ($this->ofSameProduct($subscription->customerId, $subscription->planVersionId) as $held) {
                 if ($held->id !== $subscriptionId && ! in_array($held->state, [SubscriptionState::Incomplete, SubscriptionState::IncompleteExpired, SubscriptionState::Canceled], true)) {
                     Log::error('A checkout completed while the customer already holds a running subscription; not activated.', [
                         'checkout_id' => $checkoutId,
@@ -166,6 +168,27 @@ final readonly class SubscriptionCheckouts
             // active — one waiting per tenant (BillTenantNow).
             BillTenantNow::dispatch($this->tenants->id(), $this->tenants->mode())->afterCommit();
         }
+    }
+
+    /**
+     * The customer's subscriptions to the product this plan version belongs to.
+     *
+     * One running subscription PER PRODUCT (ventHub, 2026-12-27): an
+     * organisation buys ventMail and ventTask side by side, each its own
+     * subscription; a second one to the same app is still a double charge. A
+     * customer of a one-product tenant sees no difference. A version whose
+     * product cannot be told counts as the same product: refusing a sale is
+     * the smaller mistake.
+     *
+     * @return list<SubscriptionRef>
+     */
+    private function ofSameProduct(string $customerId, string $planVersionId): array
+    {
+        $held = $this->subscriptions->forCustomer($customerId);
+        $products = $this->catalogue->productKeysOf([$planVersionId, ...array_map(fn (SubscriptionRef $s): string => $s->planVersionId, $held)]);
+        $wanted = $products[$planVersionId] ?? null;
+
+        return array_values(array_filter($held, fn (SubscriptionRef $s): bool => $wanted === null || ($products[$s->planVersionId] ?? $wanted) === $wanted));
     }
 
     private function subscriptionOf(string $clientReference): ?string
