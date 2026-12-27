@@ -21,7 +21,11 @@ use App\Modules\Reporting\Domain\Accounting\ReportPeriod;
 use App\Modules\Reporting\Domain\Accounting\TrialBalanceRow;
 use App\Modules\Reporting\Domain\Accounting\VatBucket;
 use App\Modules\Reporting\Domain\Contracts\AccountingReports;
+use App\Modules\Reporting\Domain\Contracts\CurrencyStatementExports;
+use App\Modules\Reporting\Domain\Contracts\CurrencyStatements;
 use App\Modules\Reporting\Domain\Contracts\ReportExports;
+use App\Modules\Reporting\Domain\Statement\CurrencyStatement;
+use App\Modules\Reporting\Domain\Statement\StatementLine;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -47,6 +51,8 @@ final class ReportsController
         ReportExports $exports,
         Tenants $tenants,
         Currencies $currencies,
+        CurrencyStatements $currencyStatements,
+        CurrencyStatementExports $statementExports,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -58,7 +64,7 @@ final class ReportsController
         $subject = $identity instanceof SsoIdentity ? $identity->subject : '';
         $locale = MoneyDisplay::requestLocale();
 
-        return $scope->forTenant($tenantId, function () use ($request, $reports, $reconciliation, $exports, $tenants, $currencies, $tenantId, $subject, $locale): Response {
+        return $scope->forTenant($tenantId, function () use ($request, $reports, $reconciliation, $exports, $tenants, $currencies, $currencyStatements, $statementExports, $tenantId, $subject, $locale): Response {
             $zone = $tenants->timezone();
             $months = $this->months($zone);
             $labels = array_map(fn (ReportPeriod $p): string => $p->label(), $months);
@@ -70,6 +76,7 @@ final class ReportsController
             $period = $period !== null && in_array($period->label(), $labels, true) ? $period : $this->latestEnded($months);
 
             $bundle = $reports->bundle($period);
+            $statementBundle = $currencyStatements->forPeriod($period);
             // The selected month's readout is read once and reused; the other
             // eleven months need only whether they are closed: one query.
             $status = $reconciliation->forMonth($period->year, $period->month);
@@ -138,6 +145,18 @@ final class ReportsController
                     'createdAt' => $export->createdAt->toIso8601String(),
                 ], $exports->recent($subject, 8)),
                 'formats' => array_map(fn (ReportFormat $f): string => $f->value, ReportFormat::cases()),
+                // M7.11: one statement per currency, formatted here; the page adds nothing up.
+                'statements' => array_map(fn (CurrencyStatement $s): array => $this->statement($s, $locale), $statementBundle->statements),
+                'statementWithheld' => $statementBundle->withheld,
+                'statementExports' => array_map(fn ($export): array => [
+                    'id' => $export->id,
+                    'period' => $export->periodLabel(),
+                    'currency' => $export->currency,
+                    'format' => $export->format->value,
+                    'status' => $export->status,
+                    'createdAt' => $export->createdAt->toIso8601String(),
+                ], $statementExports->recent($subject, 8)),
+                'statementFormats' => ['csv', 'pdf'],
             ]);
         });
     }
@@ -170,6 +189,27 @@ final class ReportsController
         }
 
         return $months[0];
+    }
+
+    /** @return array<string, mixed> */
+    private function statement(CurrencyStatement $statement, string $locale): array
+    {
+        return [
+            'currency' => $statement->currency->code,
+            'lines' => array_map(fn (StatementLine $line): array => [
+                'account' => $line->account,
+                'name' => $line->name,
+                'opening' => $line->opening->displayIn($locale),
+                'debits' => $line->debits->displayIn($locale),
+                'credits' => $line->credits->displayIn($locale),
+                'closing' => $line->closing()->displayIn($locale),
+            ], $statement->lines),
+            'opening' => $statement->opening()->displayIn($locale),
+            'debits' => $statement->debits()->displayIn($locale),
+            'credits' => $statement->credits()->displayIn($locale),
+            'closing' => $statement->closing()->displayIn($locale),
+            'balances' => $statement->balances(),
+        ];
     }
 
     /** @return array<string, mixed> */

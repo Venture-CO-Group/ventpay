@@ -6,7 +6,7 @@ namespace App\Modules\Reporting\Domain\Accounting\Export;
 
 use Carbon\CarbonImmutable;
 
-/** A queued or finished report file, as its owner may see it. */
+/** A queued or finished report file (an accounting report or a currency statement), as its owner may see it. */
 final readonly class ReportExport
 {
     public function __construct(
@@ -20,6 +20,8 @@ final readonly class ReportExport
         public ?string $path,
         public ?CarbonImmutable $expiresAt,
         public CarbonImmutable $createdAt,
+        /** A per-currency statement (M7.11) names its currency; the accounting report does not. */
+        public ?string $currency = null,
     ) {}
 
     public function isDownloadable(CarbonImmutable $now): bool

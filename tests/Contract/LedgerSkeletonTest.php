@@ -59,6 +59,10 @@ const JOURNAL_ACCESS = [
     // riport ÁFA-bontásához. Összegző lekérdezés, írás nélkül; a teszt ezt is
     // kikényszeríti.
     'Ledger/Infrastructure/Query/DatabaseDocumentPostings.php' => false,
+    // Olvasó (M7.11): devizánként és számlánként a nyitó egyenleg és az időszak
+    // terhelése/jóváírása a devizánkénti kimutatáshoz. Összegző lekérdezés, írás
+    // nélkül; a teszt ezt is kikényszeríti.
+    'Ledger/Infrastructure/Query/DatabaseCurrencyPositions.php' => false,
 ];
 
 it('a ledgerbe egyetlen belépési pont vezet', function () {

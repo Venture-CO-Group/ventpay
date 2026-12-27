@@ -73,6 +73,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // pénzügyi írás, ezért ugyanez a szerepkör.
         'GET admin/reports' => 'finance',
         'POST admin/reports/exports' => 'finance',
+        'POST admin/reports/statements' => 'finance',
         'GET admin/reports/exports/{export}' => 'finance',
         'GET admin/reports/exports/{export}/download' => 'finance',
         'POST admin/reports/periods/{period}/close' => 'finance',

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3'
 import { VtBadge, VtBanner, VtButton, VtCard, VtDataTable, VtEmptyState, VtPageHeader, VtModal, type VtDataColumn } from '@venture-co-group/ui'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminRequest, SignedOut } from '../Composables/adminRequest'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -12,6 +12,9 @@ type FiscalRow = { number: string; kind: string; issuedAt: string; document: str
 type RunRow = { provider: string; from: string; until: string; currency: string; state: string; provider_total: string; recorded_total: string; ledger_total: string | null; openItems: number }
 type ExportRow = { id: string; period: string; format: string; status: string; createdAt: string }
 type PeriodChoice = { label: string; closed: boolean; ended: boolean }
+type StatementLineRow = { account: string; name: string; opening: string; debits: string; credits: string; closing: string }
+type StatementView = { currency: string; lines: StatementLineRow[]; opening: string; debits: string; credits: string; closing: string; balances: boolean }
+type StatementExportRow = { id: string; period: string; currency: string; format: string; status: string; createdAt: string }
 
 // Every figure arrives formatted by the server; the page adds nothing up.
 const props = defineProps<{
@@ -30,6 +33,10 @@ const props = defineProps<{
   payout?: { status: string }
   exports?: ExportRow[]
   formats?: string[]
+  statements?: StatementView[]
+  statementWithheld?: boolean
+  statementExports?: StatementExportRow[]
+  statementFormats?: string[]
 }>()
 
 const { t } = useI18n()
@@ -71,68 +78,87 @@ const runColumns = computed<VtDataColumn<RunRow & { key: string }>[]>(() => [
   { key: 'openItems', label: t('reports.openItems'), align: 'right', mono: true },
 ])
 
+const statementColumns = computed<VtDataColumn<StatementLineRow>[]>(() => [
+  { key: 'account', label: t('reports.account'), mono: true },
+  { key: 'name', label: t('reports.name') },
+  { key: 'opening', label: t('reports.statements.opening'), align: 'right', mono: true },
+  { key: 'debits', label: t('reports.statements.debits'), align: 'right', mono: true },
+  { key: 'credits', label: t('reports.statements.credits'), align: 'right', mono: true },
+  { key: 'closing', label: t('reports.statements.closing'), align: 'right', mono: true },
+])
+
+const statementExportColumns = computed<VtDataColumn<StatementExportRow>[]>(() => [
+  { key: 'currency', label: t('reports.statements.currency'), mono: true },
+  { key: 'period', label: t('reports.period'), mono: true },
+  { key: 'format', label: t('reports.statements.format'), mono: true },
+  { key: 'status', label: t('reports.statements.status') },
+])
+
+// The status is a closed set from the backend; the screen shows its translation, never the raw value.
+const statementExportRows = computed(() =>
+  (props.statementExports ?? []).map((r) => ({ ...r, status: t(`reports.statements.states.${r.status}`) })),
+)
+
 const vatRows = computed(() => (props.vat?.buckets ?? []).map((b, i) => ({ ...b, key: String(i) })))
 const runRows = computed(() => (props.psp?.runs ?? []).map((r, i) => ({ ...r, key: String(i) })))
 
 // --- Files -----------------------------------------------------------------
 type Poll = { status: 'queued' | 'ready' | 'failed' | 'expired'; download: string | null }
+type FileState = { working: string | null; failed: boolean; download: string | null; timer?: ReturnType<typeof setTimeout> }
 
-const working = ref<string | null>(null)
-const failed = ref(false)
-const download = ref<string | null>(null)
-let timer: ReturnType<typeof setTimeout> | undefined
+// The accounting report's files and the currency statements' files each keep their own state.
+const files = reactive<FileState>({ working: null, failed: false, download: null })
+const statementFiles = reactive<FileState>({ working: null, failed: false, download: null })
 
+// Each poller has its own timer: starting a statement poll must not cancel the report poll.
 onBeforeUnmount(() => {
-  if (timer !== undefined) clearTimeout(timer)
+  for (const state of [files, statementFiles]) {
+    if (state.timer !== undefined) clearTimeout(state.timer)
+  }
 })
 
-async function poll(url: string): Promise<void> {
+function giveUp(state: FileState): void {
+  state.failed = true
+  state.working = null
+}
+
+async function poll(url: string, state: FileState): Promise<void> {
   try {
     const answer = await adminRequest<Poll>('GET', url)
 
     if (answer === null || answer.status === 'failed' || answer.status === 'expired') {
-      failed.value = true
-      working.value = null
+      giveUp(state)
     } else if (answer.status === 'ready' && answer.download !== null) {
-      download.value = answer.download
-      working.value = null
+      state.download = answer.download
+      state.working = null
     } else {
-      timer = setTimeout(() => void poll(url), 2000)
+      state.timer = setTimeout(() => void poll(url, state), 2000)
     }
   } catch (e) {
     if (e instanceof SignedOut) window.location.reload()
-    else {
-      failed.value = true
-      working.value = null
-    }
+    else giveUp(state)
   }
 }
 
-async function requestFile(format: string): Promise<void> {
-  working.value = format
-  failed.value = false
-  download.value = null
+async function requestFrom(url: string, body: Record<string, string | undefined>, key: string, state: FileState): Promise<void> {
+  state.working = key
+  state.failed = false
+  state.download = null
 
   try {
-    const answer = await adminRequest<{ status: string; poll: string }>('POST', '/admin/reports/exports', {
-      body: { period: props.period, format },
-      write: true,
-    })
+    const answer = await adminRequest<{ status: string; poll: string }>('POST', url, { body, write: true })
 
-    if (answer === null) {
-      failed.value = true
-      working.value = null
-    } else {
-      void poll(answer.poll)
-    }
+    if (answer === null) giveUp(state)
+    else void poll(answer.poll, state)
   } catch (e) {
     if (e instanceof SignedOut) window.location.reload()
-    else {
-      failed.value = true
-      working.value = null
-    }
+    else giveUp(state)
   }
 }
+
+const requestFile = (format: string): Promise<void> => requestFrom('/admin/reports/exports', { period: props.period, format }, format, files)
+const requestStatement = (currency: string, format: string): Promise<void> =>
+  requestFrom('/admin/reports/statements', { period: props.period, currency, format }, `${currency}:${format}`, statementFiles)
 
 // --- Close -----------------------------------------------------------------
 const confirming = ref(false)
@@ -200,12 +226,48 @@ async function closePeriod(): Promise<void> {
 
       <VtCard :title="t('reports.files')" :heading-level="2" :aria-label="t('reports.files')">
         <div class="rep__row">
-          <VtButton v-for="f in formats" :key="f" variant="secondary" icon="download" :loading="working === f" :disabled="working !== null" @click="requestFile(f)">
+          <VtButton v-for="f in formats" :key="f" variant="secondary" icon="download" :loading="files.working === f" :disabled="files.working !== null" @click="requestFile(f)">
             {{ f.toUpperCase() }}
           </VtButton>
-          <VtButton v-if="download" as="a" variant="primary" icon="download" :href="download" download>{{ t('reports.download') }}</VtButton>
+          <VtButton v-if="files.download" as="a" variant="primary" icon="download" :href="files.download" download>{{ t('reports.download') }}</VtButton>
         </div>
-        <VtBanner v-if="failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
+        <VtBanner v-if="files.failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
+      </VtCard>
+
+      <!-- M7.11: one statement per currency, in the currency it was booked in. The
+           server formats every figure; nothing is added up here. -->
+      <VtCard :title="t('reports.statements.title')" :heading-level="2" :aria-label="t('reports.statements.title')">
+        <p class="rep__meta">{{ t('reports.statements.note') }}</p>
+        <VtBanner v-if="statementWithheld" tone="warning" role="status" class="rep__gap">{{ t('reports.statements.withheld') }}</VtBanner>
+        <p v-if="!statements?.length" class="rep__meta">{{ t('reports.statements.none') }}</p>
+        <VtCard v-for="s in statements" :key="s.currency" :title="s.currency" :heading-level="3" :flush="true" :aria-label="`${t('reports.statements.title')} ${s.currency}`">
+          <VtDataTable :columns="statementColumns" :rows="s.lines" row-key="account" role="region" :aria-label="`${t('reports.statements.title')} ${s.currency}`" />
+          <p class="rep__meta rep__pad">
+            {{ t('reports.statements.totals', { opening: s.opening, debits: s.debits, credits: s.credits, closing: s.closing }) }}
+            <VtBadge :tone="s.balances ? 'success' : 'danger'">{{ s.balances ? t('reports.balances') : t('reports.unbalanced') }}</VtBadge>
+          </p>
+          <div class="rep__row rep__pad">
+            <VtButton
+              v-for="f in statementFormats"
+              :key="f"
+              variant="secondary"
+              icon="download"
+              :loading="statementFiles.working === `${s.currency}:${f}`"
+              :disabled="statementFiles.working !== null"
+              @click="requestStatement(s.currency, f)"
+            >
+              {{ f.toUpperCase() }}
+            </VtButton>
+          </div>
+        </VtCard>
+        <div class="rep__row">
+          <VtButton v-if="statementFiles.download" as="a" variant="primary" icon="download" :href="statementFiles.download" download>{{ t('reports.download') }}</VtButton>
+        </div>
+        <VtBanner v-if="statementFiles.failed" tone="danger" role="alert">{{ t('reports.exportFailed') }}</VtBanner>
+        <template v-if="statementExports?.length">
+          <p class="rep__meta">{{ t('reports.statements.recent') }}</p>
+          <VtDataTable :columns="statementExportColumns" :rows="statementExportRows" row-key="id" role="region" :aria-label="t('reports.statements.recent')" />
+        </template>
       </VtCard>
 
       <VtCard :title="t('reports.trialBalance')" :heading-level="2" :flush="(trialBalance?.rows.length ?? 0) > 0" :aria-label="t('reports.trialBalance')">
