@@ -27,6 +27,14 @@ partial unique index + a format check). Decisions and open questions: HUMAN-QUEU
 
 ## [Unreleased]
 
+- `GET /v1/entitlements`: additive, optional `product` parameter — only that product's subscriptions count, so an
+  app sold beside others (ventWatch on the `venthub` tenant) reads its own plan and limits. A customer without one
+  is 200 `revoked`; the answer then also carries `product` and `livemode`, and has its own ETag. A plan-listed
+  service client may only ask about products on its list (404 otherwise). Without `product` the answer, its bytes
+  and its ETag are unchanged. A product-scoped read records no snapshot and emits no `entitlement.changed`.
+- `ventpay:seed-venthub-catalog`: the three ventWatch plans now carry the full limit set (15 keys), prices
+  unchanged. A database already seeded by the earlier definition reports those three as `other limits` and leaves
+  them untouched (production, on v1.53.0, has not run it).
 - A plan change stays inside the subscription's product: `/preview`, `/change`, the seat-and-plan `PATCH` and a
   scheduled change answer 409 `plan-of-another-product`. Without it a change could leave a customer with two
   running subscriptions to one product, which the checkout refuses.

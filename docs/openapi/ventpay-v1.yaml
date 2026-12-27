@@ -22,6 +22,9 @@ paths:
         eseményig tartja.
         Az `access` három értéke szándékosan nem logikai: az `unpaid` ügyfél
         adata olvasható marad, csak írni nem lehet.
+        `product` nélkül az ügyfél EGY, nyertes előfizetése a válasz. Ha egy
+        ügyfél több app előfizetését tartja, az app a `product` paraméterrel
+        CSAK a saját termékéét kérdezi le.
       operationId: getEntitlements
       security:
         - serviceToken: [entitlements.read]
@@ -33,6 +36,23 @@ paths:
           schema:
             type: string
             maxLength: 255
+        - name: product
+          in: query
+          required: false
+          description: >
+            Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e
+            termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél
+            200, `access: revoked`, `status: none` — az ismeretlen ügyfél
+            továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is
+            visz, az `etag` pedig termékenként más. Elírt termékkulcs is
+            `revoked`-ot ad. Plan-engedélylistás hívó csak olyan termékről
+            kérdezhet, amelynek van publikált planja a listáján; másról 404,
+            az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő
+            bármely termékéről kérdezhet. Üres érték 422.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
         - name: If-None-Match
           in: header
           required: false
@@ -84,6 +104,15 @@ paths:
                     format: date-time
                   etag:
                     type: string
+                  livemode:
+                    type: boolean
+                    description: >
+                      Additív, CSAK `product` mellett. Hamis: teszt világ,
+                      valódi fizetés nélkül — hozzáférést nem alapozhat meg.
+                  product:
+                    type: string
+                    description: Additív, CSAK `product` mellett; a kérdezett termék kulcsa.
+                    example: ventwatch
                   cancel_at_period_end:
                     type: boolean
                     description: >

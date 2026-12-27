@@ -59,6 +59,40 @@ it('minden csomagból egy publikált verzió készül, havi és éves EUR árral
     }, Mode::Test);
 });
 
+it('a ventWatch csomagjai a teljes korlátkészletet viszik (null = korlátlan, kapcsoló 0/1)', function () {
+    $tenant = venthub_tenant();
+    $rows = venthub_rows();
+    // starter | growth | business; a kulcsok a ventWatch `Billing\Domain\Entitlement` enumjáé.
+    $expected = [
+        'topics.max' => [3, 10, 30],
+        'mentions.monthly' => [10_000, 50_000, 250_000],
+        'sources.tier' => [2, 3, 4],
+        'social.owned.max' => [3, 10, 30],
+        'social.reseller.enabled' => [0, 1, 1],
+        'x.posts.monthly' => [0, 10_000, 50_000],
+        'ai.tokens.monthly' => [100_000, 1_000_000, 5_000_000],
+        'youtube.units.daily' => [0, 0, 0],
+        'digests.daily.max' => [1, 3, 10],
+        'crisis.enabled' => [0, 1, 1],
+        'api.enabled' => [0, 1, 1],
+        'client_accounts.max' => [0, 0, 3],
+        'whitelabel.enabled' => [0, 0, 1],
+        'retention.months' => [12, 24, 36],
+        'backfill.months' => [0, 3, 12],
+    ];
+    ksort($expected);
+
+    app(TenantContext::class)->runFor($tenant->id, function () use ($rows, $expected) {
+        foreach (['starter', 'growth', 'business'] as $column => $tier) {
+            $row = array_values(array_filter($rows, fn ($r) => [$r['app'], $r['tier']] === ['ventwatch', $tier]))[0];
+            $features = app(Catalogue::class)->featuresFor($row['id']);
+            ksort($features);
+
+            expect($features)->toBe(array_map(fn (array $values): int => $values[$column], $expected));
+        }
+    }, Mode::Test);
+});
+
 it('idempotens: másodszor ugyanazokat a sorokat adja, új csomag és verzió nélkül', function () {
     $tenant = venthub_tenant();
     $first = venthub_rows();

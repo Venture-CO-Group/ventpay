@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.8 (2026-12-13: `subscription.changed` `change: quantity` és `quantity`, 3.0.14; a `checkout-sessions` / `billing-portal-sessions` új `hosted_url` mezője, az `url` elavult, 3.0.14; előtte 1.7, `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.9 (2026-12-27: 3.0.15 — termékre szűkített jogosultság, `GET /v1/entitlements?product=`; előtte 1.8, 2026-12-13: `subscription.changed` `change: quantity` és `quantity`, 3.0.14; a `checkout-sessions` / `billing-portal-sessions` új `hosted_url` mezője, az `url` elavult, 3.0.14; előtte 1.7, `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -91,6 +91,32 @@ kérdezz vissza a `/v1` API-n.
 **A szabad szöveget.** Ami az eseményben ember által írt mező volt (`reason`,
 `note`, `description`), az `[not published]` értékkel érkezik. Belül hasznos,
 egy bizalmi határon át nem.
+
+### 3.0.15 Több app előfizetése egy ügyfélen: mire figyeljen egy app (2026-12-27)
+
+Az `entitlement.changed` az ügyfél EGY, termékre nem szűkített (nyertes)
+jogosultságáról szól. Ha egy másik app előfizetése a nyertes, a te terméked
+változása **nem ad `entitlement.changed` eseményt**, és az esemény `plan`,
+`status`, `access`, `etag` mezője nem feltétlenül a te termékedé. A payload nem
+visz termékkulcsot.
+
+Ezért egy több termékes bérlőn (`venthub`):
+
+- iratkozz fel a `subscription.changed` és a `subscription.canceled`
+  eseményre is — ezek MINDEN előfizetés állapotváltásakor kimennek, és viszik
+  a `customer_ref`-et;
+- mindhárom eseményt csak jelzésnek vedd, és kérdezz vissza:
+  `GET /v1/entitlements?customer_ref=…&product=<a te kulcsod>`;
+- az app saját végpontot kaphat `venthub` `customer_ref_prefix` szűrővel,
+  a ventHubé mellett. A szűrő az ügyfélre szűr, termékre nem: a többi app
+  eseményeit is megkapod.
+
+Ismert hiány: a `subscription.created` payloadja nem visz `customer_ref`-et,
+tehát egy azonnal próbaidővel induló, nem nyertes előfizetésről csak
+`customer_id` érkezik. Ugyanígy egy nem nyertes előfizetés megújulása (a
+`valid_until` elmozdulása) állapotváltás nélkül nem ad `customer_ref`-es
+előfizetés- vagy jogosultság-eseményt. Időszakos visszakérdezés (ETaggel)
+mindkettőt lefedi.
 
 ### 3.0.0 Pontosan a rögzített mezők mennek ki (HUMAN-QUEUE #64)
 

@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 904653db3ef315c036dd3a6f1f2e217ac274e331af828666a0d555478db32548
+// Source: a1fa5b2bc8e0cef9db4ceb369a2a3eb4638ceaab03be310973d73fc5d0716c40
 
-export const VENTPAY_OPENAPI_SHA256 = '904653db3ef315c036dd3a6f1f2e217ac274e331af828666a0d555478db32548'
+export const VENTPAY_OPENAPI_SHA256 = 'a1fa5b2bc8e0cef9db4ceb369a2a3eb4638ceaab03be310973d73fc5d0716c40'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -639,6 +639,8 @@ export interface Money {
 export interface GetEntitlementsParams {
   /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. */
   customer_ref: string
+  /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Üres érték 422. */
+  product?: string
 }
 
 /** Successful response body of `getEntitlements`. */
@@ -652,6 +654,10 @@ export type GetEntitlementsResponse = {
   access: 'full' | 'read_only' | 'revoked'
   valid_until: string | null
   etag: string
+  /** Additív, CSAK `product` mellett. Hamis: teszt világ, valódi fizetés nélkül — hozzáférést nem alapozhat meg. */
+  livemode?: boolean
+  /** Additív, CSAK `product` mellett; a kérdezett termék kulcsa. */
+  product?: string
   /** Additív (Vemoa M3.4, 2026-10-23). `true`: az ügyfél lemondta az előfizetést a periódus végére — a hozzáférés `valid_until`-ig az, amit az `access` mond, utána nem újul meg. A lemondás és a visszavonása új `etag`-et, új verziót és egy `entitlement.changed` eseményt ad; a többi pillanatkép etagje nem változott. */
   cancel_at_period_end: boolean
 }

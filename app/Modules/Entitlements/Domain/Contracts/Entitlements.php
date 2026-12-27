@@ -26,6 +26,16 @@ interface Entitlements
      */
     public function forExternalRef(string $externalRef): ?EntitlementSnapshot;
 
+    /**
+     * The same question about ONE product (`ventwatch`): only its
+     * subscriptions count, so one app's plan never answers for another's.
+     * A customer with none is `revoked`; an unknown reference is null.
+     *
+     * A read only: no snapshot and no `entitlement.changed` come from it —
+     * the history is of the customer's one unscoped entitlement.
+     */
+    public function forProduct(string $externalRef, string $productKey): ?EntitlementSnapshot;
+
     /** Forget the cached answer, because something that feeds it moved. */
     public function forget(string $customerId): void;
 
