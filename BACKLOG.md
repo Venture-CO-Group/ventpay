@@ -225,9 +225,14 @@ A számozás a `PHASE.md` tényleges packetjeit követi (az eredeti terv táblá
 | M6.8 | ventVault archiválás, a ventPay oldala | `feat/m6-ventvault` | ✅ mergelve (#94); a `ventvault` driver a ventVault API-ra vár: HUMAN-QUEUE #100 |
 | M6.9 | `customer_ref` az eseményekben (ventCookie-szerződés) | — | ✅ mergelve (#95) |
 | M6.10 | Integrációs wizard (`WIZARD_ENABLED=false`) | `feat/m6-wizard` | ✅ mergelve (Wizard 1–3, #97–#99; ADR 0003) |
-| M6.11 | ventSign token-integráció | `feat/m6-ventsign` | ⬜ a fogyasztó app oldalára vár |
+| M6.11 | ventSign token-integráció | `feat/m6-token-catalog` | ✅ a ventPay oldala (#213); az app oldala: `docs/handoff/ventstudio-ventsign-tokens.md` |
 | M6.12 | ventCookie előfizetés | `feat/m6-ventcookie` | ✅ a ventPay oldala kész (M6.9), a fogadó a ventcookie repóban megvan; az élesítés emberi lépés |
-| M6.13 | ventStudio / ventURL / ventDocs | `feat/m6-family` | ⬜ a fogyasztó appokra vár |
+| M6.13 | ventStudio / ventURL / ventDocs | `feat/m6-token-catalog` | ✅ a ventPay oldala (#213); az appok bekötése a saját repójukban |
+| M6.14 | Eurós token-csomag | `feat/m6-eur-token-packages` | ✅ #209 |
+| M6.15 | Termékhez kötött fogyasztó-kliens | `feat/m6-token-consumer` | ✅ #212 |
+| M6.16 | Árfolyam a devizás fiskális bizonylaton | `feat/m6-fiscal-fx` | ✅ #211 |
+| M6.16-utó | `ventpay:check-fiscal`: a számla és a könyvelés árfolyamának összevetése; determinisztikus id a `billing_document.credited` eseménynek | — | ⬜ az `INVOICING_LIVE` előtt |
+| M6.17 | Token-tétel értéke apró fogyasztásnál | `feat/m6-lot-value` | ✅ #210 |
 
 ## UI v2 — M5/M6-bővítés (2026-10-14)
 

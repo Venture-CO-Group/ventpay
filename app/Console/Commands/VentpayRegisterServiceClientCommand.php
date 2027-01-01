@@ -89,6 +89,13 @@ final class VentpayRegisterServiceClientCommand extends Command
         $consumes = $this->option('consumes');
         $product = is_string($consumes) ? $consumes : null;
 
+        if ($product === null && $this->input->hasParameterOption('--consumes')) {
+            // Without this a forgotten value would record an OWNER, bound to no product.
+            $this->components->error('--consumes needs the product key.');
+
+            return self::FAILURE;
+        }
+
         if ($product !== null && $this->option('reader') === true) {
             $this->components->error('A client is either a reader (--reader) or a token consumer (--consumes), not both.');
 

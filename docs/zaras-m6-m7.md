@@ -17,20 +17,23 @@ Jelölés a „Studio” oszlopban: **KELL** — a ventStudio számlázása nem 
 | Business | 49 € | 588 € | 59 € |
 | Shop | 59 € | 708 € | 71 € |
 
-- **Az AI-kredit hiányzik.** A token-lánc (csomag, rendelés, számla, tárca, főkönyv) kész, de csak forintban árul, a `venthub` bérlő pedig csak euróban.
+- **Az AI-kredit hiányzott**, mert a token-lánc csak forintban árult, a `venthub` bérlő pedig csak euróban. Ez a kör megépítette; az ára javaslat (HUMAN-QUEUE #193), a csomagokat a tulajdonos hozza létre a paranccsal.
+- **A CI 2026-12-30 óta piros volt a masteren is** (lejárt tesztdátumok, `composer audit`): #208 javítja.
 
 ## 1. M6 — nyitott csomagok, a megvalósítás sorrendjében
 
 | # | Cél | Állapot | Blokkoló | Studio |
 |---|---|---|---|---|
-| **M6.14** EUR token-csomag | A token-lánc euróban is: katalógus, rendelés, tárca-érték, a 2300 kötelezettség forintértéke a vásárlás árfolyamán, maradvány nélkül | ⬜ | nincs | **KELL** |
-| **M6.15** Fogyasztó-kliens | Egy app (ventStudio, ventSign) a saját terméke tokenjeit vonhassa le a ventHub ügyfeleitől, és semmi mást ne írhasson | ⬜ | nincs | **KELL** |
-| **M6.11** ventSign token-integráció | 1 aláírás = 1 token; a 25/100/500-as csomag a katalógusban | ⬜ a ventPay oldala | M6.14, M6.15; az app oldala a ventsign repóban | — |
-| **M6.13** ventStudio / ventURL / ventDocs | checkout + jogosultság appononként; Studio AI-kredit | 🟡 az előfizetések kész, az AI-kredit nem | M6.14, M6.15; PR #206 | **KELL** |
+| **M6.14** EUR token-csomag | A token-lánc euróban is: katalógus, rendelés, tárca-érték, a 2300 kötelezettség forintértéke a vásárlás árfolyamán, maradvány nélkül | ✅ PR #209 | — | **KELL** |
+| **M6.15** Fogyasztó-kliens | Egy app (ventStudio, ventSign) a saját terméke tokenjeit vonhassa le a ventHub ügyfeleitől, és semmi mást ne írhasson | ✅ PR #212 | — | **KELL** |
+| **M6.11** ventSign token-integráció | 1 aláírás = 1 token; a 25/100/500-as csomag a katalógusban | ✅ a ventPay oldala (PR #213) | az app oldala a ventsign repóban | — |
+| **M6.13** ventStudio / ventURL / ventDocs | checkout + jogosultság appononként; Studio AI-kredit | ✅ a ventPay oldala (PR #213) | PR #206 a több-appos vevőhöz; az app oldala a saját repójában | **KELL** |
+| **M6.17** Token-tétel értéke | Apró fogyasztásnál se maradjon bent bevétel, és ne írjunk jóvá túl sokat (az M6.14 review-ja találta) | ✅ PR #210 | — | **KELL** |
+| **M6.16** Árfolyam a devizás számlán | Az MNB-jegyzés a számlán és a helyesbítőn, a könyvelttel egyezően (az M6.14 review-ja találta) | ✅ PR #211 | élesben `FX_LIVE` kell hozzá (#191) | **KELL** |
 | **M6.12** ventCookie | jogosultság-szinkron | ✅ a fogadó a ventcookie repóban megvan | az élesítés emberi lépés | — |
-| **M6-DoD** | Végponttól végpontig teszt három család-appra, Null driverrel | ⬜ | M6.11, M6.13 | **KELL** |
+| **M6-DoD** | Végponttól végpontig teszt három család-appra, Null driverrel | ✅ PR #213 (`FamilyAppsAcceptanceTest`) | — | **KELL** |
 
-Az M6.14 és M6.15 új szám: a leltár közben derült ki, hogy az M6.11 és az M6.13 ezekre épül.
+Az M6.14–M6.17 új szám: a leltár és a review-k közben derült ki, hogy az M6.11 és az M6.13 ezekre épül. Minden PR draft, és egymásra épül: #207 → #208 → #209 → #210 → #211 → #212 → #213.
 
 ### M6 DoD
 
@@ -38,7 +41,7 @@ Az M6.14 és M6.15 új szám: a leltár közben derült ki, hogy az M6.11 és az
 |---|---|
 | Második gateway core-változás nélkül | ✅ SimplePay (M6.1), Elavon (`v1.22.0`) |
 | v2 séma-csontváz | ✅ M6.2 |
-| Legalább három család-app él ventPay-jel | 🟡 a ventPay oldala kóddal és teszttel igazolható; hogy egy app **él**, az a tulajdonos bekötése (2. pont) |
+| Legalább három család-app él ventPay-jel | 🟡 a ventPay oldala három appra teszttel igazolt (ventStudio, ventSign, ventCookie; Null driver); hogy egy app **él**, az a tulajdonos bekötése (2. pont) |
 | `m6` tag | a tulajdonosé |
 
 ## 2. M6/M7 — emberi lépésre vár (kód nem hiányzik)
@@ -47,6 +50,9 @@ Az M6.14 és M6.15 új szám: a leltár közben derült ki, hogy az M6.11 és az
 |---|---|---|
 | ventHub szolgáltatás-kliens és visszatérési origin | #182 | **KELL** |
 | ventSSO olvasó kliens | #184 | **KELL** |
+| AI-kredit ára, token-csomagok létrehozása | #193 | **KELL** |
+| ventStudio fogyasztó kliens | #192 | **KELL** |
+| Könyvelői átnézés: eurós token, árfolyam a számlán | #188, #190, #191 | az éles indulás előtt |
 | KMS-gyűrű, `import-env`, merchant-kulcsok átvezetése (M7.8) | #183 (c) | UTÁNA — addig az env-kulcsok élnek |
 | ventMail küldés élesítése | #99 | UTÁNA |
 | ventVault archiválás | #100 | UTÁNA |

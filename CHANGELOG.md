@@ -9,7 +9,7 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 ## [Unreleased] — M6 closing round
 
-Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#192.
+Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#193.
 **No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
 - **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
@@ -37,6 +37,10 @@ Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUE
   balance; `tokens.write` and `tokens.read` work as before. One additive migration (`service_clients.consumes_product`). Its consumption keys start
   with the product (`ventstudio:…`, else 422), and `entitlements.read` needs a plan list. Register one only once every container
   runs this version; do not roll back past it afterwards.
+- `ventpay:seed-venthub-token-packages` (M6.11, M6.13): ventSign's signature packs at ventureco.app's prices and ventStudio's
+  AI credits at PROPOSED prices (HUMAN-QUEUE #193), net EUR, on the `venthub` tenant. `--dry-run`, one named product at a time, all or nothing, idempotent;
+  an existing package that differs stops it before anything is written.
+- M6 acceptance test: ventStudio, ventSign and ventCookie end to end on the Null drivers, from the seeded catalogue to the ledger.
 - CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
   database that is "yesterday's" to every later test, and four transitive packages had security advisories
   (`composer.lock` only, HUMAN-QUEUE #189).

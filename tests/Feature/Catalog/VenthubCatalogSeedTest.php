@@ -83,6 +83,7 @@ it('eltérő meglévő csomaghoz nem nyúl, és nem ad hiányos listát', functi
 
 it('bérlő nélkül nem hoz létre semmit', function () {
     $this->artisan('ventpay:seed-venthub-catalog')->assertFailed();
+    $this->artisan('ventpay:seed-venthub-token-packages', ['product' => 'ventsign'])->assertFailed();
 
     expect(Tenant::query()->where('slug', 'venthub')->exists())->toBeFalse();
 });

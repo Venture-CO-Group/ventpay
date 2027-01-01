@@ -22,6 +22,10 @@ use App\Modules\Platform\Domain\Money\Money;
  * Asked of the entry first because "the day's quotation" changes during the
  * day: the MNB publishes late in the morning, and a document sent after that
  * would otherwise state another rate than an entry booked before it.
+ *
+ * ONE way only: an invoice sent BEFORE its event is booked keeps the quotation
+ * it found, and a booking delayed past that day's publication may take the
+ * newer one (HUMAN-QUEUE #191).
  */
 final readonly class FiscalExchangeRates
 {

@@ -1,7 +1,8 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **M6 zárási kör** (2027-01-01) — leltár és sorrend: `docs/zaras-m6-m7.md`.
+**Aktuális packet:** **M6 zárási kör** (2027-01-01) — a kód kész, draft PR-okban vár a beolvasztásra: #207 → #213, ebben a sorrendben. Leltár: `docs/zaras-m6-m7.md`.
+**Következő:** beolvasztás, kiadás és az `m6` tag (tulajdonos); utána a HUMAN-QUEUE #192, #193 lépései.
 **Utolsó kiadás:** `v1.54.0` (2026-12-27). Az 1.51.0–1.53.0 is kiadott (címke + image); a korábbi „unreleased” jelölés elavult volt.
 **Az M7-ből kész:** M7.1–M7.8 (az M7.8b is: `v1.49.0`), M7.10–M7.12. Nyitva: az M7.9 maradéka és az utómunkák (leltár 3. pont).
 
@@ -19,7 +20,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
-| M6 — Család-integráció, v2 előkészítés | 🟡 zárás alatt (M6.0–M6.10 kész; nyitva: M6.11, M6.13 — `docs/zaras-m6-m7.md`) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 a ventPay oldala kész, PR-okban; az `m6` tag a beolvasztás után — `docs/zaras-m6-m7.md` | — |
 | M7 — UI v2 folytatás | 🟡 M7.1–M7.8, M7.10–M7.12 kész; M7.9 maradéka nyitva | — |
 
 ## Kiadások 1.46–1.54 (2026-12-26/27)
