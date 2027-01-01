@@ -214,9 +214,25 @@ it('TULAJDONSÁG: több fizetett tétel, árazatlan tétel és overdraft keveré
     }
 });
 
-it('nem forintos értékkel nem ír jóvá kifizetett tételt', function () {
-    expect(fn () => $this->tokens->creditPaidLot($this->wallet, 10, 'eur', null, Money::of(1_000, new Currency('EUR', 2)), (string) Str::uuid()))
-        ->toThrow(InvalidArgumentException::class, 'HUF');
+it('nem árult devizájú értékkel nem ír jóvá kifizetett tételt', function () {
+    expect(fn () => $this->tokens->creditPaidLot($this->wallet, 10, 'usd', null, Money::of(1_000, new Currency('USD', 2)), (string) Str::uuid()))
+        ->toThrow(InvalidArgumentException::class, 'USD');
+});
+
+it('eurós tétel: a felszabadítás euróban megy ki, centre pontosan, a bizonylatával', function () {
+    $document = (string) Str::uuid();
+    $this->tokens->creditPaidLot($this->wallet, 3, 'eur', null, Money::of(1_000, new Currency('EUR', 2)), $document);
+
+    $this->tokens->consume($this->wallet, 1, 'eur-1');
+    $this->tokens->consume($this->wallet, 1, 'eur-2');
+    $this->tokens->consume($this->wallet, 1, 'eur-3');
+
+    $released = DB::table('outbox_events')->where('name', 'tokens.consumed')->get()
+        ->map(fn (object $row): array => json_decode((string) $row->payload, true));
+
+    expect($released->pluck('currency')->unique()->all())->toBe(['EUR'])
+        ->and($released->pluck('billing_document_id')->unique()->all())->toBe([$document])
+        ->and((int) $released->sum('amount_minor'))->toBe(1_000);
 });
 
 it('ugyanaz a bizonylat más értékkel hiba, nem a régi tétel csendes visszaadása', function () {

@@ -24,8 +24,8 @@ use InvalidArgumentException;
 /**
  * Token packages on PostgreSQL (M6.4b PR 2).
  *
- * The rules that matter — one tax rate kind per product, forint only, a
- * published package frozen — are the database's; see the migration. What is
+ * The rules that matter — one tax rate kind per product, one price per
+ * package, a published package frozen — are the database's; see the migration. What is
  * here is the sentence a caller gets instead of a constraint name.
  */
 final class DatabaseTokenPackages implements TokenPackages
@@ -239,17 +239,17 @@ final class DatabaseTokenPackages implements TokenPackages
                 'token_packages.active', 'token_packages.published_at',
             ]);
 
-        $currency = self::CURRENCIES[0];
+        // One price per package, in the package's own currency (M6.14).
         $prices = $this->table('token_package_prices')
             ->whereIn('token_package_id', $ids)
-            ->where('currency', $currency)
-            ->pluck('amount_minor', 'token_package_id');
+            ->get(['token_package_id', 'currency', 'amount_minor'])
+            ->keyBy('token_package_id');
 
         $packages = [];
 
         foreach ($rows as $row) {
             $id = (string) $row->id;
-            $amount = $prices[$id] ?? throw TokenPackageRejected::noPrice($id, $currency);
+            $price = $prices[$id] ?? throw TokenPackageRejected::noPrice($id);
 
             $packages[$id] = new TokenPackageRef(
                 id: $id,
@@ -259,7 +259,7 @@ final class DatabaseTokenPackages implements TokenPackages
                 tokenCount: (int) $row->token_count,
                 expiresAfterDays: $row->expires_after_days === null ? null : (int) $row->expires_after_days,
                 taxRateKind: (string) $row->tax_rate_kind,
-                price: Money::of((int) $amount, $this->currencies->get($currency)),
+                price: Money::of((int) $price->amount_minor, $this->currencies->get((string) $price->currency)),
                 active: (bool) $row->active,
                 publishedAt: $row->published_at === null ? null : Date::parse((string) $row->published_at)->toIso8601String(),
             );

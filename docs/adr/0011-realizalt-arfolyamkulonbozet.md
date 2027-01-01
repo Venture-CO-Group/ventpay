@@ -33,6 +33,12 @@ A tulajdonos 2026-10-15-i döntései:
    - 1200 jóváírásnál: `d > 0` esetén 1200 T / 4800 K; `d < 0` esetén 5400 T / 1200 K.
    - 2400 terhelésnél: `d > 0` esetén 5400 T / 2400 K; `d < 0` esetén 2400 T / 4800 K.
    - A tételenkénti egy-deviza trigger így érintetlen marad.
+   - **Kiegészítés (M6.14, 2027-01-01, HUMAN-QUEUE #188 — javaslat szerint megvalósítva, felülírható):** a
+     token-kötelezettség (2300) is bizonylatonkénti FIFO-pozíció.
+     - A felhasználás és a lejárat (2300 T / 4200 K) NEM vált át: a lot könyvelt forintját szabadítja fel, és a
+       vásárlás jegyzését idézi. A részek forintja bitre a vásárlásé, különbözet nincs.
+     - A token-jóváírás a saját napján vált (#70 b), a 2300-on maradó különbözet a 2400 szabálya szerint realizálódik.
+     - A fordulónapi átértékelés a 2300-at kihagyja: már kifizetett szolgáltatás, nem pénztartozás.
 3. **Az 1100-at soha nem érinti** (#106). A `DatabaseReconciliation` nem változik.
 4. **Helyesbítő (#70 b).** A `CORRECTIONS` két listára válik: `AWAIT_FINALISATION` és `CONVERT_AT_BOOKED_QUOTE`.
    - A helyesbítő továbbra is megvárja a véglegesítés lekönyvelését, de a saját pillanatán vált.

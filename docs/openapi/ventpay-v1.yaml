@@ -1817,6 +1817,9 @@ paths:
     post:
       summary: Token-csomag rendelése
       description: >
+        Az összegek (`subtotal`, `tax`, `total`) a csomag devizájában jönnek: `HUF` vagy `EUR`. Az `amount_minor`
+        forintnál egész forint, eurónál CENT — a `currency` mezőt mindig olvasd.
+
         A rendelés maga a bizonylat: az azonosítója az Idempotency-Key-ből
         származik, tehát egy ismételt kérés ugyanazt a rendelést adja. Eldöntött
         adónál a bizonylat azonnal véglegesedik, és éles fizetésnél a vevő
@@ -1941,7 +1944,7 @@ paths:
       description: >
         A publikált, aktív csomagok, amiket a fogyasztó app a vevőinek
         felkínálhat. Az adókulcs fajtája nem része: arról a vásárláskor dönt a
-        rendszer. v1-ben csak forintos ár létezik.
+        rendszer. Egy csomagnak egy ára van, forintban vagy euróban.
       operationId: listSellableTokenPackages
       security:
         - serviceToken: [tokens.read]
@@ -2016,7 +2019,7 @@ paths:
       description: >
         Egy termék minden csomagja EGY adókulcs-fajtájú: a csomag egycélú
         utalvány, és egy második fajta többcélúvá tenné (409). Adókulcs nem,
-        csak a fajtája. v1-ben csak HUF ár.
+        csak a fajtája. Egy csomagnak egy ára van, `HUF` vagy `EUR`.
       operationId: createTokenPackage
       security:
         - serviceToken: [catalog.write]
@@ -2041,7 +2044,7 @@ paths:
                   required: [amount_minor, currency]
                   properties:
                     amount_minor: { type: integer, format: int64, minimum: 1 }
-                    currency: { type: string, enum: [HUF] }
+                    currency: { type: string, enum: [HUF, EUR] }
       responses:
         '201':
           description: Created
@@ -4225,6 +4228,7 @@ components:
         expires_after_days: { type: integer, nullable: true, description: 'null: nem jár le.' }
         price:
           type: object
+          description: 'A csomag saját devizájában: HUF (egész forint) vagy EUR (cent).'
           required: [amount_minor, currency, display]
           properties:
             amount_minor: { type: integer, format: int64 }

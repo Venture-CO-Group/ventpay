@@ -53,8 +53,22 @@ final class HufNormalisation
         }
 
         $conversion = $fx->convert($draft->debitTotal(), $huf, $onDate);
-        $total = $conversion->amount->amountMinor;
 
+        return new NormalisedEntry(
+            self::shared($draft, $conversion->amount),
+            $conversion->rateIds(),
+            $conversion->quoteDate(),
+        );
+    }
+
+    /**
+     * The entry at forints that are already known — what a position carries —
+     * rather than converted: the same sharing, no second rounding of the whole.
+     */
+    public static function shared(JournalEntryDraft $draft, Money $forints): JournalEntryDraft
+    {
+        $huf = self::bookCurrency();
+        $total = $forints->amountMinor;
         $lines = [];
 
         foreach ([true, false] as $isDebit) {
@@ -73,11 +87,7 @@ final class HufNormalisation
             }
         }
 
-        return new NormalisedEntry(
-            new JournalEntryDraft($draft->description, $draft->currency, $lines, $draft->occurredAt),
-            $conversion->rateIds(),
-            $conversion->quoteDate(),
-        );
+        return new JournalEntryDraft($draft->description, $draft->currency, $lines, $draft->occurredAt);
     }
 
     /**

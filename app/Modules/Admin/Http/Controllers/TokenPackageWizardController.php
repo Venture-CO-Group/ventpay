@@ -8,6 +8,7 @@ use App\Modules\Admin\Http\Support\DecimalAmount;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRejected;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Closure;
 use Illuminate\Http\RedirectResponse;
@@ -22,9 +23,9 @@ use InvalidArgumentException;
  * how many tokens and at what tax rate KIND, the price — then a draft, and
  * optionally on sale at once.
  *
- * `TokenPackages::create` and `publish`, the contract's own calls. v1 sells
- * in forint only (the contract's `CURRENCIES`), and the price arrives as
- * decimal text parsed with the forint's exponent. A product's first package
+ * `TokenPackages::create` and `publish`, the contract's own calls. The
+ * currency is one of the contract's `CURRENCIES`, and the price arrives as
+ * decimal text parsed with that currency's exponent. A product's first package
  * fixes the tax rate kind of every later one — a refusal comes back as a
  * code the screen translates.
  */
@@ -38,7 +39,7 @@ final class TokenPackageWizardController
     public function create(): Response
     {
         return Inertia::render('TokenPackageWizard', [
-            'currency' => TokenPackages::CURRENCIES[0],
+            'currencies' => TokenPackages::CURRENCIES,
             'rateKinds' => TokenPackages::RATE_KINDS,
         ]);
     }
@@ -50,16 +51,16 @@ final class TokenPackageWizardController
 
         abort_unless(is_string($step) && in_array($step, ['identity', 'tokens', 'price'], true), 422);
 
-        $request->validateWithBag('package', $this->rules($step));
+        $request->validateWithBag('package', $this->rules($step, $request));
 
         return back();
     }
 
     public function store(Request $request): RedirectResponse
     {
-        $data = $request->validateWithBag('package', $this->rules('all') + ['publish' => ['sometimes', 'boolean']]);
+        $data = $request->validateWithBag('package', $this->rules('all', $request) + ['publish' => ['sometimes', 'boolean']]);
 
-        $currency = $this->currencies->get(TokenPackages::CURRENCIES[0]);
+        $currency = $this->currency($request);
 
         try {
             $package = $this->packages->create(
@@ -101,9 +102,9 @@ final class TokenPackageWizardController
     /**
      * @return array<string, list<mixed>>
      */
-    private function rules(string $step): array
+    private function rules(string $step, Request $request): array
     {
-        $currency = $this->currencies->get(TokenPackages::CURRENCIES[0]);
+        $currency = $this->currency($request);
 
         $all = [
             'identity' => [
@@ -117,6 +118,7 @@ final class TokenPackageWizardController
                 'tax_rate_kind' => ['required', 'string', Rule::in(TokenPackages::RATE_KINDS)],
             ],
             'price' => [
+                'currency' => ['sometimes', 'required', 'string', Rule::in(TokenPackages::CURRENCIES)],
                 'amount' => ['required', 'string', function (string $a, mixed $v, Closure $fail) use ($currency): void {
                     $minor = DecimalAmount::toMinor($v, $currency);
 
@@ -128,5 +130,18 @@ final class TokenPackageWizardController
         ];
 
         return $step === 'all' ? array_merge(...array_values($all)) : $all[$step];
+    }
+
+    /**
+     * The chosen currency. Absent means forint — a page loaded before the
+     * choice existed offered nothing else. Anything not sold falls back too,
+     * only so that the amount has an exponent to be read with: the `currency`
+     * rule refuses the request.
+     */
+    private function currency(Request $request): Currency
+    {
+        $code = $request->input('currency');
+
+        return $this->currencies->get(in_array($code, TokenPackages::CURRENCIES, true) ? $code : TokenPackages::CURRENCIES[0]);
     }
 }

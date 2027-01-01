@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Documents;
 
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use Ramsey\Uuid\Uuid;
 
 /**
@@ -33,11 +34,10 @@ final class TokenPackageEvents
      */
     public static function purchased(DocumentRef $document, object $line, string $occurredAt): array
     {
-        if ($document->total->currency->code !== 'HUF') {
-            // The emitter's own refusal (M6.4b plan, 5.6), not only the
-            // Catalog's: a foreign-currency release of the liability is not
-            // built, and the ledger would book the sale anyway.
-            throw new \InvalidArgumentException("Billing document {$document->id} sells tokens in {$document->total->currency->code}; only HUF is sold.");
+        if (! in_array($document->total->currency->code, TokenPackages::CURRENCIES, true)) {
+            // The emitter's own refusal, not only the Catalog's: the ledger
+            // would book the sale whatever currency it named.
+            throw new \InvalidArgumentException("Billing document {$document->id} sells tokens in {$document->total->currency->code}; packages are sold in ".implode(' or ', TokenPackages::CURRENCIES).'.');
         }
 
         return [

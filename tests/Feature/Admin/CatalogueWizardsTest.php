@@ -358,11 +358,13 @@ it('a csomag a „rögtön publikálom” jelölővel egy kérésben jön létre
     expect(DB::table('token_packages')->where('key', 'pack_2k')->value('published_at'))->not->toBeNull();
 });
 
-it('a csomag írása validál: HUF-on kívül nincs deviza, forint-tört nem fér, vegyes adókulcs-fajta, duplikátum', function () {
+it('a csomag írása validál: csak az árult devizák, forint-tört nem fér, vegyes adókulcs-fajta, duplikátum', function () {
     $base = ['product_key' => 'ventai', 'package_key' => 'pack_1k', 'name' => 'P', 'token_count' => 10, 'tax_rate_kind' => 'standard', 'amount' => '1990'];
 
     ($this->post)('/admin/catalog/token-packages', ['amount' => '19.90'] + $base)->assertSessionHasErrorsIn('package', ['amount']);
     ($this->post)('/admin/catalog/token-packages', ['expires_after_days' => 0] + $base)->assertSessionHasErrorsIn('package', ['expires_after_days']);
+    ($this->post)('/admin/catalog/token-packages', ['currency' => 'USD'] + $base)->assertSessionHasErrorsIn('package', ['currency']);
+    ($this->post)('/admin/catalog/token-packages', ['currency' => 'EUR', 'amount' => '19.905'] + $base)->assertSessionHasErrorsIn('package', ['amount']);
 
     ($this->post)('/admin/catalog/token-packages', $base)->assertRedirect();
     ($this->post)('/admin/catalog/token-packages', ['package_key' => 'pack_2k', 'tax_rate_kind' => 'reduced'] + $base)
@@ -371,6 +373,21 @@ it('a csomag írása validál: HUF-on kívül nincs deviza, forint-tört nem fé
         ->assertSessionHasErrorsIn('package', ['wizard' => 'duplicate']);
 
     expect(DB::table('token_packages')->count())->toBe(1);
+});
+
+it('eurós csomag: a varázsló felkínálja a devizát, és az összeget annak tizedeseivel olvassa', function () {
+    $props = $this->withSession(($this->sessionAs)('finance'))->get('/admin/catalog/token-packages/new')->assertOk()->viewData('page')['props'];
+    expect($props['currencies'])->toBe(['HUF', 'EUR']);
+
+    ($this->validate)('/admin/catalog/token-packages/validate', ['step' => 'price', 'currency' => 'EUR', 'amount' => '19.90'])->assertSessionHasNoErrors();
+
+    ($this->post)('/admin/catalog/token-packages', [
+        'product_key' => 'ventstudio', 'package_key' => 'credits', 'name' => 'C', 'token_count' => 10,
+        'tax_rate_kind' => 'standard', 'currency' => 'EUR', 'amount' => '19.90',
+    ])->assertRedirect('/admin/catalog/token-packages');
+
+    $price = DB::table('token_package_prices')->first();
+    expect((int) $price->amount_minor)->toBe(1_990)->and($price->currency)->toBe('EUR');
 });
 
 it('a csomag ismétlése ugyanazzal a kulccsal egy csomagot hoz létre', function () {

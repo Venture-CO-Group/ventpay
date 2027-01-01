@@ -695,9 +695,8 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 return;
             }
 
-            if ((string) $row->currency !== 'HUF' || $net->currency->code !== 'HUF') {
-                // Token sales are forint only (M6.4b plan, 5.6).
-                throw new InvalidArgumentException("Billing document {$documentId} is not a forint token sale.");
+            if ((string) $row->currency !== $net->currency->code) {
+                throw new InvalidArgumentException("Billing document {$documentId} is in {$row->currency}; a net in {$net->currency->code} cannot be credited against it.");
             }
 
             $currency = $this->currencies->get((string) $row->currency);
