@@ -12,6 +12,10 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#193.
 **No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
+- **ventCookie's plans carry `sites.max` (unlimited) and `scans.monthly` (30 / 100 / 300).** ventCookie reads an
+  absent key as 0, so a paying customer could neither add a site nor scan. `ventpay:seed-venthub-catalog` gains
+  `--revise-limits` (same prices, other limits: a NEW published version, all plans or none, existing subscriptions stay
+  on theirs) and `--dry-run`. After a revision ventHub's `BILLING_PLANS_JSON` has to be replaced.
 - **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
   packages. `/v1`: `price.currency` accepts `EUR` (additive), and a package, an order and their amounts come back in
   the package's own currency. The admin wizard asks for the currency.
