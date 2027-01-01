@@ -1,9 +1,9 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **M6 zárási kör** (2027-01-01) — a kód kész, draft PR-okban vár a beolvasztásra: #207 → #213, ebben a sorrendben. Leltár: `docs/zaras-m6-m7.md`.
-**Következő:** beolvasztás, kiadás és az `m6` tag (tulajdonos); utána a HUMAN-QUEUE #192, #193 lépései.
-**Utolsó kiadás:** `v1.54.0` (2026-12-27). Az 1.51.0–1.53.0 is kiadott (címke + image); a korábbi „unreleased” jelölés elavult volt.
+**Aktuális fázis:** M0–M6 **kész** (`m6` tag) → az M7 maradéka
+**Aktuális packet:** nincs nyitott M6-csomag: a zárási kör (#207–#213) és a #206 beolvasztva, kiadás: `v1.55.0`. Leltár: `docs/zaras-m6-m7.md`.
+**Következő:** az M7 maradéka (leltár 3. pont); emberi lépések: HUMAN-QUEUE #110, #192, #193.
+**Utolsó kiadás:** `v1.55.0` (2027-01-01), az `m6` tag ugyanezen a commiton.
 **Az M7-ből kész:** M7.1–M7.8 (az M7.8b is: `v1.49.0`), M7.10–M7.12. Nyitva: az M7.9 maradéka és az utómunkák (leltár 3. pont).
 
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
@@ -20,13 +20,14 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
-| M6 — Család-integráció, v2 előkészítés | 🟡 a ventPay oldala kész, PR-okban; az `m6` tag a beolvasztás után — `docs/zaras-m6-m7.md` | — |
+| M6 — Család-integráció, v2 előkészítés | ✅ kész (2027-01-01) | `m6` |
 | M7 — UI v2 folytatás | 🟡 M7.1–M7.8, M7.10–M7.12 kész; M7.9 maradéka nyitva | — |
 
-## Kiadások 1.46–1.54 (2026-12-26/27)
+## Kiadások 1.46–1.55 (2026-12-26 – 2027-01-01)
 
 | Verzió | Tartalom | HUMAN-QUEUE |
 |---|---|---|
+| `v1.55.0` | M6 zárás: eurós token-csomag, árfolyam a devizás számlán, termékhez kötött kliens; termékre szűkített jogosultság | #188–#193 |
 | `v1.54.0` | a ventHub katalógusa (32 csomag, köztük a ventStudio 29/49/59), termékenként egy előfizetés | — |
 | `v1.53.0` | M7.11 devizánkénti kimutatások; `/health` családi formátumban | #187 |
 | `v1.52.0` | M7.10 könyvelési riport | #186 |

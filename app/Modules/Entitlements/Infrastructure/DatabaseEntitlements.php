@@ -66,7 +66,7 @@ final readonly class DatabaseEntitlements implements Entitlements
      * makes that old entry a plain cache miss instead of a crash: the next
      * read recomputes, under a key the old entry never occupied.
      */
-    private const CACHE_KEY_VERSION = 'v3';
+    private const CACHE_KEY_VERSION = 'v4';
 
     public function __construct(
         private DatabaseManager $database,
@@ -81,6 +81,39 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     public function forCustomer(string $customerId): EntitlementSnapshot
     {
+        return $this->cached($customerId, null, function () use ($customerId): EntitlementSnapshot {
+            $snapshot = $this->resolver->resolve($customerId, $this->factsFor($customerId));
+
+            // Recorded before it is cached: a snapshot the consuming app acts
+            // on while no row explains where it came from is exactly the gap
+            // the history exists to close.
+            $this->recordIfChanged($snapshot);
+
+            return $snapshot;
+        });
+    }
+
+    public function forProduct(string $externalRef, string $productKey): ?EntitlementSnapshot
+    {
+        $customer = $this->customers->findByExternalRef($externalRef);
+
+        if ($customer === null) {
+            return null;
+        }
+
+        return $this->cached($customer->id, $productKey, fn (): EntitlementSnapshot => $this->resolver->resolve(
+            $customer->id,
+            $this->factsFor($customer->id, $productKey),
+            $productKey,
+            $this->tenants->mode()->isLive(),
+        ));
+    }
+
+    /**
+     * @param  Closure(): EntitlementSnapshot  $compute
+     */
+    private function cached(string $customerId, ?string $productKey, Closure $compute): EntitlementSnapshot
+    {
         // The generation is read BEFORE the snapshot is computed, and the
         // answer is written under it. If an invalidation lands while this
         // computation is running, the generation moves and what we write is
@@ -88,21 +121,17 @@ final readonly class DatabaseEntitlements implements Entitlements
         // a `put` arriving after a `forget` restores the stale entitlement
         // with a fresh TTL, and a cancelled customer keeps the product.
         $generation = $this->generation($customerId);
-        $cached = $this->remember(fn () => $this->cache->get($this->key($customerId, $generation)));
+        $key = $this->key($customerId, $generation, $productKey);
+        $cached = $this->remember(fn () => $this->cache->get($key));
 
         if ($cached instanceof EntitlementSnapshot) {
             return $cached;
         }
 
-        $snapshot = $this->resolver->resolve($customerId, $this->factsFor($customerId));
-
-        // Recorded before it is cached: a snapshot the consuming app acts on
-        // while no row explains where it came from is exactly the gap the
-        // history exists to close.
-        $this->recordIfChanged($snapshot);
+        $snapshot = $compute();
 
         $this->remember(fn () => $this->cache->put(
-            $this->key($customerId, $generation),
+            $key,
             $snapshot,
             (int) Config::get('ventpay.entitlements.cache_ttl', 300)
         ));
@@ -190,11 +219,26 @@ final readonly class DatabaseEntitlements implements Entitlements
     /**
      * @return list<SubscriptionFacts>
      */
-    private function factsFor(string $customerId): array
+    private function factsFor(string $customerId, ?string $productKey = null): array
     {
         $facts = [];
+        $subscriptions = $this->subscriptions->forCustomer($customerId);
 
-        foreach ($this->subscriptions->forCustomer($customerId) as $subscription) {
+        if ($productKey !== null) {
+            // One query for all of them, and before the facts are built: the
+            // other products' plans and features are never even read.
+            $products = $this->catalogue->productKeysOf(array_map(
+                fn ($subscription): string => $subscription->planVersionId,
+                $subscriptions,
+            ));
+
+            $subscriptions = array_filter(
+                $subscriptions,
+                fn ($subscription): bool => ($products[$subscription->planVersionId] ?? null) === $productKey,
+            );
+        }
+
+        foreach ($subscriptions as $subscription) {
             $versionId = $subscription->planVersionId;
             $planId = $this->catalogue->version($versionId)->planId;
 
@@ -286,7 +330,7 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     }
 
-    private function key(string $customerId, int $generation): string
+    private function key(string $customerId, int $generation, ?string $productKey): string
     {
         // The tenant is in the key, not only in the query. A cache is shared
         // process-wide, and a customer id that collided across tenants would
@@ -295,7 +339,10 @@ final readonly class DatabaseEntitlements implements Entitlements
         // The version segment (S-a) is what makes a pre-deploy entry simply
         // absent under this key rather than found and then exploded on first
         // property access.
-        return 'ventpay:entitlements:'.self::CACHE_KEY_VERSION.':'.$this->tenants->id().':'.$customerId.':'.$generation;
+        // The same generation for every product, so one `forget` drops them
+        // all. The product is hashed: it is caller input.
+        return 'ventpay:entitlements:'.self::CACHE_KEY_VERSION.':'.$this->tenants->id().':'.$customerId.':'.$generation
+            .($productKey === null ? '' : ':'.hash('sha256', $productKey));
     }
 
     private function snapshots(): Builder

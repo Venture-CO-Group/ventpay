@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Entitlements\Http\Controllers;
 
 use App\Http\Problem\Problem;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\PlanAllowList;
@@ -26,6 +27,7 @@ final class EntitlementController
     public function __construct(
         private readonly Entitlements $entitlements,
         private readonly ServiceClients $serviceClients,
+        private readonly Catalogue $catalogue,
     ) {}
 
     /**
@@ -41,12 +43,30 @@ final class EntitlementController
     public function show(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'customer_ref' => ['required', 'string', 'max:255'],
+            // UTF-8 without NUL: the database refuses anything else, as a 500.
+            'customer_ref' => ['required', 'string', 'max:255', 'regex:/^[^\x00]*\z/u'],
+            // `required` once present: an empty `product=` must not silently
+            // answer with whichever product wins.
+            // The catalogue's own key shape (`PlanController`), which also
+            // keeps bytes that are not UTF-8 away from the database. `\z`,
+            // not `$`: `$` lets a trailing newline through.
+            'product' => ['sometimes', 'required', 'string', 'max:64', 'regex:/^[a-z0-9_-]+\z/'],
         ]);
 
-        $snapshot = $this->entitlements->forExternalRef($validated['customer_ref']);
+        $product = $validated['product'] ?? null;
+        $allowList = $this->allowList($request);
 
-        if ($snapshot === null || ! $this->planAllowed($request, $snapshot->planId)) {
+        // Decided from the product alone, before the customer is looked at: a
+        // listed client gets one answer about another app's product whether
+        // or not this customer holds it (or exists).
+        $snapshot = match (true) {
+            $product === null => $this->entitlements->forExternalRef($validated['customer_ref']),
+            $this->productBound($request, $product) && $this->productAllowed($allowList, $product) => $this->entitlements->forProduct($validated['customer_ref'], $product),
+            default => null,
+        };
+
+        // `null` plan (no subscription at all) carries nothing to refuse.
+        if ($snapshot === null || ($snapshot->planId !== null && ! PlanAllowList::allows($allowList, $snapshot->planId))) {
             // No such customer, which is different from a customer with
             // nothing: the second is an entitlement of `revoked`, and a
             // consuming app must be able to tell them apart — one is a
@@ -113,30 +133,54 @@ final class EntitlementController
     }
 
     /**
-     * ADR 0003 §2 step 3 / B1 (wizard packet 1 review): a service client may
-     * READ plan info only for a plan it is on the (id-based) allow-list for
-     * — otherwise one app could learn, through this very endpoint, which
-     * plan another app sold the same tenant's customer. `null` plan (no
-     * subscription at all) carries nothing to refuse, so it always passes.
+     * The caller's plan allow-list (ADR 0003 §2 step 3 / B1, wizard packet 1
+     * review): a service client may READ plan info only for a plan on its
+     * (id-based) list — otherwise one app could learn, through this very
+     * endpoint, which plan another app sold the same tenant's customer.
      *
-     * A `bool`, not a `Problem` (NIT): the caller answers with 404
-     * either way, through the SAME response `show()` already builds for an
-     * unknown customer, so there is nothing of a 403 problem to build here.
+     * @return list<string>|null null: every plan
      */
-    private function planAllowed(Request $request, ?string $planId): bool
+    private function allowList(Request $request): ?array
     {
-        if ($planId === null) {
-            return true;
-        }
-
         $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
 
-        if (! $identity instanceof ServiceIdentity) {
+        return $identity instanceof ServiceIdentity
+            ? $this->serviceClients->find($identity->clientId)->planAllowList
+            : null;
+    }
+
+    /**
+     * A client bound to one product (`consumes_product`) asks about that
+     * product only, whatever its plan list says: a foreign plan id put on the
+     * list by mistake must not open another app's plan and limits to it.
+     */
+    private function productBound(Request $request, string $product): bool
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        return ! $identity instanceof ServiceIdentity
+            || $identity->tokenProduct === null
+            || $identity->tokenProduct === $product;
+    }
+
+    /**
+     * A listed client may ask about a product only if its list names a
+     * published plan of that product.
+     *
+     * @param  list<string>|null  $allowList  plan ids
+     */
+    private function productAllowed(?array $allowList, string $product): bool
+    {
+        if ($allowList === null) {
             return true;
         }
 
-        $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
+        $versions = [];
 
-        return PlanAllowList::allows($allowList, $planId);
+        foreach ($allowList as $planId) {
+            $versions[] = $this->catalogue->currentVersion($planId)?->id;
+        }
+
+        return in_array($product, $this->catalogue->productKeysOf(array_values(array_filter($versions))), true);
     }
 }

@@ -41,6 +41,13 @@ final readonly class EntitlementSnapshot implements JsonSerializable
          * (Vemoa M3.4, 2026-10-23) — additive on the wire.
          */
         public bool $cancelAtPeriodEnd = false,
+        /**
+         * The product the answer was narrowed to (`?product=`), null for the
+         * unscoped answer — which stays exactly as it was.
+         */
+        public ?string $product = null,
+        /** The world the answer comes from; only read when `$product` is set. */
+        public bool $livemode = false,
     ) {}
 
     /**
@@ -58,6 +65,10 @@ final readonly class EntitlementSnapshot implements JsonSerializable
             // Additive (Vemoa M3.4): the renewal is off; access stays as
             // `access` says until `valid_until`.
             'cancel_at_period_end' => $this->cancelAtPeriodEnd,
-        ];
+            // Additive, and only when a product was asked for.
+        ] + ($this->product === null ? [] : [
+            'livemode' => $this->livemode,
+            'product' => $this->product,
+        ]);
     }
 }
