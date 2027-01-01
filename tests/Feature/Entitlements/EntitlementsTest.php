@@ -486,6 +486,11 @@ it('ha az újraszámolás elbukik, az esemény többi címzettje (a webhook-kik�
             return $this->inner->forExternalRef($externalRef);
         }
 
+        public function forProduct(string $externalRef, string $productKey): ?EntitlementSnapshot
+        {
+            return $this->inner->forProduct($externalRef, $productKey);
+        }
+
         public function forget(string $customerId): void
         {
             $this->inner->forget($customerId);

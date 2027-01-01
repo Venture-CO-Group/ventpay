@@ -22,6 +22,16 @@ paths:
         eseményig tartja.
         Az `access` három értéke szándékosan nem logikai: az `unpaid` ügyfél
         adata olvasható marad, csak írni nem lehet.
+        `product` nélkül az ügyfél EGY, nyertes előfizetése a válasz. Ha egy
+        ügyfél több app előfizetését tartja, az app a `product` paraméterrel
+        CSAK a saját termékéét kérdezi le.
+        Megszakadt fizetés: a be nem fejezett checkout előfizetése
+        `status: incomplete`, lejárva `incomplete_expired`, `access: revoked`
+        (a `plan` ilyenkor is kitöltött).
+
+        Plan-engedélylistás hívó 404-et (`customer-not-found`) kap arra az
+        ügyfélre, akinek a válaszadó planja nincs a listáján — akkor is, ha az
+        a saját termékének egy újonnan felvett planja.
       operationId: getEntitlements
       security:
         - serviceToken: [entitlements.read]
@@ -29,10 +39,34 @@ paths:
         - name: customer_ref
           in: query
           required: true
-          description: A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`.
+          description: >
+            A fogyasztó app saját hivatkozása az ügyfélre, például
+            `ventstudio:tenant_42`. Érvénytelen UTF-8 vagy NUL bájt 422.
           schema:
             type: string
             maxLength: 255
+        - name: product
+          in: query
+          required: false
+          description: >
+            Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e
+            termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél
+            200, `access: revoked`, `status: none` — az ismeretlen ügyfél
+            továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is
+            visz, az `etag` pedig termékenként más. Elírt termékkulcs is
+            `revoked`-ot ad, és a `ventsuite` is külön termék: az egyes appokra
+            szűkítve nem számít bele. Termékhez kötött (fogyasztó) kliens csak a
+            saját termékéről kérdezhet, másról 404. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64
+            karakter; más 422. Plan-engedélylistás hívó csak olyan termékről
+            kérdezhet, amelynek van publikált planja a listáján; másról 404,
+            az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő
+            bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader`
+            a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[a-z0-9_-]+$'
         - name: If-None-Match
           in: header
           required: false
@@ -84,6 +118,15 @@ paths:
                     format: date-time
                   etag:
                     type: string
+                  livemode:
+                    type: boolean
+                    description: >
+                      Additív, CSAK `product` mellett. Hamis: teszt világ,
+                      valódi fizetés nélkül — hozzáférést nem alapozhat meg.
+                  product:
+                    type: string
+                    description: Additív, CSAK `product` mellett; a kérdezett termék kulcsa.
+                    example: ventwatch
                   cancel_at_period_end:
                     type: boolean
                     description: >

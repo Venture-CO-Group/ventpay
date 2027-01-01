@@ -7,16 +7,18 @@ The date of a version is the date of its git tag; a tag starts `release.yml`, wh
 builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
 server is not recorded here. There is no 1.50.0: the number was never tagged.
 
-## [Unreleased] — M6 closing round
+## [1.55.1] — 2027-01-01 — ventCookie plan limits
+
+- **ventCookie's plans carry `sites.max` (unlimited) and `scans.monthly` (30 / 100 / 300).** ventCookie reads an
+  absent key as 0, so a paying customer could neither add a site nor scan. Prices unchanged. Production gets them with
+  `ventpay:seed-venthub-catalog --revise-limits`; afterwards ventHub's `BILLING_PLANS_JSON` and ventCookie's
+  `VENTPAY_PLAN_*_VERSION_ID` have to be replaced.
+
+## [1.55.0] — 2027-01-01 — M6 closing round
 
 Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#193.
 **No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
-- **ventCookie's plans carry `sites.max` (unlimited) and `scans.monthly` (30 / 100 / 300).** ventCookie reads an
-  absent key as 0, so a paying customer could neither add a site nor scan. `ventpay:seed-venthub-catalog` gains
-  `--revise-limits` (same prices, other limits: a NEW published version, all plans or none, existing subscriptions stay
-  on theirs) and `--dry-run`. After a revision ventHub's `BILLING_PLANS_JSON` and ventCookie's
-  `VENTPAY_PLAN_*_VERSION_ID` have to be replaced.
 - **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
   packages. `/v1`: `price.currency` accepts `EUR` (additive), and a package, an order and their amounts come back in
   the package's own currency. The admin wizard asks for the currency.
@@ -43,12 +45,24 @@ Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUE
   with the product (`ventstudio:…`, else 422), and `entitlements.read` needs a plan list. Register one only once every container
   runs this version; do not roll back past it afterwards.
 - `ventpay:seed-venthub-token-packages` (M6.11, M6.13): ventSign's signature packs at ventureco.app's prices and ventStudio's
-  AI credits at PROPOSED prices (HUMAN-QUEUE #193), net EUR, on the `venthub` tenant. `--dry-run`, one named product at a time, all or nothing, idempotent;
+  AI credits (HUMAN-QUEUE #193), net EUR, on the `venthub` tenant. `--dry-run`, one named product at a time, all or nothing, idempotent;
   an existing package that differs stops it before anything is written.
 - M6 acceptance test: ventStudio, ventSign and ventCookie end to end on the Null drivers, from the seeded catalogue to the ledger.
 - CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
   database that is "yesterday's" to every later test, and four transitive packages had security advisories
   (`composer.lock` only, HUMAN-QUEUE #189).
+- `GET /v1/entitlements`: additive, optional `product` parameter — only that product's subscriptions count, so an
+  app sold beside others (ventWatch on the `venthub` tenant) reads its own plan and limits. A customer without one
+  is 200 `revoked`; the answer then also carries `product` and `livemode`, and has its own ETag. A plan-listed
+  service client may only ask about products on its list (404 otherwise). Without `product` the answer, its bytes
+  and its ETag are unchanged. A product-scoped read records no snapshot and emits no `entitlement.changed`.
+- `GET /v1/entitlements`: a `customer_ref` that is not UTF-8, or holds a NUL byte, is 422 instead of 500.
+- `ventpay:seed-venthub-catalog`: the three ventWatch plans now carry the full limit set (15 keys, daily YouTube
+  units 100 / 300 / 1 000), prices unchanged. Production ran the earlier definition (2026-12-27), so there the three are reported as `other limits`
+  and left untouched until it is run with `--revise-limits`, which publishes a new version with the same prices and
+  the reviewed limits (all plans or none; `--dry-run` lists the changes first; a plan with an unpublished draft
+  newer than its current version is refused). The version ids change: ventHub's
+  `BILLING_PLANS_JSON` has to be replaced. Existing subscriptions stay on their version.
 
 ## [1.54.0] — 2026-12-27 — ventHub's catalogue, one subscription per product
 

@@ -29,9 +29,10 @@ use Illuminate\Support\Carbon;
 final class EntitlementResolver
 {
     /**
-     * @param  list<SubscriptionFacts>  $subscriptions
+     * @param  list<SubscriptionFacts>  $subscriptions  already narrowed to
+     *                                                  `$product` when one is given
      */
-    public function resolve(string $customerId, array $subscriptions): EntitlementSnapshot
+    public function resolve(string $customerId, array $subscriptions, ?string $product = null, bool $livemode = false): EntitlementSnapshot
     {
         $best = null;
 
@@ -47,7 +48,7 @@ final class EntitlementResolver
             // the consuming app treat absence as a failure, and it could not
             // tell that apart from ventPay being down — which is exactly the
             // distinction the fail-open rule rests on.
-            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null, null, false);
+            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null, null, false, $product, $livemode);
         }
 
         return $this->snapshot(
@@ -61,6 +62,8 @@ final class EntitlementResolver
             // Only while it still grants something: a cancelled or expired
             // subscription has no renewal left to switch off.
             $best->cancelAtPeriodEnd && ! $best->state->isTerminal(),
+            $product,
+            $livemode,
         );
     }
 
@@ -144,6 +147,8 @@ final class EntitlementResolver
         ?Carbon $validUntil,
         ?string $planId,
         bool $cancelAtPeriodEnd,
+        ?string $product,
+        bool $livemode,
     ): EntitlementSnapshot {
         if ($access === EntitlementAccess::Revoked) {
             // A revoked entitlement grants nothing, so it lists nothing. The
@@ -177,6 +182,12 @@ final class EntitlementResolver
             $parts[] = 'cancel_at_period_end';
         }
 
+        // Likewise only for a product-scoped answer: both values are returned
+        // there, and two products must never share an etag.
+        if ($product !== null) {
+            $parts[] = ['product' => $product, 'livemode' => $livemode];
+        }
+
         $etag = hash('sha256', json_encode($parts, JSON_THROW_ON_ERROR));
 
         return new EntitlementSnapshot(
@@ -192,6 +203,8 @@ final class EntitlementResolver
             // without the key also changing.
             planId: $planId,
             cancelAtPeriodEnd: $cancelAtPeriodEnd,
+            product: $product,
+            livemode: $livemode,
         );
     }
 }
