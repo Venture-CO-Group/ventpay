@@ -1,0 +1,33 @@
+{
+  "name": "Eurós token-csomag: a felszabadítás a VÁSÁRLÁS forintértékén, elmozdult árfolyam mellett",
+  "source": "M6.14, kézzel számolva. 127,00 EUR × 397,53 = 50 486,31 → 50 486 Ft, egy kerekítés; a [10000, 2700] arányban 39 753 (2300) és 10 733 (2100). A kötelezettség előre kifizetett szolgáltatás: a felhasználás napján (410) NEM vált újra, a lot könyvelt forintját viszi tovább. 33,33 EUR: 39 753 × [3333, 6667] largest remainderrel 13 250; a lejárat a maradék 26 503. Együtt 39 753 — a 2300 devizában és forintban is nullára zárul, árfolyam-különbözet nincs. ÚJ fixture, meglévő nem változott. KÖNYVELŐI MEGERŐSÍTÉSRE VÁR.",
+  "fx": [
+    {"currency": "EUR", "rate": "397.53", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-40", "billing_document_id": "f40e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a40", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-40", "billing_document_id": "f40e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a40", "amount_minor": 12700, "currency": "EUR", "occurred_at": "2026-08-10T10:05:00+00:00"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-40", "billing_document_id": "f40e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a40", "amount_minor": 3333, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00"}},
+    {"name": "tokens.expired", "payload": {"wallet_id": "w-40", "billing_document_id": "f40e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a40", "amount_minor": 6667, "currency": "EUR", "occurred_at": "2026-08-14T11:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50486],
+      ["2300", "C", 10000, 39753],
+      ["2100", "C", 2700, 10733]
+    ]},
+    {"description": "Payment succeeded", "currency": "EUR", "lines": [
+      ["1100", "D", 12700, 50486],
+      ["1200", "C", 12700, 50486]
+    ]},
+    {"description": "Tokens consumed", "currency": "EUR", "lines": [
+      ["2300", "D", 3333, 13250],
+      ["4200", "C", 3333, 13250]
+    ]},
+    {"description": "Tokens expired", "currency": "EUR", "lines": [
+      ["2300", "D", 6667, 26503],
+      ["4200", "C", 6667, 26503]
+    ]}
+  ]
+}
