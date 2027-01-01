@@ -203,7 +203,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             return self::FAILURE;
         }
 
-        $catalog = $only === null ? self::PLANS : [(string) $only => self::PLANS[(string) $only]];
+        $catalog = self::catalog($only === null ? null : (string) $only);
 
         // The catalogue is shared by both worlds (owner decision, 2026-10-14); test is the one that always exists.
         // One transaction: a run that stops half way leaves no half-seeded or half-revised catalogue.
@@ -323,6 +323,16 @@ final class VentpaySeedVenthubCatalogCommand extends Command
         $this->output->writeln('BILLING_PLANS_JSON='.$json, 32);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Every product, or the one named by `--only`.
+     *
+     * @return array<string, array<string, array{string, string|null, int, int, array<string, int|null>}>>
+     */
+    private static function catalog(?string $only): array
+    {
+        return $only === null ? self::PLANS : [$only => self::PLANS[$only]];
     }
 
     /**
