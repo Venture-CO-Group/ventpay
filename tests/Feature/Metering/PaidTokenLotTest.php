@@ -295,3 +295,68 @@ it('#82 (a), a másik irány: a korábban adott overdraftot az első fizetett t�
     $this->tokens->creditPaidLot($wallet, 5, 'od-paid-2', null, Money::of(5_000, $this->huf), (string) Str::uuid());
     expect((int) DB::table('token_wallets')->where('id', $wallet)->value('overdraft_limit'))->toBe(0);
 });
+
+it('sok apró fogyasztás: az érték a tokenekkel arányosan szabadul fel, nem marad bent (M6.17)', function () {
+    // 1 token = 0,02 forint: húszasával (0,4) lépésenként kerekítve a 40%-os
+    // felhasználás 5 forintot szabadítana fel a 8 helyett.
+    $this->tokens->creditPaidLot($this->wallet, 1_000, 'token-order:ai', null, Money::of(20, $this->huf), $document = (string) Str::uuid());
+
+    foreach (range(1, 20) as $i) {
+        $this->tokens->consume($this->wallet, 20, 'gen-'.$i);
+    }
+
+    expect(array_sum(array_column(released('tokens.consumed'), 'amount_minor')))->toBe(8)
+        ->and($this->tokens->revokeUnspent($document, 'credit:x')->value->amountMinor)->toBe(12);
+});
+
+it('TULAJDONSÁG: bármennyi lépés után a felszabadult érték az arányos rész, egy egységen belül', function () {
+    mt_srand(20270101);
+
+    for ($round = 0; $round < 10; $round++) {
+        $wallet = $this->tokens->open($this->customerId, 'cum-'.$round)->id;
+        $tokens = mt_rand(20, 5_000);
+        $value = mt_rand(0, 3_000);
+        $lot = $this->tokens->creditPaidLot($wallet, $tokens, 'cum-'.$round, null, Money::of($value, $this->huf), (string) Str::uuid());
+        $taken = 0;
+
+        for ($step = 0; $step < 12 && $taken < $tokens; $step++) {
+            $take = min(mt_rand(1, 5), $tokens - $taken);
+            $this->tokens->consume($wallet, $take, "cum-{$round}-{$step}");
+            $taken += $take;
+
+            $released = (int) DB::table('token_allocations')->where('lot_id', $lot->id)->sum('value_minor');
+            // |felszabadult × darab − érték × elvitt| < darab, egészekkel.
+            expect(abs($released * $tokens - $value * $taken))->toBeLessThan($tokens);
+        }
+    }
+});
+
+it('a régi szabállyal lemaradt tétel a következő fogyasztáskor pótol, és a végén pontosan az árát adja', function () {
+    $lot = $this->tokens->creditPaidLot($this->wallet, 1_000, 'token-order:behind', null, Money::of(1_000, $this->huf), (string) Str::uuid());
+    $common = ['tenant_id' => $this->tenant->id, 'created_at' => now(), 'updated_at' => now()];
+    DB::table('token_transactions')->insert($common + ['id' => $old = (string) Str::uuid(), 'wallet_id' => $this->wallet, 'amount' => -500, 'kind' => 'consumption', 'consumption_key' => 'old-1']);
+    DB::table('token_allocations')->insert($common + ['id' => (string) Str::uuid(), 'transaction_id' => $old, 'lot_id' => $lot->id, 'amount' => 500, 'value_minor' => 0]);
+    DB::table('token_wallets')->where('id', $this->wallet)->update(['balance' => 500]);
+
+    $this->tokens->consume($this->wallet, 1, 'new-1');
+    expect(array_column(released('tokens.consumed'), 'amount_minor'))->toBe([501]);
+
+    $this->tokens->consume($this->wallet, 499, 'new-2');
+    expect((int) DB::table('token_allocations')->where('lot_id', $lot->id)->sum('value_minor'))->toBe(1_000);
+});
+
+it('a régi szabállyal túl sokat felszabadított tétel nem ad vissza pénzt: megvárja, míg a tokenek utolérik', function () {
+    $lot = $this->tokens->creditPaidLot($this->wallet, 10, 'token-order:old', null, Money::of(6, $this->huf), (string) Str::uuid());
+    // Ahogy a régi szabály hagyta: egy elvitt token, 3 forinttal. (A tábla
+    // csak beszúrható, ezért a sor eleve így születik.)
+    $now = now();
+    $common = ['tenant_id' => $this->tenant->id, 'created_at' => $now, 'updated_at' => $now];
+    DB::table('token_transactions')->insert($common + ['id' => $old = (string) Str::uuid(), 'wallet_id' => $this->wallet, 'amount' => -1, 'kind' => 'consumption', 'consumption_key' => 'old-1']);
+    DB::table('token_allocations')->insert($common + ['id' => (string) Str::uuid(), 'transaction_id' => $old, 'lot_id' => $lot->id, 'amount' => 1, 'value_minor' => 3]);
+    DB::table('token_wallets')->where('id', $this->wallet)->update(['balance' => 9]);
+
+    $this->tokens->consume($this->wallet, 1, 'new-1');
+    $this->tokens->consume($this->wallet, 8, 'new-2');
+
+    expect(DB::table('token_allocations')->where('lot_id', $lot->id)->pluck('value_minor')->map(fn ($v) => (int) $v)->sort()->values()->all())->toBe([0, 3, 3]);
+});
