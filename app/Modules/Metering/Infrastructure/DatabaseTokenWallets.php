@@ -1055,9 +1055,9 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      * and, for a PAID lot, what that released of its value (M6.4b).
      *
      * The value is the standing value's share, split by largest remainder as
-     * [taken, still on the lot] — one rounding, here, once. The allocation
-     * that empties the lot takes whatever value is left, so a lot releases
-     * exactly its N. Read under the wallet's lock, which every caller holds.
+     * [taken, still on the lot], kept in step with the lot as a whole
+     * (`keptInStep()`). The allocation that empties the lot takes whatever
+     * value is left, so a lot releases exactly its N. Read under the wallet's lock, which every caller holds.
      *
      * A released value goes to the ledger as `tokens.consumed` or
      * `tokens.expired`, with an id derived from the allocation's: a replay
@@ -1090,7 +1090,13 @@ final readonly class DatabaseTokenWallets implements TokenWallets
 
             $value = $tokens === $standingTokens
                 ? $standingValue
-                : Allocator::largestRemainder($standingValue, [$tokens, $standingTokens - $tokens])[0];
+                : $this->keptInStep(
+                    Allocator::largestRemainder($standingValue, [$tokens, $standingTokens - $tokens])[0],
+                    (int) $lot->value_minor,
+                    (int) $lot->amount,
+                    (int) $spent->taken + $tokens,
+                    (int) $spent->released,
+                );
         }
 
         $this->allocations()->insert([
@@ -1135,6 +1141,29 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             : new OutboxEvent('tokens.consumed', $payload, $eventId));
 
         return $value;
+    }
+
+    /**
+     * `$share`, held to what everything taken so far is worth (M6.17).
+     *
+     * A share under half a minor unit rounds to nothing, and used up one token
+     * at a time EVERY share does: a lot 96% spent would still stand at its
+     * full value, earn no revenue, and be credited at the full price. So the
+     * total released stays within one minor unit of the exact part,
+     * `N × gone / amount`: never below it rounded down, never above it rounded
+     * up. A share that keeps within that is left as it is; one whose roundings
+     * have added up past it — at any price per token — is brought back.
+     *
+     * Never negative: a lot that released too much before this rule waits for
+     * its tokens to catch up.
+     */
+    private function keptInStep(int $share, int $value, int $amount, int $gone, int $released): int
+    {
+        $exact = bcmul((string) $value, (string) $gone, 0);
+        $atLeast = (int) bcdiv($exact, (string) $amount, 0);
+        $atMost = bcmod($exact, (string) $amount, 0) === '0' ? $atLeast : $atLeast + 1;
+
+        return max(0, min(max($share, $atLeast - $released), $atMost - $released));
     }
 
     private function moveBalance(string $walletId, int $balance): void
