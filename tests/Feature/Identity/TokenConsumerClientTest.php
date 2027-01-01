@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
@@ -12,6 +14,8 @@ use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
@@ -134,6 +138,27 @@ it('más termék tárcája neki nem létezik — sem levonni, sem látni', funct
     consumer_call('GET', '/v1/tokens/balance?customer_ref=venthub:org_1&product=ventsign')->assertNotFound();
 
     expect(consumer_balance('sign'))->toBe(10);
+});
+
+it('jogosultságot csak a saját termékéről kérdezhet, akkor is, ha a plan-listájára más termék planja került', function () {
+    $foreign = $this->context->runFor($this->tenant->id, function (): string {
+        $huf = new Currency('HUF', 0);
+        $catalogue = app(Catalogue::class);
+        $watch = $catalogue->createPlan('ventwatch', 'starter', 'Starter')->id;
+
+        foreach ([$this->plan, $watch] as $plan) {
+            $version = $catalogue->draftVersion($plan);
+            $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(1_000, $huf));
+            $catalogue->publish($version->id);
+        }
+
+        return $watch;
+    }, Mode::Test);
+    register_consumer(['--plan' => [$this->plan, $foreign]])->assertSuccessful();
+
+    consumer_call('GET', '/v1/entitlements?customer_ref=venthub:org_1&product=ventstudio')->assertOk()->assertJsonPath('product', 'ventstudio');
+    consumer_call('GET', '/v1/entitlements?customer_ref=venthub:org_1&product=ventwatch')
+        ->assertNotFound()->assertJsonPath('type', 'https://ventpay.app/problems/customer-not-found');
 });
 
 it('a gazda tárolt válaszát ugyanazzal az Idempotency-Key-jel sem kapja meg más termékről', function () {

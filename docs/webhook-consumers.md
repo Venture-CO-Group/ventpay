@@ -113,6 +113,10 @@ Ezért egy több termékes bérlőn (`venthub`):
 
 Amit a lekérdezés adhat, és kezelni kell:
 
+- **ventSuite-csomag:** a `ventsuite` a katalógusban külön termék. Akinek csak
+  ventSuite-előfizetése van, az a `product=<egyes app>` kérdésre `status: none`,
+  `access: revoked` választ kap. A ventPay nem dönti el, mit foglal magában a
+  ventSuite; ha az appodnak el kell fogadnia, a `product=ventsuite` is kell.
 - **Megszakadt fizetés:** `status: incomplete`, lejárva `incomplete_expired`,
   `access: revoked`. A `plan` ilyenkor is kitöltött, ezért az `access` dönt,
   nem a `plan` megléte.

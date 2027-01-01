@@ -43,7 +43,7 @@ A levonás ellenőrzi az egyenleget, ezért ne az egyenleg-lekérdezésre épít
 
 ## Jogosultság
 
-A ventStudio a csomag korlátait a `GET /v1/entitlements?customer_ref=…` végponton olvassa. Ha egy vevőnek több appja van, a termékre szűkített lekérdezés (`&product=`) kell hozzá: az a #206 PR-ban van, és a beolvasztása előtt a több-appos vevőt ne kösd be.
+A ventStudio a csomag korlátait a `GET /v1/entitlements?customer_ref=…` végponton olvassa. Ha egy vevőnek több appja van, a termékre szűkített lekérdezés (`&product=ventstudio`) kell hozzá (`v1.55.0`-tól).
 
 ## Bekötés
 

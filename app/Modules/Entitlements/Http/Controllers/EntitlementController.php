@@ -61,7 +61,7 @@ final class EntitlementController
         // or not this customer holds it (or exists).
         $snapshot = match (true) {
             $product === null => $this->entitlements->forExternalRef($validated['customer_ref']),
-            $this->productAllowed($allowList, $product) => $this->entitlements->forProduct($validated['customer_ref'], $product),
+            $this->productBound($request, $product) && $this->productAllowed($allowList, $product) => $this->entitlements->forProduct($validated['customer_ref'], $product),
             default => null,
         };
 
@@ -147,6 +147,20 @@ final class EntitlementController
         return $identity instanceof ServiceIdentity
             ? $this->serviceClients->find($identity->clientId)->planAllowList
             : null;
+    }
+
+    /**
+     * A client bound to one product (`consumes_product`) asks about that
+     * product only, whatever its plan list says: a foreign plan id put on the
+     * list by mistake must not open another app's plan and limits to it.
+     */
+    private function productBound(Request $request, string $product): bool
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        return ! $identity instanceof ServiceIdentity
+            || $identity->tokenProduct === null
+            || $identity->tokenProduct === $product;
     }
 
     /**

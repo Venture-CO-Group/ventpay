@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 661f63d2bfb0184289f7609af1d06e9979f339ddb0888b77b61505d13c8d25ca
+// Source: 24a6f0447bec9d56110526e9d513292d5f456a11f71afe00ed01bcae968f26f6
 
-export const VENTPAY_OPENAPI_SHA256 = '661f63d2bfb0184289f7609af1d06e9979f339ddb0888b77b61505d13c8d25ca'
+export const VENTPAY_OPENAPI_SHA256 = '24a6f0447bec9d56110526e9d513292d5f456a11f71afe00ed01bcae968f26f6'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -640,7 +640,7 @@ export interface Money {
 export interface GetEntitlementsParams {
   /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. Érvénytelen UTF-8 vagy NUL bájt 422. */
   customer_ref: string
-  /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64 karakter; más 422. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader` a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422. */
+  /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad, és a `ventsuite` is külön termék: az egyes appokra szűkítve nem számít bele. Termékhez kötött (fogyasztó) kliens csak a saját termékéről kérdezhet, másról 404. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64 karakter; más 422. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader` a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422. */
   product?: string
 }
 
