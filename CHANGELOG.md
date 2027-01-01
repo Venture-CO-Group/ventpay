@@ -9,7 +9,7 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 ## [Unreleased] — M6 closing round
 
-Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#191.
+Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#192.
 **No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
 - **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
@@ -31,6 +31,12 @@ Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUE
   the merchants' — carry the MNB quotation the ledger converts the same event at, and keep its id (`fx_rate_id`, one
   additive migration on both fiscal tables, frozen once stated). Without a usable quotation nothing is sent: the document is
   retried for about two hours, then abandoned for a person to reopen; `ventpay:verify-deployment` warns. Forint bodies are unchanged. With `INVOICING_LIVE` on, `FX_LIVE` is needed for any foreign-currency document.
+- **A client bound to one product's tokens (M6.15).** `ventpay:register-service-client … --consumes=PRODUCT`: a companion
+  on a prefix another app owns. It takes tokens from that product's wallets (`POST /v1/tokens/consume`), reads their balance
+  and entitlements, and nothing else; another product answers 404 `token-wallet-not-found`. New scope `tokens.consume`, also accepted on the
+  balance; `tokens.write` and `tokens.read` work as before. One additive migration (`service_clients.consumes_product`). Its consumption keys start
+  with the product (`ventstudio:…`, else 422), and `entitlements.read` needs a plan list. Register one only once every container
+  runs this version; do not roll back past it afterwards.
 - CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
   database that is "yesterday's" to every later test, and four transitive packages had security advisories
   (`composer.lock` only, HUMAN-QUEUE #189).

@@ -56,6 +56,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
         ?array $planAllowList,
         string $actor,
         PrefixRole $prefixRole = PrefixRole::Owner,
+        ?string $tokenProduct = null,
     ): ServiceClientRef {
         // Admin, always; the two reserved scopes need an owner on top of
         // that — checked below, once the requested scopes are known.
@@ -90,7 +91,8 @@ final readonly class DatabaseServiceClients implements ServiceClients
         // here.
         $this->assertValidPrefix($customerRefPrefix);
         $this->assertValidPlanAllowList($planAllowList);
-        $this->assertReaderScopes($prefixRole, $scopes);
+        $this->assertRoleScopes($prefixRole, $scopes);
+        $this->assertTokenProduct($prefixRole, $tokenProduct);
 
         try {
             // Row and audit in ONE transaction (SHOULD #4, wizard packet 1
@@ -98,8 +100,8 @@ final readonly class DatabaseServiceClients implements ServiceClients
             // the trail is the same shape `attestCredential()` and
             // `revoke()` already refuse to leave behind.
             return $this->database->connection()->transaction(
-                function () use ($clientId, $name, $scopes, $customerRefPrefix, $planAllowList, $prefixRole): ServiceClientRef {
-                    if ($prefixRole === PrefixRole::Reader) {
+                function () use ($clientId, $name, $scopes, $customerRefPrefix, $planAllowList, $prefixRole, $tokenProduct): ServiceClientRef {
+                    if ($prefixRole !== PrefixRole::Owner) {
                         $this->assertLiveOwner($customerRefPrefix);
                     }
 
@@ -109,6 +111,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
                         'scopes' => $scopes,
                         'customer_ref_prefix' => $customerRefPrefix,
                         'prefix_role' => $prefixRole->value,
+                        'consumes_product' => $tokenProduct,
                         'plan_allow_list' => $planAllowList,
                         'credential_status' => CredentialStatus::PendingVentsso->value,
                     ]);
@@ -129,6 +132,8 @@ final readonly class DatabaseServiceClients implements ServiceClients
                             'scopes' => $scopes,
                             'customer_ref_prefix' => $customerRefPrefix,
                             'prefix_role' => $prefixRole->value,
+                            // Not `token_…`: the audit redactor blanks such a key.
+                            'consumes_product' => $tokenProduct,
                             'plan_allow_list' => $planAllowList,
                         ],
                     );
@@ -286,6 +291,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
             // same type `WebhookEndpoint::$rotatedAt` carries.
             revokedAt: $client->revoked_at === null ? null : Carbon::instance($client->revoked_at),
             prefixRole: PrefixRole::from($client->prefix_role),
+            tokenProduct: $client->consumes_product,
         );
     }
 
@@ -304,36 +310,48 @@ final readonly class DatabaseServiceClients implements ServiceClients
     }
 
     /**
-     * A reader holds read scopes only (`ServiceScope::readOnly()`) — refused
-     * here by name, before anything is written; the CHECK constraint
-     * `service_clients_reader_scopes_are_read_only` holds the same rule at
-     * the row.
+     * A companion holds only what its role may (`PrefixRole::ceiling()`) —
+     * refused here by name, before anything is written; the CHECK constraints
+     * (`service_clients_reader_scopes_are_read_only`,
+     * `service_clients_consumer_scopes_are_closed`) hold the same at the row.
      *
      * @param  list<string>  $scopes
      */
-    private function assertReaderScopes(PrefixRole $prefixRole, array $scopes): void
+    private function assertRoleScopes(PrefixRole $prefixRole, array $scopes): void
     {
-        if ($prefixRole !== PrefixRole::Reader) {
+        $refused = array_values(array_diff($scopes, $prefixRole->ceiling($scopes)));
+
+        if ($refused !== []) {
+            throw new InvalidArgumentException(($prefixRole === PrefixRole::Reader
+                ? 'A read-only (reader) client may hold only read scopes; refused: '
+                : 'A token consumer may hold only '.implode(' and ', PrefixRole::CONSUMER_SCOPES).'; refused: ').implode(', ', $refused));
+        }
+    }
+
+    /** The product key's own shape, as the catalogue accepts one. */
+    private function assertTokenProduct(PrefixRole $prefixRole, ?string $tokenProduct): void
+    {
+        if ($prefixRole !== PrefixRole::Consumer) {
+            if ($tokenProduct !== null) {
+                throw new InvalidArgumentException('Only a token consumer is bound to a product.');
+            }
+
             return;
         }
 
-        $writes = array_values(array_diff($scopes, ServiceScope::readOnly()));
-
-        if ($writes !== []) {
-            throw new InvalidArgumentException(
-                'A read-only (reader) client may hold only read scopes; refused: '.implode(', ', $writes)
-            );
+        if ($tokenProduct === null || preg_match('/^[a-z0-9_-]{1,64}\z/', $tokenProduct) !== 1) {
+            throw new InvalidArgumentException("A token consumer needs the key of the one product it uses — expected to match '^[a-z0-9_-]{1,64}$'.");
         }
     }
 
     /**
-     * A reader reads what an OWNER of the same prefix wrote: with no live
-     * owner there is nobody's customers to read, and a reader registered
+     * A companion acts on what an OWNER of the same prefix wrote: with no live
+     * owner there is nobody's customers to act on, and one registered
      * first would only be waiting for whoever claims the prefix next.
      *
      * `lockForUpdate`, inside `register()`'s transaction: `revoke()` locks
      * the same row, so the owner cannot be revoked between this check and
-     * the reader's insert. (Revoked AFTER, the reader stays a reader — it is
+     * the companion's insert. (Revoked AFTER, it stays what it was — it is
      * never promoted, see `PrefixRole`.)
      */
     private function assertLiveOwner(string $customerRefPrefix): void
@@ -347,7 +365,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
 
         if ($owner === null) {
             throw new InvalidArgumentException(
-                'A read-only (reader) client needs a live owner of the same customer_ref prefix in this tenant; there is none.'
+                'A companion client (reader or token consumer) needs a live owner of the same customer_ref prefix in this tenant; there is none.'
             );
         }
     }

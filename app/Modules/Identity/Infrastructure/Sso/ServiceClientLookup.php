@@ -73,6 +73,7 @@ final readonly class ServiceClientLookup
             // The token may ask for anything; the client's own set is the ceiling.
             scopes: $requested === null ? $granted : array_values(array_intersect($granted, $requested)),
             livemode: (bool) $client->livemode,
+            tokenProduct: $client->consumes_product,
         );
     }
 }
