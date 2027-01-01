@@ -9,7 +9,7 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 ## [Unreleased] — M6 closing round
 
-Every live switch stays as it is. One additive migration (`token_package_prices`). Decisions: HUMAN-QUEUE #188–#190.
+Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#191.
 **No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
 - **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
@@ -21,12 +21,16 @@ Every live switch stays as it is. One additive migration (`token_package_prices`
   day and realises the difference (4800/5400). The period-end revaluation leaves 2300 alone. Forint sales book exactly
   as before.
 - Release order: create a euro package only once every worker runs this version, and do not roll back past it
-  afterwards (older code reads forint prices only). A euro fiscal invoice still carries no exchange rate here; that is M6.16.
+  afterwards (older code reads forint prices only). A euro fiscal invoice still carries no exchange rate before M6.16 (below).
 - **A paid token lot is released in step with its tokens (M6.17).** Used up in very small steps, every step's value
   rounded to nothing: a lot 96% spent still stood at its full price, earned no revenue, and would have been credited in
   full. The released total now stays within one minor unit of the exact part. Any lot whose price is not
   a whole number per token is affected once its roundings add up past a unit (golden fixture 24 does not reach that);
   a lot already behind catches up at its next use, as one larger revenue line.
+- **A foreign-currency fiscal document states its exchange rate (M6.16).** Invoices and corrections — ventPay's own and
+  the merchants' — carry the MNB quotation the ledger converts the same event at, and keep its id (`fx_rate_id`, one
+  additive migration on both fiscal tables, frozen once stated). Without a usable quotation nothing is sent: the document is
+  retried for about two hours, then abandoned for a person to reopen; `ventpay:verify-deployment` warns. Forint bodies are unchanged. With `INVOICING_LIVE` on, `FX_LIVE` is needed for any foreign-currency document.
 - CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
   database that is "yesterday's" to every later test, and four transitive packages had security advisories
   (`composer.lock` only, HUMAN-QUEUE #189).

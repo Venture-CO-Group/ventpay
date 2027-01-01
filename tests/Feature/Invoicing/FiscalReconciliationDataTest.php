@@ -97,6 +97,14 @@ function szamlazz_send_fake(array $sendResponses): void
 it('a KIÁLLÍTÁS sora az ELVÁRT összeget a bizonylatból írja, EUR-ban', function () {
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_success('2026-A-1', '100.00', '127.50'))]);
 
+    config()->set('ventpay.fx.provider', 'mnb');
+    config()->set('ventpay.live.fx', true);
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
+        'quote_date' => now('Europe/Budapest')->toDateString(), 'source' => config('ventpay.fx.provider'),
+        'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
     $documentId = $this->createFinalizableDocument($this->tenant->id, 12_700, 2_700, 'EUR');
     $this->documents->finalize($documentId);
 

@@ -36,18 +36,6 @@ final readonly class IssueInvoiceRequest
          * asks for a second real invoice.
          */
         public string $idempotencyKey,
-        /*
-         * NO EXCHANGE RATE, deliberately, and it is a gap rather than an
-         * omission. The provider's schema has `arfolyam` and `arfolyamBank`,
-         * and Hungarian law wants the forint VAT value on a foreign-currency
-         * invoice — but the rate would arrive here as a float, which the
-         * money rules forbid in this part of the system, and nothing yet
-         * carries the `fx_rate_id` a document was converted at.
-         *
-         * Named in HUMAN-QUEUE #3 alongside the schema itself: a
-         * foreign-currency fiscal document is not issuable until the Fx
-         * module's rate travels with the billing document.
-         */
         /** The legal basis a zero-rated document has to quote. */
         public ?string $taxReference = null,
         /**
@@ -82,5 +70,10 @@ final readonly class IssueInvoiceRequest
         public bool $sendEmail = false,
         /** Collected already — a card payment the invoice follows. */
         public bool $paid = false,
+        /**
+         * What the document's VAT is stated in forint at (M6.16). Null for
+         * forint; a foreign-currency document without one is not issued.
+         */
+        public ?FiscalExchangeRate $exchangeRate = null,
     ) {}
 }

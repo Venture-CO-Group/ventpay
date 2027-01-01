@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalExchangeRate;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
 use App\Modules\Invoicing\Domain\Invoicing\InvoiceRole;
@@ -662,6 +663,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             numberPrefix: $request->numberPrefix,
             sendEmail: $request->sendEmail,
             paid: $request->paid,
+            exchangeRate: $request->exchangeRate,
         );
     }
 
@@ -701,6 +703,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             withoutHungarianVat: $request->outsideHungarianVat,
             corrects: $request->number,
             numberPrefix: $request->numberPrefix,
+            exchangeRate: $request->exchangeRate,
         );
     }
 
@@ -728,6 +731,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         ?string $numberPrefix = null,
         bool $sendEmail = false,
         bool $paid = false,
+        ?FiscalExchangeRate $exchangeRate = null,
     ): string {
         $key = $this->agentKey();
         $version = self::RESPONSE_VERSION;
@@ -745,6 +749,8 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         $noteLine = $note === null || trim($note) === ''
             ? ''
             : '    <megjegyzes>'.$this->escape($this->oneLine($note))."</megjegyzes>\n";
+
+        $rateLines = $this->rateLines($amounts->gross->currency->code, $exchangeRate);
 
         // "The invoice does not contain Hungarian VAT; Online Számla
         // reporting is not required" — the schema's own words. Without it an
@@ -805,7 +811,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <fizmod>{$this->escape($paymentMethod)}</fizmod>
                 <penznem>{$currency}</penznem>
                 <szamlaNyelve>{$this->escape($language)}</szamlaNyelve>
-            {$noteLine}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
+            {$noteLine}{$rateLines}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
             {$roleLines}{$correctionLines}{$this->prefixLine($numberPrefix)}{$paidLine}{$eusAfaLine}  </fejlec>
               <elado></elado>
               <vevo>
@@ -975,6 +981,33 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     private function countryLine(string $country): string
     {
         return '<orszag>'.$this->escape($country).'</orszag>';
+    }
+
+    /**
+     * The bank and the rate, which the schema takes between the note and the
+     * order number (M6.16).
+     *
+     * Refused without a rate. Left out, the provider accepts the invoice and
+     * the forint VAT on it is missing; named as 'MNB' with no figure, the
+     * provider picks TODAY's rate, which is neither the supply's nor the one
+     * in the books. `RequestNotBuildable`: nothing was sent, and the document
+     * waits for the quotation, within the ordinary
+     * retries (about two hours), and is then abandoned for a person to reopen.
+     */
+    private function rateLines(string $currency, ?FiscalExchangeRate $rate): string
+    {
+        if ($currency === 'HUF') {
+            return '';
+        }
+
+        if ($rate === null) {
+            throw RequestNotBuildable::because(
+                "A fiscal document in {$currency} needs the exchange rate its VAT is stated in forint at, and there is no usable quotation."
+            );
+        }
+
+        return '    <arfolyamBank>'.$this->escape(FiscalExchangeRate::BANK)."</arfolyamBank>\n"
+            .'    <arfolyam>'.$this->escape($rate->perUnit)."</arfolyam>\n";
     }
 
     private function language(string $language): string

@@ -60,5 +60,7 @@ final readonly class CorrectionRequest
          * is the only thing that tells the adapter not to negate them.
          */
         public bool $increases = false,
+        /** The correction's own day's quotation (M6.16, HUMAN-QUEUE #70 b); null for forint. */
+        public ?FiscalExchangeRate $exchangeRate = null,
     ) {}
 }
