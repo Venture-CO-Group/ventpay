@@ -400,12 +400,18 @@ it('#38: FX_LIVE mellett MNB-forrás és friss jegyzés kell — különben meg�
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('no MNB quotation since')->assertFailed();
 
     DB::connection('pgsql_owner')->table('fx_rates')->insert([
-        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
+        'id' => $quotation = (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
         'quote_date' => now('Europe/Budapest')->subDay()->toDateString(), 'source' => 'mnb',
         'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    FX_LIVE reads the MNB')->assertSuccessful();
+    // A tulajdonos kapcsolata a teszt tranzakcióján KÍVÜL ír: ami itt marad,
+    // azt minden későbbi teszt „tegnapi” jegyzésként látja.
+    try {
+        $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    FX_LIVE reads the MNB')->assertSuccessful();
+    } finally {
+        DB::connection('pgsql_owner')->table('fx_rates')->where('id', $quotation)->delete();
+    }
 });
 
 it('#111: INVOICING_LIVE mellett a kibocsátó minden cégadata kitöltve — a hiányzó bankszámla megállít', function () {

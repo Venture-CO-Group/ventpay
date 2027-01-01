@@ -7,6 +7,14 @@ The date of a version is the date of its git tag; a tag starts `release.yml`, wh
 builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
 server is not recorded here. There is no 1.50.0: the number was never tagged.
 
+## [Unreleased] — M6 closing round
+
+Every live switch stays as it is.
+
+- CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
+  database that is "yesterday's" to every later test, and four transitive packages had security advisories
+  (`composer.lock` only, HUMAN-QUEUE #189).
+
 ## [1.54.0] — 2026-12-27 — ventHub's catalogue, one subscription per product
 
 Every live switch stays as it is; no migration; the ledger is not touched.
