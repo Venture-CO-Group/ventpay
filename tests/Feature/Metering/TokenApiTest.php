@@ -7,6 +7,7 @@ use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -188,14 +189,15 @@ it('a lejárati dátum végigmegy a vásárláson', function () {
         'product' => 'ventsign',
         'tokens' => 20,
         'reference' => 'pkg:lejaro',
-        'expires_at' => '2026-12-31T23:59:59+01:00',
+        // A mai naphoz képest: egy rögzített dátum egyszer a múltba kerül.
+        'expires_at' => $expires = now()->addMonth()->startOfSecond()->toIso8601String(),
     ], $this->tenant->id)->assertStatus(201);
 
     $this->context->bind($this->tenant->id, Mode::Test);
 
     $lot = DB::table('token_transactions')->where('reference', 'pkg:lejaro')->first();
 
-    expect($lot->expires_at)->not->toBeNull();
+    expect(Carbon::parse($lot->expires_at)->equalTo($expires))->toBeTrue();
 });
 
 it('az egyenleg-lekérdezés ISMERETLEN ügyfélre 404', function () {

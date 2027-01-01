@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
@@ -22,6 +23,9 @@ uses(RefreshesSchema::class);
  * kiegyenlítés már csak a fordulónap UTÁNI elmozdulást realizálja.
  */
 beforeEach(function () {
+    // A lot „a fordulónapig nyitott” kérdése az óráé (`created_at`): a valódi
+    // órával ez a fájl 2027-01-01-től pirosra váltott.
+    Carbon::setTestNow(Carbon::parse('2026-12-20T10:00:00Z'));
     config()->set('ventpay.fx.provider', 'mnb');
     config()->set('ventpay.live.fx', true);
 
@@ -34,6 +38,8 @@ beforeEach(function () {
         'source' => 'mnb', 'fetched_at' => $date.'T09:20:00Z', 'created_at' => now(), 'updated_at' => now(),
     ]);
 });
+
+afterEach(fn () => Carbon::setTestNow());
 
 it('a nyitott devizás követelés a fordulónapon átértékelődik, és a kiegyenlítés utána már nem realizál', function () {
     ($this->quote)('2026-12-10', '400');
