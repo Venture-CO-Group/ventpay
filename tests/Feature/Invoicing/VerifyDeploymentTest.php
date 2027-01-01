@@ -579,3 +579,10 @@ it('connector-secret KMS: the php-fpm probe fails for a preload that loads nothi
         unlink($empty);
     }
 });
+
+it('számlázás élesben MNB nélkül: kimondja, hogy eurós számla nem megy ki, de a forintos üzem rendben van (M6.16)', function () {
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.live.fx', false);
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('INVOICING_LIVE is on while FX_LIVE is off')->assertSuccessful();
+});

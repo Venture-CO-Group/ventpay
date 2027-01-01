@@ -106,6 +106,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->fxLiveHasASource(),
         );
 
+        // Said, not failed: a deployment that sells in forint only is sound (M6.16).
+        if (Config::get('ventpay.live.invoicing') === true && Config::get('ventpay.live.fx') !== true) {
+            $this->components->warn('INVOICING_LIVE is on while FX_LIVE is off: no invoice in a foreign currency can be issued; each is abandoned after its retries.');
+        }
+
         $failed += $this->check(
             'INVOICING_LIVE has every issuer company fact filled in (HUMAN-QUEUE #111)',
             fn (): ?string => $this->issuersAreComplete(),

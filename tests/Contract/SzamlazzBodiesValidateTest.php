@@ -511,3 +511,33 @@ function szamlazz_response(string $number = '2026-A-1'): string
         .'<pdf>JVBERi0xLjQK</pdf>'
         .'</xmlszamlavalasz>';
 }
+
+it('a DEVIZÁS számla és helyesbítő is érvényes, a saját árfolyamával és a bank nevével (M6.16)', function (bool $correction) {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+    $eur = $this->fiscalAmounts(12_700, 2_700, 'EUR');
+    $rate = $this->fiscalExchangeRate('397.530000');
+
+    $correction
+        ? app(Invoicer::class)->correct(new CorrectionRequest(
+            number: '2026-A-1', reason: 'Részleges visszatérítés', amounts: $eur, buyer: $this->fiscalBuyer(),
+            fulfilmentDate: '2026-04-10', dueDate: '2026-04-10', paymentMethod: 'Bankkártya', language: 'hu',
+            documentReference: 'credit:eur', idempotencyKey: 'corr-eur', exchangeRate: $rate,
+        ))
+        : app(Invoicer::class)->issue($this->fiscalInvoiceRequest(['amounts' => $eur, 'exchangeRate' => $rate, 'taxReference' => 'Megjegyzés']));
+
+    expect(validates_against($body = sent_body(), 'xmlszamla'))->toBeTrue()
+        ->and($body)->toContain('<penznem>EUR</penznem>')
+        ->toContain("<arfolyamBank>MNB</arfolyamBank>\n    <arfolyam>397.53</arfolyam>\n");
+})->with(['számla' => [false], 'helyesbítő' => [true]]);
+
+it('árfolyam nélkül devizás bizonylat NEM megy ki, forintoson pedig nincs árfolyam (M6.16)', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    expect(fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
+        'amounts' => $this->fiscalAmounts(12_700, 2_700, 'EUR'), 'exchangeRate' => null,
+    ])))->toThrow(RequestNotBuildable::class, 'exchange rate');
+    Http::assertNothingSent();
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+    expect(sent_body())->not->toContain('arfolyam');
+});

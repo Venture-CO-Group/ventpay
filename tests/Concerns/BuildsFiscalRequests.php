@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Concerns;
 
+use App\Modules\Fx\Domain\AppliedRate;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalExchangeRate;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -48,15 +50,23 @@ trait BuildsFiscalRequests
         );
     }
 
+    /** A quotation as the Fx module hands it over: 400 forint for one unit. */
+    protected function fiscalExchangeRate(string $rate = '400.000000'): FiscalExchangeRate
+    {
+        return FiscalExchangeRate::of(new AppliedRate('00000000-0000-4000-8000-000000000001', 'EUR', $rate, 1, '2026-04-10'));
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      */
     protected function fiscalInvoiceRequest(array $overrides = []): IssueInvoiceRequest
     {
+        $amounts = $overrides['amounts'] ?? $this->fiscalAmounts();
+
         return new IssueInvoiceRequest(
             documentReference: $overrides['documentReference'] ?? 'BD-1',
             buyer: $overrides['buyer'] ?? $this->fiscalBuyer(),
-            amounts: $overrides['amounts'] ?? $this->fiscalAmounts(),
+            amounts: $amounts,
             fulfilmentDate: $overrides['fulfilmentDate'] ?? '2026-04-10',
             dueDate: $overrides['dueDate'] ?? '2026-04-10',
             paymentMethod: $overrides['paymentMethod'] ?? 'Bankkártya',
@@ -66,6 +76,9 @@ trait BuildsFiscalRequests
             outsideHungarianVat: $overrides['outsideHungarianVat'] ?? false,
             lineDescription: $overrides['lineDescription'] ?? null,
             remark: $overrides['remark'] ?? null,
+            exchangeRate: array_key_exists('exchangeRate', $overrides)
+                ? $overrides['exchangeRate']
+                : ($amounts->gross->currency->code === 'HUF' ? null : $this->fiscalExchangeRate()),
         );
     }
 }

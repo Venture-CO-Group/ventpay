@@ -7,7 +7,9 @@ namespace App\Modules\Invoicing\Infrastructure;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Billing\Domain\Documents\SupplyDate;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
@@ -22,6 +24,7 @@ use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalExchangeRate;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
@@ -31,6 +34,7 @@ use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -38,6 +42,7 @@ use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Support\Logging\SafeReason;
+use DateTimeInterface;
 use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -103,6 +108,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TokenPackageDocuments $tokenDocuments,
         private TokenPackages $tokenPackages,
         private Issuers $issuers,
+        private FiscalExchangeRates $exchangeRates,
+        private OutboxLookup $events,
     ) {}
 
     public function retainBuyer(string $customerId): void
@@ -162,7 +169,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $this->perform(
             $existing,
             fn (): object => $this->open($billingDocumentId),
-            fn (object $row): object => $this->request($billingDocumentId, (string) $row->idempotency_key),
+            fn (object $row): object => $this->request($billingDocumentId, (string) $row->idempotency_key, $this->statedRate($row)),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 // On a retry, ask before asking again. The previous attempt
                 // ended without an answer, and "no answer" covers both "it
@@ -217,6 +224,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 $creditId,
                 (string) $row->idempotency_key,
                 FiscalDocumentKind::from((string) $row->kind),
+                $this->statedRate($row),
             ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 ? $this->lookUp($request, $this->correctionReference($creditId))
@@ -375,7 +383,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         // happened, not that it happened for a different figure), so nothing
         // is written for one.
         if ($request instanceof IssueInvoiceRequest || $request instanceof CorrectionRequest) {
-            $this->recordExpectedAmounts($id, $request->amounts);
+            $this->recordExpectedAmounts($id, $request->amounts, $request->exchangeRate);
         }
 
         $digest = $this->digest($request);
@@ -951,6 +959,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         string $creditId,
         string $idempotencyKey,
         FiscalDocumentKind $kind,
+        ?string $statedRate,
     ): CorrectionRequest|StornoRequest {
         $credit = $this->documentsRead->creditNote($creditId);
         $document = $this->documentsRead->find($credit->billingDocumentId);
@@ -1023,7 +1032,22 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             idempotencyKey: $idempotencyKey,
             taxReference: $this->taxNote($credit->billingDocumentId),
             outsideHungarianVat: $this->outsideHungarianVat($credit->billingDocumentId),
+            // The credit note's own day, as the ledger converts it (#70 b).
+            exchangeRate: $this->exchangeRates->for($credit->tax, $this->tenantDay($credit->issuedAt), $statedRate, [
+                TokenPackageEvents::idFor('token_package.credited', $creditId),
+                ...$this->events->idsFor('billing_document.credited', 'credit_id', $creditId),
+            ]),
         );
+    }
+
+    private function tenantDay(DateTimeInterface $moment): string
+    {
+        return Carbon::instance($moment)->setTimezone($this->tenantRecords->timezone())->toDateString();
+    }
+
+    private function statedRate(object $row): ?string
+    {
+        return $row->fx_rate_id === null ? null : (string) $row->fx_rate_id;
     }
 
     /**
@@ -1103,7 +1127,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return (object) $this->documents()->where('id', $id)->first();
     }
 
-    private function request(string $billingDocumentId, string $idempotencyKey): IssueInvoiceRequest
+    private function request(string $billingDocumentId, string $idempotencyKey, ?string $statedRate): IssueInvoiceRequest
     {
         // Through the other modules' contracts, not their tables. The contract
         // test caught this reading `billing_documents` and `customers`
@@ -1149,6 +1173,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             outsideHungarianVat: $this->outsideHungarianVat($billingDocumentId),
             lineDescription: $document->sellsTokens() ? $this->packageName($billingDocumentId) : null,
             remark: $document->sellsTokens() ? $this->voucherNote() : null,
+            // The rate the ledger booked the sale at, or will.
+            exchangeRate: $this->exchangeRates->for($document->tax, $this->tenantDay($document->finalizedAt ?? $document->raisedAt ?? Date::now()), $statedRate, [
+                FinalizedEvent::idFor($billingDocumentId),
+                TokenPackageEvents::idFor('token_package.purchased', $billingDocumentId),
+            ]),
         );
     }
 
@@ -1416,13 +1445,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * turns that race into a silent no-op instead of a query that reaches the
      * trigger only to be refused.
      */
-    private function recordExpectedAmounts(string $id, FiscalAmounts $amounts): void
+    private function recordExpectedAmounts(string $id, FiscalAmounts $amounts, ?FiscalExchangeRate $exchangeRate): void
     {
         $this->documents()->where('id', $id)->where('state', 'pending')->update([
             'expected_net_minor' => $amounts->net->amountMinor,
             'expected_vat_minor' => $amounts->vat->amountMinor,
             'expected_gross_minor' => $amounts->gross->amountMinor,
             'amount_currency' => $amounts->gross->currency->code,
+            ...($exchangeRate === null ? [] : ['fx_rate_id' => $exchangeRate->rateId]),
             'updated_at' => Date::now(),
         ]);
     }
@@ -1726,6 +1756,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             $request->outsideHungarianVat ? 'no-hu-vat' : 'hu-vat',
             $request->idempotencyKey,
         ];
+
+        // The rate (M6.16), only when there is one — see below.
+        if ($request->exchangeRate !== null) {
+            $parts[] = 'fx:'.$request->exchangeRate->perUnit;
+        }
 
         // The community number (#119) only when there is one: appended
         // unconditionally it would change the digest of every document issued

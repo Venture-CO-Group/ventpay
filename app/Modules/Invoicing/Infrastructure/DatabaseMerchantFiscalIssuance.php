@@ -29,6 +29,7 @@ use App\Modules\Invoicing\Domain\MerchantFiscal\SettledFinalInvoice;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\InvoicingMerchantNotLive;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantKeyNotForTestWorld;
 use App\Modules\Invoicing\Domain\MerchantInvoicer\MerchantVatStatus;
+use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Payments\Domain\Contracts\MerchantPayments;
 use App\Modules\Payments\Domain\Contracts\Merchants;
@@ -91,6 +92,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         private TaxRates $taxRates,
         private Currencies $currencies,
         private Container $container,
+        private FiscalExchangeRates $exchangeRates,
     ) {}
 
     public function openForPayment(string $merchantPaymentId): ?string
@@ -272,7 +274,18 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             $this->fail($doc, $attempt, $this->failureFor($e));
 
             return;
-        } catch (InvoicerUnavailable $e) {
+        } catch (InvoicerUnavailable|RequestNotBuildable $e) {
+            // Not buildable: nothing was sent. An exchange rate not published
+            // yet (M6.16) may still come, so it is retried as an outage is —
+            // but said, because what is missing is ours to provide.
+            if ($e instanceof RequestNotBuildable) {
+                Log::warning('A merchant fiscal document could not be built; it is retried.', [
+                    'merchant_fiscal_document_id' => (string) $doc->id,
+                    'attempts' => $attempt,
+                    'reason' => SafeReason::of($e),
+                ]);
+            }
+
             $this->retryOrAbandon($doc, $attempt, $e);
 
             return;
@@ -981,6 +994,12 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
 
         $party = new FiscalParty($buyer->name, $buyer->postalCode, $buyer->city, $buyer->street, $buyer->country, $buyer->taxNumber, $buyer->euVatNumber, $buyer->email);
         $date = (string) Str::before((string) $doc->fulfilment_date, ' ');
+        $exchangeRate = $this->exchangeRates->for($amounts->vat, $date, $doc->fx_rate_id === null ? null : (string) $doc->fx_rate_id);
+
+        if ($exchangeRate !== null) {
+            $this->documents()->where('id', $doc->id)->update(['fx_rate_id' => $exchangeRate->rateId]);
+        }
+
         $method = (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya');
         $language = (string) ($settings['language'] ?? 'hu');
         $prefix = $this->prefix($settings);
@@ -992,6 +1011,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
                 documentReference: $reference, idempotencyKey: $reference, taxReference: $note, numberPrefix: $prefix,
                 // A correction that answers a payment, not a refund, adds (v1.38.1).
                 increases: $doc->merchant_refund_id === null,
+                exchangeRate: $exchangeRate,
             );
 
             return [$invoicer, fn () => $invoicer->correct($request), fn () => $invoicer->findByReference($reference)];
@@ -1010,6 +1030,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
             numberPrefix: $prefix,
             sendEmail: (bool) ($settings['send_email'] ?? false),
             paid: true,
+            exchangeRate: $exchangeRate,
         );
 
         return [$invoicer, fn () => $invoicer->issue($request), fn () => $invoicer->findByReference($reference)];
@@ -1250,7 +1271,7 @@ final readonly class DatabaseMerchantFiscalIssuance implements MerchantFiscalIss
         $this->fail($doc, $attempt, $e->failure, 'failed', $e->inherited);
     }
 
-    private function retryOrAbandon(object $doc, int $attempt, InvoicerUnavailable $e): void
+    private function retryOrAbandon(object $doc, int $attempt, InvoicerUnavailable|RequestNotBuildable $e): void
     {
         $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
 
