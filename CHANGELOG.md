@@ -11,7 +11,8 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 - **ventCookie's plans carry `sites.max` (unlimited) and `scans.monthly` (30 / 100 / 300).** ventCookie reads an
   absent key as 0, so a paying customer could neither add a site nor scan. Prices unchanged. Production gets them with
-  `ventpay:seed-venthub-catalog --revise-limits`; afterwards ventHub's `BILLING_PLANS_JSON` and ventCookie's
+  `ventpay:seed-venthub-catalog --revise-limits --only=ventcookie` (`--only` is new: one product, no other plan is
+  touched); afterwards ventHub's `BILLING_PLANS_JSON` and ventCookie's
   `VENTPAY_PLAN_*_VERSION_ID` have to be replaced.
 
 ## [1.55.0] — 2027-01-01 — M6 closing round

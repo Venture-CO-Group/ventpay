@@ -138,3 +138,36 @@ it('a teljes, 32 csomagos katalógusban csak a három ventCookie csomag kap új 
     expect(array_intersect_key($versions(), $before))->toBe($before)
         ->and($added)->toBe(['ventcookie/basic', 'ventcookie/pro', 'ventcookie/ultimate']);
 });
+
+it('az --only csak a megnevezett terméket bírálja és módosítja, és nem ad részleges BILLING_PLANS_JSON listát', function () {
+    $tenant = ventcookie_catalog_tenant();
+    ventcookie_old_plans($tenant->id);
+    // Another product that also differs: it must be neither revised nor a reason to refuse.
+    $other = app(TenantContext::class)->runFor($tenant->id, function (): string {
+        $catalogue = app(Catalogue::class);
+        $eur = app(Currencies::class)->get('EUR');
+        $version = $catalogue->draftVersion($catalogue->createPlan('ventwatch', 'starter', 'Starter')->id);
+        $catalogue->addPrice($version->id, $eur, 'month', PricingModel::Flat, Money::of(34_800, $eur));
+
+        return $catalogue->publish($version->id)->planId;
+    }, Mode::Test);
+    $only = ['--revise-limits' => true, '--only' => 'ventcookie'];
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', $only + ['--dry-run' => true]))->toBe(0)
+        ->and(Artisan::output())->toContain('ventcookie/pro: would publish')->not->toContain('ventwatch')->not->toContain('ventmail')
+        ->and(ventcookie_version_count($tenant->id))->toBe(4)
+        ->and(Artisan::call('ventpay:seed-venthub-catalog', $only))->toBe(0)
+        ->and(Artisan::output())->toContain('ventcookie/pro: new version 2')->not->toContain('BILLING_PLANS_JSON=')
+        ->and(ventcookie_version_count($tenant->id))->toBe(7)
+        ->and(app(TenantContext::class)->runFor($tenant->id, fn (): ?int => app(Catalogue::class)->currentVersion($other)?->version, Mode::Test))->toBe(1);
+});
+
+it('az --only ismeretlen termékkel vagy --revise-limits nélkül elutasít', function (array $options) {
+    $tenant = ventcookie_catalog_tenant();
+
+    expect(Artisan::call('ventpay:seed-venthub-catalog', $options))->toBe(1)
+        ->and(ventcookie_version_count($tenant->id))->toBe(0);
+})->with([
+    'unknown product' => [['--revise-limits' => true, '--only' => 'nope']],
+    'without revise' => [['--only' => 'ventcookie']],
+]);
