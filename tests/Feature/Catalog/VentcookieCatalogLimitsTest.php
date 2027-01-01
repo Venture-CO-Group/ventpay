@@ -118,3 +118,23 @@ it('eltérő árnál vagy függő vázlatnál semmit nem ír', function (bool $d
     'another price' => [false, 'another month price'],
     'a pending draft' => [true, 'an unpublished draft (version 2) is waiting'],
 ]);
+
+it('a teljes, 32 csomagos katalógusban csak a három ventCookie csomag kap új verziót', function () {
+    $tenant = ventcookie_catalog_tenant();
+    ventcookie_old_plans($tenant->id);
+    // As in production: everything else is there, the three are reported.
+    expect(Artisan::call('ventpay:seed-venthub-catalog'))->toBe(1);
+    $versions = fn (): array => app(TenantContext::class)->runFor($tenant->id, fn (): array => DB::table('plan_versions')
+        ->join('plans', 'plans.id', '=', 'plan_versions.plan_id')->join('products', 'products.id', '=', 'plans.product_id')
+        ->orderBy('plan_versions.id')->get(['plan_versions.id', 'products.key as product', 'plans.key as tier'])
+        ->mapWithKeys(fn (object $row): array => [$row->id => "{$row->product}/{$row->tier}"])->all(), Mode::Test);
+    $before = $versions();
+
+    expect($before)->toHaveCount(32)
+        ->and(Artisan::call('ventpay:seed-venthub-catalog', ['--revise-limits' => true]))->toBe(0);
+    $added = array_diff_key($versions(), $before);
+    sort($added);
+
+    expect(array_intersect_key($versions(), $before))->toBe($before)
+        ->and($added)->toBe(['ventcookie/basic', 'ventcookie/pro', 'ventcookie/ultimate']);
+});

@@ -243,7 +243,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
                 $this->output->writeln($change, 32);
             }
 
-            $this->components->warn('New version ids. Replace ventHub\'s BILLING_PLANS_JSON with the line below: until then it sells the old versions.');
+            $this->components->warn('New version ids. Replace ventHub\'s BILLING_PLANS_JSON with the line below: until then it sells the old versions. An app with its own checkout (ventCookie: VENTPAY_PLAN_*_VERSION_ID) needs the new ids too.');
         }
 
         $this->components->info(sprintf('%d plans ready on tenant venthub (%s).', intdiv(count($rows), 2), $tenant->id));
