@@ -113,10 +113,18 @@ Ezért egy több termékes bérlőn (`venthub`):
 
 Amit a lekérdezés adhat, és kezelni kell:
 
-- **ventSuite-csomag:** a `ventsuite` a katalógusban külön termék. Akinek csak
-  ventSuite-előfizetése van, az a `product=<egyes app>` kérdésre `status: none`,
-  `access: revoked` választ kap. A ventPay nem dönti el, mit foglal magában a
-  ventSuite; ha az appodnak el kell fogadnia, a `product=ventsuite` is kell.
+- **ventSuite-csomag (`v1.56.0`-tól):** akinek ventSuite-ja van, az a
+  `product=<app>` kérdésre a csomagban foglalt app-csomagot kapja (`plan`,
+  korlátok), a ventSuite állapotával és lejáratával. Az appnak semmit nem kell
+  tudnia a ventSuite-ról, és a `product=ventsuite` sem kell neki. Ha az appra
+  saját előfizetés is él (aktív vagy türelmi időben), a kettő közül a nagyobb csomag érvényes;
+  a korlátok nem adódnak össze. A korlát az app-csomag aktuális verziójából
+  jön: új verzió közzététele után legfeljebb 5 percig a régi érkezhet, esemény
+  nélkül. Amit a csomag fejenként
+  ad, ott a `people.max` a ventSuite létszáma; a ventStudio és a ventCookie egy
+  oldalt, illetve domaint kap (`sites.max: 1`). A tartalom:
+  `ventpay.entitlements.suites`. **A `product` nélküli kérdés nem bont:** ott a
+  ventSuite saját korlátai jönnek, ezért appból mindig `product`-tal kérdezz.
 - **Megszakadt fizetés:** `status: incomplete`, lejárva `incomplete_expired`,
   `access: revoked`. A `plan` ilyenkor is kitöltött, ezért az `access` dönt,
   nem a `plan` megléte.

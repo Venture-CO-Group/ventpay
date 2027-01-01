@@ -1624,6 +1624,74 @@ return [
     'entitlements' => [
         'grace_hours' => env('ENTITLEMENT_GRACE_HOURS', 24),
         'cache_ttl' => 300,
+
+        // What a suite's subscription grants in each app it contains (owner decision, 2027-01-01): the app asking
+        // `?product=<app>` gets the plan named here, with that plan's CURRENT limits. The content is the table on
+        // ventureco.app/pricing; its "bought one by one" prices are the sums of exactly these plans.
+        //   plan        the app's plan in this tenant's catalogue
+        //   name        what to call it when the catalogue has no such plan (then `limits` is all of it)
+        //   limits      added to the plan's own limits, or replacing them
+        //   from_suite  limits taken from the suite's own version (how many people, how many signatures)
+        'suites' => [
+            'ventsuite' => [
+                'start' => [
+                    'ventpost' => ['plan' => 'solo'],
+                    'ventmail' => ['plan' => 'starter'],
+                    'venturl' => ['plan' => 'starter'],
+                    // ventWatch's Civil plan, sold by hand and so not in the catalogue: its `billing.fallback`.
+                    'ventwatch' => ['name' => 'civil', 'limits' => [
+                        'topics.max' => 1,
+                        'mentions.monthly' => 2_000,
+                        'sources.tier' => 1,
+                        'social.owned.max' => 1,
+                        'social.reseller.enabled' => 0,
+                        'x.posts.monthly' => 0,
+                        'ai.tokens.monthly' => 0,
+                        'youtube.units.daily' => 0,
+                        'digests.daily.max' => 0,
+                        'crisis.enabled' => 0,
+                        'api.enabled' => 0,
+                        'client_accounts.max' => 0,
+                        'whitelabel.enabled' => 0,
+                        'retention.months' => 6,
+                        'backfill.months' => 0,
+                    ]],
+                    'ventstudio' => ['plan' => 'site', 'limits' => ['sites.max' => 1]],
+                    'ventcookie' => ['plan' => 'basic', 'limits' => ['sites.max' => 1]],
+                    'venttask' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventdocs' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventsign' => ['name' => 'start', 'from_suite' => ['signatures.monthly', 'people.max']],
+                    'ventvault' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventpass' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                ],
+                'team' => [
+                    'ventpost' => ['plan' => 'team'],
+                    'ventmail' => ['plan' => 'growth'],
+                    'venturl' => ['plan' => 'growth'],
+                    'ventwatch' => ['plan' => 'starter'],
+                    'ventstudio' => ['plan' => 'business', 'limits' => ['sites.max' => 1]],
+                    'ventcookie' => ['plan' => 'pro', 'limits' => ['sites.max' => 1]],
+                    'venttask' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventdocs' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventsign' => ['name' => 'team', 'from_suite' => ['signatures.monthly', 'people.max']],
+                    'ventvault' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                    'ventpass' => ['plan' => 'team', 'from_suite' => ['people.max']],
+                ],
+                'business' => [
+                    'ventpost' => ['plan' => 'agency'],
+                    'ventmail' => ['plan' => 'scale'],
+                    'venturl' => ['plan' => 'business'],
+                    'ventwatch' => ['plan' => 'growth'],
+                    'ventstudio' => ['plan' => 'shop', 'limits' => ['sites.max' => 1]],
+                    'ventcookie' => ['plan' => 'ultimate', 'limits' => ['sites.max' => 1]],
+                    'venttask' => ['plan' => 'business', 'from_suite' => ['people.max']],
+                    'ventdocs' => ['plan' => 'business', 'from_suite' => ['people.max']],
+                    'ventsign' => ['name' => 'business', 'from_suite' => ['signatures.monthly', 'people.max']],
+                    'ventvault' => ['plan' => 'business', 'from_suite' => ['people.max']],
+                    'ventpass' => ['plan' => 'business', 'from_suite' => ['people.max']],
+                ],
+            ],
+        ],
     ],
 
     'dunning' => [

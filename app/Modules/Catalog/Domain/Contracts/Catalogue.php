@@ -74,6 +74,17 @@ interface Catalogue
      */
     public function plan(string $planId): PlanRef;
 
+    /** A plan by the two keys people write down (`ventmail`, `growth`); null when this tenant has none. */
+    public function planByKey(string $productKey, string $planKey): ?PlanRef;
+
+    /**
+     * How many of the same product's plans are cheaper than this one: 0 is the
+     * smallest. By the monthly EUR price (per unit where the plan is) of each
+     * current version — one currency, so any two ranks can be compared. Null
+     * when this plan has no such price.
+     */
+    public function planRank(string $planId): ?int;
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 
     /**

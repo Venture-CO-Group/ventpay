@@ -7,6 +7,7 @@ namespace App\Modules\Entitlements\Infrastructure;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Entitlements\Domain\EntitlementAccess;
 use App\Modules\Entitlements\Domain\EntitlementResolver;
 use App\Modules\Entitlements\Domain\EntitlementSnapshot;
 use App\Modules\Entitlements\Domain\SubscriptionFacts;
@@ -14,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\DatabaseManager;
@@ -103,7 +105,7 @@ final readonly class DatabaseEntitlements implements Entitlements
 
         return $this->cached($customer->id, $productKey, fn (): EntitlementSnapshot => $this->resolver->resolve(
             $customer->id,
-            $this->factsFor($customer->id, $productKey),
+            $this->productFacts($customer->id, $productKey),
             $productKey,
             $this->tenants->mode()->isLive(),
         ));
@@ -214,6 +216,162 @@ final readonly class DatabaseEntitlements implements Entitlements
 
             return null;
         }
+    }
+
+    /**
+     * The product's own subscriptions, and what a suite holding it grants.
+     *
+     * Of two that give full access (a payment in its grace period included), the LARGER plan is the answer, whichever ends
+     * later: a suite must not bring smaller limits back to an app somebody
+     * raised on its own, and a small plan left over from before the suite must
+     * not hide the larger one the suite contains. Limits are never merged.
+     * Everything less than paid for is left to the resolver, as ever.
+     *
+     * @return list<SubscriptionFacts>
+     */
+    private function productFacts(string $customerId, string $productKey): array
+    {
+        $own = $this->factsFor($customerId, $productKey);
+        $suites = [];
+
+        foreach ((array) Config::get('ventpay.entitlements.suites', []) as $suite => $tiers) {
+            if ($suite === $productKey) {
+                continue;
+            }
+
+            foreach ($this->factsFor($customerId, (string) $suite) as $facts) {
+                $terms = $tiers[$facts->planKey][$productKey] ?? null;
+                $included = $terms === null ? null : $this->included($facts, $productKey, $terms);
+
+                if ($included !== null) {
+                    $suites[] = $included;
+                }
+            }
+        }
+
+        $paidOwn = array_values(array_filter($own, $this->isPaidFor(...)));
+        $paidSuites = array_values(array_filter($suites, $this->isPaidFor(...)));
+
+        if ($paidOwn === [] || $paidSuites === []) {
+            return [...$own, ...$suites];
+        }
+
+        [$ownBest, $ownSize] = $this->largest($paidOwn);
+        [$suiteBest, $suiteSize] = $this->largest($paidSuites);
+
+        if ($ownSize === null) {
+            // Agreed by hand, yearly only, another currency: nobody can say it is the smaller one,
+            // so what the customer bought for this app stands.
+            Log::warning('An app plan cannot be compared with the one in the suite; the app\'s own plan answers.', [
+                'product' => $productKey,
+                'plan' => $ownBest->planKey,
+            ]);
+
+            return [$ownBest];
+        }
+
+        $difference = $ownSize <=> ($suiteSize ?? -1);
+
+        // The same size: the one that is not behind on its payment.
+        if ($difference === 0) {
+            $difference = $ownBest->state === SubscriptionState::PastDue ? -1 : 1;
+        }
+
+        // One, not the whole side: the resolver would pick the longest-lasting of them.
+        return [$difference > 0 ? $ownBest : $suiteBest];
+    }
+
+    /**
+     * @param  non-empty-list<SubscriptionFacts>  $paid
+     * @return array{SubscriptionFacts, int|null} the largest, and its size (null: cannot be compared)
+     */
+    private function largest(array $paid): array
+    {
+        $best = $paid[0];
+        $size = $this->planSize($best);
+
+        foreach (array_slice($paid, 1) as $facts) {
+            $other = $this->planSize($facts);
+
+            // One that cannot be compared is never dropped for one that can.
+            $larger = $size !== null && ($other === null || $other > $size);
+            $sameButPaid = $other === $size && $best->state === SubscriptionState::PastDue && $facts->state !== SubscriptionState::PastDue;
+
+            if ($larger || $sameButPaid) {
+                [$best, $size] = [$facts, $other];
+            }
+        }
+
+        return [$best, $size];
+    }
+
+    private function isPaidFor(SubscriptionFacts $facts): bool
+    {
+        return $facts->state !== SubscriptionState::Trialing && EntitlementResolver::accessFor($facts->state) === EntitlementAccess::Full;
+    }
+
+    /**
+     * How large an app's plan is among that app's plans: its place in the
+     * catalogue's own price order; null when it has no place there. A plan the
+     * catalogue does not hold (ventWatch's Civil) is the smallest.
+     */
+    private function planSize(SubscriptionFacts $facts): ?int
+    {
+        return $facts->planId === null ? -1 : $this->catalogue->planRank($facts->planId);
+    }
+
+    /**
+     * The suite's subscription, told as the app's plan it contains: the suite's
+     * state and dates, the app plan's key and limits.
+     *
+     * @param  array{plan?: string, name?: string, limits?: array<string, int|null>, from_suite?: list<string>}  $terms
+     */
+    private function included(SubscriptionFacts $suite, string $productKey, array $terms): ?SubscriptionFacts
+    {
+        $planId = null;
+        $features = [];
+
+        if (isset($terms['plan'])) {
+            $planId = $this->catalogue->planByKey($productKey, $terms['plan'])?->id;
+            $version = $planId === null ? null : $this->catalogue->currentVersion($planId);
+
+            if ($version === null) {
+                // Somebody paid for this and gets nothing: a person has to look.
+                Log::error('A suite contains a plan the catalogue does not sell; it grants nothing.', [
+                    'product' => $productKey,
+                    'plan' => $terms['plan'],
+                ]);
+
+                return null;
+            }
+
+            $features = $this->catalogue->featuresFor($version->id);
+        }
+
+        $fromSuite = array_flip($terms['from_suite'] ?? []);
+
+        if (array_diff_key($fromSuite, $suite->features) !== []) {
+            // Without it the app would read no limit at all, or the app plan's larger one.
+            Log::error('A suite version lacks a limit its apps take from it; it grants nothing.', [
+                'product' => $productKey,
+                'suite_plan' => $suite->planKey,
+                'missing' => array_keys(array_diff_key($fromSuite, $suite->features)),
+            ]);
+
+            return null;
+        }
+
+        return new SubscriptionFacts(
+            subscriptionId: $suite->subscriptionId,
+            planKey: $terms['plan'] ?? $terms['name'] ?? $suite->planKey,
+            state: $suite->state,
+            features: array_intersect_key($suite->features, $fromSuite) + ($terms['limits'] ?? []) + $features,
+            currentPeriodEnd: $suite->currentPeriodEnd,
+            // The app plan's id, not the suite's: a client limited to its own
+            // app's plans finds it on its list.
+            planId: $planId,
+            cancelAtPeriodEnd: $suite->cancelAtPeriodEnd,
+        );
     }
 
     /**
