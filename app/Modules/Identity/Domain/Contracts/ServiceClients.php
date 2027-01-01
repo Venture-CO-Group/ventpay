@@ -54,7 +54,11 @@ interface ServiceClients
      *                                  owner per prefix per tenant); `Reader`
      *                                  is a read-only companion of a LIVE
      *                                  owner of the same prefix, holding read
-     *                                  scopes only (2026-12-26)
+     *                                  scopes only (2026-12-26); `Consumer`
+     *                                  one that uses the tokens of one
+     *                                  product (M6.15)
+     * @param  string|null  $tokenProduct  that product's key; required for a
+     *                                     consumer, refused for any other role
      *
      * @throws InvalidArgumentException when a scope, the name, the prefix or
      *                                  the allow-list is not well formed, or
@@ -64,7 +68,7 @@ interface ServiceClients
      *                                        taken in this tenant
      * @throws CustomerRefPrefixTaken when `$customerRefPrefix` is already
      *                                claimed by another OWNER in this tenant
-     * @throws InvalidArgumentException when a reader names a non-read scope,
+     * @throws InvalidArgumentException when a companion names a scope its role may not hold,
      *                                  or a prefix with no live owner
      */
     public function register(
@@ -75,6 +79,7 @@ interface ServiceClients
         ?array $planAllowList,
         string $actor,
         PrefixRole $prefixRole = PrefixRole::Owner,
+        ?string $tokenProduct = null,
     ): ServiceClientRef;
 
     /**

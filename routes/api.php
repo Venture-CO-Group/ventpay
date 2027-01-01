@@ -223,12 +223,15 @@ Route::prefix('v1')
         // retries or workers. A caller that generates a fresh header for every
         // attempt is still charged once, which is the part that matters.
         Route::prefix('tokens')->group(function (): void {
-            Route::middleware('scope:tokens.read')->get('balance', [TokenController::class, 'balance']);
-
-            Route::middleware(['scope:tokens.write', 'idempotency'])->group(function (): void {
-                Route::post('consume', [TokenController::class, 'consume']);
-                Route::post('purchase', [TokenController::class, 'purchase']);
-            });
+            // `tokens.consume` (M6.15): an app that uses up ONE product's
+            // tokens of another app's customers. `token.product` holds it to
+            // that product, ahead of the idempotency replay.
+            Route::middleware(['scope:tokens.read,tokens.consume', 'token.product'])
+                ->get('balance', [TokenController::class, 'balance']);
+            Route::middleware(['scope:tokens.write,tokens.consume', 'token.product', 'idempotency'])
+                ->post('consume', [TokenController::class, 'consume']);
+            Route::middleware(['scope:tokens.write', 'idempotency'])
+                ->post('purchase', [TokenController::class, 'purchase']);
         });
 
         // Read-only by construction: only GET is registered, so a write gets

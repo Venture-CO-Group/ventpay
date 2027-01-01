@@ -1418,6 +1418,7 @@ export default {
             entitlements_read: 'Jogosultságok olvasása',
             tokens_read: 'Token-pénztárcák olvasása',
             tokens_write: 'Token-pénztárcák kezelése',
+            tokens_consume: 'Tokenek felhasználása',
             usage_write: 'Fogyasztás rögzítése',
             reporting_read: 'Riportadatok olvasása',
             catalog_read: 'Katalógus olvasása',

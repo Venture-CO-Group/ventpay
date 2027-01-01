@@ -123,9 +123,11 @@ paths:
         Egy ügyfél egyenlege EGY termékre. A lekérdezés nem hoz létre tárcát:
         egy elgépelt `product` 404-et ad, nem nulla egyenleget — az utóbbit a
         hívó app „ennek az ügyfélnek nincs semmije"-ként olvasná, és letiltaná.
+        A termékhez kötött fogyasztó-kliens (`tokens.consume`) csak a saját termékét kérdezheti.
       operationId: getTokenBalance
       security:
         - serviceToken: [tokens.read]
+        - serviceToken: [tokens.consume]
       parameters:
         - name: customer_ref
           in: query
@@ -172,9 +174,12 @@ paths:
         consumption whose details have since been compacted"), szintén 409 jön:
         a fogyasztás megtörtént és az egyenlegben van, csak az eredeti mozgás
         már nem adható vissza.
+        Egy termékhez kötött fogyasztó-kliens (`tokens.consume`) csak a saját terméke tárcáit éri el: más `product`
+        neki ugyanaz a 404 `token-wallet-not-found`, mint a nem létező tárca.
       operationId: consumeTokens
       security:
         - serviceToken: [tokens.write]
+        - serviceToken: [tokens.consume]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -198,6 +203,7 @@ paths:
                     A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT.
                     A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli,
                     és így jelenik meg a `token_wallet.debited` webhookban is.
+                    Egy termékhez kötött kliens (`tokens.consume`, `--consumes`) kulcsa a termékével kezdődik (`ventstudio:…`), különben 422.
       responses:
         '200':
           description: OK

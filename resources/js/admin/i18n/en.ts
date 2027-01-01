@@ -1450,6 +1450,7 @@ export default {
             entitlements_read: 'View entitlements',
             tokens_read: 'View token wallets',
             tokens_write: 'Manage token wallets',
+            tokens_consume: 'Use up tokens',
             usage_write: 'Record usage',
             reporting_read: 'View reporting figures',
             catalog_read: 'View the catalogue',

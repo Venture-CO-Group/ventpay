@@ -20,6 +20,8 @@ enum ServiceScope: string
     case EntitlementsRead = 'entitlements.read';
     case TokensRead = 'tokens.read';
     case TokensWrite = 'tokens.write';
+    // M6.15: using tokens up is not the same grant as giving or selling them.
+    case TokensConsume = 'tokens.consume';
     case UsageWrite = 'usage.write';
     case ReportingRead = 'reporting.read';
     case CatalogRead = 'catalog.read';
