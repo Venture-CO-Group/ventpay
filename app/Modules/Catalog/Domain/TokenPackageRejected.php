@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Domain;
 
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Platform\Domain\Problem\Conflict;
 use RuntimeException;
 
@@ -42,14 +43,14 @@ final class TokenPackageRejected extends RuntimeException implements Conflict
         return new self("Token package {$id} is published and cannot be changed. Create a new package instead.", 'published');
     }
 
-    public static function noPrice(string $id, string $currency): self
+    public static function noPrice(string $id, ?string $currency = null): self
     {
-        return new self("Token package {$id} has no {$currency} price.", 'no_price');
+        return new self('Token package '.$id.' has no '.($currency === null ? '' : $currency.' ').'price.', 'no_price');
     }
 
     public static function currencyNotSold(string $currency): self
     {
-        return new self("Token packages are sold in HUF only; {$currency} is not supported yet.", 'currency_not_sold');
+        return new self('Token packages are sold in '.implode(' or ', TokenPackages::CURRENCIES)."; {$currency} is not supported.", 'currency_not_sold');
     }
 
     public function problemType(): string

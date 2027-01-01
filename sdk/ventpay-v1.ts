@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 69a8f0d3b1ac9d33702d38b03d4febdde49f23652782aa0709406b00c33ef567
+// Source: 4440cfacef435ef370332723d799108779646854b8b23ef4f47ba71b8249d93b
 
-export const VENTPAY_OPENAPI_SHA256 = '69a8f0d3b1ac9d33702d38b03d4febdde49f23652782aa0709406b00c33ef567'
+export const VENTPAY_OPENAPI_SHA256 = '4440cfacef435ef370332723d799108779646854b8b23ef4f47ba71b8249d93b'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -355,6 +355,7 @@ export interface TokenPackage {
   token_count: number
   /** null: nem jár le. */
   expires_after_days: number | null
+  /** A csomag saját devizájában: HUF (egész forint) vagy EUR (cent). */
   price: {
     amount_minor: number
     currency: string
@@ -1210,7 +1211,7 @@ export type CreateTokenPackageRequest = {
   tax_rate_kind: 'standard' | 'reduced' | 'zero' | 'exempt'
   price: {
     amount_minor: number
-    currency: 'HUF'
+    currency: 'HUF' | 'EUR'
   }
 }
 

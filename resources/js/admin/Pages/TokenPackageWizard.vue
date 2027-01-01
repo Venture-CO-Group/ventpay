@@ -8,8 +8,8 @@ import { useWizardStep } from '../Composables/useWizardStep'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
 const props = defineProps<{
-  // The one currency v1 sells token packages in.
-  currency: string
+  // What token packages are sold in; a package has one price, in one of these.
+  currencies: string[]
   // Kinds, never rates: the Tax module decides the rate at the sale.
   rateKinds: string[]
 }>()
@@ -26,6 +26,7 @@ const form = reactive({
   tokenCount: '',
   expiresAfterDays: '',
   taxRateKind: props.rateKinds[0] ?? '',
+  currency: props.currencies[0] ?? '',
   amount: '',
   publish: false,
 })
@@ -39,6 +40,8 @@ const steps = computed<VtStep[]>(() => [
 ])
 
 const rateKindOptions = computed<VtSelectOption[]>(() => props.rateKinds.map((k) => ({ value: k, label: t(`catalog.rateKind.${k}`) })))
+
+const currencyOptions = computed<VtSelectOption[]>(() => props.currencies.map((c) => ({ value: c, label: c })))
 
 // A convenience only — the server validates every step.
 const canAdvance = (index: number): boolean => {
@@ -58,6 +61,7 @@ const payload = () => ({
   token_count: form.tokenCount,
   expires_after_days: form.expiresAfterDays || null,
   tax_rate_kind: form.taxRateKind,
+  currency: form.currency,
   amount: form.amount,
   publish: form.publish,
 })
@@ -129,7 +133,10 @@ const onFinish = (): void => wizard.submit('/admin/catalog/token-packages', payl
 
         <template #price>
           <div class="cw__fields">
-            <VtField :label="`${t('catalogWizard.tokenPackage.amount')} (${currency})`" :hint="t('catalogWizard.tokenPackage.amountHint')" :error="errorText(wizard.errors.value.amount)" required>
+            <VtField :label="t('catalogWizard.tokenPackage.currency')" :hint="t('catalogWizard.tokenPackage.currencyHint')" :error="errorText(wizard.errors.value.currency)" required>
+              <VtSelect v-model="form.currency" :options="currencyOptions" />
+            </VtField>
+            <VtField :label="`${t('catalogWizard.tokenPackage.amount')} (${form.currency})`" :hint="t('catalogWizard.tokenPackage.amountHint')" :error="errorText(wizard.errors.value.amount)" required>
               <VtInput v-model="form.amount" :invalid="!!wizard.errors.value.amount" />
             </VtField>
             <VtCheckbox v-model="form.publish">{{ t('catalogWizard.tokenPackage.publish') }}</VtCheckbox>

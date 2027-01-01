@@ -923,7 +923,7 @@ számolható. Kanonikus eset: **ventSign — 1 lezárt aláírás = 1 token.**
 ### 16.2 Csomagok és lejárat
 
 Token-csomag = a katalógus saját tétele (`token_packages` + `token_package_prices`): termék,
-tokenszám, opcionális lejárat (`expires_after_days`), ár (v1-ben csak HUF) és az
+tokenszám, opcionális lejárat (`expires_after_days`), ár (egy, HUF vagy EUR) és az
 **adókulcs FAJTÁJA** (soha nem a kulcs). Publikálás után befagyasztott; csak kivezetni lehet.
 Egy termék minden csomagja egy fajtájú — ezt az adatbázis tartja.
 

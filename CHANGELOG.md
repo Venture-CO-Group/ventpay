@@ -9,8 +9,19 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 ## [Unreleased] — M6 closing round
 
-Every live switch stays as it is.
+Every live switch stays as it is. One additive migration (`token_package_prices`). Decisions: HUMAN-QUEUE #188.
+**No existing golden fixture changes**; two new ones (`40`, `41`), computed by hand.
 
+- **Token packages in euro (M6.14).** A package has one price, in `HUF` or `EUR`; selling in both is two
+  packages. `/v1`: `price.currency` accepts `EUR` (additive), and a package, an order and their amounts come back in
+  the package's own currency. The admin wizard asks for the currency.
+- The ledger keeps the token liability (2300) of a euro sale as a position per document, like 1200 and 2400.
+  Tokens used or expired release the forints the sale was BOOKED at — no new conversion, no exchange difference,
+  the parts add up to the sale to the forint — and wait for the sale to be booked. A credit note converts on its own
+  day and realises the difference (4800/5400). The period-end revaluation leaves 2300 alone. Forint sales book exactly
+  as before.
+- Release order: create a euro package only once every worker runs this version, and do not roll back past it
+  afterwards (older code reads forint prices only). A euro fiscal invoice still carries no exchange rate here; that is M6.16.
 - CI is green again: two tests carried a date that 2026-12-31 left behind, one left a quotation in the shared test
   database that is "yesterday's" to every later test, and four transitive packages had security advisories
   (`composer.lock` only, HUMAN-QUEUE #189).

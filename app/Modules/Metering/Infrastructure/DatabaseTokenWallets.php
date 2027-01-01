@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Metering\Infrastructure;
 
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
@@ -180,11 +181,10 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             throw new InvalidArgumentException('A paid lot cannot be worth less than nothing.');
         }
 
-        if ($value->currency->code !== 'HUF') {
-            // A foreign-currency release would need the purchase's rate on
-            // every allocation (`ledger_fx_as_of`), which is not built; v1
-            // sells forint packages only (M6.4b plan, 5.6).
-            throw new InvalidArgumentException("A paid token lot is valued in HUF only; {$value->currency->code} is not supported.");
+        if (! in_array($value->currency->code, TokenPackages::CURRENCIES, true)) {
+            // What is released is booked at the forints the sale was booked
+            // at (M6.14), and only a currency packages are sold in has one.
+            throw new InvalidArgumentException("A paid token lot cannot be valued in {$value->currency->code}; token packages are not sold in it.");
         }
 
         return $this->purchaseLot($walletId, $tokens, $reference, $expiresAt, $value, $billingDocumentId);

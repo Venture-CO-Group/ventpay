@@ -244,34 +244,34 @@ it('egy közben kivezetett csomagot a korábban lekért hivatkozás sem ad el �
         ->and(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $stale->id))->toThrow(TokenPackageNotSellable::class);
 });
 
-it('nem forintos csomagot a kibocsátó is megtagad, nem csak a katalógus', function () {
+it('nem árult devizájú csomagot a kibocsátó is megtagad, nem csak a katalógus', function () {
     // Ilyen csomag az adatbázisban nem létezhet; a kibocsátó saját védelmét
     // egy olyan Catalog méri, amelyik mégis ilyet adna.
-    $eur = new TokenPackageRef(
+    $package = new TokenPackageRef(
         id: $this->package->id, productKey: 'ventsign', key: 'x', name: 'x', tokenCount: 10,
-        expiresAfterDays: null, taxRateKind: 'standard', price: Money::of(1_000, new Currency('EUR', 2)), active: true,
+        expiresAfterDays: null, taxRateKind: 'standard', price: Money::of(1_000, new Currency('USD', 2)), active: true,
         publishedAt: now()->toIso8601String(),
     );
     $catalog = Mockery::mock(TokenPackages::class);
-    $catalog->shouldReceive('package')->andReturn($eur);
+    $catalog->shouldReceive('package')->andReturn($package);
     app()->instance(TokenPackages::class, $catalog);
     app()->forgetInstance(TokenPackageDocuments::class);
 
     expect(fn () => app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $this->package->id))
-        ->toThrow(TokenPackageNotSellable::class, 'HUF');
+        ->toThrow(TokenPackageNotSellable::class, 'USD');
 });
 
-it('a purchased eseményt nem forintos bizonylatra nem építi fel', function () {
-    $eur = new Currency('EUR', 2);
+it('a purchased eseményt nem árult devizájú bizonylatra nem építi fel', function () {
+    $usd = new Currency('USD', 2);
     $document = new DocumentRef(
         id: (string) Str::uuid(), subscriptionId: null, customerId: $this->customerId, status: DocumentStatus::Open,
-        periodStart: now(), periodEnd: now()->addDay(), subtotal: Money::of(1_000, $eur), discount: Money::zero($eur),
-        tax: Money::zero($eur), total: Money::of(1_000, $eur), credited: Money::zero($eur), creditedTax: Money::zero($eur),
+        periodStart: now(), periodEnd: now()->addDay(), subtotal: Money::of(1_000, $usd), discount: Money::zero($usd),
+        tax: Money::zero($usd), total: Money::of(1_000, $usd), credited: Money::zero($usd), creditedTax: Money::zero($usd),
         finalizedAt: now(), source: DocumentSource::TokenPackage,
     );
     $line = (object) ['token_package_id' => $this->package->id, 'token_product_key' => 'ventsign', 'token_count' => 1, 'token_expires_after_days' => null];
 
-    expect(fn () => TokenPackageEvents::purchased($document, $line, now()->toIso8601String()))->toThrow(InvalidArgumentException::class, 'HUF');
+    expect(fn () => TokenPackageEvents::purchased($document, $line, now()->toIso8601String()))->toThrow(InvalidArgumentException::class, 'USD');
 });
 
 it('a felülvizsgálatra parkolt token-draftot a ciklus újraértékeli, a CSOMAG adókulcs-fajtáján', function () {

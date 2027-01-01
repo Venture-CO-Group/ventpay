@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Infrastructure;
 
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\FifoConsumption;
+use App\Modules\Ledger\Domain\HufNormalisation;
 use App\Modules\Ledger\Domain\JournalEntryDraft;
 use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Ledger\Domain\PostedEntry;
@@ -20,6 +21,7 @@ use App\Modules\Platform\Domain\Money\Allocator;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Carbon\CarbonImmutable;
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -90,34 +92,94 @@ final class LedgerPoster implements Ledger
             );
         }
 
+        return $this->once($sourceEventId, function () use ($draft, $sourceEventId, $fxRateIds, $fxQuoteDate, $billingDocumentId): PostedEntry {
+            [$draft, $bookedLateFrom] = $this->intoAnOpenMonth($draft);
+
+            $posted = $this->write(
+                $draft,
+                createdBy: 'system',
+                approvedBy: null,
+                manual: false,
+                sourceEventId: $sourceEventId,
+                fxRateId: $fxRateIds[0] ?? null,
+                fxQuoteDate: $fxQuoteDate,
+                bookedLateFrom: $bookedLateFrom,
+                billingDocumentId: $billingDocumentId,
+            );
+
+            // In the same transaction: a foreign-currency entry and the
+            // difference it realises commit together or not at all.
+            if ($billingDocumentId !== null && $draft->currency->code !== $this->defaultCurrency()) {
+                $this->realise($draft, $posted, $billingDocumentId, $sourceEventId, $bookedLateFrom);
+            }
+
+            return $posted;
+        });
+    }
+
+    /**
+     * A foreign-currency decrease of a liability at the forints it CARRIES,
+     * once (M6.14): tokens used or expired.
+     *
+     * The draft's forint placeholders are replaced by what the document's
+     * oldest lots give up, inside the same transaction and under their lock —
+     * so the releases of a sale sum to the forints it was booked at, to the
+     * unit, and no exchange difference arises. The quotation is the sale's,
+     * cited rather than used again.
+     *
+     * A release larger than what stands is refused: there is no forint value
+     * to book the rest at, and inventing one would take the liability below
+     * nothing.
+     */
+    public function postRelease(
+        JournalEntryDraft $draft,
+        string $sourceEventId,
+        string $account,
+        string $billingDocumentId,
+        ?string $fxRateId,
+        ?string $fxQuoteDate,
+    ): ?PostedEntry {
+        return $this->once($sourceEventId, function () use ($draft, $sourceEventId, $account, $billingDocumentId, $fxRateId, $fxQuoteDate): PostedEntry {
+            [$draft, $bookedLateFrom] = $this->intoAnOpenMonth($draft);
+            $taken = $this->takeFromLots($billingDocumentId, $account, $draft->currency->code, $draft->debitTotal()->amountMinor);
+
+            if ($taken['unmatched'] !== 0) {
+                throw new RuntimeException(sprintf(
+                    'Billing document %s has %s less standing on the %s liability than the %s to be released.',
+                    $billingDocumentId,
+                    Money::of($taken['unmatched'], $draft->currency)->formatted(),
+                    $account,
+                    $draft->debitTotal()->formatted(),
+                ));
+            }
+
+            return $this->write(
+                HufNormalisation::shared($draft, Money::of($taken['carrying'], new Currency($this->defaultCurrency(), 0))),
+                createdBy: 'system',
+                approvedBy: null,
+                manual: false,
+                sourceEventId: $sourceEventId,
+                fxRateId: $fxRateId,
+                fxQuoteDate: $fxQuoteDate,
+                bookedLateFrom: $bookedLateFrom,
+                billingDocumentId: $billingDocumentId,
+            );
+        });
+    }
+
+    /**
+     * One entry per source event, whoever gets there first.
+     *
+     * @param  Closure(): PostedEntry  $post
+     */
+    private function once(string $sourceEventId, Closure $post): ?PostedEntry
+    {
         if ($this->alreadyPostedFor($sourceEventId)) {
             return null;
         }
 
         try {
-            return $this->database->connection()->transaction(function () use ($draft, $sourceEventId, $fxRateIds, $fxQuoteDate, $billingDocumentId): PostedEntry {
-                [$draft, $bookedLateFrom] = $this->intoAnOpenMonth($draft);
-
-                $posted = $this->write(
-                    $draft,
-                    createdBy: 'system',
-                    approvedBy: null,
-                    manual: false,
-                    sourceEventId: $sourceEventId,
-                    fxRateId: $fxRateIds[0] ?? null,
-                    fxQuoteDate: $fxQuoteDate,
-                    bookedLateFrom: $bookedLateFrom,
-                    billingDocumentId: $billingDocumentId,
-                );
-
-                // In the same transaction: a foreign-currency entry and the
-                // difference it realises commit together or not at all.
-                if ($billingDocumentId !== null && $draft->currency->code !== $this->defaultCurrency()) {
-                    $this->realise($draft, $posted, $billingDocumentId, $sourceEventId, $bookedLateFrom);
-                }
-
-                return $posted;
-            });
+            return $this->database->connection()->transaction($post);
         } catch (UniqueConstraintViolationException $e) {
             // Two relays reached the same event at once — IF the index that
             // fired was the one on the source event. Any other unique
@@ -551,8 +613,8 @@ final class LedgerPoster implements Ledger
      * The realised exchange difference of a foreign-currency entry on a
      * document (ADR 0011, owner decisions 2026-10-15).
      *
-     * The receivable (1200) and the refund liability (2400) are positions per
-     * document and currency. An increase opens a lot with its own forints; a
+     * The receivable (1200), the token liability (2300) and the refund
+     * liability (2400) are positions per document and currency. An increase opens a lot with its own forints; a
      * decrease takes the oldest lots (FIFO) and their forints. Where the
      * forints the decrease is booked at differ from what the lots carried, the
      * difference is booked in forints, on its own entry, against 4800
@@ -565,7 +627,7 @@ final class LedgerPoster implements Ledger
         $currency = $draft->currency->code;
 
         foreach ($draft->lines as $index => $line) {
-            if (! in_array($line->accountCode, ['1200', '2400'], true)) {
+            if (! in_array($line->accountCode, ['1200', '2300', '2400'], true)) {
                 continue;
             }
 
@@ -590,28 +652,7 @@ final class LedgerPoster implements Ledger
                 continue;
             }
 
-            $lots = $this->lots()
-                ->where('billing_document_id', $documentId)
-                ->where('account_code', $line->accountCode)
-                ->where('currency', $currency)
-                ->where('amount_remaining_minor', '>', 0)
-                ->orderBy('seq')
-                ->lockForUpdate()
-                ->get(['id', 'amount_remaining_minor', 'huf_remaining_minor']);
-
-            $result = FifoConsumption::consume($lots->map(fn (object $lot): array => [
-                'id' => (string) $lot->id,
-                'amount' => (int) $lot->amount_remaining_minor,
-                'huf' => (int) $lot->huf_remaining_minor,
-            ])->all(), $amount);
-
-            foreach ($result['takes'] as $take) {
-                $this->lots()->where('id', $take['id'])->update([
-                    'amount_remaining_minor' => $this->database->connection()->raw('amount_remaining_minor - '.(int) $take['amount']),
-                    'huf_remaining_minor' => $this->database->connection()->raw('huf_remaining_minor - '.(int) $take['huf']),
-                    'updated_at' => Date::now(),
-                ]);
-            }
+            $result = $this->takeFromLots($documentId, $line->accountCode, $currency, $amount);
 
             // Only the part the lots covered realises anything; a part with no
             // lot (a position from before lots were kept) is booked at its
@@ -628,9 +669,43 @@ final class LedgerPoster implements Ledger
     }
 
     /**
+     * Takes an amount off a document's oldest lots on one account (FIFO), and
+     * says what forints went with it and how much no lot covered.
+     *
+     * @return array{carrying: int, unmatched: int}
+     */
+    private function takeFromLots(string $documentId, string $account, string $currency, int $amount): array
+    {
+        $lots = $this->lots()
+            ->where('billing_document_id', $documentId)
+            ->where('account_code', $account)
+            ->where('currency', $currency)
+            ->where('amount_remaining_minor', '>', 0)
+            ->orderBy('seq')
+            ->lockForUpdate()
+            ->get(['id', 'amount_remaining_minor', 'huf_remaining_minor']);
+
+        $result = FifoConsumption::consume($lots->map(fn (object $lot): array => [
+            'id' => (string) $lot->id,
+            'amount' => (int) $lot->amount_remaining_minor,
+            'huf' => (int) $lot->huf_remaining_minor,
+        ])->all(), $amount);
+
+        foreach ($result['takes'] as $take) {
+            $this->lots()->where('id', $take['id'])->update([
+                'amount_remaining_minor' => $this->database->connection()->raw('amount_remaining_minor - '.(int) $take['amount']),
+                'huf_remaining_minor' => $this->database->connection()->raw('huf_remaining_minor - '.(int) $take['huf']),
+                'updated_at' => Date::now(),
+            ]);
+        }
+
+        return ['carrying' => $result['carrying'], 'unmatched' => $result['unmatched']];
+    }
+
+    /**
      * The difference as its own forint entry. Booked more forints off the
-     * receivable than it carried: it gained; fewer: it lost. Paid more
-     * forints out of the refund liability than it carried: we lost; fewer: we
+     * receivable than it carried: it gained; fewer: it lost. Took more
+     * forints off a liability (2300, 2400) than it carried: we lost; fewer: we
      * gained.
      */
     private function writeDifference(string $account, int $difference, JournalEntryDraft $draft, PostedEntry $entry, string $documentId, string $currency, string $sourceEventId, int $index, ?DateTimeImmutable $bookedLateFrom): void
@@ -642,8 +717,8 @@ final class LedgerPoster implements Ledger
         $lines = match (true) {
             $account === '1200' && $gain => [JournalLineDraft::debit('1200', $money, $money), JournalLineDraft::credit('4800', $money, $money)],
             $account === '1200' => [JournalLineDraft::debit('5400', $money, $money), JournalLineDraft::credit('1200', $money, $money)],
-            $gain => [JournalLineDraft::debit('2400', $money, $money), JournalLineDraft::credit('4800', $money, $money)],
-            default => [JournalLineDraft::debit('5400', $money, $money), JournalLineDraft::credit('2400', $money, $money)],
+            $gain => [JournalLineDraft::debit($account, $money, $money), JournalLineDraft::credit('4800', $money, $money)],
+            default => [JournalLineDraft::debit('5400', $money, $money), JournalLineDraft::credit($account, $money, $money)],
         };
 
         $this->write(

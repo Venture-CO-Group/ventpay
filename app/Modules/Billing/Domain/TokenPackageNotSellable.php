@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain;
 
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Platform\Domain\Problem\Conflict;
 use RuntimeException;
 
@@ -20,10 +21,9 @@ final class TokenPackageNotSellable extends RuntimeException implements Conflict
 
     public static function currency(string $packageId, string $currency): self
     {
-        // v1 sells forint packages only (M6.4b plan, 5.6): a foreign-currency
-        // fiscal document cannot be issued, and a foreign-currency release of
-        // the liability is not built.
-        return new self("Token package {$packageId} is priced in {$currency}; only HUF packages are sold.");
+        // The emitter's own refusal, beside the catalogue's: the ledger's
+        // release of the liability is built for these currencies (M6.14).
+        return new self("Token package {$packageId} is priced in {$currency}; packages are sold in ".implode(' or ', TokenPackages::CURRENCIES).'.');
     }
 
     public function problemType(): string

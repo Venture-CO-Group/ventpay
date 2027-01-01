@@ -140,7 +140,7 @@ kérte. A 5. pont kérdéseire a tulajdonos delegálásából hozott döntések:
   ledger ma is hangosan megáll rajta (`unhandledScope`).
 - **5.5 — a régi `/v1/tokens/purchase`:** adminisztrátori, ingyenes jóváírás
   marad, könyvelés nélkül (nincs mögötte pénz).
-- **5.6 — csak HUF:** a Catalog csak HUF-os token-csomag árat fogad el; a
+- **5.6 — csak HUF** *(felülírva: M6.14, 2027-01-01 — HUF és EUR, csomagonként egy ár; ADR 0011, HUMAN-QUEUE #188)*: a Catalog csak HUF-os token-csomag árat fogad el; a
   `token_package.*` kibocsátó HUF-on kívül megtagad.
 
 **Feltételek:**

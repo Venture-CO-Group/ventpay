@@ -32,7 +32,7 @@ interface TokenPackageDocuments
      * order), and a second call with the same id returns the same document. The
      * same id for a different customer or package is refused, not merged.
      *
-     * @throws TokenPackageNotSellable when the package is a draft, off sale, or not in forint
+     * @throws TokenPackageNotSellable when the package is a draft, off sale, or in a currency packages are not sold in
      * @throws \InvalidArgumentException when the customer was forgotten, or the package does not exist
      * @throws OrderKeyReused when the id is taken by another sale
      */
