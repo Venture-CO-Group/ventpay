@@ -265,8 +265,10 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // merchant-forgalom (ADR 0012 6., Connect V2b): fizetés, visszatérítés és
     // elvesztett vita egy merchant saját fiókján — NULLA tétel. A 39. a bruttó
     // árazású bizonylat (M7.4, ADR 0008 2.): a bevétel a nettó, nem a kiírt
-    // összeg. Csak a darabszám-őr változott; a meglévő fixture-ök érintetlenek.
-    expect(ledger_scenarios())->toHaveCount(39);
+    // összeg. A 40–41. az eurós token-csomag (M6.14): a felszabadítás a vásárlás
+    // könyvelt forintján, a jóváírás a saját napján, a különbözet realizálva.
+    // Csak a darabszám-őr változott; a meglévő fixture-ök érintetlenek.
+    expect(ledger_scenarios())->toHaveCount(41);
 });
 
 /**

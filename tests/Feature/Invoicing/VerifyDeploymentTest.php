@@ -400,12 +400,18 @@ it('#38: FX_LIVE mellett MNB-forrás és friss jegyzés kell — különben meg�
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('no MNB quotation since')->assertFailed();
 
     DB::connection('pgsql_owner')->table('fx_rates')->insert([
-        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
+        'id' => $quotation = (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '400.000000',
         'quote_date' => now('Europe/Budapest')->subDay()->toDateString(), 'source' => 'mnb',
         'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    FX_LIVE reads the MNB')->assertSuccessful();
+    // A tulajdonos kapcsolata a teszt tranzakcióján KÍVÜL ír: ami itt marad,
+    // azt minden későbbi teszt „tegnapi” jegyzésként látja.
+    try {
+        $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('ok    FX_LIVE reads the MNB')->assertSuccessful();
+    } finally {
+        DB::connection('pgsql_owner')->table('fx_rates')->where('id', $quotation)->delete();
+    }
 });
 
 it('#111: INVOICING_LIVE mellett a kibocsátó minden cégadata kitöltve — a hiányzó bankszámla megállít', function () {
@@ -572,4 +578,15 @@ it('connector-secret KMS: the php-fpm probe fails for a preload that loads nothi
     } finally {
         unlink($empty);
     }
+});
+
+it('számlázás élesben MNB nélkül: kimondja, hogy eurós számla nem megy ki, de a forintos üzem rendben van (M6.16)', function () {
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.live.fx', false);
+
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('INVOICING_LIVE is on while FX_LIVE is off')->assertSuccessful();
+
+    config()->set('ventpay.live.invoicing', false);
+    config()->set('ventpay.live.invoicing_merchant', true);
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('INVOICING_MERCHANT_LIVE is on while FX_LIVE is off');
 });

@@ -25,16 +25,19 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class RequireScope
 {
-    public function handle(Request $request, Closure $next, string $scope): Response
+    public function handle(Request $request, Closure $next, string ...$scopes): Response
     {
         $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
 
         if ($identity instanceof ServiceIdentity) {
-            if (! $identity->allows($scope)) {
-                abort(403);
+            // Any one of them: an endpoint two grants open names both.
+            foreach ($scopes as $scope) {
+                if ($identity->allows($scope)) {
+                    return $next($request);
+                }
             }
 
-            return $next($request);
+            abort(403);
         }
 
         // No service identity means a person's session — and ventSSO is not

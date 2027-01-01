@@ -31,6 +31,8 @@ final readonly class ServiceClientRef
         // (`PrefixRole`). Last and defaulted, so every existing positional
         // caller keeps meaning what it meant: an owner.
         public PrefixRole $prefixRole = PrefixRole::Owner,
+        // The product a consumer is bound to; null for every other role.
+        public ?string $tokenProduct = null,
     ) {}
 
     /**
@@ -40,6 +42,15 @@ final readonly class ServiceClientRef
     public function isPrefixReader(): bool
     {
         return $this->prefixRole === PrefixRole::Reader;
+    }
+
+    /**
+     * Whether it may write under its prefix. Asked instead of "is it a
+     * reader", so a role added later is refused until somebody says otherwise.
+     */
+    public function ownsPrefix(): bool
+    {
+        return $this->prefixRole === PrefixRole::Owner;
     }
 
     public function isRevoked(): bool

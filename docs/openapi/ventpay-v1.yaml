@@ -9,7 +9,7 @@ info:
     kliens kérdezze vissza az erőforrást, és NE küldje újra új kulccsal: az első kérés lefuthatott.
     A hibaformátum RFC 7807. A lapozás cursor alapú.
 servers:
-  - url: https://ventpay.app/v1
+  - url: https://pay.ventureco.app/v1
 paths:
   /entitlements:
     get:
@@ -164,9 +164,11 @@ paths:
         Egy ügyfél egyenlege EGY termékre. A lekérdezés nem hoz létre tárcát:
         egy elgépelt `product` 404-et ad, nem nulla egyenleget — az utóbbit a
         hívó app „ennek az ügyfélnek nincs semmije"-ként olvasná, és letiltaná.
+        A termékhez kötött fogyasztó-kliens (`tokens.consume`) csak a saját termékét kérdezheti.
       operationId: getTokenBalance
       security:
         - serviceToken: [tokens.read]
+        - serviceToken: [tokens.consume]
       parameters:
         - name: customer_ref
           in: query
@@ -213,9 +215,12 @@ paths:
         consumption whose details have since been compacted"), szintén 409 jön:
         a fogyasztás megtörtént és az egyenlegben van, csak az eredeti mozgás
         már nem adható vissza.
+        Egy termékhez kötött fogyasztó-kliens (`tokens.consume`) csak a saját terméke tárcáit éri el: más `product`
+        neki ugyanaz a 404 `token-wallet-not-found`, mint a nem létező tárca.
       operationId: consumeTokens
       security:
         - serviceToken: [tokens.write]
+        - serviceToken: [tokens.consume]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -239,6 +244,7 @@ paths:
                     A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT.
                     A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli,
                     és így jelenik meg a `token_wallet.debited` webhookban is.
+                    Egy termékhez kötött kliens (`tokens.consume`, `--consumes`) kulcsa a termékével kezdődik (`ventstudio:…`), különben 422.
       responses:
         '200':
           description: OK
@@ -1858,6 +1864,9 @@ paths:
     post:
       summary: Token-csomag rendelése
       description: >
+        Az összegek (`subtotal`, `tax`, `total`) a csomag devizájában jönnek: `HUF` vagy `EUR`. Az `amount_minor`
+        forintnál egész forint, eurónál CENT — a `currency` mezőt mindig olvasd.
+
         A rendelés maga a bizonylat: az azonosítója az Idempotency-Key-ből
         származik, tehát egy ismételt kérés ugyanazt a rendelést adja. Eldöntött
         adónál a bizonylat azonnal véglegesedik, és éles fizetésnél a vevő
@@ -1982,7 +1991,7 @@ paths:
       description: >
         A publikált, aktív csomagok, amiket a fogyasztó app a vevőinek
         felkínálhat. Az adókulcs fajtája nem része: arról a vásárláskor dönt a
-        rendszer. v1-ben csak forintos ár létezik.
+        rendszer. Egy csomagnak egy ára van, forintban vagy euróban.
       operationId: listSellableTokenPackages
       security:
         - serviceToken: [tokens.read]
@@ -2057,7 +2066,7 @@ paths:
       description: >
         Egy termék minden csomagja EGY adókulcs-fajtájú: a csomag egycélú
         utalvány, és egy második fajta többcélúvá tenné (409). Adókulcs nem,
-        csak a fajtája. v1-ben csak HUF ár.
+        csak a fajtája. Egy csomagnak egy ára van, `HUF` vagy `EUR`.
       operationId: createTokenPackage
       security:
         - serviceToken: [catalog.write]
@@ -2082,7 +2091,7 @@ paths:
                   required: [amount_minor, currency]
                   properties:
                     amount_minor: { type: integer, format: int64, minimum: 1 }
-                    currency: { type: string, enum: [HUF] }
+                    currency: { type: string, enum: [HUF, EUR] }
       responses:
         '201':
           description: Created
@@ -4266,6 +4275,7 @@ components:
         expires_after_days: { type: integer, nullable: true, description: 'null: nem jár le.' }
         price:
           type: object
+          description: 'A csomag saját devizájában: HUF (egész forint) vagy EUR (cent).'
           required: [amount_minor, currency, display]
           properties:
             amount_minor: { type: integer, format: int64 }

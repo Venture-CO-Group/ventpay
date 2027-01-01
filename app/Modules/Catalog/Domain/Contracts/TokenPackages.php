@@ -19,11 +19,16 @@ interface TokenPackages
     /** The kinds the Tax module is asked for (TaxContext). Kinds, never rates. */
     public const RATE_KINDS = ['standard', 'reduced', 'zero', 'exempt'];
 
-    /** v1: forint only (M6.4b plan, 5.6). */
-    public const CURRENCIES = ['HUF'];
+    /**
+     * What tokens are sold in (M6.14). A package has one price, in one of
+     * these; the same tokens in two currencies are two packages.
+     *
+     * @var list<string>
+     */
+    public const CURRENCIES = ['HUF', 'EUR'];
 
     /**
-     * A draft package with its one price. HUF only in v1.
+     * A draft package with its one price, in one of `CURRENCIES`.
      *
      * The product's first package fixes the tax rate kind every later package
      * of that product is sold at.

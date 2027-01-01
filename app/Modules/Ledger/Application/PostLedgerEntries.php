@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
 use App\Modules\Ledger\Domain\HufNormalisation;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
 use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
@@ -79,6 +80,15 @@ final readonly class PostLedgerEntries
         'token_package.voided',
     ];
 
+    /**
+     * Events that release the token liability (2300). In a foreign currency
+     * they convert nothing: what leaves the liability is the forints the sale
+     * put there (M6.14), so they wait for the sale and cite its quotation.
+     *
+     * @var list<string>
+     */
+    private const RELEASES = ['tokens.consumed', 'tokens.expired'];
+
     public function handle(OutboxEvent $event): ?PostedEntry
     {
         if ($event->tenantId === null || $event->id === null) {
@@ -124,6 +134,10 @@ final readonly class PostLedgerEntries
             if ($draft === null) {
                 // Most domain events are not ledger events.
                 return null;
+            }
+
+            if (in_array($event->name, self::RELEASES, true) && $draft->currency->code !== 'HUF') {
+                return $this->release($event, $event->id ?? '', $draft);
             }
 
             // A correction books only against a document the ledger has
@@ -217,6 +231,20 @@ final readonly class PostLedgerEntries
                 is_string($documentId) && Str::isUuid($documentId) ? $documentId : null,
             );
         }, $mode);
+    }
+
+    private function release(OutboxEvent $event, string $eventId, JournalEntryDraft $draft): ?PostedEntry
+    {
+        $documentId = $event->payload['billing_document_id'] ?? null;
+
+        if (! is_string($documentId) || ! Str::isUuid($documentId)) {
+            throw UnmappedLedgerEvent::missingField($event->name, 'billing_document_id');
+        }
+
+        $sale = $this->poster->bookedEntryFor([TokenPackageEvents::idFor('token_package.purchased', $documentId)])
+            ?? throw AwaitingEarlierEvent::for($event->name, 'token sale', $documentId);
+
+        return $this->poster->postRelease($draft, $eventId, '2300', $documentId, $sale['fx_rate_id'], $sale['fx_quote_date']);
     }
 
     /**

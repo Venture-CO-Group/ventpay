@@ -8,6 +8,7 @@ use App\Http\Problem\ProblemRenderer;
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireActiveTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Http\Middleware\BindTokenProduct;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Integrations\Http\Middleware\RequireWizardEnabled;
 use App\Modules\Payments\Http\Middleware\SeparateHostedOnboardingOrigin;
@@ -91,6 +92,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // What the caller is allowed to do. Without it a token that names
             // a tenant can do anything inside it.
             'scope' => RequireScope::class,
+            // A client bound to one product's tokens stays inside it (M6.15).
+            'token.product' => BindTokenProduct::class,
             // U12: the redacted developer log of /v1 requests, inside the tenant scope.
             'api.log' => LogApiRequest::class,
             // Laravel's throttle runs ahead of route middleware by priority,

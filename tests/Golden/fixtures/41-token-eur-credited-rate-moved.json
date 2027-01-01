@@ -1,0 +1,38 @@
+{
+  "name": "Eurós token-csomag részfogyasztás utáni jóváírása, elmozdult árfolyamon",
+  "source": "M6.14, kézzel számolva. Vásárlás 400-on: 50 800 = 40 000 (2300) + 10 800 (2100). 30,00 EUR elfogy a könyvelt értéken: 12 000. A jóváírás a SAJÁT napján vált (HUMAN-QUEUE #70 b, ADR 0011): 88,90 EUR × 410 = 36 449 = 28 700 (2300) + 7 749 (2100). A 2300 maradék lotja 28 000 forintot vitt, a 700 Ft különbözet realizált árfolyamveszteség (5400), ahogy a 2400-nál. A 2300 forintban is nullára zárul. ÚJ fixture, meglévő nem változott. KÖNYVELŐI MEGERŐSÍTÉSRE VÁR.",
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-41", "billing_document_id": "f41e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a41", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-41", "billing_document_id": "f41e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a41", "amount_minor": 12700, "currency": "EUR", "occurred_at": "2026-08-10T10:05:00+00:00"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-41", "billing_document_id": "f41e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a41", "amount_minor": 3000, "currency": "EUR", "occurred_at": "2026-08-14T09:00:00+00:00"}},
+    {"name": "token_package.credited", "payload": {"package_id": "tp-41", "billing_document_id": "f41e0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a41", "total_minor": 8890, "tax_minor": 1890, "receivable_relief_minor": 0, "refund_due_minor": 8890, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00", "ledger_fx_as_of": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50800],
+      ["2300", "C", 10000, 40000],
+      ["2100", "C", 2700, 10800]
+    ]},
+    {"description": "Payment succeeded", "currency": "EUR", "lines": [
+      ["1100", "D", 12700, 50800],
+      ["1200", "C", 12700, 50800]
+    ]},
+    {"description": "Tokens consumed", "currency": "EUR", "lines": [
+      ["2300", "D", 3000, 12000],
+      ["4200", "C", 3000, 12000]
+    ]},
+    {"description": "Token package credited", "currency": "EUR", "lines": [
+      ["2300", "D", 7000, 28700],
+      ["2100", "D", 1890, 7749],
+      ["2400", "C", 8890, 36449]
+    ]},
+    {"description": "Realised exchange loss", "currency": "HUF", "lines": [
+      ["5400", "D", 700, 700],
+      ["2300", "C", 700, 700]
+    ]}
+  ]
+}

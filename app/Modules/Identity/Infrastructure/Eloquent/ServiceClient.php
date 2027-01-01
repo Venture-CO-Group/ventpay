@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property list<string> $scopes
  * @property string|null $customer_ref_prefix
  * @property string $prefix_role
+ * @property string|null $consumes_product
  * @property list<string>|null $plan_allow_list
  * @property string $credential_status
  * @property bool $livemode
@@ -35,7 +36,7 @@ final class ServiceClient extends Model
     protected $table = 'service_clients';
 
     protected $fillable = [
-        'client_id', 'name', 'scopes', 'customer_ref_prefix', 'prefix_role', 'plan_allow_list',
+        'client_id', 'name', 'scopes', 'customer_ref_prefix', 'prefix_role', 'consumes_product', 'plan_allow_list',
         'credential_status', 'revoked_at', 'livemode',
     ];
 

@@ -21,10 +21,11 @@ use App\Modules\Identity\Domain\ServiceScope;
 it('a routes/api.php scope: middleware-jei pontosan a ServiceScope értékei — mindkét irányban', function () {
     $contents = (string) file_get_contents(base_path('routes/api.php'));
 
-    preg_match_all('/[\'"]scope:([a-z_.]+)[\'"]/', $contents, $matches);
+    // `scope:a,b` is either of the two (M6.15).
+    preg_match_all('/[\'"]scope:([a-z_.,]+)[\'"]/', $contents, $matches);
 
     /** @var list<string> $routeScopes */
-    $routeScopes = array_values(array_unique($matches[1]));
+    $routeScopes = array_values(array_unique(explode(',', implode(',', $matches[1]))));
 
     expect($routeScopes)->not->toBeEmpty();
 

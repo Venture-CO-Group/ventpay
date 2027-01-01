@@ -75,10 +75,13 @@ rögzítve és ott is ellenőrizve (`tests/Golden/LedgerScenarioTest.php`).
 | `dispute.lost` | Elveszített chargeback | 1200 D `amount` · 1100 K `amount` | `07-dispute-lost.json` |
 | `dispute.fee_charged`‡ | Chargeback díj | 5200 D `fee` · 1100 K `fee` | `07-dispute-lost.json` |
 | `token_package.purchased` | Token-csomag vásárlás (egycélú utalvány, M6.4b) | 1200 D `total` · 2300 K `net` · 2100 K `tax` | `08`, `19` |
-| `token_package.credited` | Token-csomag jóváírás | 2300 D `net` · 2100 D `tax` · 1200 K `receivable_relief` · 2400 K `refund_due` | `21`, `25` |
+| `token_package.credited` | Token-csomag jóváírás | 2300 D `net` · 2100 D `tax` · 1200 K `receivable_relief` · 2400 K `refund_due` | `21`, `25`, `41` (EUR) |
 | `token_package.voided` | Fizetetlen token-bizonylat érvénytelenítése | 2300 D `outstanding_net` · 2100 D `outstanding_tax` · 1200 K `outstanding` | `22-token-voided.json` |
-| `tokens.consumed` | Token elhasználva | 2300 D `amount` · 4200 K `amount` | `08`, `20`, `24` |
-| `tokens.expired` | Token lejárt | 2300 D `amount` · 4200 K `amount` | `09-token-expiry.json` |
+| `tokens.consumed` | Token elhasználva | 2300 D `amount` · 4200 K `amount` | `08`, `20`, `24`, `40` (EUR) |
+| `tokens.expired` | Token lejárt | 2300 D `amount` · 4200 K `amount` | `09-token-expiry.json`, `40` (EUR) |
+
+**Eurós token-csomag (M6.14, HUMAN-QUEUE #188, könyvelői megerősítésre vár):** a felhasználás és a lejárat a vásárlás
+könyvelt forintértékén szabadul fel, új átváltás nélkül. Részletek: ADR 0011, 2. pont.
 
 ‡ **Termelő (HUMAN-QUEUE #96 c, 2026-09-29; #97 a/b: döntés 2026-10-01, megvalósítás 2026-10-02):** mindkét eseményt a Payments
 adja ki a Stripe `balance_transaction` díjából, visszakérdezéssel és determinisztikus

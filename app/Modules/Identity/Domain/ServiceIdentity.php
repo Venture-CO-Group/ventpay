@@ -18,6 +18,9 @@ final readonly class ServiceIdentity
         public array $scopes = [],
         // The client's world (ADR 0004 §7): a test client never reaches live rows.
         public bool $livemode = false,
+        // The one product whose tokens it may use (`PrefixRole::Consumer`);
+        // null: not bound to one.
+        public ?string $tokenProduct = null,
     ) {}
 
     /**

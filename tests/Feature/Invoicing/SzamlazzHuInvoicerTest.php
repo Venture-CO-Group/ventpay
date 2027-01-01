@@ -725,6 +725,7 @@ it('a NEGATÍV összeg TIZEDES devizában is negatív marad', function () {
         language: 'hu',
         documentReference: 'credit:1',
         idempotencyKey: 'corr-eur',
+        exchangeRate: test()->fiscalExchangeRate(),
     ));
 
     $body = '';
@@ -755,6 +756,7 @@ it('az EGY EURÓNÁL KISEBB negatív összeg is megtartja az előjelét', functi
         language: 'hu',
         documentReference: 'credit:2',
         idempotencyKey: 'corr-fillér',
+        exchangeRate: test()->fiscalExchangeRate(),
     ));
 
     $body = '';

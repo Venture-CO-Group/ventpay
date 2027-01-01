@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 631ef78eb0c740f90922a33ac39d9c1a17b7d4c079503ea9bf3f8cd1c43a267d
+// Source: 661f63d2bfb0184289f7609af1d06e9979f339ddb0888b77b61505d13c8d25ca
 
-export const VENTPAY_OPENAPI_SHA256 = '631ef78eb0c740f90922a33ac39d9c1a17b7d4c079503ea9bf3f8cd1c43a267d'
+export const VENTPAY_OPENAPI_SHA256 = '661f63d2bfb0184289f7609af1d06e9979f339ddb0888b77b61505d13c8d25ca'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -355,6 +355,7 @@ export interface TokenPackage {
   token_count: number
   /** null: nem jár le. */
   expires_after_days: number | null
+  /** A csomag saját devizájában: HUF (egész forint) vagy EUR (cent). */
   price: {
     amount_minor: number
     currency: string
@@ -682,7 +683,7 @@ export type ConsumeTokensRequest = {
   customer_ref: string
   product: string
   tokens?: number
-  /** A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT. A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli, és így jelenik meg a `token_wallet.debited` webhookban is. */
+  /** A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT. A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli, és így jelenik meg a `token_wallet.debited` webhookban is. Egy termékhez kötött kliens (`tokens.consume`, `--consumes`) kulcsa a termékével kezdődik (`ventstudio:…`), különben 422. */
   consumption_key: string
 }
 
@@ -1216,7 +1217,7 @@ export type CreateTokenPackageRequest = {
   tax_rate_kind: 'standard' | 'reduced' | 'zero' | 'exempt'
   price: {
     amount_minor: number
-    currency: 'HUF'
+    currency: 'HUF' | 'EUR'
   }
 }
 

@@ -48,6 +48,9 @@ final readonly class LedgerRevaluation
 
         $positions = $this->database->connection()->table('fx_lots')
             ->where('amount_remaining_minor', '>', 0)
+            // Not the token liability (2300): a service already paid for, not
+            // money owed — it keeps the forints it was sold at (M6.14).
+            ->whereIn('account_code', ['1200', '2400'])
             // As of the balance-sheet moment: a lot opened after it is next
             // year's (A15 re-review).
             ->where('created_at', '<=', $at)

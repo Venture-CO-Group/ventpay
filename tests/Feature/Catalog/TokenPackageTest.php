@@ -23,7 +23,7 @@ uses(RefreshesSchema::class);
  * A csomag egycélú utalvány (tulajdonosi döntés, 2026-09-26): ez csak addig
  * igaz, amíg egy tárca — egy termék tokenjei — egyetlen adókulcs-FAJTÁHOZ
  * tartozik. Ezt az adatbázis tartja, nem a jószándék. Adókulcs a katalógusba
- * soha nem kerül, csak a fajtája; v1-ben csak forintos ár létezik.
+ * soha nem kerül, csak a fajtája. Egy csomagnak EGY ára van, forintban vagy euróban.
  */
 beforeEach(function () {
     $this->context = app(TenantContext::class);
@@ -248,8 +248,27 @@ it('amíg marad csomag, a fajta nem szabadul fel; a publikált nem dobható el',
         ->assertStatus(409);
 });
 
-it('v1-ben csak forintos ár — és az adatbázis is csak azt fogadja el', function () {
-    post_package('/v1/catalog/token-packages', package_body(['price' => ['amount_minor' => 12_700, 'currency' => 'EUR']]), $this->alpha->id)
+it('eurós csomag is létrehozható, és az árát a saját devizájában adja vissza', function () {
+    $id = post_package('/v1/catalog/token-packages', package_body(['price' => ['amount_minor' => 1_900, 'currency' => 'EUR']]), $this->alpha->id)
+        ->assertCreated()
+        ->assertJsonPath('data.price.amount_minor', 1_900)
+        ->assertJsonPath('data.price.currency', 'EUR')
+        ->json('data.id');
+
+    $forint = post_package('/v1/catalog/token-packages', package_body(['package_key' => 'huf-too']), $this->alpha->id)->json('data.id');
+
+    $this->context->bind($this->alpha->id, Mode::Test);
+
+    // Együtt olvasva is mindegyik a sajátját.
+    $both = app(TokenPackages::class)->packages([$id, $forint]);
+
+    expect($both[$id]->price->currency->code)->toBe('EUR')
+        ->and($both[$id]->price->currency->exponent)->toBe(2)
+        ->and($both[$forint]->price->currency->code)->toBe('HUF');
+});
+
+it('más deviza nincs, és egy csomagnak egy ára van — az adatbázisban is', function () {
+    post_package('/v1/catalog/token-packages', package_body(['price' => ['amount_minor' => 12_700, 'currency' => 'USD']]), $this->alpha->id)
         ->assertStatus(422)
         ->assertJsonValidationErrors('price.currency');
 
@@ -257,15 +276,28 @@ it('v1-ben csak forintos ár — és az adatbázis is csak azt fogadja el', func
 
     $this->context->bind($this->alpha->id, Mode::Test);
 
-    expect(fn () => DB::table('token_package_prices')->insert([
-        'id' => (string) Str::uuid(),
-        'tenant_id' => $this->alpha->id,
-        'token_package_id' => $id,
-        'currency' => 'EUR',
-        'amount_minor' => 12_700,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]))->toThrow(QueryException::class);
+    $second = fn (string $currency, string $state) => function () use ($id, $currency, $state): void {
+        try {
+            DB::transaction(fn () => DB::table('token_package_prices')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->alpha->id,
+                'token_package_id' => $id,
+                'currency' => $currency,
+                'amount_minor' => 12_700,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]));
+        } catch (QueryException $e) {
+            expect($e->getCode())->toBe($state);
+
+            return;
+        }
+
+        throw new LogicException("A second {$currency} price was accepted.");
+    };
+
+    $second('USD', '23514')();
+    $second('EUR', '23505')();
 });
 
 it('érvénytelen mezőket nem fogad el', function (array $overrides, string $field) {

@@ -33,6 +33,10 @@ use RuntimeException;
  * ventHub's `venthub:` customers. Read scopes only, a live owner required,
  * never promoted to owner (`PrefixRole`).
  *
+ * `--consumes=PRODUCT` (M6.15): a companion that uses up the tokens of that ONE
+ * product — ventStudio taking the AI credits of ventHub's customers. Only
+ * `tokens.consume` and `entitlements.read`, a live owner required.
+ *
  * Runs as the system, which `Authorization::require()` trusts: whoever runs
  * a command already holds the platform's secrets.
  */
@@ -49,6 +53,7 @@ final class VentpayRegisterServiceClientCommand extends Command
         {--scope=* : A ventPay scope it may use; repeat for several}
         {--plan=* : A plan id it is limited to; none means every plan}
         {--reader : A read-only companion of the live owner of the prefix: *.read scopes only, never writes}
+        {--consumes= : A companion that uses up the tokens of this ONE product: tokens.consume and entitlements.read only}
         {--attest : The ventSSO credential exists: let its tokens in}
         {--mode= : test or live (required once live payments are on)}';
 
@@ -81,10 +86,38 @@ final class VentpayRegisterServiceClientCommand extends Command
         $scopes = array_values(array_map('strval', (array) $this->option('scope')));
         /** @var list<string> $plans */
         $plans = array_values(array_map('strval', (array) $this->option('plan')));
-        $role = $this->option('reader') === true ? PrefixRole::Reader : PrefixRole::Owner;
+        $consumes = $this->option('consumes');
+        $product = is_string($consumes) ? $consumes : null;
+
+        if ($product === null && $this->input->hasParameterOption('--consumes')) {
+            // Without this a forgotten value would record an OWNER, bound to no product.
+            $this->components->error('--consumes needs the product key.');
+
+            return self::FAILURE;
+        }
+
+        if ($product !== null && $this->option('reader') === true) {
+            $this->components->error('A client is either a reader (--reader) or a token consumer (--consumes), not both.');
+
+            return self::FAILURE;
+        }
+
+        if ($product !== null && $plans === [] && in_array('entitlements.read', $scopes, true)) {
+            // Its tokens are bound to one product; without a plan list it would
+            // still read every other product's plans of the same customers.
+            $this->components->error('A token consumer reads the entitlements of named plans only: give --plan for each, or leave entitlements.read out.');
+
+            return self::FAILURE;
+        }
+
+        $role = match (true) {
+            $product !== null => PrefixRole::Consumer,
+            $this->option('reader') === true => PrefixRole::Reader,
+            default => PrefixRole::Owner,
+        };
 
         try {
-            $outcome = $tenants->runFor($tenant->id, function () use ($clients, $clientId, $name, $scopes, $prefix, $plans, $role): string {
+            $outcome = $tenants->runFor($tenant->id, function () use ($clients, $clientId, $name, $scopes, $prefix, $plans, $role, $product): string {
                 $registered = 'already on record';
 
                 try {
@@ -96,6 +129,7 @@ final class VentpayRegisterServiceClientCommand extends Command
                         $plans === [] ? null : $plans,
                         'cli',
                         $role,
+                        $product,
                     );
                     $registered = 'registered';
                 } catch (ServiceClientAlreadyRegistered) {
@@ -104,8 +138,8 @@ final class VentpayRegisterServiceClientCommand extends Command
                     $recorded = $clients->find($clientId);
                     $sameScopes = array_values(array_unique($scopes)) === $recorded->scopes;
 
-                    if (! $sameScopes || $recorded->customerRefPrefix !== $prefix || $recorded->prefixRole !== $role || ($plans === [] ? null : $plans) !== $recorded->planAllowList) {
-                        $this->components->warn('The client is already on record with other scopes, prefix, role or plans; they are unchanged. Revoke and register again to change them.');
+                    if (! $sameScopes || $recorded->customerRefPrefix !== $prefix || $recorded->prefixRole !== $role || $recorded->tokenProduct !== $product || ($plans === [] ? null : $plans) !== $recorded->planAllowList) {
+                        $this->components->warn('The client is already on record with other scopes, prefix, role, product or plans; they are unchanged. Revoke and register again to change them.');
                     }
                 }
 
@@ -113,11 +147,14 @@ final class VentpayRegisterServiceClientCommand extends Command
                     $clients->attestCredential($clientId, 'cli');
                 }
 
-                $status = $clients->find($clientId)->credentialStatus;
+                $recorded = $clients->find($clientId);
+                $kind = match ($recorded->prefixRole) {
+                    PrefixRole::Reader => ' (read-only)',
+                    PrefixRole::Consumer => " (uses {$recorded->tokenProduct} tokens)",
+                    PrefixRole::Owner => '',
+                };
 
-                $reader = $clients->find($clientId)->isPrefixReader() ? ' (read-only)' : '';
-
-                return $registered.$reader.', '.($status === CredentialStatus::Active ? 'active' : 'pending attestation');
+                return $registered.$kind.', '.($recorded->credentialStatus === CredentialStatus::Active ? 'active' : 'pending attestation');
             }, $mode);
         } catch (InvalidArgumentException|CustomerRefPrefixTaken|RuntimeException $e) {
             $this->components->error($e->getMessage());

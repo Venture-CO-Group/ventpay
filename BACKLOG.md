@@ -225,9 +225,14 @@ A számozás a `PHASE.md` tényleges packetjeit követi (az eredeti terv táblá
 | M6.8 | ventVault archiválás, a ventPay oldala | `feat/m6-ventvault` | ✅ mergelve (#94); a `ventvault` driver a ventVault API-ra vár: HUMAN-QUEUE #100 |
 | M6.9 | `customer_ref` az eseményekben (ventCookie-szerződés) | — | ✅ mergelve (#95) |
 | M6.10 | Integrációs wizard (`WIZARD_ENABLED=false`) | `feat/m6-wizard` | ✅ mergelve (Wizard 1–3, #97–#99; ADR 0003) |
-| M6.11 | ventSign token-integráció | `feat/m6-ventsign` | ⬜ a fogyasztó app oldalára vár |
-| M6.12 | ventCookie előfizetés | `feat/m6-ventcookie` | 🟡 a ventPay oldala kész (M6.9); a fogadó átállása a ventcookie repóban |
-| M6.13 | ventStudio / ventURL / ventDocs | `feat/m6-family` | ⬜ a fogyasztó appokra vár |
+| M6.11 | ventSign token-integráció | `feat/m6-token-catalog` | ✅ a ventPay oldala (#213); az app oldala: `docs/handoff/ventstudio-ventsign-tokens.md` |
+| M6.12 | ventCookie előfizetés | `feat/m6-ventcookie` | ✅ a ventPay oldala kész (M6.9), a fogadó a ventcookie repóban megvan; az élesítés emberi lépés |
+| M6.13 | ventStudio / ventURL / ventDocs | `feat/m6-token-catalog` | ✅ a ventPay oldala (#213); az appok bekötése a saját repójukban |
+| M6.14 | Eurós token-csomag | `feat/m6-eur-token-packages` | ✅ #209 |
+| M6.15 | Termékhez kötött fogyasztó-kliens | `feat/m6-token-consumer` | ✅ #212 |
+| M6.16 | Árfolyam a devizás fiskális bizonylaton | `feat/m6-fiscal-fx` | ✅ #211 |
+| M6.16-utó | `ventpay:check-fiscal`: a számla és a könyvelés árfolyamának összevetése; determinisztikus id a `billing_document.credited` eseménynek | — | ⬜ az `INVOICING_LIVE` előtt |
+| M6.17 | Token-tétel értéke apró fogyasztásnál | `feat/m6-lot-value` | ✅ #210 |
 
 ## UI v2 — M5/M6-bővítés (2026-10-14)
 
@@ -273,7 +278,9 @@ Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2
 - **Várható payout-dátum:** ~~v2 (payout-motor)~~ **KÉSZ (`v1.51.0`, 2026-12-26; M7.12):** csak a gateway-adapter `payout_reporting` képességéből (Stripe), csak az admin UI-n; a payout-motor (v2) továbbra sincs megépítve. A mező csak a fizetés részletoldalán él, a lista-drawerben szándékosan nincs (fizetésenként egy Stripe-hívás, N+1); csak `pending` tranzakcióra és mai vagy jövőbeli napra jelenik meg.
 - **E2E:** a Playwright-specek megírva (`shell`, `lists`, `detail-pages`), a közös `ventpay_e2e` adatbázis és port miatt párhuzamosan nem futottak — a CI futtatja.
 
-## M7 — UI v2 folytatás (még nem épül)
+## M7 — UI v2 folytatás
+
+Állapot 2027-01-01-jén: az M7.9 maradéka kivételével kész (`docs/zaras-m6-m7.md`). Az eredeti indoklás, történetként:
 
 Ezek nem implementálódnak most: el nem ért fázis backendjét, külső emberi döntést (D9: adótanácsadói
 megerősítés; D10: ventSSO/ventMail; HUMAN-QUEUE) vagy v2-es motort igényelnek. A jóváhagyott irányok
@@ -282,13 +289,13 @@ rögzítettek, a packetek teljes értékűek.
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
 | M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ✅ `v1.42.0` (2026-12-25; ADR 0013; bekapcsolás: HUMAN-QUEUE #180); `v1.42.1`: az újraindexelés megvárja az írás-taskokat |
-| M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
-| M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ⬜ az adótanácsadó jóváhagyta (2026-12-12, #131) |
+| M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ✅ `v1.43.0` (2026-12-26; opcionális, bekapcsolás: #181) |
+| M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | ✅ `v1.40.0` (2026-12-25; döntések: #178) |
 | M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | ✅ `v1.41.0` (2026-12-25; döntések és nyitott kérdések: #179) |
 | M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | ✅ `v1.37.0` (2026-12-24; szöveg: Claude, #129; döntések: #175) |
 | M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ✅ `v1.38.0` (2026-12-25; döntések: #176) |
 | M7.7 | P5 publikus bizonylatoldal | `feat/m77-public-document-page` | ✅ `v1.39.0` (2026-12-25; döntések: #177) |
-| M7.8 | Connector-titok bevitel (`venture/kms`) | `feat/m7-connector-secrets` | 🟡 **M7.8a** (infrastruktúra, felület nélkül): `v1.45.0` (2026-12-26; ADR 0014; a tulajdonos jóváhagyta a `venture/kms`, `venture/crypto-core` függőséget és az `ext-ffi`-t, 2026-12-26 — #183). Következik **M7.8b**: a két titok-tábla, a credentials-szerződések és resolverek, a bemeneti ellenőrzések, az admin csak írható mezői, `import-env`, doksik. |
+| M7.8 | Connector-titok bevitel (`venture/kms`) | `feat/m7-connector-secrets` | ✅ M7.8a `v1.45.0`, M7.8b `v1.49.0` (2026-12-26; ADR 0014, #183). Az env-kulcsok eltávolítása későbbi kiadás. |
 | M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🟡 `v1.34.0`: az üzemeltetői szervezet csapata kész (`/admin/team`, `VentSsoMembershipAdmin`; bekötés: HUMAN-QUEUE #173). Tulajdonosi döntés (2026-12-13): az `/admin/team` írásaihoz nincs step-up, ez a rész lezárva. Nyitott: a `workspace_members` tükör (bérlői lista) frissítése a ventSSO-választ követve |
 | M7.10 | Könyvelési riport | `feat/m7-accounting-report` | ✅ teljes változat (`v1.52.0`, 2026-12-26; a spec 23.2a feszültség megválaszolva: HUMAN-QUEUE #186) |
 | M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ✅ `v1.53.0` (2026-12-26; devizánként a könyvelés devizájában, a forintegyenérték nélkül; döntések és nyitott kérdések: HUMAN-QUEUE #187) |

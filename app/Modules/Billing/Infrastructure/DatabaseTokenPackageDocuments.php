@@ -230,7 +230,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
             throw TokenPackageNotSellable::of($package->id);
         }
 
-        if ($package->price->currency->code !== 'HUF') {
+        if (! in_array($package->price->currency->code, TokenPackages::CURRENCIES, true)) {
             throw TokenPackageNotSellable::currency($package->id, $package->price->currency->code);
         }
     }

@@ -20,27 +20,38 @@ namespace App\Modules\Identity\Domain;
  *   request. On top, the prefix guards (`Customers`, `Merchants`) refuse a
  *   reader as a writer whatever its scopes.
  *
- * A reader is never promoted: revoking the owner leaves the reader a reader,
+ * - `Consumer` — a companion bound to ONE product (M6.15): ventStudio using up
+ *   the AI credits of ventHub's customers. It takes tokens from that product's
+ *   wallets, sees their balance, reads entitlements, and nothing else: it
+ *   grants no tokens, places no order, writes no customer. The same guards as
+ *   a reader's, and `BindTokenProduct` holds the product.
+ *
+ * A companion is never promoted: revoking the owner leaves it what it was,
  * and the prefix free for a NEW owner, registered on purpose.
  */
 enum PrefixRole: string
 {
     case Owner = 'owner';
     case Reader = 'reader';
+    case Consumer = 'consumer';
+
+    /** All a consumer may hold; the CHECK on `service_clients` says the same. */
+    public const CONSUMER_SCOPES = ['tokens.consume', 'entitlements.read'];
 
     /**
      * The most this role may be granted, out of `$scopes`: an owner keeps
-     * everything, a reader only `ServiceScope::readOnly()`. Order kept.
+     * everything, a reader only `ServiceScope::readOnly()`, a consumer only
+     * `CONSUMER_SCOPES`. Order kept.
      *
      * @param  list<string>  $scopes
      * @return list<string>
      */
     public function ceiling(array $scopes): array
     {
-        if ($this === self::Owner) {
-            return $scopes;
-        }
-
-        return array_values(array_intersect($scopes, ServiceScope::readOnly()));
+        return match ($this) {
+            self::Owner => $scopes,
+            self::Reader => array_values(array_intersect($scopes, ServiceScope::readOnly())),
+            self::Consumer => array_values(array_intersect($scopes, self::CONSUMER_SCOPES)),
+        };
     }
 }
