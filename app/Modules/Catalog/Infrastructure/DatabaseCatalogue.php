@@ -375,6 +375,17 @@ final class DatabaseCatalogue implements Catalogue
         );
     }
 
+    public function planByKey(string $productKey, string $planKey): ?PlanRef
+    {
+        $id = $this->table('plans')
+            ->join('products', 'products.id', '=', 'plans.product_id')
+            ->where('products.key', $productKey)
+            ->where('plans.key', $planKey)
+            ->value('plans.id');
+
+        return $id === null ? null : $this->plan((string) $id);
+    }
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef
     {
         $version = $this->versionRow($planVersionId);

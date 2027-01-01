@@ -7,6 +7,7 @@ namespace App\Modules\Entitlements\Infrastructure;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Entitlements\Domain\EntitlementAccess;
 use App\Modules\Entitlements\Domain\EntitlementResolver;
 use App\Modules\Entitlements\Domain\EntitlementSnapshot;
 use App\Modules\Entitlements\Domain\SubscriptionFacts;
@@ -14,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\DatabaseManager;
@@ -103,7 +105,7 @@ final readonly class DatabaseEntitlements implements Entitlements
 
         return $this->cached($customer->id, $productKey, fn (): EntitlementSnapshot => $this->resolver->resolve(
             $customer->id,
-            $this->factsFor($customer->id, $productKey),
+            $this->productFacts($customer->id, $productKey),
             $productKey,
             $this->tenants->mode()->isLive(),
         ));
@@ -214,6 +216,85 @@ final readonly class DatabaseEntitlements implements Entitlements
 
             return null;
         }
+    }
+
+    /**
+     * The product's own subscriptions, and what a suite holding it grants.
+     *
+     * The app's own plan goes first while it is paid for: "if one app runs out
+     * of room, you can raise just that one" — a suite running a year longer
+     * must not bring the smaller limits back. Anything less (a trial, an
+     * unpaid or ended plan) competes with the suite, and the better one wins.
+     *
+     * @return list<SubscriptionFacts>
+     */
+    private function productFacts(string $customerId, string $productKey): array
+    {
+        $own = $this->factsFor($customerId, $productKey);
+
+        foreach ($own as $facts) {
+            if ($facts->state !== SubscriptionState::Trialing && EntitlementResolver::accessFor($facts->state) === EntitlementAccess::Full) {
+                return $own;
+            }
+        }
+
+        foreach ((array) Config::get('ventpay.entitlements.suites', []) as $suite => $tiers) {
+            if ($suite === $productKey) {
+                continue;
+            }
+
+            foreach ($this->factsFor($customerId, (string) $suite) as $facts) {
+                $terms = $tiers[$facts->planKey][$productKey] ?? null;
+                $included = $terms === null ? null : $this->included($facts, $productKey, $terms);
+
+                if ($included !== null) {
+                    $own[] = $included;
+                }
+            }
+        }
+
+        return $own;
+    }
+
+    /**
+     * The suite's subscription, told as the app's plan it contains: the suite's
+     * state and dates, the app plan's key and limits.
+     *
+     * @param  array{plan?: string, name?: string, limits?: array<string, int|null>, from_suite?: list<string>}  $terms
+     */
+    private function included(SubscriptionFacts $suite, string $productKey, array $terms): ?SubscriptionFacts
+    {
+        $planId = null;
+        $features = [];
+
+        if (isset($terms['plan'])) {
+            $planId = $this->catalogue->planByKey($productKey, $terms['plan'])?->id;
+            $version = $planId === null ? null : $this->catalogue->currentVersion($planId);
+
+            if ($version === null) {
+                // Somebody paid for this and gets nothing: a person has to look.
+                Log::error('A suite contains a plan the catalogue does not sell; it grants nothing.', [
+                    'product' => $productKey,
+                    'plan' => $terms['plan'],
+                ]);
+
+                return null;
+            }
+
+            $features = $this->catalogue->featuresFor($version->id);
+        }
+
+        return new SubscriptionFacts(
+            subscriptionId: $suite->subscriptionId,
+            planKey: $terms['plan'] ?? $terms['name'] ?? $suite->planKey,
+            state: $suite->state,
+            features: array_intersect_key($suite->features, array_flip($terms['from_suite'] ?? [])) + ($terms['limits'] ?? []) + $features,
+            currentPeriodEnd: $suite->currentPeriodEnd,
+            // The app plan's id, not the suite's: a client limited to its own
+            // app's plans finds it on its list.
+            planId: $planId,
+            cancelAtPeriodEnd: $suite->cancelAtPeriodEnd,
+        );
     }
 
     /**

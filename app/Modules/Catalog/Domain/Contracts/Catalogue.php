@@ -74,6 +74,9 @@ interface Catalogue
      */
     public function plan(string $planId): PlanRef;
 
+    /** A plan by the two keys people write down (`ventmail`, `growth`); null when this tenant has none. */
+    public function planByKey(string $productKey, string $planKey): ?PlanRef;
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 
     /**
