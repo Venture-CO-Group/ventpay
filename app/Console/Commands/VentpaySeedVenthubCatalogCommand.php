@@ -45,7 +45,9 @@ use InvalidArgumentException;
  * limits is published. The published version is not touched and its
  * subscriptions stay on it; the version ids ventHub sells change. All or
  * nothing: one refused plan and nothing is written. A plan with an unpublished
- * draft newer than its current version is refused too.
+ * draft newer than its current version is refused too. `--only=PRODUCT` narrows
+ * the run to one product; no other plan is judged, written or listed, so it
+ * prints no BILLING_PLANS_JSON.
  */
 final class VentpaySeedVenthubCatalogCommand extends Command
 {
@@ -53,6 +55,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
     protected $signature = 'ventpay:seed-venthub-catalog
         {--json : Print only the BILLING_PLANS_JSON value for ventHub}
         {--revise-limits : Publish a new version where only the limits differ from the reviewed ones}
+        {--only= : With --revise-limits: judge and revise this ONE product, e.g. ventcookie}
         {--dry-run : List what would be written and write nothing}';
 
     /** @var string */
@@ -150,10 +153,12 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             'business' => ['Business', 'site', 49, 59, ['storage_gb.per_unit' => 50, 'editors.per_unit' => 5]],
             'shop' => ['Shop', 'site', 59, 71, ['storage_gb.per_unit' => 100, 'editors.per_unit' => 5]],
         ],
+        // ventCookie enforces `sites.max` and `scans.monthly`, and reads an absent key as 0. Sites are unlimited here:
+        // the paid quantity is the number of domains.
         'ventcookie' => [
-            'basic' => ['Basic', 'domain', 8, 10, ['page_views.per_unit_monthly' => 100_000, 'scan_pages.max' => 600]],
-            'pro' => ['Pro', 'domain', 19, 23, ['page_views.per_unit_monthly' => 300_000, 'scan_pages.max' => 4_000]],
-            'ultimate' => ['Ultimate', 'domain', 39, 47, ['page_views.per_unit_monthly' => null, 'scan_pages.max' => 8_000]],
+            'basic' => ['Basic', 'domain', 8, 10, ['page_views.per_unit_monthly' => 100_000, 'scan_pages.max' => 600, 'sites.max' => null, 'scans.monthly' => 30]],
+            'pro' => ['Pro', 'domain', 19, 23, ['page_views.per_unit_monthly' => 300_000, 'scan_pages.max' => 4_000, 'sites.max' => null, 'scans.monthly' => 100]],
+            'ultimate' => ['Ultimate', 'domain', 39, 47, ['page_views.per_unit_monthly' => null, 'scan_pages.max' => 8_000, 'sites.max' => null, 'scans.monthly' => 300]],
         ],
         'venttask' => [
             'team' => ['Team', 'person', 6, 8, ['projects.max' => null, 'guests.max' => 10, 'storage_gb.per_unit' => 10]],
@@ -190,10 +195,19 @@ final class VentpaySeedVenthubCatalogCommand extends Command
 
         $revise = (bool) $this->option('revise-limits');
         $dryRun = (bool) $this->option('dry-run');
+        $only = $this->option('only');
+
+        if ($only !== null && (! $revise || ! array_key_exists((string) $only, self::PLANS))) {
+            $this->components->error('--only needs --revise-limits and the key of a product sold here.');
+
+            return self::FAILURE;
+        }
+
+        $catalog = self::catalog($only === null ? null : (string) $only);
 
         // The catalogue is shared by both worlds (owner decision, 2026-10-14); test is the one that always exists.
         // One transaction: a run that stops half way leaves no half-seeded or half-revised catalogue.
-        [$rows, $problems, $changes] = $tenants->runFor($tenant->id, fn (): array => DB::transaction(function () use ($catalogue, $currencies, $revise, $dryRun): array {
+        [$rows, $problems, $changes] = $tenants->runFor($tenant->id, fn (): array => DB::transaction(function () use ($catalogue, $currencies, $revise, $dryRun, $catalog): array {
             $eur = $currencies->get(self::CURRENCY);
             $rows = [];
             $problems = [];
@@ -204,7 +218,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             }
 
             // Everything is judged before anything is written.
-            foreach (self::PLANS as $product => $plans) {
+            foreach ($catalog as $product => $plans) {
                 foreach ($plans as $tier => $terms) {
                     $planId = $this->planId($product, $tier);
                     $problem = $planId === null ? null : $this->differs($catalogue, $planId, $terms);
@@ -223,12 +237,12 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             // Without the option a plan that differs is left alone and the others are still seeded, as before; with
             // it, one refusal stops the whole run.
             if ($dryRun || ($revise && $problems !== [])) {
-                return [[], $problems, $this->planned($catalogue, $pending)];
+                return [[], $problems, $this->planned($catalogue, $catalog, $pending)];
             }
 
             $changes = [];
 
-            foreach (self::PLANS as $product => $plans) {
+            foreach ($catalog as $product => $plans) {
                 foreach ($plans as $tier => $terms) {
                     $name = "{$product}/{$tier}";
                     $planId = $this->planId($product, $tier);
@@ -278,6 +292,17 @@ final class VentpaySeedVenthubCatalogCommand extends Command
             return self::SUCCESS;
         }
 
+        if ($only !== null) {
+            foreach ($changes as $change) {
+                $this->output->writeln($change, 32);
+            }
+
+            // One product is not ventHub's list; pasting it would stop selling the rest.
+            $this->components->info($changes === [] ? 'Nothing to revise.' : 'New version ids: put them in ventHub\'s BILLING_PLANS_JSON and in the app\'s own checkout (ventCookie: VENTPAY_PLAN_*_VERSION_ID).');
+
+            return self::SUCCESS;
+        }
+
         $json = json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
         if ((bool) $this->option('json')) {
@@ -291,7 +316,7 @@ final class VentpaySeedVenthubCatalogCommand extends Command
                 $this->output->writeln($change, 32);
             }
 
-            $this->components->warn('New version ids. Replace ventHub\'s BILLING_PLANS_JSON with the line below: until then it sells the old versions.');
+            $this->components->warn('New version ids. Replace ventHub\'s BILLING_PLANS_JSON with the line below: until then it sells the old versions. An app with its own checkout (ventCookie: VENTPAY_PLAN_*_VERSION_ID) needs the new ids too.');
         }
 
         $this->components->info(sprintf('%d plans ready on tenant venthub (%s).', intdiv(count($rows), 2), $tenant->id));
@@ -301,16 +326,27 @@ final class VentpaySeedVenthubCatalogCommand extends Command
     }
 
     /**
+     * Every product, or the one named by `--only`.
+     *
+     * @return array<string, array<string, array{string, string|null, int, int, array<string, int|null>}>>
+     */
+    private static function catalog(?string $only): array
+    {
+        return $only === null ? self::PLANS : [$only => self::PLANS[$only]];
+    }
+
+    /**
      * What a run would write, plan by plan.
      *
+     * @param  array<string, array<string, array{string, string|null, int, int, array<string, int|null>}>>  $catalog
      * @param  array<string, bool>  $pending  "product/tier" => whether it may be revised
      * @return list<string>
      */
-    private function planned(Catalogue $catalogue, array $pending): array
+    private function planned(Catalogue $catalogue, array $catalog, array $pending): array
     {
         $lines = [];
 
-        foreach (self::PLANS as $product => $plans) {
+        foreach ($catalog as $product => $plans) {
             foreach ($plans as $tier => $terms) {
                 $name = "{$product}/{$tier}";
                 $planId = $this->planId($product, $tier);

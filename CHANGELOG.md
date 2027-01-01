@@ -7,6 +7,14 @@ The date of a version is the date of its git tag; a tag starts `release.yml`, wh
 builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
 server is not recorded here. There is no 1.50.0: the number was never tagged.
 
+## [1.55.1] — 2027-01-01 — ventCookie plan limits
+
+- **ventCookie's plans carry `sites.max` (unlimited) and `scans.monthly` (30 / 100 / 300).** ventCookie reads an
+  absent key as 0, so a paying customer could neither add a site nor scan. Prices unchanged. Production gets them with
+  `ventpay:seed-venthub-catalog --revise-limits --only=ventcookie` (`--only` is new: one product, no other plan is
+  touched); afterwards ventHub's `BILLING_PLANS_JSON` and ventCookie's
+  `VENTPAY_PLAN_*_VERSION_ID` have to be replaced.
+
 ## [1.55.0] — 2027-01-01 — M6 closing round
 
 Every live switch stays as it is. Additive migrations only. Decisions: HUMAN-QUEUE #188–#193.
