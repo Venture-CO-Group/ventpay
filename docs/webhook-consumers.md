@@ -117,7 +117,10 @@ Amit a lekérdezés adhat, és kezelni kell:
   `product=<app>` kérdésre a csomagban foglalt app-csomagot kapja (`plan`,
   korlátok), a ventSuite állapotával és lejáratával. Az appnak semmit nem kell
   tudnia a ventSuite-ról, és a `product=ventsuite` sem kell neki. Ha az appra
-  saját, kifizetett előfizetés is él, az az irányadó. Amit a csomag fejenként
+  saját, kifizetett előfizetés is él, a kettő közül a nagyobb csomag érvényes;
+  a korlátok nem adódnak össze. A korlát az app-csomag aktuális verziójából
+  jön: új verzió közzététele után legfeljebb 5 percig a régi érkezhet, esemény
+  nélkül. Amit a csomag fejenként
   ad, ott a `people.max` a ventSuite létszáma; a ventStudio és a ventCookie egy
   oldalt, illetve domaint kap (`sites.max: 1`). A tartalom:
   `ventpay.entitlements.suites`. **A `product` nélküli kérdés nem bont:** ott a

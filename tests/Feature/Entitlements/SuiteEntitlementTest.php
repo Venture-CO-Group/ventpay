@@ -124,12 +124,113 @@ it('minden appra a ventSuite-csomagban foglalt csomagot adja', function (string 
     ]],
 ]);
 
-it('az app saját, fizetett előfizetése előbbre való, akkor is, ha a ventSuite tovább tart', function () {
-    suite_subscribe('ventsuite', 'start', interval: 'year');
-    suite_subscribe('ventmail', 'scale');
+function suite_move(string $id, SubscriptionState $to): void
+{
+    app(Subscriptions::class)->transition($id, $to, 'teszt');
+    app(Entitlements::class)->forget(test()->customer);
+}
 
-    expect(suite_answer('ventmail'))->toMatchArray(['plan' => 'scale', 'access' => 'full'])
-        ->and(suite_answer('venturl')['plan'])->toBe('starter');
+it('két kifizetett csomagból a nagyobb érvényes, bármelyik tart tovább', function (string $suite, string $suiteInterval, string $own, string $ownInterval, string $plan) {
+    suite_subscribe('ventsuite', $suite, $suiteInterval);
+    suite_subscribe('ventmail', $own, $ownInterval);
+
+    expect(suite_answer('ventmail'))->toMatchArray(['plan' => $plan, 'access' => 'full'])
+        // A többi appra a ventSuite változatlanul hat.
+        ->and(suite_answer('venturl')['access'])->toBe('full');
+})->with([
+    'saját nagyobb, a ventSuite tovább tart' => ['start', 'year', 'scale', 'month', 'scale'],
+    'saját nagyobb, a saját tart tovább' => ['start', 'month', 'scale', 'year', 'scale'],
+    'ventSuite nagyobb, a saját tart tovább' => ['business', 'month', 'starter', 'year', 'scale'],
+    'ventSuite nagyobb, a ventSuite tart tovább' => ['business', 'year', 'starter', 'month', 'scale'],
+]);
+
+it('egy második domainre vett kisebb ventCookie nem veszi el a ventSuite nagyobb csomagját', function () {
+    suite_subscribe('ventsuite', 'business');
+    suite_subscribe('ventcookie', 'basic');
+
+    expect(suite_answer('ventcookie'))->toMatchArray(['plan' => 'ultimate'])
+        ->and(suite_answer('ventcookie')['features']['scans.monthly'])->toBe(300);
+});
+
+it('a ventWatch Civil csomagjánál minden megvett csomag nagyobb', function () {
+    suite_subscribe('ventsuite', 'start', 'year');
+    suite_subscribe('ventwatch', 'starter');
+
+    expect(suite_answer('ventwatch')['plan'])->toBe('starter');
+});
+
+it('azonos csomagnál a tartozásban lévő saját előfizetés nem takarja a kifizetett ventSuite-ot', function () {
+    $own = suite_subscribe('ventmail', 'growth', 'year');
+    suite_move($own, SubscriptionState::PastDue);
+    suite_subscribe('ventsuite', 'team');
+
+    expect(suite_answer('ventmail'))->toMatchArray(['plan' => 'growth', 'status' => 'active']);
+});
+
+it('a ventSuite állapota száll az appokra', function (SubscriptionState $state, string $access) {
+    $id = suite_subscribe('ventsuite', 'team');
+
+    if ($state === SubscriptionState::Unpaid) {
+        suite_move($id, SubscriptionState::PastDue);
+    }
+    suite_move($id, $state);
+
+    expect(suite_answer('ventmail'))->toMatchArray(['access' => $access, 'status' => $state->value]);
+})->with([
+    'tartozás' => [SubscriptionState::PastDue, 'full'],
+    'nem fizetett' => [SubscriptionState::Unpaid, 'read_only'],
+]);
+
+it('próbaidős ventSuite teljes hozzáférést ad, a saját próbaidőt pedig a kifizetett ventSuite megelőzi', function () {
+    $trial = fn (string $product, string $tier) => app(Subscriptions::class)->transition(
+        app(Subscriptions::class)->create(customerId: test()->customer, planVersionId: suite_version($product, $tier), currency: 'EUR', interval: 'month')->id,
+        SubscriptionState::Trialing,
+        'teszt',
+    );
+
+    $trial('ventmail', 'scale');
+    suite_subscribe('ventsuite', 'start');
+    expect(suite_answer('ventmail'))->toMatchArray(['plan' => 'starter', 'status' => 'active']);
+
+    $trial('venturl', 'business');
+    expect(suite_answer('venturl')['plan'])->toBe('starter');
+});
+
+it('ha a ventSuite verziójából hiányzik egy átvett korlát, az app nem kap jogot', function () {
+    Config::set('ventpay.entitlements.suites.ventsuite.team.ventpass.from_suite', ['people.max', 'nincs.ilyen']);
+    suite_subscribe('ventsuite', 'team');
+    Log::spy();
+
+    expect(suite_answer('ventpass')['access'])->toBe('revoked');
+    Log::shouldHaveReceived('error')->once();
+});
+
+it('a /v1 a plan-listás és a termékhez kötött kliensnek is a foglalt csomagot adja, csak a saját appjáról', function () {
+    suite_subscribe('ventsuite', 'team');
+    $plans = fn (string $product, array $tiers): array => array_map(fn (string $tier): string => (string) app(Catalogue::class)->planByKey($product, $tier)?->id, $tiers);
+    $studio = $plans('ventstudio', ['site', 'business', 'shop']);
+    $watch = $plans('ventwatch', ['starter', 'growth', 'business']);
+
+    active_service_client(['customer_ref_prefix' => 'venthub', 'client_id' => 'venthub', 'name' => 'ventHub', 'scopes' => ['entitlements.read']]);
+    $this->context->forget();
+
+    $register = fn (array $with) => test()->artisan('ventpay:register-service-client', $with + ['tenant' => 'venthub', '--prefix' => 'venthub', '--attest' => true])->assertSuccessful();
+    $register(['client_id' => 'studio', '--name' => 'ventStudio', '--scope' => ['tokens.consume', 'entitlements.read'], '--consumes' => 'ventstudio', '--plan' => $studio]);
+    $register(['client_id' => 'watch', '--name' => 'ventWatch', '--scope' => ['entitlements.read'], '--reader' => true, '--plan' => $watch]);
+
+    $ask = fn (string $client, string $product) => test()->flushHeaders()->withHeaders(['Authorization' => 'Bearer dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => $client, 'tenant_id' => test()->tenant->id, 'scope' => 'entitlements.read',
+    ]))])->getJson('/v1/entitlements?customer_ref=venthub:org_1&product='.$product);
+
+    $ask('studio', 'ventstudio')->assertOk()->assertJsonPath('plan', 'business')->assertJsonPath('features', ['editors.per_unit' => 5, 'sites.max' => 1, 'storage_gb.per_unit' => 50]);
+    $ask('studio', 'ventwatch')->assertNotFound();
+    $ask('watch', 'ventwatch')->assertOk()->assertJsonPath('plan', 'starter');
+    $ask('watch', 'ventmail')->assertNotFound();
+
+    // Start: a Civil nincs a katalógusban, a ventWatch mégis választ kap róla.
+    Config::set('ventpay.entitlements.suites.ventsuite.team.ventwatch', Config::get('ventpay.entitlements.suites.ventsuite.start.ventwatch'));
+    Cache::flush();
+    $ask('watch', 'ventwatch')->assertOk()->assertJsonPath('plan', 'civil')->assertJsonPath('access', 'full');
 });
 
 it('a megszűnt saját előfizetés nem takarja el a ventSuite-ot', function () {

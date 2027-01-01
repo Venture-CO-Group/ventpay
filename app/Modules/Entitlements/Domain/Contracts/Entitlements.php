@@ -30,7 +30,7 @@ interface Entitlements
      * The same question about ONE product (`ventwatch`): only its
      * subscriptions count, so one app's plan never answers for another's.
      * A suite that contains the product (`ventpay.entitlements.suites`) counts
-     * as the app plan it contains, unless the app's own plan is paid for.
+     * as the app plan it contains; next to the app's own paid plan, the larger.
      * A customer with neither is `revoked`; an unknown reference is null.
      *
      * A read only: no snapshot and no `entitlement.changed` come from it —

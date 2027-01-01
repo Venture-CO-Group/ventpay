@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: aabc8850cd2a468ad48b2734b7d6b6bc5dc3d00c9c1f9ef9a112d1d22f315812
+// Source: 18c1a63ce6a8e702a5bb926aafb2a013e0721a6f6ae5362bed16e50694aa2c7f
 
-export const VENTPAY_OPENAPI_SHA256 = 'aabc8850cd2a468ad48b2734b7d6b6bc5dc3d00c9c1f9ef9a112d1d22f315812'
+export const VENTPAY_OPENAPI_SHA256 = '18c1a63ce6a8e702a5bb926aafb2a013e0721a6f6ae5362bed16e50694aa2c7f'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -640,7 +640,7 @@ export interface Money {
 export interface GetEntitlementsParams {
   /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. Érvénytelen UTF-8 vagy NUL bájt 422. */
   customer_ref: string
-  /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad. A ventSuite-előfizető a benne foglalt app-csomagot kapja (`v1.56.0`), hacsak az appra nincs saját, kifizetett előfizetése. Termékhez kötött (fogyasztó) kliens csak a saját termékéről kérdezhet, másról 404. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64 karakter; más 422. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader` a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422. */
+  /** Additív (2026-12-27). A termék kulcsa (például `ventwatch`): csak e termék előfizetései számítanak. Az ilyen előfizetés nélküli ügyfél 200, `access: revoked`, `status: none` — az ismeretlen ügyfél továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is visz, az `etag` pedig termékenként más. Elírt termékkulcs is `revoked`-ot ad. A ventSuite-előfizető a benne foglalt app-csomagot kapja (`v1.56.0`); ha az appra saját, kifizetett előfizetése is van, a nagyobb csomag érvényes. Termékhez kötött (fogyasztó) kliens csak a saját termékéről kérdezhet, másról 404. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64 karakter; más 422. Plan-engedélylistás hívó csak olyan termékről kérdezhet, amelynek van publikált planja a listáján; másról 404, az ügyféltől függetlenül. Engedélylista nélküli hívó a bérlő bármely termékéről kérdezhet. Ajánlott regisztráció: `--reader` a SAJÁT termék plan-azonosítóival (`--plan=…`). Üres érték 422. */
   product?: string
 }
 

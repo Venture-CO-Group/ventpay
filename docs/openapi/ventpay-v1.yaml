@@ -55,8 +55,8 @@ paths:
             továbbra is 404. A válasz ekkor `product` és `livemode` mezőt is
             visz, az `etag` pedig termékenként más. Elírt termékkulcs is
             `revoked`-ot ad. A ventSuite-előfizető a benne foglalt app-csomagot
-            kapja (`v1.56.0`), hacsak az appra nincs saját, kifizetett
-            előfizetése. Termékhez kötött (fogyasztó) kliens csak a
+            kapja (`v1.56.0`); ha az appra saját, kifizetett előfizetése is van,
+            a nagyobb csomag érvényes. Termékhez kötött (fogyasztó) kliens csak a
             saját termékéről kérdezhet, másról 404. Kulcsforma: `^[a-z0-9_-]+$`, legfeljebb 64
             karakter; más 422. Plan-engedélylistás hívó csak olyan termékről
             kérdezhet, amelynek van publikált planja a listáján; másról 404,

@@ -11,7 +11,7 @@ server is not recorded here. There is no 1.50.0: the number was never tagged.
 
 - `GET /v1/entitlements?product=<app>`: a customer with ventSuite now gets the app plan the suite contains (plan key and
   current limits; the suite's status and dates) instead of `revoked` (owner decision, 2027-01-01). The content is the table on
-  ventureco.app/pricing, in `ventpay.entitlements.suites`. An app's own paid subscription goes first. The answer without
+  ventureco.app/pricing, in `ventpay.entitlements.suites`. With an app's own paid subscription too, the larger plan is the answer. The answer without
   `product`, its bytes and its ETag are unchanged. No migration.
 
 ## [1.55.1] — 2027-01-01 — ventCookie plan limits
