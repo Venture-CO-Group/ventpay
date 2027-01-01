@@ -144,6 +144,37 @@ it('két kifizetett csomagból a nagyobb érvényes, bármelyik tart tovább', f
     'ventSuite nagyobb, a ventSuite tart tovább' => ['business', 'year', 'starter', 'month', 'scale'],
 ]);
 
+it('két saját csomag közül is a nagyobb áll szemben a ventSuite-tal', function () {
+    suite_subscribe('ventsuite', 'team');
+    suite_subscribe('ventmail', 'starter', 'year');
+    suite_subscribe('ventmail', 'scale');
+
+    expect(suite_answer('ventmail')['plan'])->toBe('scale');
+});
+
+it('a türelmi időben lévő nagyobb saját csomag megmarad', function () {
+    suite_subscribe('ventsuite', 'start');
+    suite_move(suite_subscribe('ventmail', 'scale'), SubscriptionState::PastDue);
+
+    expect(suite_answer('ventmail'))->toMatchArray(['plan' => 'scale', 'status' => 'past_due', 'access' => 'full']);
+});
+
+it('a havi euróárral nem bíró, kézzel kötött saját csomagot a ventSuite nem váltja le', function () {
+    $eur = new Currency('EUR', 2);
+    $catalogue = app(Catalogue::class);
+    $version = $catalogue->draftVersion($catalogue->createPlan('ventwatch', 'agency', 'Agency')->id);
+    $catalogue->addPrice($version->id, $eur, 'year', PricingModel::Flat, Money::of(1_548_000, $eur));
+    $catalogue->setFeature($version->id, 'topics.max', 100);
+    $catalogue->publish($version->id);
+
+    suite_subscribe('ventsuite', 'business');
+    suite_subscribe('ventwatch', 'agency', 'year');
+    Log::spy();
+
+    expect(suite_answer('ventwatch'))->toMatchArray(['plan' => 'agency', 'features' => ['topics.max' => 100]]);
+    Log::shouldHaveReceived('warning')->once();
+});
+
 it('egy második domainre vett kisebb ventCookie nem veszi el a ventSuite nagyobb csomagját', function () {
     suite_subscribe('ventsuite', 'business');
     suite_subscribe('ventcookie', 'basic');
@@ -181,7 +212,7 @@ it('a ventSuite állapota száll az appokra', function (SubscriptionState $state
     'nem fizetett' => [SubscriptionState::Unpaid, 'read_only'],
 ]);
 
-it('próbaidős ventSuite teljes hozzáférést ad, a saját próbaidőt pedig a kifizetett ventSuite megelőzi', function () {
+it('a saját próbaidőt a kifizetett ventSuite megelőzi', function () {
     $trial = fn (string $product, string $tier) => app(Subscriptions::class)->transition(
         app(Subscriptions::class)->create(customerId: test()->customer, planVersionId: suite_version($product, $tier), currency: 'EUR', interval: 'month')->id,
         SubscriptionState::Trialing,

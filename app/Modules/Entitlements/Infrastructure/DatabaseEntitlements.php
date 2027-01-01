@@ -221,7 +221,7 @@ final readonly class DatabaseEntitlements implements Entitlements
     /**
      * The product's own subscriptions, and what a suite holding it grants.
      *
-     * Of two that are paid for, the LARGER plan is the answer, whichever ends
+     * Of two that give full access (a payment in its grace period included), the LARGER plan is the answer, whichever ends
      * later: a suite must not bring smaller limits back to an app somebody
      * raised on its own, and a small plan left over from before the suite must
      * not hide the larger one the suite contains. Limits are never merged.
@@ -256,25 +256,53 @@ final readonly class DatabaseEntitlements implements Entitlements
             return [...$own, ...$suites];
         }
 
-        $ownBest = $paidOwn[0];
-        $suiteBest = $paidSuites[0];
+        [$ownBest, $ownSize] = $this->largest($paidOwn);
+        [$suiteBest, $suiteSize] = $this->largest($paidSuites);
 
-        foreach ($paidOwn as $facts) {
-            $ownBest = $this->planSize($facts) > $this->planSize($ownBest) ? $facts : $ownBest;
+        if ($ownSize === null) {
+            // Agreed by hand, yearly only, another currency: nobody can say it is the smaller one,
+            // so what the customer bought for this app stands.
+            Log::warning('An app plan cannot be compared with the one in the suite; the app\'s own plan answers.', [
+                'product' => $productKey,
+                'plan' => $ownBest->planKey,
+            ]);
+
+            return [$ownBest];
         }
 
-        foreach ($paidSuites as $facts) {
-            $suiteBest = $this->planSize($facts) > $this->planSize($suiteBest) ? $facts : $suiteBest;
-        }
+        $difference = $ownSize <=> ($suiteSize ?? -1);
 
-        $difference = $this->planSize($ownBest) <=> $this->planSize($suiteBest);
-
-        // The same plan twice: the one that is not behind on its payment.
+        // The same size: the one that is not behind on its payment.
         if ($difference === 0) {
             $difference = $ownBest->state === SubscriptionState::PastDue ? -1 : 1;
         }
 
-        return $difference > 0 ? $paidOwn : $paidSuites;
+        // One, not the whole side: the resolver would pick the longest-lasting of them.
+        return [$difference > 0 ? $ownBest : $suiteBest];
+    }
+
+    /**
+     * @param  non-empty-list<SubscriptionFacts>  $paid
+     * @return array{SubscriptionFacts, int|null} the largest, and its size (null: cannot be compared)
+     */
+    private function largest(array $paid): array
+    {
+        $best = $paid[0];
+        $size = $this->planSize($best);
+
+        foreach (array_slice($paid, 1) as $facts) {
+            $other = $this->planSize($facts);
+
+            // One that cannot be compared is never dropped for one that can.
+            $larger = $size !== null && ($other === null || $other > $size);
+            $sameButPaid = $other === $size && $best->state === SubscriptionState::PastDue && $facts->state !== SubscriptionState::PastDue;
+
+            if ($larger || $sameButPaid) {
+                [$best, $size] = [$facts, $other];
+            }
+        }
+
+        return [$best, $size];
     }
 
     private function isPaidFor(SubscriptionFacts $facts): bool
@@ -284,10 +312,10 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     /**
      * How large an app's plan is among that app's plans: its place in the
-     * catalogue's own price order, the one fact every plan has. A plan that is
-     * not in the catalogue (ventWatch's Civil) is the smallest.
+     * catalogue's own price order; null when it has no place there. A plan the
+     * catalogue does not hold (ventWatch's Civil) is the smallest.
      */
-    private function planSize(SubscriptionFacts $facts): int
+    private function planSize(SubscriptionFacts $facts): ?int
     {
         return $facts->planId === null ? -1 : $this->catalogue->planRank($facts->planId);
     }

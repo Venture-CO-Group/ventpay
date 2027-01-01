@@ -79,11 +79,11 @@ interface Catalogue
 
     /**
      * How many of the same product's plans are cheaper than this one: 0 is the
-     * smallest. By the lowest flat monthly price of each current version, in
-     * the plan's own first currency; plans that cannot be compared (no such
-     * price) rank 0.
+     * smallest. By the monthly EUR price (per unit where the plan is) of each
+     * current version — one currency, so any two ranks can be compared. Null
+     * when this plan has no such price.
      */
-    public function planRank(string $planId): int;
+    public function planRank(string $planId): ?int;
 
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 

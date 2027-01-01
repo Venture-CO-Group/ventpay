@@ -386,31 +386,28 @@ final class DatabaseCatalogue implements Catalogue
         return $id === null ? null : $this->plan((string) $id);
     }
 
-    public function planRank(string $planId): int
+    public function planRank(string $planId): ?int
     {
         $plan = $this->plan($planId);
         $prices = [];
 
         foreach ($this->table('plans')->where('product_id', $plan->productId)->pluck('id') as $id) {
             $version = $this->currentVersion((string) $id);
+            $amount = $version === null ? null : $this->table('prices')
+                ->where('plan_version_id', $version->id)
+                ->where('currency', 'EUR')
+                ->where('billing_interval', 'month')
+                ->where('interval_count', 1)
+                ->value('amount_minor');
 
-            if ($version === null) {
-                continue;
-            }
-
-            foreach ($this->table('prices')->where('plan_version_id', $version->id)->where('billing_interval', 'month')->where('interval_count', 1)
-                ->whereNotNull('amount_minor')->get(['currency', 'amount_minor']) as $price) {
-                $prices[(string) $id][(string) $price->currency] = (int) $price->amount_minor;
+            if ($amount !== null) {
+                $prices[(string) $id] = (int) $amount;
             }
         }
 
-        $own = $prices[$planId] ?? [];
-        ksort($own);
-        $currency = array_key_first($own);
-
-        return $currency === null
-            ? 0
-            : count(array_filter($prices, fn (array $of): bool => isset($of[$currency]) && $of[$currency] < $own[$currency]));
+        return isset($prices[$planId])
+            ? count(array_filter($prices, fn (int $amount): bool => $amount < $prices[$planId]))
+            : null;
     }
 
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef
