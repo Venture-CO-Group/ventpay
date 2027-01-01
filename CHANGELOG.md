@@ -3,6 +3,10 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+The date of a version is the date of its git tag; a tag starts `release.yml`, which
+builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
+server is not recorded here. There is no 1.50.0: the number was never tagged.
+
 ## [1.54.0] — 2026-12-27 — ventHub's catalogue, one subscription per product
 
 Every live switch stays as it is; no migration; the ledger is not touched.
@@ -17,7 +21,7 @@ Every live switch stays as it is; no migration; the ledger is not touched.
   `subscription-already-held`; a tenant that sells one product sees no change.
 - `GET /v1/customers/{customer}/licences`: additive `livemode`. ventSSO grants access only on `true`.
 
-## [1.53.0] — unreleased — M7.11 per-currency statements
+## [1.53.0] — 2026-12-27 — M7.11 per-currency statements
 
 Every live switch stays `false`; the ledger is not written (all reads); **no existing golden fixture
 changes** (one new: `tests/Golden/accounting/currency-statement-01.json`); `/v1`, OpenAPI and the SDK are
@@ -52,7 +56,7 @@ partial unique index + a format check). Decisions and open questions: HUMAN-QUEU
 - Breaking for a reader of the old `/health` body: `status` was `ok`/`degraded`, `checks.database` was
   a boolean. Nothing in the family read either; ventHub reads the new format.
 
-## [1.52.0] — unreleased — M7.10 accounting report
+## [1.52.0] — 2026-12-26 — M7.10 accounting report
 
 Every live switch stays `false`; the ledger is not written (all reads); no existing golden fixture
 changes (one new: `tests/Golden/accounting/trial-balance-01.json`); `/v1` is untouched. One additive
@@ -69,7 +73,7 @@ the FULL report, which also answers the spec 23.2a tension.
 - MRR, revenue and customer reports read the price pinned on the phase (#178 (g) + (e8)).
 - New dependency: `openspout/openspout ^4.33` (MIT).
 
-## [1.51.0] — unreleased — M7.12 expected payout date
+## [1.51.0] — 2026-12-26 — M7.12 expected payout date
 
 Every live switch stays `false`; the ledger is not touched; no golden fixture changes; **`/v1`, OpenAPI
 and the SDK are untouched** (admin UI only). The payout engine (v2) is NOT built and not touched. Owner
@@ -92,7 +96,7 @@ migration.
   failed read is remembered for 60 s.
 - `PayoutReportingIsNotALieTest`: the declaration and the implementation go together, for every adapter.
 
-## [1.49.0] — unreleased — M7.8b: connector secrets from the admin
+## [1.49.0] — 2026-12-26 — M7.8b: connector secrets from the admin
 
 Every live switch stays `false` and none is added. `/v1` is untouched (additive admin routes only). Without a usable key ring
 the feature is inert: the fields are closed with a reason and everything keeps working from the environment. ADR 0014;
@@ -121,7 +125,7 @@ HUMAN-QUEUE #183, #155 (a) withdrawn.
   stored BEFORE the deploy that is retried identically within the idempotency window gets `422 idempotency-key-reused`, because the fingerprint
   formula changed. Nothing is written twice; the caller sends the request again with a fresh key.
 
-## [1.48.0] — unreleased — per-tenant FX fallback price
+## [1.48.0] — 2026-12-26 — per-tenant FX fallback price
 
 Every live switch stays `false` (a tenant's `fx_fallback_enabled` is a per-tenant setting, not a live
 switch, and defaults to off); the ledger is not touched; no golden fixture changes; `/v1` is untouched
@@ -161,7 +165,7 @@ HUMAN-QUEUE #178 (e): the price resolution's third step.
   `fxPinForChange()`. All additive; `DatabaseSubscriptions`, `DatabaseCancellationFlow` and
   `CheckoutSessionController` take the `PriceResolver`.
 
-## [1.47.0] — unreleased — a read-only companion client on an owned customer_ref prefix
+## [1.47.0] — 2026-12-26 — a read-only companion client on an owned customer_ref prefix
 
 Every live switch stays `false`; `/v1` is untouched (no route, no scope, no response shape changes); the ledger is not
 touched; no golden fixture changes. One expand-only migration. Decisions and the human step: HUMAN-QUEUE #184.
@@ -190,7 +194,7 @@ touched; no golden fixture changes. One expand-only migration. Decisions and the
   under a prefix only a reader still names, and the wizard may start a new owner on it.
 - Two owners on one prefix are still refused (`customer-ref-prefix-taken`); revoking the owner never promotes a reader.
 
-## [1.46.0] — unreleased — the gross period total in the change preview
+## [1.46.0] — 2026-12-26 — the gross period total in the change preview
 
 Every live switch stays `false`; no migration; the ledger is not touched; no golden fixture changes.
 `/v1` is extended, never changed: two additive fields on the plan-change preview. Owner decision
@@ -211,7 +215,7 @@ Every live switch stays `false`; no migration; the ledger is not touched; no gol
 - `ProrationPlanner::periodNet()` became `periodFigures()` (internal Domain contract, one
   implementation, one caller), returning both figures from a single tax assessment.
 
-## [1.45.1] — unreleased — link variables reach ventMail in t:variables
+## [1.45.1] — 2026-12-26 — link variables reach ventMail in t:variables
 
 Every live switch stays `false` (`VENTMAIL_ENABLED` was `false`, so no customer was hit); `/v1` is untouched; no migration;
 the ledger is not touched; no golden fixture changes.
@@ -235,7 +239,7 @@ the ledger is not touched; no golden fixture changes.
   body; ventMail refuses that (`IdempotencyKeyReused`) and the row ends `failed`. With `VENTMAIL_ENABLED` off there are no such
   rows; where it was on, check `mail_dispatches` for `pending` rows before deploying and let them drain first.
 
-## [1.45.0] — unreleased — M7.8a: the connector-secret KMS infrastructure (no UI yet)
+## [1.45.0] — 2026-12-26 — M7.8a: the connector-secret KMS infrastructure (no UI yet)
 
 Every live switch stays `false` and none is added. `/v1` is untouched; no migration, no table, no route. The whole suite and a
 bare install need no credential and no native library: without them the Null sealer is bound and nothing is sealed. ADR 0014;
@@ -276,7 +280,7 @@ HUMAN-QUEUE #183. M7.8b (tables, resolvers, validation, the admin fields) follow
   is bound by FORCE RLS per tenant.
 - `scripts/license-check.php` allows the family's own `venture/kms` and `venture/crypto-core` (an exact list) under their declared `proprietary` licence.
 
-## [1.44.1] — unreleased — M7.2 review leftovers and the public-link revoke button
+## [1.44.1] — 2026-12-26 — M7.2 review leftovers and the public-link revoke button
 
 Every live switch stays `false`; `/v1` is untouched; no migration; the ledger is not touched; no golden fixture changes.
 One additive Domain query (`DocumentLinks::hasLiveLink`), one admin page prop. HUMAN-QUEUE #181 (k) corrected.
@@ -314,7 +318,7 @@ One additive Domain query (`DocumentLinks::hasLiveLink`), one admin page prop. H
   old transaction/try, or out of `afterCommit`, turns it red (both mutations checked).
 - New: the 32-character secret, the reverb-role warning, the compose rate-limit key, the revoke-button props, `tests/js/publicLinkRevoke.test.ts`, `ReverbRateLimitConfigTest` (a typo keeps the limit on).
 
-## [1.44.0] — unreleased — the ventHub customer API
+## [1.44.0] — 2026-12-26 — the ventHub customer API
 
 Every live switch stays `false`; `/v1` is only extended; no migration; the ledger is not touched; no golden fixture changes.
 Decisions and the human steps: HUMAN-QUEUE #182.
@@ -338,7 +342,7 @@ Decisions and the human steps: HUMAN-QUEUE #182.
   `cancel_url` must be on it (422 before anything is written). A tenant with no list keeps the old behaviour.
 - OpenAPI and `sdk/ventpay-v1.ts` regenerated.
 
-## [1.43.0] — unreleased — M7.2: Reverb realtime notifications (optional)
+## [1.43.0] — 2026-12-26 — M7.2: Reverb realtime notifications (optional)
 
 Every live switch stays `false` and none is added: realtime is a broadcast connection (`BROADCAST_CONNECTION`, default
 `null`), not a money switch. `/v1` is untouched; one admin route is added; no migration. The whole suite and a bare install
@@ -393,7 +397,7 @@ need no credential, and without Reverb the notification centre polls exactly as 
 - No new live switch, nothing flipped from code. Enabling Reverb in production is the owner's server-capacity decision (D8,
   HUMAN-QUEUE #181).
 
-## [1.42.1] — unreleased — M7.1.1: the reindex waits for the index
+## [1.42.1] — 2026-12-25 — M7.1.1: the reindex waits for the index
 
 Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
 Follow-up to the M7.1 security review.
@@ -426,7 +430,7 @@ Follow-up to the M7.1 security review.
   sync jobs get 401 until `set-secret.sh` and the redeploy; the daily reindex heals it). `docs/elesitesi-lepesek.md`
   2.1: the held merchant storno needs a person; BACKLOG: a command to release or discard it.
 
-## [1.42.0] — unreleased — M7.1: the Meilisearch customer index
+## [1.42.0] — 2026-12-25 — M7.1: the Meilisearch customer index
 
 Every live switch stays `false` (the search driver is a driver choice, not a switch); `/v1` is untouched; no migration;
 the ledger and the golden fixtures are not touched. With nothing configured the Postgres search answers, as before.
@@ -471,7 +475,7 @@ the ledger and the golden fixtures are not touched. With nothing configured the 
   `payment_method.detached` in the outbox (customer id only). The relay publishes them like any event; nothing but the
   search indexer listens, and only when Meilisearch is enabled.
 
-## [1.41.0] — unreleased — M7.4: price `tax_behavior` (gross / net)
+## [1.41.0] — 2026-12-25 — M7.4: price `tax_behavior` (gross / net)
 
 Every live switch stays `false`; `/v1` is only extended (a new optional field); one expand-only migration; the ledger is
 not touched; **no existing golden fixture is modified** — two new ones await their own review. The tax advisor's
@@ -527,7 +531,7 @@ confirmation (D9, HUMAN-QUEUE #131) was re-stated by the owner on 2026-12-25 and
 - **Known gap:** the MRR and revenue reports read the listed price, so for gross-priced subscriptions they count the VAT
   inside it as revenue until the reporting follow-up (BACKLOG, M7.4-utó).
 
-## [1.40.0] — unreleased — M7.3: country-level price overrides
+## [1.40.0] — 2026-12-25 — M7.3: country-level price overrides
 
 Every live switch stays `false`; `/v1` is untouched (no public endpoint in this packet); two expand-only migrations; the
 ledger and the golden fixtures are not touched. The tax advisor's confirmation (D9, HUMAN-QUEUE #131) was re-stated by
@@ -575,7 +579,7 @@ the owner on 2026-12-25 — the prerequisite of the packet is met.
   inherits its base price's behaviour (`PriceRef::withAmount()` keeps every other field), so neither the override table
   nor the resolver nor the pin changes.
 
-## [1.39.0] — unreleased — M7.7: the public document page `/p/invoice/{token}`
+## [1.39.0] — 2026-12-25 — M7.7: the public document page `/p/invoice/{token}`
 
 Every live switch stays `false`; `/v1` is extended, nothing changed; one expand-only migration; the ledger and the
 golden fixtures are not touched. ventPay still generates no fiscal number and calls no tax authority: the number and the
@@ -636,7 +640,7 @@ PDF on the page are the invoicer's.
 - Test: `CustomerNotificationsScreenTest` counts two notifications (the catalogue grew by one).
 - Decisions and open questions: HUMAN-QUEUE #177.
 
-## [1.38.1] — unreleased — corrections of a settling final invoice, prune-fiscal unscheduled, link variables as ventMail `t:` fields
+## [1.38.1] — 2026-12-25 — corrections of a settling final invoice, prune-fiscal unscheduled, link variables as ventMail `t:` fields
 
 Every live switch stays `false`; `/v1` unchanged; one expand-only migration; the ledger and the existing golden fixtures
 are not touched (one NEW Számlázz.hu golden body, for separate review). ventPay still generates no fiscal number and
@@ -707,7 +711,7 @@ calls no tax authority.
 - `tests/Golden/szamlazz/merchant-final-increase-correction.xml` — NEW golden body (the increasing correction of a final
   invoice), hand-written; needs its separate review (14th prohibition). No existing fixture changed.
 
-## [1.38.0] — unreleased — M7.6: the hosted card update link
+## [1.38.0] — 2026-12-25 — M7.6: the hosted card update link
 
 Every live switch stays `false`; `/v1` extended only (one new path; SDK types regenerated); one expand-only migration;
 the ledger and the golden fixtures are not touched. No card data reaches ventPay (SAQ-A unchanged).
@@ -759,7 +763,7 @@ the ledger and the golden fixtures are not touched. No card data reaches ventPay
   to the link (the provider's URL is never stored), the link outlives no tenant and serves no live world while live
   payments are off, and no admin screen for issuing or revoking links yet.
 
-## [1.37.0] — unreleased — M7.5: the cancellation flow with a save offer
+## [1.37.0] — 2026-12-24 — M7.5: the cancellation flow with a save offer
 
 Every live switch stays `false`; `/v1` extended only (three new paths, two optional fields on `/cancel`; SDK types
 regenerated); one expand-only migration; the ledger and the golden fixtures are not touched.
@@ -807,7 +811,7 @@ regenerated); one expand-only migration; the ledger and the golden fixtures are 
   ADR 0009's `plan_ids jsonb`, so the database enforces one active offer per plan; the confirmation e-mail is
   `log + TODO: ventMail`.
 
-## [1.36.0] — unreleased — Hungary's two reduced VAT rates, the merchant fiscal retention purge, a savepoint per reconciled payment
+## [1.36.0] — 2026-12-24 — Hungary's two reduced VAT rates, the merchant fiscal retention purge, a savepoint per reconciled payment
 
 Every live switch stays `false`; `/v1` unchanged (one schema description widened); two expand-only migrations; the
 ledger and the golden fixtures are not touched. ventPay still generates no fiscal number and calls no tax authority.
@@ -850,7 +854,7 @@ ledger and the golden fixtures are not touched. ventPay still generates no fisca
   nested transaction — a savepoint inside a caller's transaction — so an SQL error rolls back that payment alone; the
   failure audit, the rest of the tenant and the cursor still go through.
 
-## [1.35.0] — unreleased — the final invoice "after the appointment", the merchant invoice reconciliation sweep
+## [1.35.0] — 2026-12-24 — the final invoice "after the appointment", the merchant invoice reconciliation sweep
 
 Every live switch stays `false`; `/v1` only extended (one new operation); one expand-only migration; the ledger and the
 golden fixtures are not touched. ventPay still generates no fiscal number and calls no tax authority.
@@ -938,7 +942,7 @@ by a bug fix the owner approved (2026-12-24, "reject"): no field, path or respon
   something a change can write. `ScheduledChangeTest` keeps the same-version seat change at the boundary (per-unit) and
   asserts the flat refusal separately.
 
-## [1.34.0] — unreleased — the operator team through the ventSSO service member API
+## [1.34.0] — 2026-12-13 — the operator team through the ventSSO service member API
 
 Every live switch stays `false`; `/v1` untouched; no migration; the ledger and the golden fixtures are not touched.
 With none of the new env keys set the whole system boots on a null driver and the suite needs no credentials.
@@ -985,7 +989,7 @@ With none of the new env keys set the whole system boots on a null driver and th
   `AdminMoneyGuardRoutesTest` list the five new routes.
 - HUMAN-QUEUE #173 lists the server steps (M2M client, `clients:grant-organization`, `set-secret.sh`, env keys).
 
-## [1.33.0] — unreleased — ventMail template key, ventPay-owned hosted links, seat quantity
+## [1.33.0] — 2026-12-13 — ventMail template key, ventPay-owned hosted links, seat quantity
 
 Every live switch stays `false` (`VENTMAIL_ENABLED` included); `/v1` extended only; no migration; the ledger and the
 golden fixtures are not touched.
@@ -1024,7 +1028,7 @@ golden fixtures are not touched.
   change and a plan change that inherits the seats, can no longer overwrite each other (409 `ConcurrentStateChange`).
 - Property-based tests for the seat-change proration (`SeatChangeProrationPropertyTest`).
 
-## [1.32.0] — unreleased — Connect V6b: a guest's platform card on the merchant, after the mandate
+## [1.32.0] — 2026-12-13 — Connect V6b: a guest's platform card on the merchant, after the mandate
 
 **Owner decision, 2026-12-13 (HUMAN-QUEUE #169 (b), Tamás).** The guest's platform-level saved card is cloned onto the
 merchant's account and attached to the guest's customer there — only after the guest accepted the merchant-addressed
@@ -1054,7 +1058,7 @@ untouched); `/v1` extended only; the ledger is not touched.
 - The Stripe adapter: `StripeMerchantCards` (customer, clone, attach); the Stripe request/response shapes are
   documentation-derived until the sandbox (#150).
 
-## [1.31.0] — unreleased — Connect V7b: invoices issued in the merchant's name
+## [1.31.0] — 2026-12-13 — Connect V7b: invoices issued in the merchant's name
 
 **Owner decisions, 2026-12-12 (HUMAN-QUEUE #152 (a)-(f), the tax advisor approved all).** Every live switch stays
 `false` (`INVOICING_MERCHANT_LIVE` included); one expand-only migration; `/v1` extended only. The ledger is not
@@ -1084,7 +1088,7 @@ touched (zero entries); no fiscal number is generated by ventPay and NAV is neve
 - New hand-written `tests/Golden/szamlazz/merchant-{advance-invoice,final-invoice,exempt-invoice,advance-correction}.xml`,
   validated against the provider's XSDs; none of the existing fixtures changed.
 
-## [1.30.0] — unreleased — Connect V7a: the merchant's own invoicer account, its key sealed
+## [1.30.0] — 2026-12-12 — Connect V7a: the merchant's own invoicer account, its key sealed
 
 **Owner decision, 2026-12-11 (HUMAN-QUEUE #155 (a)): the framework `Encrypter` under a key of its own, until
 `@venture/kms`.** `INVOICING_MERCHANT_LIVE` (new) and `CONNECT_LIVE` stay `false`; one expand-only migration;
@@ -1125,7 +1129,7 @@ touched (zero entries); no fiscal number is generated by ventPay and NAV is neve
 - Before `deploy.sh v1.30.0` on an existing box: `echo "base64:$(openssl rand -base64 32)" | ./set-secret.sh
   VENTPAY_MERCHANT_SECRETS_KEY` — otherwise `verify-deployment` stops (by design).
 
-## [1.29.0] — unreleased — Connect V6a: the merchants in the admin, and the admin merchant refund
+## [1.29.0] — 2026-12-12 — Connect V6a: the merchants in the admin, and the admin merchant refund
 
 `CONNECT_LIVE` stays `false`; no migration; `/v1` unchanged (no OpenAPI or SDK change). The platform-card clone (V6b)
 waits for the owner's decision on consent (HUMAN-QUEUE #169).
@@ -1144,7 +1148,7 @@ waits for the owner's decision on consent (HUMAN-QUEUE #169).
   (422 `refund_too_large`), the live world without `CONNECT_LIVE` a 409 `connect_not_live` before anything is asked;
   audit `admin.merchant_refund.performed` with the reason's reference, never its words.
 
-## [1.28.2] — unreleased — a cap on declined attempts per mandate (HUMAN-QUEUE #168)
+## [1.28.2] — 2026-12-12 — a cap on declined attempts per mandate (HUMAN-QUEUE #168)
 
 **Owner decision, 2026-12-12 (#168): yes, three declined attempts a day.** `CONNECT_LIVE` stays `false`; no migration;
 `/v1` extended only.
@@ -1159,7 +1163,7 @@ waits for the owner's decision on consent (HUMAN-QUEUE #169).
   00:01: the earlier day). The daily charge limit (#161) now answers with `reason: daily_charges`.
 - The `Problem` schema's optional `reason` (`daily_charges`, `failed_attempts`), only on 422 `mandate-exceeded`.
 
-## [1.28.1] — unreleased — a mandate's daily charge limit (HUMAN-QUEUE #161)
+## [1.28.1] — 2026-12-12 — a mandate's daily charge limit (HUMAN-QUEUE #161)
 
 **Owner decision, 2026-12-12 (#161): (b) a daily count per mandate, default 1.** `CONNECT_LIVE` stays `false`; one
 migration (three columns with a default, no backfill); `/v1` extended only.
@@ -1190,7 +1194,7 @@ migration (three columns with a default, no backfill); `/v1` extended only.
   case list.
 - HUMAN-QUEUE #168 (owner decides): a daily cap on failed off-session attempts per mandate.
 
-## [1.28.0] — unreleased — Connect V5a: tenant return origins, the hosted onboarding page
+## [1.28.0] — 2026-12-12 — Connect V5a: tenant return origins, the hosted onboarding page
 
 ADR 0012 4., 5., 7., 14. (c)(h), ADR 0007, PLAN V5 (the ventPay side; the SDK components are V5b). **`CONNECT_LIVE`
 stays `false`; two migrations (a new table `tenant_return_urls` with tenant + world RLS; columns on
@@ -1266,7 +1270,7 @@ tightening of `POST /v1/merchant-payments` (below). The hosted onboarding has it
   (`make js-test`, `npm run test:js`, in CI's frontend job).
 - The landing's way back is a secondary `pay__button`; the SDK generator writes a nullable enum's `null` once.
 
-## [1.27.2] — unreleased — Connect V4c: payment links, the dispute lifecycle
+## [1.27.2] — 2026-12-12 — Connect V4c: payment links, the dispute lifecycle
 
 ADR 0012 7., 11., 13., 14. (d)(e)(h), spec 12.6, PLAN V4c. **`CONNECT_LIVE` stays `false`; two migrations (two new
 tables — `merchant_payment_links` with RLS, `public_link_routes` with read-open/insert-scoped RLS —, nullable columns on
@@ -1312,7 +1316,7 @@ entry.**
   410 page; the throttle key is derived for its purpose; forgetting a customer also clears a payment description copied
   from their link (the provider's copy on the hosted page cannot be erased).
 
-## [1.27.1] — unreleased — Connect V4b: off-session charges, refunds, saved cards
+## [1.27.1] — 2026-12-12 — Connect V4b: off-session charges, refunds, saved cards
 
 ADR 0012 2., 11., 12., 12.3, 13., 14., PLAN V4b. **`CONNECT_LIVE` stays `false`; two migrations (nullable columns on
 `merchant_payments`, `merchant_refunds` and `merchant_payment_methods`, two partial unique indexes, CHECKs adjusted);
@@ -1379,7 +1383,7 @@ entry.**
   row is audited and alerted, not thrown. `appointment_canceled_by_merchant` sends no reason to Stripe.
 - Stored Connect money events drop `receipt_url`, `description` and `metadata`.
 
-## [1.27.0] — unreleased — Connect V4a: a guest pays a merchant on the hosted page
+## [1.27.0] — 2026-12-12 — Connect V4a: a guest pays a merchant on the hosted page
 
 ADR 0012 2., 7., 11., 12., 12.3, 13., 14., PLAN V4a. **`CONNECT_LIVE` stays `false`; one migration (five nullable
 columns on `merchant_payments`); `/v1` extended (new endpoints only); two new outbound events; no ledger entry.**
@@ -1428,7 +1432,7 @@ columns on `merchant_payments`); `/v1` extended (new endpoints only); two new ou
 - The mandate's `accepted_country` stays null: the guest's request country is not known on the Checkout path (no IP is
   ever read for it — 12th prohibition).
 
-## [1.26.2] — unreleased — Connect V3b: the Connect webhook
+## [1.26.2] — 2026-12-12 — Connect V3b: the Connect webhook
 
 ADR 0012 11., 13., 14. (g), PLAN V3b. **`CONNECT_LIVE` stays `false`; one migration (a CHECK widens); `/v1`
 unchanged; one new outbound event.**
@@ -1469,7 +1473,7 @@ unchanged; one new outbound event.**
 - The event bodies and the shape of the read-back error after a deauthorization are documentation-derived, until
   #150 lets the sandbox show them (`tests/Fixtures/stripe/connect/README.md`).
 
-## [1.26.1] — unreleased — ventMail template keys and the deep link (HUMAN-QUEUE #127)
+## [1.26.1] — 2026-12-12 — ventMail template keys and the deep link (HUMAN-QUEUE #127)
 
 ### Changed
 - The notifications screen's "edit in ventMail" link opens ventMail's stored-template screen with the template
@@ -1479,7 +1483,7 @@ unchanged; one new outbound event.**
   `/templates/{key}` base); new installs get `https://app.ventmail.app` (ventMail's application host, not the landing).
   New `VENTMAIL_WORKSPACE` (ventPay's ventMail workspace uuid, not a secret).
 
-## [1.26.0] — unreleased — Connect V3a: the Stripe Connect adapter
+## [1.26.0] — 2026-12-12 — Connect V3a: the Stripe Connect adapter
 
 ADR 0012 3.–4., PLAN V3a. **`CONNECT_LIVE` stays `false`; no migration, no `/v1` change.**
 
@@ -1504,7 +1508,7 @@ ADR 0012 3.–4., PLAN V3a. **`CONNECT_LIVE` stays `false`; no migration, no `/v
   step (HUMAN-QUEUE #150), and with it #148 (Hungarian connected accounts, HUF) stays open. After #150 the fixtures are
   re-recorded from the sandbox (`tests/Fixtures/stripe/connect/README.md`).
 
-## [1.25.4] — unreleased — the ledger snapshot refreshes again in production (HUMAN-QUEUE #11)
+## [1.25.4] — 2026-12-12 — the ledger snapshot refreshes again in production (HUMAN-QUEUE #11)
 
 Found while verifying the production DB roles (#11, 2026-12-11). One migration; no switch, no `/v1` change.
 
@@ -1524,7 +1528,7 @@ Found while verifying the production DB roles (#11, 2026-12-11). One migration; 
 - After the deploy: `ops artisan ventpay:refresh-ledger-balances` once (or wait 15 minutes) and check that
   `refreshed_at` is current.
 
-## [1.25.3] — unreleased — module boundaries: the HTTP layer too (HUMAN-QUEUE #158)
+## [1.25.3] — 2026-12-11 — module boundaries: the HTTP layer too (HUMAN-QUEUE #158)
 
 Owner decision of 2026-12-11. No behaviour change, no migration, no `/v1` change.
 
@@ -1534,7 +1538,7 @@ Owner decision of 2026-12-11. No behaviour change, no migration, no `/v1` change
 - The admin session key moved to `App\Modules\Admin\Domain\AdminSessionKey` (Platform's rate limiters read it).
 - `ModuleBoundariesTest` measures the `Http` layer as well; CLAUDE.md 3. records the decision. (`1.25.2` is Connect V2b, merged separately.)
 
-## [1.25.2] — unreleased — Connect V2b: the merchant-money mirror, no ledger
+## [1.25.2] — 2026-12-11 — Connect V2b: the merchant-money mirror, no ledger
 
 ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (six new tables).
 
@@ -1556,7 +1560,7 @@ ADR 0012 V2b. **No switch, no `/v1` change, nothing deployed.** One migration (s
 - A provider read-back of an opened refund whose reference never got attached adopts that row (same payment,
   same amount, oldest first) instead of counting the refund twice.
 
-## [1.25.1] — unreleased — idempotency keys belong to the caller (HUMAN-QUEUE #157)
+## [1.25.1] — 2026-12-11 — idempotency keys belong to the caller (HUMAN-QUEUE #157)
 
 Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.
 
@@ -1579,7 +1583,7 @@ Owner approval of 2026-12-11. No migration, no switch, no `/v1` shape change.
 - Two admins (two ventSSO subjects) sending one key now get 422 instead of a replay; admin keys are per form, so
   this is not expected in practice.
 
-## [1.25.0] — unreleased — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
+## [1.25.0] — 2026-12-11 — Connect V2a: merchants on the Null driver, `CONNECT_LIVE`
 
 ADR 0012 V2a. **`CONNECT_LIVE` is new and `false`; nothing is deployed.** One migration (three new tables).
 
@@ -1612,7 +1616,7 @@ Owner decisions of 2026-12-11. No code, no migration, no switch.
 - `docs/plans/connect-orchestration.md`: decision table, every Stripe fact with its docs.stripe.com source, PR split.
 - HUMAN-QUEUE #147–#156; #140 extended with the four new scopes.
 
-## [1.24.0] — unreleased — The `vemoa` tenant back on Stripe; Elavon on standby
+## [1.24.0] — 2026-12-11 — The `vemoa` tenant back on Stripe; Elavon on standby
 
 Owner decision of 2026-12-11 (Connect brief 0.3). **Every live switch stays `false`; nothing is deployed.** No migration.
 
@@ -1632,7 +1636,7 @@ Owner decision of 2026-12-11 (Connect brief 0.3). **Every live switch stays `fal
   removed); 1.0 and 1.1 untouched. Publication and `set-tenant-terms` are the owner's (HUMAN-QUEUE #146).
 - HUMAN-QUEUE #142–#145 marked suspended for `vemoa` (left open); #146 new. Spec 12.5a.
 
-## [1.23.0] — unreleased — Elavon capture watchdog
+## [1.23.0] — 2026-11-06 — Elavon capture watchdog
 
 Owner decision of 2026-11-05 (Tamás, option A). **Every live switch stays `false`; nothing is deployed.** No migration.
 
