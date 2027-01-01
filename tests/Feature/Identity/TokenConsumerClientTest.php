@@ -72,10 +72,11 @@ afterEach(function () {
  */
 function register_consumer(array $overrides = []): mixed
 {
-    return test()->artisan('ventpay:register-service-client', array_merge([
+    // A null érték azt jelenti: az opció nincs megadva.
+    return test()->artisan('ventpay:register-service-client', array_filter(array_merge([
         'tenant' => 'venthub', 'client_id' => 'ventstudio', '--name' => 'ventStudio',
         '--prefix' => 'venthub', '--scope' => ['tokens.consume', 'entitlements.read'], '--plan' => [test()->plan], '--consumes' => 'ventstudio', '--attest' => true,
-    ], $overrides));
+    ], $overrides), fn (mixed $value): bool => $value !== null));
 }
 
 /**
@@ -201,6 +202,14 @@ it('a felvétel megtagadja, ami nem fogyasztás', function (array $overrides) {
     'jogosultság-olvasás csomaglista nélkül' => [['--plan' => []]],
     'üres termék' => [['--consumes' => '']],
 ]);
+
+it('az érték nélküli --consumes hiba, nem termék nélküli gazda', function () {
+    $this->artisan('ventpay:register-service-client', [
+        'tenant' => 'venthub', 'client_id' => 'ventstudio', '--name' => 'ventStudio', '--prefix' => 'uj', '--scope' => ['tokens.consume'], '--consumes' => null,
+    ])->expectsOutputToContain('--consumes needs the product key')->assertFailed();
+
+    expect(consumer_row())->toBeNull();
+});
 
 it('az olvasó szerep fogyasztani sem kaphat jogot', function () {
     register_consumer(['--consumes' => null, '--reader' => true, '--scope' => ['tokens.consume']])->assertFailed();

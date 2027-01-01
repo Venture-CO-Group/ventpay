@@ -585,4 +585,8 @@ it('számlázás élesben MNB nélkül: kimondja, hogy eurós számla nem megy k
     config()->set('ventpay.live.fx', false);
 
     $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('INVOICING_LIVE is on while FX_LIVE is off')->assertSuccessful();
+
+    config()->set('ventpay.live.invoicing', false);
+    config()->set('ventpay.live.invoicing_merchant', true);
+    $this->artisan('ventpay:verify-deployment')->expectsOutputToContain('INVOICING_MERCHANT_LIVE is on while FX_LIVE is off');
 });
