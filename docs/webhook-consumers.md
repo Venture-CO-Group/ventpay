@@ -140,7 +140,10 @@ fejenkénti korlát (például a ventVault `team` `storage_gb.per_unit`-ja) nem 
   darabszám; ventSuite-ból jövő csomagnál a `quantity` null (a ventSuite darabszáma nem az app létszáma), a létszám a
   `people.max`. A sorrend számít: a saját ventPass `team` csomagon a `people.max: 50` a csomag felső határa, nem a
   megvett férőhelyek száma.
-- **Átalánydíjas, többfős csomagnál** (például ventPost `team`: `quantity` 1, `people.max` 3) a létszám a `people.max`.
+- **KIVÉTEL az átalánydíjas, többfős csomag** (például ventPost `team`: `quantity` 1, `people.max` 3): ott a fenti szabály
+  1-et adna, a létszám a `features['people.max']`.
+- Ha az ügyfélnek egy termékre több saját előfizetése van, a darabszámok **nem adódnak össze**: a `quantity` csak a
+  válaszadó előfizetésé.
 - **ventCookie, ventStudio:** a domainek, illetve oldalak száma a `quantity`; ventSuite-ból jövő csomagnál a `quantity`
   null, és a `sites.max` (1) a szám. A ventCookie nyitott tétele („a domainek száma nem jön vissza”) ezzel megoldódott.
 - `quantity` null akkor is, ha nincs előfizetés, vagy az `access` `revoked`.

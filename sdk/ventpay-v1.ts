@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 1e63441d482457096f0d4df1a022cf90872d64998daeb2bb7c7cecbac5a7ef82
+// Source: 50b0938d4d79d4e9869d757c23eb5f8f89c98a2770941ecf3de23b29e748a955
 
-export const VENTPAY_OPENAPI_SHA256 = '1e63441d482457096f0d4df1a022cf90872d64998daeb2bb7c7cecbac5a7ef82'
+export const VENTPAY_OPENAPI_SHA256 = '50b0938d4d79d4e9869d757c23eb5f8f89c98a2770941ecf3de23b29e748a955'
 
 /** `deposit` foglaló, `balance` maradék, `full` teljes ár, `pass` bérlet. */
 export type MerchantPaymentPurpose = 'deposit' | 'balance' | 'full' | 'pass'
@@ -659,7 +659,7 @@ export type GetEntitlementsResponse = {
   livemode?: boolean
   /** Additív, CSAK `product` mellett; a kérdezett termék kulcsa. */
   product?: string
-  /** Additív (`v1.57.0`), CSAK `product` mellett. A válaszadó előfizetés megvett egységeinek száma (fő, oldal, domain); átalánydíjas csomagnál 1. Mindig a MOST érvényes szám: az időszak végére ütemezett csökkentés a fordulóig nem látszik. Null, ha nincs előfizetés, ha a hozzáférés `revoked`, vagy ha a csomagot gyűjtőcsomag (ventSuite) adja — annak a darabszáma nem az app férőhelyszáma. Férőhelyek száma: `quantity ?? features['people.max']` (ebben a sorrendben: fejenkénti csomag `people.max`-a a csomag felső határa is lehet). Átalánydíjas, többfős csomagnál (`quantity` 1) a `people.max` a létszám. A darabszám változása új `etag`-et ad; a `product` nélküli válasz és az `entitlement.changed` nem változik tőle. */
+  /** Additív (`v1.57.0`), CSAK `product` mellett. A válaszadó előfizetés megvett egységeinek száma (fő, oldal, domain); átalánydíjas csomagnál 1. Mindig a MOST érvényes szám: az időszak végére ütemezett csökkentés a fordulóig nem látszik. Null, ha nincs előfizetés, ha a hozzáférés `revoked`, vagy ha a csomagot gyűjtőcsomag (ventSuite) adja — annak a darabszáma nem az app férőhelyszáma. Az ügyfél egy termékre tartott több saját előfizetése nem adódik össze: csak a válaszadóé számít. Férőhelyek száma fejenkénti csomagnál: `quantity ?? features['people.max']` (ebben a sorrendben: a `people.max` ott a csomag felső határa is lehet). KIVÉTEL az átalánydíjas, többfős csomag (például ventPost `team`: `quantity` 1, `people.max` 3): ott a létszám a `features['people.max']`. A darabszám változása új `etag`-et ad; a `product` nélküli válasz nem változik tőle. A változást a `subscription.changed` esemény jelzi, NEM az `entitlement.changed`. */
   quantity?: number | null
   /** Additív (Vemoa M3.4, 2026-10-23). `true`: az ügyfél lemondta az előfizetést a periódus végére — a hozzáférés `valid_until`-ig az, amit az `access` mond, utána nem újul meg. A lemondás és a visszavonása új `etag`-et, új verziót és egy `entitlement.changed` eseményt ad; a többi pillanatkép etagje nem változott. */
   cancel_at_period_end: boolean

@@ -463,3 +463,24 @@ it('reads the seats of all the product subscriptions in one query', function () 
 
     expect($reads)->toHaveCount(1);
 });
+
+it('reads the seats from the open phase, whatever order the rows come back in', function () {
+    [$id] = seat_subscription(5);
+
+    // A closed phase written AFTER the open one: an unfiltered read would meet it last and keep its quantity.
+    in_test_world(function () use ($id): void {
+        $open = (array) DB::table('subscription_phases')->where('subscription_id', $id)->whereNull('ended_at')->sole();
+
+        unset($open['ordinal']);
+
+        DB::table('subscription_phases')->insert([
+            'id' => (string) Str::uuid(),
+            'quantity' => 99,
+            'started_at' => now()->subMonths(2),
+            'ended_at' => now()->subMonth(),
+        ] + $open);
+    });
+    Cache::flush();
+
+    product_get('customer_ref=venthub:org_1&product=ventvault')->assertOk()->assertJsonPath('quantity', 5);
+});

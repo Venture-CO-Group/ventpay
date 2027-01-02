@@ -139,13 +139,18 @@ paths:
                       látszik. Null, ha nincs előfizetés, ha a hozzáférés
                       `revoked`, vagy ha a csomagot gyűjtőcsomag (ventSuite)
                       adja — annak a darabszáma nem az app férőhelyszáma.
-                      Férőhelyek száma: `quantity ?? features['people.max']`
-                      (ebben a sorrendben: fejenkénti csomag `people.max`-a a
-                      csomag felső határa is lehet). Átalánydíjas,
-                      többfős csomagnál (`quantity` 1) a `people.max` a
-                      létszám. A darabszám változása új `etag`-et ad; a
-                      `product` nélküli válasz és az `entitlement.changed`
-                      nem változik tőle.
+                      Az ügyfél egy termékre tartott több saját előfizetése
+                      nem adódik össze: csak a válaszadóé számít.
+                      Férőhelyek száma fejenkénti csomagnál:
+                      `quantity ?? features['people.max']` (ebben a
+                      sorrendben: a `people.max` ott a csomag felső határa is
+                      lehet). KIVÉTEL az átalánydíjas, többfős csomag
+                      (például ventPost `team`: `quantity` 1, `people.max` 3):
+                      ott a létszám a `features['people.max']`.
+                      A darabszám változása új `etag`-et ad; a `product`
+                      nélküli válasz nem változik tőle. A változást a
+                      `subscription.changed` esemény jelzi, NEM az
+                      `entitlement.changed`.
                     example: 5
                   cancel_at_period_end:
                     type: boolean
