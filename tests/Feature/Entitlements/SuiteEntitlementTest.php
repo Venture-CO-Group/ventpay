@@ -342,3 +342,26 @@ it('másik bérlő azonos kulcsú terméke ugyanígy a saját katalógusából �
         expect(suite_answer('ventmail')['access'])->toBe('revoked');
     }, Mode::Test);
 });
+
+it('a ventSuite-ból jövő csomagnál nincs quantity: a létszám a people.max', function () {
+    suite_subscribe('ventsuite', 'team');
+
+    $answer = suite_answer('ventvault');
+
+    expect($answer)->toHaveKey('quantity')
+        ->and($answer['quantity'])->toBeNull()
+        ->and($answer['features']['people.max'])->toBe(10);
+});
+
+it('a saját csomag a saját quantity-jét mondja, ha az érvényes a ventSuite mellett', function () {
+    suite_subscribe('ventsuite', 'team');
+
+    // A saját team-csomag nyer azonos méretnél; a ventPass sajátján a people.max a csomag felső határa, nem a férőhelyszám.
+    $id = app(Subscriptions::class)->create(customerId: test()->customer, planVersionId: suite_version('ventpass', 'team'), currency: 'EUR', quantity: 4)->id;
+    app(Subscriptions::class)->transition($id, SubscriptionState::Active, 'teszt');
+    app(Entitlements::class)->forget(test()->customer);
+
+    $answer = suite_answer('ventpass');
+
+    expect([$answer['plan'], $answer['quantity'], $answer['features']['people.max']])->toBe(['team', 4, 50]);
+});

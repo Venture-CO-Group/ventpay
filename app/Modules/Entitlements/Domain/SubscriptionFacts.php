@@ -41,5 +41,11 @@ final readonly class SubscriptionFacts
          * a second endpoint.
          */
         public bool $cancelAtPeriodEnd = false,
+        /**
+         * The units bought (the seats in force now). Null when nobody asked
+         * (the unscoped answer) or when the subscription is a suite's: its
+         * quantity is not the app's seat count.
+         */
+        public ?int $quantity = null,
     ) {}
 }

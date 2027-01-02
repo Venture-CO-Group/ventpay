@@ -1,6 +1,6 @@
 # Kimenő webhookok — amit a fogyasztó appnak tudnia kell
 
-**Verzió:** 1.9 (2026-12-27: 3.0.15 — termékre szűkített jogosultság, `GET /v1/entitlements?product=`; előtte 1.8, 2026-12-13: `subscription.changed` `change: quantity` és `quantity`, 3.0.14; a `checkout-sessions` / `billing-portal-sessions` új `hosted_url` mezője, az `url` elavult, 3.0.14; előtte 1.7, `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
+**Verzió:** 1.10 (2027-01-02: `quantity` a termékre szűkített jogosultságban, 3.0.15; előtte 1.9, 2026-12-27: 3.0.15 — termékre szűkített jogosultság, `GET /v1/entitlements?product=`; előtte 1.8, 2026-12-13: `subscription.changed` `change: quantity` és `quantity`, 3.0.14; a `checkout-sessions` / `billing-portal-sessions` új `hosted_url` mezője, az `url` elavult, 3.0.14; előtte 1.7, `merchant.off_platform_charge_detected`, 3.0.13; előtte 1.6, 2026-12-12: `merchant_invoice.issued` és `merchant_invoice.failed`, 3.0.12; előtte 1.5, 2026-12-12: `merchant_payment.disputed` és `merchant_dispute.closed`, 3.0.11; előtte 1.4, 2026-12-12: `merchant_payment.requires_action` és `merchant_payment.refunded`, 3.0.10; előtte 1.3, 2026-12-12: `merchant_payment.succeeded` és `merchant_payment.failed`, 3.0.9; előtte 1.2, 2026-12-12: `merchant.updated` és a `merchant_ref`-előtag szűrő, 3.0.8; előtte 1.1, 2026-10-23: v2 aláírás, 1.1 fejezet; `entitlement.changed.cancel_at_period_end`, 3.0.7) · **Kapcsolódó:** `docs/ventpay-specifikacio.md` 19. fejezet
 
 Ez a ventPay és a család-appok közti megállapodás. Ami itt le van írva, az
 ígéret; ami nincs, arra ne épüljön kód.
@@ -131,6 +131,23 @@ Amit a lekérdezés adhat, és kezelni kell:
 - **Plan-engedélylistás hívó:** 404 `customer-not-found` arra az ügyfélre,
   akinek a planja nincs a listán. Új csomag felvétele után a listát is frissíteni
   kell, különben az új csomag vevője 404.
+
+**`quantity` — hány egységet vettek meg (`v1.57.0`).** A `product`-tal kérdezett válasz `quantity` mezője (egész, >= 1,
+vagy null) a válaszadó előfizetés MOST érvényes darabszáma: fő, oldal vagy domain; átalánydíjas csomagnál 1. Enélkül a
+fejenkénti korlát (például a ventVault `team` `storage_gb.per_unit`-ja) nem számolható ki.
+
+- **Férőhelyek száma egy fejenkénti csomagnál: `quantity ?? features['people.max']`.** Saját előfizetésnél a megvett
+  darabszám; ventSuite-ból jövő csomagnál a `quantity` null (a ventSuite darabszáma nem az app létszáma), a létszám a
+  `people.max`. A sorrend számít: a saját ventPass `team` csomagon a `people.max: 50` a csomag felső határa, nem a
+  megvett férőhelyek száma.
+- **Átalánydíjas, többfős csomagnál** (például ventPost `team`: `quantity` 1, `people.max` 3) a létszám a `people.max`.
+- **ventCookie, ventStudio:** a domainek, illetve oldalak száma a `quantity`; ventSuite-ból jövő csomagnál a `quantity`
+  null, és a `sites.max` (1) a szám. A ventCookie nyitott tétele („a domainek száma nem jön vissza”) ezzel megoldódott.
+- `quantity` null akkor is, ha nincs előfizetés, vagy az `access` `revoked`.
+- Az időszak végére ütemezett csökkentés a fordulóig nem látszik: a mező a most érvényes darabszámot adja.
+- A darabszám változása új `etag`-et ad a `product`-os kérdésre. `entitlement.changed` **nem** jön róla: a jelzés a
+  `subscription.changed` (azonnali váltásnál `change: quantity`, ütemezettnél `change: plan_version`, `quantity` mező
+  nélkül). Mindkettőre kérdezz vissza.
 
 Ajánlott regisztráció egy appnak: csak olvasó társ-kliens a SAJÁT terméke
 plan-azonosítóival:

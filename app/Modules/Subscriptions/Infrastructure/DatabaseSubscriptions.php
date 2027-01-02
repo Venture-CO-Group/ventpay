@@ -232,6 +232,26 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->currentQuantity($subscriptionId);
     }
 
+    public function quantitiesOf(array $subscriptionIds): array
+    {
+        if ($subscriptionIds === []) {
+            return [];
+        }
+
+        $open = $this->table('subscription_phases')
+            ->whereIn('subscription_id', $subscriptionIds)
+            ->whereNull('ended_at')
+            ->pluck('quantity', 'subscription_id');
+
+        $quantities = [];
+
+        foreach ($subscriptionIds as $id) {
+            $quantities[$id] = (int) ($open[$id] ?? 1);
+        }
+
+        return $quantities;
+    }
+
     public function priceCountryForChange(string $subscriptionId, string $planVersionId): ?string
     {
         return $this->countryForNewPhase($this->row($subscriptionId), $planVersionId);

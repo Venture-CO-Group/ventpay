@@ -48,6 +48,15 @@ interface Subscriptions
     public function quantityOf(string $subscriptionId): int;
 
     /**
+     * `quantityOf()` for several subscriptions at once, without asking whether
+     * they exist: one with no open phase answers one.
+     *
+     * @param  list<string>  $subscriptionIds
+     * @return array<string, int> subscription id => seats
+     */
+    public function quantitiesOf(array $subscriptionIds): array;
+
+    /**
      * The country a phase opened NOW onto this plan version would be pinned to
      * (ADR 0008 6.) — the one rule the change, the scheduled change and the
      * change's preview all ask, so they cannot price differently.

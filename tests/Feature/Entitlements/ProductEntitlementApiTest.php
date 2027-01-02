@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
@@ -333,3 +334,132 @@ it('refuses a customer_ref the database cannot read with 422, never 500', functi
     'customer_ref=%FF', 'customer_ref=venthub%3A%FF', 'customer_ref=venthub%3Ao%00rg',
     'customer_ref=%FF&product=ventwatch', 'customer_ref=venthub%3Ao%00rg&product=ventwatch',
 ]);
+
+/**
+ * A per-person plan: the subscription's quantity is the number of seats.
+ *
+ * @return array{plan: string, version: string, interval: string}
+ */
+function seat_plan(string $product = 'ventvault', string $key = 'team'): array
+{
+    $eur = new Currency('EUR', 2);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan($product, $key, ucfirst($key));
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $eur, 'month', PricingModel::PerUnit, Money::of(500, $eur));
+    $catalogue->setFeature($version->id, 'storage_gb.per_unit', 200);
+    $catalogue->publish($version->id);
+
+    return ['plan' => $plan->id, 'version' => $version->id, 'interval' => 'month'];
+}
+
+/**
+ * @return array{string, array{plan: string, version: string, interval: string}} subscription id and plan
+ */
+function seat_subscription(int $seats): array
+{
+    return in_test_world(function () use ($seats): array {
+        $plan = seat_plan();
+        $subscriptions = app(Subscriptions::class);
+        $id = $subscriptions->create(customerId: test()->customer, planVersionId: $plan['version'], currency: 'EUR', quantity: $seats)->id;
+        $subscriptions->transition($id, SubscriptionState::Active, 'teszt');
+        app(RelayOutbox::class)->handle();
+
+        return [$id, $plan];
+    });
+}
+
+it('tells how many units the product subscription has: the seats, or one for a flat plan', function () {
+    seat_subscription(5);
+
+    product_get('customer_ref=venthub:org_1&product=ventvault')->assertOk()->assertJsonPath('quantity', 5);
+    product_get('customer_ref=venthub:org_1&product=ventwatch')->assertOk()->assertJsonPath('quantity', 1);
+});
+
+it('has no quantity to tell without a plan, or for a revoked one', function () {
+    $response = product_get('customer_ref=venthub:org_1&product=ventmail')->assertOk();
+    expect($response->json())->toHaveKey('quantity')->and($response->json('quantity'))->toBeNull();
+
+    [$id] = seat_subscription(5);
+    in_test_world(function () use ($id): void {
+        app(Subscriptions::class)->transition($id, SubscriptionState::Canceled, 'teszt');
+        app(RelayOutbox::class)->handle();
+    });
+
+    $gone = product_get('customer_ref=venthub:org_1&product=ventvault')
+        ->assertJsonPath('plan', 'team')
+        ->assertJsonPath('access', 'revoked');
+    expect($gone->json('quantity'))->toBeNull();
+});
+
+it('answers a seat change anew on the product and leaves the unscoped answer and its events alone', function () {
+    [$id, $plan] = seat_subscription(5);
+    // Twice: the first pass records the snapshot, the second relays its event.
+    in_test_world(fn () => app(RelayOutbox::class)->handle());
+
+    $before = product_get('customer_ref=venthub:org_1&product=ventvault')->headers->get('ETag');
+    $unscoped = product_get('customer_ref=venthub:org_1')->assertOk();
+    $history = fn (): array => in_test_world(fn (): array => [
+        DB::table('entitlement_snapshots')->count(),
+        DB::table('outbox_events')->where('name', 'entitlement.changed')->count(),
+    ]);
+    $recorded = $history();
+
+    in_test_world(function () use ($id, $plan): void {
+        app(Subscriptions::class)->changeNow($id, $plan['version'], ChangeReason::CustomerRequest, 8);
+        app(RelayOutbox::class)->handle();
+    });
+
+    product_get('customer_ref=venthub:org_1&product=ventvault', headers: ['If-None-Match' => $before])
+        ->assertOk()
+        ->assertJsonPath('quantity', 8);
+
+    $after = product_get('customer_ref=venthub:org_1');
+    expect($after->getContent())->toBe($unscoped->getContent())
+        ->and($after->headers->get('ETag'))->toBe($unscoped->headers->get('ETag'))
+        ->and($after->json())->not->toHaveKey('quantity')
+        ->and($history())->toBe($recorded);
+
+    $payload = in_test_world(fn (): array => json_decode((string) DB::table('outbox_events')
+        ->where('name', 'subscription.changed')
+        ->where('payload->change', 'quantity')
+        ->value('payload'), true));
+    expect($payload)->toMatchArray(['customer_id' => $this->customer, 'customer_ref' => 'venthub:org_1', 'quantity' => 8]);
+});
+
+it('keeps reporting the seats in force until a scheduled decrease applies', function () {
+    [$id, $plan] = seat_subscription(5);
+
+    in_test_world(function () use ($id, $plan): void {
+        app(Subscriptions::class)->scheduleChange($id, $plan['version'], 2);
+        app(RelayOutbox::class)->handle();
+    });
+
+    $before = product_get('customer_ref=venthub:org_1&product=ventvault')->assertJsonPath('quantity', 5);
+
+    $this->travel(32)->days();
+    in_test_world(function (): void {
+        expect(app(Subscriptions::class)->applyDueSchedules())->toBe(1);
+        app(RelayOutbox::class)->handle();
+    });
+
+    $after = product_get('customer_ref=venthub:org_1&product=ventvault')->assertJsonPath('quantity', 2);
+    expect($after->json('etag'))->not->toBe($before->json('etag'));
+});
+
+it('reads the seats of all the product subscriptions in one query', function () {
+    [$id, $plan] = seat_subscription(5);
+    in_test_world(function () use ($id, $plan): void {
+        app(Subscriptions::class)->transition($id, SubscriptionState::Canceled, 'teszt');
+        product_subscription(test()->customer, $plan);
+        app(RelayOutbox::class)->handle();
+    });
+    Cache::flush();
+
+    DB::enableQueryLog();
+    product_get('customer_ref=venthub:org_1&product=ventvault')->assertOk()->assertJsonPath('quantity', 1);
+    $reads = array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], 'subscription_phases'));
+    DB::disableQueryLog();
+
+    expect($reads)->toHaveCount(1);
+});

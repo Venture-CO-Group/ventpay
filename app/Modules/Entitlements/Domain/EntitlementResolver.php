@@ -64,6 +64,7 @@ final class EntitlementResolver
             $best->cancelAtPeriodEnd && ! $best->state->isTerminal(),
             $product,
             $livemode,
+            $best->quantity,
         );
     }
 
@@ -149,6 +150,7 @@ final class EntitlementResolver
         bool $cancelAtPeriodEnd,
         ?string $product,
         bool $livemode,
+        ?int $quantity = null,
     ): EntitlementSnapshot {
         if ($access === EntitlementAccess::Revoked) {
             // A revoked entitlement grants nothing, so it lists nothing. The
@@ -157,6 +159,7 @@ final class EntitlementResolver
             // that looks at features without checking access — and that
             // consumer is not wrong to expect the two to agree.
             $features = [];
+            $quantity = null;
         }
 
         // Sorted before hashing: two queries can return the same features in a
@@ -182,10 +185,11 @@ final class EntitlementResolver
             $parts[] = 'cancel_at_period_end';
         }
 
-        // Likewise only for a product-scoped answer: both values are returned
-        // there, and two products must never share an etag.
+        // Likewise only for a product-scoped answer: these values are returned
+        // there, two products must never share an etag, and a seat change
+        // must not answer 304.
         if ($product !== null) {
-            $parts[] = ['product' => $product, 'livemode' => $livemode];
+            $parts[] = ['product' => $product, 'livemode' => $livemode, 'quantity' => $quantity];
         }
 
         $etag = hash('sha256', json_encode($parts, JSON_THROW_ON_ERROR));
@@ -205,6 +209,7 @@ final class EntitlementResolver
             cancelAtPeriodEnd: $cancelAtPeriodEnd,
             product: $product,
             livemode: $livemode,
+            quantity: $quantity,
         );
     }
 }

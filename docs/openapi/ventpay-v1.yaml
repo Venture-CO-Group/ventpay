@@ -128,6 +128,25 @@ paths:
                     type: string
                     description: Additív, CSAK `product` mellett; a kérdezett termék kulcsa.
                     example: ventwatch
+                  quantity:
+                    type: [integer, 'null']
+                    minimum: 1
+                    description: >
+                      Additív (`v1.57.0`), CSAK `product` mellett. A válaszadó
+                      előfizetés megvett egységeinek száma (fő, oldal, domain);
+                      átalánydíjas csomagnál 1. Mindig a MOST érvényes szám: az
+                      időszak végére ütemezett csökkentés a fordulóig nem
+                      látszik. Null, ha nincs előfizetés, ha a hozzáférés
+                      `revoked`, vagy ha a csomagot gyűjtőcsomag (ventSuite)
+                      adja — annak a darabszáma nem az app férőhelyszáma.
+                      Férőhelyek száma: `quantity ?? features['people.max']`
+                      (ebben a sorrendben: fejenkénti csomag `people.max`-a a
+                      csomag felső határa is lehet). Átalánydíjas,
+                      többfős csomagnál (`quantity` 1) a `people.max` a
+                      létszám. A darabszám változása új `etag`-et ad; a
+                      `product` nélküli válasz és az `entitlement.changed`
+                      nem változik tőle.
+                    example: 5
                   cancel_at_period_end:
                     type: boolean
                     description: >
