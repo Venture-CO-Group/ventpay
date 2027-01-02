@@ -48,6 +48,11 @@ final readonly class EntitlementSnapshot implements JsonSerializable
         public ?string $product = null,
         /** The world the answer comes from; only read when `$product` is set. */
         public bool $livemode = false,
+        /**
+         * Units bought by the winning subscription; only serialised when
+         * `$product` is set. Null: no plan, revoked, or granted by a suite.
+         */
+        public ?int $quantity = null,
     ) {}
 
     /**
@@ -69,6 +74,7 @@ final readonly class EntitlementSnapshot implements JsonSerializable
         ] + ($this->product === null ? [] : [
             'livemode' => $this->livemode,
             'product' => $this->product,
+            'quantity' => $this->quantity,
         ]);
     }
 }

@@ -7,6 +7,19 @@ The date of a version is the date of its git tag; a tag starts `release.yml`, wh
 builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
 server is not recorded here. There is no 1.50.0: the number was never tagged.
 
+## [1.57.0] — 2027-01-02 — units bought in the entitlement answer
+
+- `GET /v1/entitlements?product=<app>` also returns `quantity` (integer >= 1 or null): the units the answering subscription
+  holds now (1 for a flat plan), so per-person limits such as `storage_gb.per_unit` can be computed. Null without a plan,
+  for a revoked one and for a plan granted by ventSuite, where the headcount is `features['people.max']`. Consumer rule for
+  seats of a per-person plan: `quantity ?? features['people.max']`. The exception is a flat-price plan for several people
+  (ventPost `team`: `quantity` 1, `people.max` 3): there the headcount is `features['people.max']`. Several subscriptions of
+  one product are not added up: only the answering one counts. This also closes ventCookie's open item that the number of
+  domains is not returned.
+- The product-scoped ETag now covers `quantity`: a seat change no longer answers 304, and every product-scoped ETag
+  changes once with this release. The answer without `product`, its ETag, `entitlement.changed` and the history are
+  unchanged. The entitlement cache key is bumped (`v5`). No migration.
+
 ## [1.56.0] — 2027-01-01 — ventSuite opens its apps
 
 - `GET /v1/entitlements?product=<app>`: a customer with ventSuite now gets the app plan the suite contains (plan key and

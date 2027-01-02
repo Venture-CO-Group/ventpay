@@ -68,7 +68,7 @@ final readonly class DatabaseEntitlements implements Entitlements
      * makes that old entry a plain cache miss instead of a crash: the next
      * read recomputes, under a key the old entry never occupied.
      */
-    private const CACHE_KEY_VERSION = 'v4';
+    private const CACHE_KEY_VERSION = 'v5';
 
     public function __construct(
         private DatabaseManager $database,
@@ -322,7 +322,8 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     /**
      * The suite's subscription, told as the app's plan it contains: the suite's
-     * state and dates, the app plan's key and limits.
+     * state and dates, the app plan's key and limits. No quantity: the suite's
+     * is not the app's seat count, which is `people.max` where the terms take it.
      *
      * @param  array{plan?: string, name?: string, limits?: array<string, int|null>, from_suite?: list<string>}  $terms
      */
@@ -396,6 +397,12 @@ final readonly class DatabaseEntitlements implements Entitlements
             );
         }
 
+        // Only the product-scoped answer tells the units; in one query.
+        $quantities = $productKey === null ? [] : $this->subscriptions->quantitiesOf(array_values(array_map(
+            fn ($subscription): string => $subscription->id,
+            $subscriptions,
+        )));
+
         foreach ($subscriptions as $subscription) {
             $versionId = $subscription->planVersionId;
             $planId = $this->catalogue->version($versionId)->planId;
@@ -414,6 +421,7 @@ final readonly class DatabaseEntitlements implements Entitlements
                 // above, not a second one.
                 planId: $planId,
                 cancelAtPeriodEnd: $subscription->cancelAtPeriodEnd,
+                quantity: $quantities[$subscription->id] ?? null,
             );
         }
 
