@@ -7,7 +7,7 @@ The date of a version is the date of its git tag; a tag starts `release.yml`, wh
 builds the release image. Only an entry without a tag is called "unreleased". Whether a version runs on a
 server is not recorded here. There is no 1.50.0: the number was never tagged.
 
-## [1.57.0] — unreleased — units bought in the entitlement answer
+## [1.57.0] — 2027-01-02 — units bought in the entitlement answer
 
 - `GET /v1/entitlements?product=<app>` also returns `quantity` (integer >= 1 or null): the units the answering subscription
   holds now (1 for a flat plan), so per-person limits such as `storage_gb.per_unit` can be computed. Null without a plan,

@@ -3,7 +3,7 @@
 **Aktuális fázis:** M0–M6 **kész** (`m6` tag) → az M7 maradéka
 **Aktuális packet:** nincs nyitott M6-csomag: a zárási kör (#207–#213) és a #206 beolvasztva, kiadás: `v1.55.0`. Leltár: `docs/zaras-m6-m7.md`.
 **Következő:** az M7 maradéka (leltár 3. pont); emberi lépések: HUMAN-QUEUE #110, #192, #193.
-**Utolsó kiadás:** `v1.56.0` (2027-01-01); az `m6` tag a `v1.55.0` commitján.
+**Utolsó kiadás:** `v1.57.0` (2027-01-02); az `m6` tag a `v1.55.0` commitján.
 **Éles kapcsolók:** `FX_LIVE=true` és `INVOICING_LIVE=true` (2027-01-01), a többi `false`. Éles számla a `PAYMENTS_LIVE`-ig nem készül (#110).
 **Az M7-ből kész:** M7.1–M7.8 (az M7.8b is: `v1.49.0`), M7.10–M7.12. Nyitva: az M7.9 maradéka és az utómunkák (leltár 3. pont).
 
